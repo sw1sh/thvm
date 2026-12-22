@@ -144,7 +144,7 @@ parseFormulaBody[other_] := other
    and run TPTPImport a single time, mapping reverseEncodeFormula over the
    parsed axioms (TPTPImport preserves clause order).  TPTPImport's EBNF
    parser setup is per-CALL, so one call over N clauses is dramatically
-   faster than N calls -- the 274-step WolframAxioms proof dropped from
+   faster than N calls - the 274-step WolframAxioms proof dropped from
    minutes (parseFormulaBody per step) to seconds.  Falls back to the
    per-formula path if the batch doesn't round-trip the clause count (a
    parse error in any clause), keeping behaviour identical. *)
@@ -226,7 +226,7 @@ fastParseFormula[body_String] := Block[{op, parts, l, r, sep},
        equation; parse it to the SAME Equal head as an equation (the
        orientation lives in the reconstructed per-step metadata, not the
        Statement) so it verifies uniformly AND equalSides can read its
-       two sides when it is a superposition parent -- else the body stays
+       two sides when it is a superposition parent - else the body stays
        a raw string and CriticalPairLemma reconstruction over it fails.
        Check `->` before `=` (a rule has no `=`). *)
     {op, sep} = Which[
@@ -405,7 +405,7 @@ reconstructSingleRewrite[inputEq_, constructEq_, stepEq_, varSet_List : {}] := B
        so this must gate BEFORE sSides is taken). *)
     closureMode = stepEq === True || reflexiveStmtQ[stepEq];
     (* When the closing statement is a KNOWN reflexive `HoldForm[t == t]`
-       (not a bare True), the rewrite must reproduce exactly `t == t` --
+       (not a bare True), the rewrite must reproduce exactly `t == t` -
        a plain lhs===rhs test would also accept the other reflexive the
        enumeration reaches first (rewriting Input's OTHER side), yielding
        metadata whose replay disagrees with the stored statement. *)
@@ -416,7 +416,7 @@ reconstructSingleRewrite[inputEq_, constructEq_, stepEq_, varSet_List : {}] := B
        need Pattern[v, Blank[]] form for MatchQ to fire correctly. *)
     cSides = withVariablePatterns[#, varSet] & /@ cSides;
     (* Short-circuit search: Throw the first (s,cs,pos) whose rewrite
-       reproduces the step -- same first-hit as the old eager
+       reproduces the step - same first-hit as the old eager
        Flatten[Table]+SelectFirst, but stops instead of MatchQ-ing every
        position over both sides. *)
     hit = Catch[
@@ -503,7 +503,7 @@ reconstructSuperposition[constructEq_, matchingEq_, stepEq_, varSet_List] := Blo
        the whole match. *)
     (* Short-circuit search: fuse the candidate enumeration with the
        alpha-check and Throw the FIRST (swap,s1,o1,s2,o2,pos) whose
-       critical pair matches the step -- identical first-hit to the old
+       critical pair matches the step - identical first-hit to the old
        eager Flatten[Table]+SelectFirst, but it stops the moment a fit is
        found instead of running cplUnify over EVERY face-combo x position
        (the 145-CPL WolframAxioms builder dropped from minutes to seconds). *)
@@ -668,7 +668,7 @@ holdEqual[other_] := other
 (* A statement is reflexive (its two sides are identical) whether it is
    a raw True (Equal collapsed), a held HoldForm[a == a], or an inert
    Inactive[Equal][a, a].  Used to fold the degenerate goal-closure
-   SubstitutionLemmas -- fastParseFormula now keeps reflexive equations
+   SubstitutionLemmas - fastParseFormula now keeps reflexive equations
    inert (as HoldForm[a == a]) so the closing step's statement survives,
    which means the fold can no longer test bare TrueQ. *)
 reflexiveStmtQ[True] := True
@@ -773,7 +773,7 @@ liftToProofObject[assoc_Association] := Block[{goalRaw, axiomsRaw, dsRaw, goalLi
         ]];
     (* Fold instantiation-only SubstitutionLemmas: Waldmeister emits a
        single-parent `rewrite : eq : N` protocol step that merely
-       INSTANTIATES lemma N (no position is rewritten -- e.g. the
+       INSTANTIATES lemma N (no position is rewritten - e.g. the
        penultimate goal-closure step grounds the general lemma's free
        variables to the goal skolems).  Such a step lands here as a
        SubstitutionLemma whose Proof carries ONLY a Construct (no
@@ -808,7 +808,7 @@ liftToProofObject[assoc_Association] := Block[{goalRaw, axiomsRaw, dsRaw, goalLi
             prfList = DeleteCases[prfList, (k_ -> _) /; MemberQ[instSLs, k]];
             prfList = prfList /. relinkInst;
             (* Renumber each construct type contiguously (in proof
-               order) so the fold leaves no key gaps -- FEQ numbers its
+               order) so the fold leaves no key gaps - FEQ numbers its
                constructs contiguously. *)
             Module[{keys = First /@ prfList, keyMap},
                 keyMap = Flatten @ Map[
@@ -823,7 +823,7 @@ liftToProofObject[assoc_Association] := Block[{goalRaw, axiomsRaw, dsRaw, goalLi
         ]];
     ProofObject[
         "EquationalLogic",
-        (* A multi-goal lift carries the List of goal statements --
+        (* A multi-goal lift carries the List of goal statements -
            the same List-valued theorem argument FindEquationalProof
            produces for a multi-conjunct proposition. *)
         If[ ListQ[goalLifted],
@@ -916,7 +916,7 @@ wmSanitize[s_String] := Which[
    renderTerm + renderConst.  The AxiomaticTheory formal variables
    (\[FormalA] etc.) are inert symbols (no DownValues), so a plain
    `===` lookup against the var-map and `List @@ expr` recursion are
-   safe -- no Hold gymnastics needed. *)
+   safe - no Hold gymnastics needed. *)
 wmLookupVar[expr_, rules_List] := Block[{found = $Failed},
     Do[ If[ expr === First[rules[[i]]], found = Last[rules[[i]]]; Break[]], {i, Length[rules]}];
     found];
@@ -997,7 +997,7 @@ wmCollectVars[term_String] := DeleteDuplicates @ StringCases[term, RegularExpres
    nameRaw is the problem NAME (e.g. "WolframAxioms__Commutativity"),
    sanitized for the NAME field.  Construction is byte-identical to
    tools/baselines/tptp_to_pr.wls. *)
-(* Multiple goal bodies render as one multi-goal CONCLUSION block --
+(* Multiple goal bodies render as one multi-goal CONCLUSION block -
    Waldmeister's parser keeps a list_of_conclusions (RUN/parser.c) and
    `-auto` proves every goal in ONE run ("All goals proved"), which is
    exactly how FindEquationalProof discharges a multi-conjunct
@@ -1015,7 +1015,7 @@ wmBuildPr[nameRaw_String, axBodies_List, goalBodies : {__String}] := Module[{all
     sigByName = KeySelect[sigByName, ! StringMatchQ[#, "X" ~~ DigitCharacter ..] &];
     sig = Sort @ Normal @ sigByName;
     vars = DeleteDuplicates @ Sort @ Flatten[wmCollectVars /@ allTerms];
-    (* precedence: arity ascending, then alphabetical -- skolem
+    (* precedence: arity ascending, then alphabetical - skolem
        constants (arity 0) first (highest), operators last. *)
     precList = First /@ SortBy[sig, {Last, First}];
     sigBlock = StringRiffle[
@@ -1040,7 +1040,7 @@ wmBuildPr[nameRaw_String, axBodies_List, goalBodies : {__String}] := Module[{all
 
 (* Top-level: (axioms, conjecture) -> .pr string.  axioms is a list of
    ForAll/Equal forms (as AxiomaticTheory[theory] returns), conjecture
-   a single ForAll/Equal/Unequal, a List of them, or an And of them --
+   a single ForAll/Equal/Unequal, a List of them, or an And of them -
    a multi-conjunct conjecture becomes a multi-goal CONCLUSION block,
    proved in ONE wmcli run, mirroring FindEquationalProof's
    `And @@ Flatten[{proposition}]` (EquationalProof.m).  nameRaw labels
@@ -1061,7 +1061,7 @@ wmGenerateProblem[nameRaw_String, axioms_List, conjecture_] := Block[{axBodies, 
    AxiomaticTheory[theory, "NotableTheorems"][thm].  The default (All)
    puts EVERY conjunct of a multi-conjunct theorem into one multi-goal
    .pr, matching FindEquationalProof (one prover run, "All goals
-   proved") -- the old take-one default silently proved ONLY the first
+   proved") - the old take-one default silently proved ONLY the first
    conjunct of DeMorgan / ImpliesHuntingtonAxioms / ImpliesRobbinsAxioms
    while reporting success.  An explicit integer takeConjunct still
    picks a single conjunct, keyed under the banked-file "__c<i>" name

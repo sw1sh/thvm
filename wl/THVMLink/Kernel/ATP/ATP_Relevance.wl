@@ -264,7 +264,7 @@ holdToInactive[axHC_HoldComplete] := ReleaseHold[axHC /. Equal[a_, b_] :> Inacti
    (`ForAll[{x}, x == x]` -> True).  Built on holdToInactive so the
    axiom first becomes a clean single Inactive[Equal] (held against the
    reflexive `a == a` collapse), then Activate restores the active head
-   -- reproducing FEP's `ForAll[{x}, lhs == rhs]` byte for byte, with no
+   - reproducing FEP's `ForAll[{x}, lhs == rhs]` byte for byte, with no
    Inactive wrapper leaking into the user-visible proof object. *)
 holdToProofStmt[axHC_HoldComplete] := Activate[holdToInactive[axHC]]
 

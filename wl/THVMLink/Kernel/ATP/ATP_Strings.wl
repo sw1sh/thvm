@@ -123,7 +123,7 @@ TFindStringProof[thms_, axioms_, returnSpec_ ? atpReturnSpecQ, opts : OptionsPat
         (* Word letters and the bridge variables are forced into Global`
            (atpStringToWord / $atpStringAssoc).  decodeAtpTerm now restores
            the held originals, so the decoded statements / path are correct
-           in any caller context -- but the built-in ProofObject verifier
+           in any caller context - but the built-in ProofObject verifier
            ([ProofFunction]) the goal-directed lift gates on is still
            context-fragile on a non-Global ambient context, so pin the proof
            to Global` until the native TProofObject verifier replaces it. *)
@@ -248,7 +248,7 @@ atpRowEq[row_] := Replace[row["Statement"], {
    normal form: the same join shape atpGoalPaths assembles from the
    live chain.  This is the robust fallback the ported FindEquationalPath
    walker (ATP_EquationalPath.wl) leans on for proofs whose steps its
-   upstream unifier cannot reconstruct -- notably string-rewriting
+   upstream unifier cannot reconstruct - notably string-rewriting
    CriticalPairLemmas. *)
 atpDatasetGoalSides[rows_Association, g_Integer] := Block[{hypKey = {"Hypothesis", g}, concKey = {"Conclusion", g}, walk, eqs, lSeq, rSeq},
     If[! KeyExistsQ[rows, hypKey] || ! KeyExistsQ[rows, concKey], Return[$Failed]];

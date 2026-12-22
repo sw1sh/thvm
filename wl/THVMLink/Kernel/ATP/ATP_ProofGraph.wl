@@ -1,5 +1,5 @@
 (* ::Package:: *)
-(* ATP_ProofGraph.wl -- proof reconstruction: ProofDataset key conventions, axiom / hypothesis
+(* ATP_ProofGraph.wl - proof reconstruction: ProofDataset key conventions, axiom / hypothesis
    preprocessing, the rewrite-rule list, the ProofDataset builder, the
    C-engine proof decoder, and the critical-pair-lemma DAG that TFindProof
    decodes a completion trace into a verifier-shaped ProofObject through.
@@ -25,7 +25,7 @@ $ConclusionSym = "Conclusion"
 (* Convert an `Inactive[Equal][lhs, rhs]` value to the
    `HoldForm[Equal[lhs, rhs]]` shape WL's verifier expects.
    HoldForm[ie] holds ie's value, then /. swaps the held
-   Inactive[Equal] head for plain Equal -- Equal stays held by
+   Inactive[Equal] head for plain Equal - Equal stays held by
    HoldForm, so tautologies like Equal[x, x] do NOT collapse to
    True.  Verifier path: With-binds Statement, Inactivate restores
    Inactive[Equal], ReleaseHold strips HoldForm.  A pattern x_ becomes
@@ -51,7 +51,7 @@ wrap[expr_, head_ : List] := Replace[expr, x : Except[_head] :> head[x]]
    so if a user has e.g. `c = "x"` set globally and an axiom binds three
    variables (renamed a/b/c), the third pattern variable Pattern[c, _]
    gets caught by the global binding when downstream code touches its
-   bare-c reference -- the encoder later sees "x" where it expected a
+   bare-c reference - the encoder later sees "x" where it expected a
    matched value, Folds over the String head, and SIGSEGVs the kernel.
    Guard against this by escaping the canonical names if the global
    binding already exists.  Without the guard, any of c / m / x / a /
@@ -83,7 +83,7 @@ atpFreshGlobalSymbol[name_String] := Module[{n = name, k = 0},
         Quiet @ Check[
             With[{sym = Symbol[n]},
                 OwnValues[sym] =!= {} || DownValues[sym] =!= {}],
-            True (* introspection errored -- treat name as taken *)],
+            True (* introspection errored - treat name as taken *)],
         k++; n = name <> "$Atp" <> ToString[k]];
     Symbol[n]
 ]
@@ -124,7 +124,7 @@ unquantifyFormula[expr_] := expr /. {
 stripPatterns[expr_] := expr /.
     Verbatim[Pattern][s_Symbol, _Blank] :> s
 
-(* Forward + backward Rule entries for one axiom -- two-element
+(* Forward + backward Rule entries for one axiom - two-element
    list, used by buildRuleList's Table+Flatten.  RHS has Pattern
    wrappers stripped so substitution binds and re-emits bare
    symbols instead of literal `x_`s. *)
@@ -159,7 +159,7 @@ buildRuleList[axioms_, axiomKeys_] := Flatten[Table[oneAxiomRules[axioms, axiomK
    verifier computes orientation = Replace[CS, {2->-1}] * Orientation
    then reverses the construct's Statement iff orientation === -1, so
    a Direction-2 step makes the verifier read the axiom's `lhs ==
-   rhs` Statement as the rule `rhs -> lhs` -- exactly the backward
+   rhs` Statement as the rule `rhs -> lhs` - exactly the backward
    rewrite the chain applied. *)
 chainEntry[stepRec_, isLast_, lemmaIdx_, prevKey_, ruleEntry_, concIdx_] := Block[{stepKey, absPos, side, relPos, statement},
     stepKey = If[isLast, {$ConclusionSym, concIdx}, {$SubstitutionLemmaSym, lemmaIdx}];
@@ -186,7 +186,7 @@ chainEntry[stepRec_, isLast_, lemmaIdx_, prevKey_, ruleEntry_, concIdx_] := Bloc
 
 (* Degenerate "Conclusion" entry for the trivial-tautology case
    (the conjecture was already x == x).  Points back to the
-   Hypothesis with no rule applied.  `concIdx` is the goal index --
+   Hypothesis with no rule applied.  `concIdx` is the goal index -
    conjunct g of a multi-goal conjunction closes {Hypothesis, g}
    into {Conclusion, g}; a single goal is g == 1. *)
 trivialConclusionEntry[hypInactive_, concIdx_] := {$ConclusionSym, concIdx} -> <|
@@ -265,7 +265,7 @@ $ProofKeyOrder[_] := {6, 0}
 
 (* FindEquationalProof parity: FEP's ProofDataset lists only the axioms
    its proof actually cites (as an Input / Construct / MatchingConstruct
-   of some later entry), not the whole input axiom set -- a 1-axiom
+   of some later entry), not the whole input axiom set - a 1-axiom
    commutativity rewrite over a 6-axiom Boolean theory is a 3-row proof
    (one Axiom, the Hypothesis, the Conclusion), not an 8-row one.
 
@@ -287,7 +287,7 @@ pruneUnusedAxioms[entries_List] := Block[{cited, axKeys, keptAx, axRule},
     (* No axiom dropped -> identity (keeps the common path byte-identical). *)
     If[Length[keptAx] === Length[axKeys], Return[entries]];
     (* Concrete `{"Axiom", old} -> {"Axiom", new}` rewrite rules, one per
-       kept axiom -- built with the renumber substituted in so the
+       kept axiom - built with the renumber substituted in so the
        ReplaceAll below carries no unresolved lookup (a held axRemap[k]
        on a delayed rhs would leak). *)
     axRule = MapIndexed[{"Axiom", #1} -> {"Axiom", First[#2]} &, keptAx];
@@ -301,7 +301,7 @@ pruneUnusedAxioms[entries_List] := Block[{cited, axKeys, keptAx, axRule},
 
 (* Waldmeister protocol-order presentation: stable-sort the completion
    lemma block (the entries tagged in entryTi) by the trace index that
-   emitted each entry -- the C trace is stamped in formation order, so
+   emitted each entry - the C trace is stamped in formation order, so
    this reproduces WM's PCL chronology (= FindEquationalProof's step
    sequence) instead of the goal-backwards discovery order the
    depth-first resolveTrace emits in.  CriticalPairLemma /
@@ -332,7 +332,7 @@ wmSelectionOrderEntries[allEntries_List, entryTi_Association] := Block[
     If[ sorted === block, Return[allEntries]];
     (* Renumber over the FULL per-kind keyspace: the goal-chain
        entries share the slN counter with the lemma block, so their
-       (untagged) numbers interleave with the tagged ones -- a
+       (untagged) numbers interleave with the tagged ones - a
        tagged-only renumber would collide keys.  New order: tagged
        keys in sorted (chronology) order, then untagged keys in their
        existing list order (the goal chain stays at the tail, where
@@ -350,7 +350,7 @@ wmSelectionOrderEntries[allEntries_List, entryTi_Association] := Block[
         r_ /; First[r] === Last[r]];
     (* Dispatch hashes the (potentially hundreds of) renumber rules so
        the citation rewrite is one hashed lookup per subexpression
-       instead of a linear rule scan -- same replacement semantics. *)
+       instead of a linear rule scan - same replacement semantics. *)
     out = ReplacePart[allEntries, Thread[taggedPos -> sorted]] /. Dispatch[renum];
     If[ Environment["THVM_ATP_BUILD_DEBUG"] =!= $Failed,
         WriteString["stderr", "[wmorder] tagged=", ToString[Length[taggedPos]],
@@ -549,7 +549,7 @@ SetAttributes[atpSymName, HoldFirst];
 atpSymName[s_] := ToString[s]
 
 (* The 0-arity (ground constant) symbol names occurring in a held
-   conjecture pair -- these are the goal's skolem constants. *)
+   conjecture pair - these are the goal's skolem constants. *)
 atpGroundConstNames[enc_] := Block[{names},
     names = Cases[
         Hold @@ {enc["ConjPair"]},
@@ -714,7 +714,7 @@ cEngineProof[enc_, maxSteps_, wallSeconds_,
     idToName = Association[Reverse /@ Normal[enc["State"]["var"]]];
     (* The C runner emits the full output (MAIN rules + trace + steps,
        EXT/MNF blocks) for ANY terminal status, so completion mode
-       (TIMEOUT / QUEUE_EMPTY -- there is no goal to PROVE) still decodes
+       (TIMEOUT / QUEUE_EMPTY - there is no goal to PROVE) still decodes
        the derived rule set as "MainRules".  Only the goal-chain EXT /
        MNF steps are meaningless without a PROVED goal, so they are left
        $Failed below for the non-PROVED case. *)
@@ -741,7 +741,7 @@ cEngineProof[enc_, maxSteps_, wallSeconds_,
     (* Lazy trace decode: a cheap single pass records each entry's start
        offset; the full per-entry Association is built on demand
        (decodeTraceEntry in buildCplDataset, memoized) only for the
-       ~few-hundred proof-path entries the reconstruction reaches -- avoids
+       ~few-hundred proof-path entries the reconstruction reaches - avoids
        eagerly building ~nTrace (e.g. 35k) Associations of which ~99% are
        non-proof record_norm steps. *)
     {$decT, traceOffsets} = AbsoluteTiming @ Module[{res = atpTraceOffsets[raw, nTrace, cur, $TraceNormStep]},
@@ -756,7 +756,7 @@ cEngineProof[enc_, maxSteps_, wallSeconds_,
     If[ Environment["THVM_ATP_TIME_SPLIT"] =!= $Failed,
         Print["[recon] main-steps decode = ", $decT, " s  (nSteps = ",
             nSteps, ")"]];
-    (* EXT rules block (2*extNRules) -- skipped, the simple path
+    (* EXT rules block (2*extNRules) - skipped, the simple path
        re-derives rules from the axiom list. *)
     cur = cur + 2 extNRules;
     (* EXT steps block. *)
@@ -828,7 +828,7 @@ cEngineProof[enc_, maxSteps_, wallSeconds_,
 
            Block-localize the common short alphabet names around the
            Symbol[name] construction: Symbol["c"] returns the symbol
-           Global`c, and any List that contains it eagerly evaluates --
+           Global`c, and any List that contains it eagerly evaluates -
            so a caller with `Do[..., {c, ...}]` would otherwise see the
            Do iter's value land in "VarSyms" instead of the bare symbol.
            CanonicalizePatterns escapes axiom-side names upstream
@@ -855,7 +855,7 @@ identifyRule[before_, relPos_, after_, ruleList_] := Block[{idx},
    `chain` shape: reconstruct the running Inactive[Equal][L, R],
    the absolute rewrite position, and the citing rule.  Returns
    $Failed if any step used a rule no axiom reproduces (a
-   completion-derived rule -- not expressible in the axiom-citing
+   completion-derived rule - not expressible in the axiom-citing
    dataset; that proof needs the critical-pair lemma DAG). *)
 buildCEngineChain[steps_, conjPair_, ruleList_] := Catch[
     Block[{lhs, rhs, chain = {}},
@@ -888,7 +888,7 @@ buildCEngineChain[steps_, conjPair_, ruleList_] := Catch[
    order, atp_extract_goal_chains in thvmlink_atp.c), so goal g's
    steps are the Quotient[Side, 2] == g slice with Side reduced back
    to the 0/1 lhs/rhs encoding.  An empty slice is legitimate only
-   for a reflexive conjunct -- a non-reflexive conjunct with no steps
+   for a reflexive conjunct - a non-reflexive conjunct with no steps
    means its chain was not single-NF extractable (an MNF-only join),
    so the whole extraction fails and the caller degrades to the
    completion-lemma dataset.  Returns the list of per-goal chains, or
@@ -931,7 +931,7 @@ $AtpTraceNone = 4294967295
 
 (* Compiled trace offset pass.  The C trace is a flat, variable-width
    block (6 ints + posLen, plus 2 more for a NORM_STEP) per entry, so
-   the per-entry start offsets are inherently sequential -- each width
+   the per-entry start offsets are inherently sequential - each width
    depends on its own posLen/reason.  This tight accumulate loop runs
    ~10x faster compiled to the WVM than the interpreted Table it
    replaces (e.g. ~42ms -> ~4ms on a 35876-entry Meredith trace), the
@@ -1022,7 +1022,7 @@ cplEqSetQ[a_List, b_List, varSyms_] := With[{ca = cplCanonVars[a, varSyms]},
 
 (* The set of first-order variables (members of varSyms) occurring in
    `expr`.  Used to gate reverse-direction rewriting on whether the
-   rule's lhs vars are a subset of its rhs vars -- the same
+   rule's lhs vars are a subset of its rhs vars - the same
    atp_vars_contained guard ordered rewriting uses in the C engine. *)
 cplVarsIn[expr_, varSyms_] := DeleteDuplicates @ Cases[expr, v_Symbol /; cplVarQ[v, varSyms], {0, Infinity}, Heads -> True]
 
@@ -1030,7 +1030,7 @@ cplVarsIn[expr_, varSyms_] := DeleteDuplicates @ Cases[expr, v_Symbol /; cplVarQ
    `ruleAEq` at superposition position `pos` is DEGENERATE for the WL
    verifier: ParentB's rule actually MATCHES the subterm of ParentA's
    lhs at `pos` (so the verifier's unification fires there) yet
-   rewriting it is a NO-OP -- the subterm is invariant under ParentB's
+   rewriting it is a NO-OP - the subterm is invariant under ParentB's
    permutation (e.g. commutativity x.y -> y.x applied to a square b.b
    yields b.b unchanged).  A matching no-op is exactly the case where
    the verifier's unification of ParentB into ParentA forces two
@@ -1040,8 +1040,8 @@ cplVarsIn[expr_, varSyms_] := DeleteDuplicates @ Cases[expr, v_Symbol /; cplVarQ
    (MapAt[..., True]).  Such an overlap is really a single ParentB
    rewrite of ParentA's equation, so it is bridged with emitNorm
    instead.  When ParentB does NOT match the subterm the recorded
-   superposition unifies elsewhere -- an ordinary CP the verifier
-   reconstructs fine -- so it keeps its CriticalPairLemma entry and
+   superposition unifies elsewhere - an ordinary CP the verifier
+   reconstructs fine - so it keeps its CriticalPairLemma entry and
    proofs that never hit a permutative self-overlap are untouched. *)
 cplDegenerateOverlapQ[ruleAEq_List, ruleBEq_List, pos_, varSyms_] :=
     Block[{sub, rl, res},
@@ -1156,7 +1156,7 @@ cplReconCp[cEq_, mEq_, pos_, varSyms_] := Block[{cf, cv, mf, mv, peak, subt, sub
    parent equation a chain of SubstitutionLemma entries that replays
    the normalization.  The goal chain (MainSteps) becomes the closing
    SubstitutionLemma / Conclusion entries.  Returns $Failed if any
-   lineage cannot be assembled -- callers degrade to $Failed, never
+   lineage cannot be assembled - callers degrade to $Failed, never
    to an unsound proof. *)
 buildCplDataset[enc_, conjPair_, cRes_] := Catch[
     Block[{$RecursionLimit = 100000, $IterationLimit = 1000000,
@@ -1179,8 +1179,8 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            shape).  RuleC carries a live-rule index for a completion
            step (resolved via resolveRule -> rTrace) and a TRACE index
            for an MNF step (resolved via resolveTrace directly, see the
-           chain build below); either way the cited rule -- axiom or
-           completion-derived -- resolves through the trace DAG into an
+           chain build below); either way the cited rule - axiom or
+           completion-derived - resolves through the trace DAG into an
            Axiom / CriticalPairLemma entry, so an MNF front-collision
            proof verifies the same way a completion proof does. *)
         (* A multi-goal run's MnfSteps belong to one conjunct (goal-tagged
@@ -1222,7 +1222,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
         (* Lazy, memoized trace-term decode: trace entries ship raw Term
            ints (LhsRaw/RhsRaw); decodeAtpTerm walks the C heap per cell,
            so eagerly decoding all ~15k saturation entries cost seconds.
-           Decode on demand -- only the few hundred entries the proof
+           Decode on demand - only the few hundred entries the proof
            actually reaches (resolveTrace DAG + aliveRulesAt ORIENTs)
            get decoded, each once. *)
         l2n = cRes["L2N"]; i2n = cRes["I2N"];
@@ -1258,7 +1258,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            parentA is gathered only at the SIMPLIFY offsets (not as a
            full nTrace column), and the first-per-rule semantics come
            from AssociationThread keeping the LAST binding of a
-           duplicated key -- feed it reversed.  All packed-array ops;
+           duplicated key - feed it reversed.  All packed-array ops;
            the interpreted per-entry Scan this replaces was ~40% of the
            buildCplDataset tile on a 1.98M-entry OrAssociativity trace. *)
         traceReasons = traceRaw[[traceOffsets + 1]];
@@ -1280,7 +1280,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
         cplMark["cols"];
         (* the trace-decoded terms carry bare variable symbols;
            atpEncodeProblem's AxPairs / ConjPair carry Pattern[v, _]
-           wrappers -- strip them so every comparison is bare-to-bare
+           wrappers - strip them so every comparison is bare-to-bare
            (cplAsRule re-patternizes when building rewrite rules). *)
         axPairs = axPairs /. Verbatim[Pattern][s_Symbol, _] :> s;
         cjp = goalTerm[conjPair /. Verbatim[Pattern][s_Symbol, _] :> s];
@@ -1294,7 +1294,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            of the event; minor sequences the SubstitutionLemmas WM
            records adjacent to it: WM normalizes a fresh CP at PUSH,
            so a red whose rule PREDATES the CP gets a formation-
-           adjacent PCL id -- entryTag places such an SL right after
+           adjacent PCL id - entryTag places such an SL right after
            its parent ({parent major, parent minor + 1}); a red whose
            rule arrived later really happened at pop and keeps the pop
            chronology ({own ti, 0}). *)
@@ -1326,7 +1326,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            purely off the cited entry's Statement (Orientation absorbs
            a side swap, its exprSub unification absorbs the renaming),
            so re-pointing every later citation at the first row is
-           verifier-legal and folds the duplicate rows -- along with
+           verifier-legal and folds the duplicate rows - along with
            any lineage only the duplicates needed, since the dedup
            check runs BEFORE the parents are resolved. *)
         canonKeyOf[eq_] := First @ Sort[{cplCanonVars[eq, varSyms], cplCanonVars[Reverse[eq], varSyms]}];
@@ -1336,11 +1336,11 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            ones interreduction dropped before ti (a TRACE_SIMPLIFY's
            ParentA names the rule it dropped).  A CP -> rule
            normalization must replay against THIS set, not the final
-           rule set -- completion interreduces rules away, so the
+           rule set - completion interreduces rules away, so the
            final set may lack a rule the normalization needed.
            Returns {{traceIdx, ruleEq}, ...}. *)
         (* Alive ORIENT/FVI rules at trace point ti, from the precomputed
-           orientFviIdx + deathOf -- O(rules), no prefix scan.  Terms are
+           orientFviIdx + deathOf - O(rules), no prefix scan.  Terms are
            decoded (tL/tR) only for the survivors. *)
         aliveRulesAt[ti_] := Table[
             {t, {tL[trace[[t + 1]]], tR[trace[[t + 1]]]}},
@@ -1361,8 +1361,8 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            directions are tried only when tryReverse is True (the
            phase-2/3 BFS).  A direction whose replacement side
            introduces variables ALSO fires as the engine's grounded
-           WM free-variable instance -- every extension variable goes
-           to cAtp1, the reserved minimal constant -- mirroring
+           WM free-variable instance - every extension variable goes
+           to cAtp1, the reserved minimal constant - mirroring
            `atp_unorient_template` in the C ordered rewriter
            (Waldmeister `TP_RechteSeiteUnfrei`), so the BFS can bridge
            normalizations that stepped through a grounded instance. *)
@@ -1455,9 +1455,9 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
         (* Meet-in-the-middle: two FORWARD-only BFS frontiers, one from
            `start` and one from `target`, meeting at a common
            (set-canonical) equation.  A bridge whose two endpoints both
-           reduce to a shared join -- e.g. the OrAssociativity
+           reduce to a shared join - e.g. the OrAssociativity
            ti=356685 goal-side normalize, where BOTH eq sides rewrite
-           toward each other -- is unreachable by any single-direction
+           toward each other - is unreachable by any single-direction
            phase but trivial for the meet: each frontier only ever
            rewrites DOWNHILL.  The spliced result is start ->* meet
            (side-1 hist verbatim) followed by meet ->* target
@@ -1567,7 +1567,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                     found = runBfsMeet[startEq, targetEq, preRules, 200000, 20]];
                 (* ti-context retry: goal-side normalizes (the
                    reconstructed goal chains) run against END-of-run R,
-                   not the R alive at the entry's trace index -- retry
+                   not the R alive at the entry's trace index - retry
                    the forward search with every rule in the trace when
                    the ti-scoped set cannot bridge (OrAssociativity
                    ti=356685: alive-at-ti=440 but the rewrite used a
@@ -1580,7 +1580,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                         If[MissingQ[found],
                             found = runBfsMeet[startEq, targetEq, allRules, 200000, 20]]]];
                 (* Wide REVERSE phase: an orient-time pop-normalize under
-                   the WM preset runs doR+doE -- ordered EQUATION steps
+                   the WM preset runs doR+doE - ordered EQUATION steps
                    whose net direction can oppose every oriented rule, so
                    the forward-only phases (and the tight 600-node reverse
                    probe) cannot replay them.  One wide variable-safe
@@ -1590,7 +1590,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                     found = runBfs[startEq, targetEq, preRules, True, 100000, 20]];
                 (* Ultimate rung: wide REVERSE over the full no-death
                    population.  The ti=356685 probe showed pEq IRREDUCIBLE
-                   forward by every rule ever born -- the bridge's first
+                   forward by every rule ever born - the bridge's first
                    step must be a reverse / grounded-FVI equation instance,
                    possibly of a rule dead by ti. *)
                 If[MissingQ[found],
@@ -1605,9 +1605,9 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                    apply a contracting rule in its variable-introducing
                    reverse) is unreachable by the forward / variable-safe
                    reverse BFS above.  Search the REVERSE problem
-                   target ->* start instead -- which runs in the
+                   target ->* start instead - which runs in the
                    size-DECREASING (normalizing) direction the forward
-                   BFS handles -- then flip the found path into a
+                   BFS handles - then flip the found path into a
                    start -> target emission: walk it forwards, emitting
                    each rewrite with its direction reversed.  Sound: a
                    rewrite t1 -> t2 by a rule at a position is exactly an
@@ -1706,7 +1706,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                    ORDERED (construct-rhs, rewritten-peak) pair and
                    compares === against the Statement, so an ordered
                    match wins outright; a candidate reproducing only the
-                   SWAPPED order is kept as fallback -- the caller then
+                   SWAPPED order is kept as fallback - the caller then
                    emits the Statement in the reconstruction's order
                    (StatementReversed), or the verifier would replay a
                    side-swapped equation and reject the row.  (The
@@ -1739,8 +1739,8 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
             cte = trace[[ti + 1]];
             (* WL's verifier builds the CP as
                (Construct's non-overlap side, overlap side rewritten)
-               -- the reverse of thvm's recorded (rewritten-lhs, rhs)
-               critical pair -- so the CriticalPairLemma Statement
+               - the reverse of thvm's recorded (rewritten-lhs, rhs)
+               critical pair - so the CriticalPairLemma Statement
                takes the sides swapped. *)
             cpEq = {tR[cte], tL[cte]};
             (* Canonical dedup, checked before the parents resolve:
@@ -1755,7 +1755,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
             pos = cte["Pos"];
             (* Single-parent re-derivation (WM ue(-X,0)): a TRACE_CP with one
                parent absent (ATP_TRACE_NONE) re-derives an EXISTING fact by
-               rewriting the present parent's equation -- there is no second
+               rewriting the present parent's equation - there is no second
                rule to superpose, so it is NOT a two-parent CriticalPairLemma,
                and indexing the absent parent (trace[[NONE+1]] = part 2^32)
                crashes.  (Meredith OrAssociativity hits this; see
@@ -1776,9 +1776,9 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                unifying the MatchingRule (Matching parent) lhs into the
                Construct rule (Construct parent) lhs at the recorded
                superposition position and instantiating the matching
-               Statement under that unifier.  A permutative self-overlap --
+               Statement under that unifier.  A permutative self-overlap -
                a commutativity-style (x.y -> y.x) face superposed onto a
-               square subterm b.b -- forces two of the matching face's
+               square subterm b.b - forces two of the matching face's
                variables together, so the instantiated Statement collapses
                to a trivial t == t, which the verifier auto-evaluates to
                True and then crashes folding the next step over
@@ -1804,7 +1804,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                the {Hypothesis, g} entry and the conjunct equation: emitNorm
                then finds that one rewrite (against the rules alive at ti,
                which include the other parent) and emits a verifier-legal
-               SubstitutionLemma chain whose Input is the Hypothesis --
+               SubstitutionLemma chain whose Input is the Hypothesis -
                exactly the goal-chain shape FindEquationalProof replays.
                Detected by content (the trace carries no goal tag), the
                direct dual of axiomKeyFor: match a parent's Eq against the
@@ -1821,7 +1821,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                    cannot reach cpEq and burns the full BFS wall-budget
                    ladder (~75 s) before failing the whole lift.  This
                    bridge's own invariant is that cpEq is ONE ordered
-                   rewrite of the conjunct -- probe exactly that against
+                   rewrite of the conjunct - probe exactly that against
                    the rules alive at ti before committing; on a failed
                    probe fall through to the ordinary rule-vs-rule
                    geometry (sound: the parent's equation is
@@ -1835,7 +1835,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                 If[ ! MissingQ[gB] && goalOneStep[cjps[[First[gB]]]],
                     Return[emitNorm[{$HypothesisSym, First[gB]}, cjps[[First[gB]]], cpEq, ti]]]];
             (* Re-derivation: the stored CP equation IS one of its own
-               parents' (up to side swap / alpha) -- a two-parent overlap
+               parents' (up to side swap / alpha) - a two-parent overlap
                that reproduces an existing fact rather than a new peak.
                chooseCpGeometry/cplReconCp can't rebuild it as a fresh
                CriticalPairLemma (the "peak" would collapse), so cite the
@@ -1882,9 +1882,9 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
             mEq = geom["MatchingEq"];
             (* The chosen geometry replays into cplReconCp's ordered
                pair; when only the SWAPPED order reproduces the stored
-               CP (StatementReversed), emit the Statement -- and this
+               CP (StatementReversed), emit the Statement - and this
                entry's Eq, which drives descendant NORM_STEP side
-               mapping -- in the reconstruction's order, i.e. the C
+               mapping - in the reconstruction's order, i.e. the C
                engine's native (lhs, rhs); Swapped flips accordingly. *)
             If[ TrueQ[geom["StatementReversed"]], cpEq = Reverse[cpEq]];
             cpN++;
@@ -1920,7 +1920,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            equation order match the chain root's convention. *)
         resolveTrace[ti_] := Block[{te, ruleEq, pInfo, pEq, info},
             If[ ti === $AtpTraceNone,
-                (* A cited parent was never traced -- almost always the
+                (* A cited parent was never traced - almost always the
                    proof-trace buffer overflowed (a CP formed past t_max gets
                    trace = ATP_TRACE_NONE, so its NORM_STEP chain is rootless).
                    Abort the lift cleanly instead of indexing part 2^32; the
@@ -2011,7 +2011,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                            (KBO_LT case).  Subsequent NORM_STEPs
                            descending from a NORM_STEP/SIMPLIFY
                            inherit the parent's stored mapping
-                           verbatim -- the rewrite preserves which
+                           verbatim - the rewrite preserves which
                            side is "side 0". *)
                         parentTe = trace[[te["ParentA"] + 1]];
                         parentReason = parentTe["Reason"];
@@ -2019,7 +2019,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                             (* fresh interreduce NORM_STEP: parent is the
                                dropped rule's ORIENT/SIMPLIFY entry.  The
                                rule's Lhs (C side 0) sits at the WL
-                               position where it appears in pInfo.Eq --
+                               position where it appears in pInfo.Eq -
                                compute it fresh.  This MUST take
                                precedence over the inherited-mapping
                                branch below: the parent ORIENT carries a
@@ -2032,7 +2032,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                                 If[tL[parentTe] === pInfo["Eq"][[1]], 1, 2],
                             (* chained NORM_STEP: parent is itself a
                                NORM_STEP that already computed its
-                               mapping -- the rewrite preserves which
+                               mapping - the rewrite preserves which
                                side is 'side 0', so inherit verbatim. *)
                             KeyExistsQ[pInfo, "CSide0WlPos"],
                                 pInfo["CSide0WlPos"],
@@ -2054,7 +2054,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                            and the popped form the chain records; the
                            inherited Swapped flag does not see that, so
                            when the convention disagrees with the data
-                           -- and the data matches the OTHER side --
+                           - and the data matches the OTHER side -
                            trust the data and flip the mapping. *)
                         Block[{cUnch = If[te["Side"] === 0, tR[te], tL[te]], cu},
                             cu = cplCanonVars[cUnch, varSyms];
@@ -2064,7 +2064,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                         (* te records BOTH post-step sides (te.Lhs =
                            C-lhs, te.Rhs = C-rhs), so build the full
                            Statement directly from them mapped through
-                           the swap convention -- don't splice
+                           the swap convention - don't splice
                            pInfo.Eq's unchanged side, which can diverge
                            from C's actual other side once the chain
                            switches which C side it rewrites. *)
@@ -2080,7 +2080,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                            variables, the engine fired the grounded WM
                            free-variable instance (extras -> cAtp1, the
                            reserved minimal constant; atp_unorient_
-                           template in src/atp/_.c) -- cite that
+                           template in src/atp/_.c) - cite that
                            instance so the verifier's ReplaceAt replay
                            reproduces the recorded Statement. *)
                         dirEq = If[dir === -1, Reverse[rEq], rEq];
@@ -2158,7 +2158,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                     pEq = pInfo["Eq"];
                     (* When chain extraction is on AND the parent is a
                        NORM_STEP, the chain already terminates at the
-                       equation that gets oriented -- the cplEqSetQ
+                       equation that gets oriented - the cplEqSetQ
                        check is redundant and dominates cost on large
                        traces.  Inherit directly.  When chain is off,
                        fall through to cplEqSetQ / emitNorm so the
@@ -2228,7 +2228,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            (atp_extract_goal_chains); nGoals == 1 keeps the historical
            0/1 values, where the Quotient/Mod split is the identity.
            An empty slice is legitimate only for a reflexive conjunct
-           -- a non-reflexive conjunct with no steps (an MNF-only join
+           - a non-reflexive conjunct with no steps (an MNF-only join
            inside a conjunction) is not single-NF expressible, so the
            lift fails. *)
         chainEntries = Join @@ Table[
@@ -2249,7 +2249,7 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
                         Throw[$Failed]],
                     (* FindEquationalProof parity: the final goal-chain
                        rewrite IS the Conclusion, carrying its real
-                       Construct / Rule / Orientation / Side -- even when
+                       Construct / Rule / Orientation / Side - even when
                        it lands on a trivial `lhs == lhs` (the closing
                        rewrite to the meet).  FEP does NOT split that into
                        a normalize SubstitutionLemma plus a degenerate
@@ -2318,8 +2318,8 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
         cplMark["chains"];
 
         (* Order is axioms, hypotheses, then `entries` in emission
-           order -- resolveTrace is depth-first, so a lemma is
-           always emitted after the entries it cites -- then the
+           order - resolveTrace is depth-first, so a lemma is
+           always emitted after the entries it cites - then the
            goal chains.  The verifier replays entries in order and
            needs every Construct / Input already defined; the lemma
            block is re-sorted ONLY by wmSelectionOrderEntries, whose

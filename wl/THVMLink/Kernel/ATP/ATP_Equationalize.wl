@@ -45,7 +45,7 @@ BeginPackage["WolframInstitute`THVMLink`ATP`", {"GeneralUtilities`", "WolframIns
    BEFORE `atp.wl` (WL string sort compares alphanumerics ahead of
    punctuation), so without this the `OptionValue[TFindProof, ...]`
    below would parse against a fresh Private-context TFindProof with no
-   Options -- OptionValue::nodef on every WaldmeisterProcess predicate
+   Options - OptionValue::nodef on every WaldmeisterProcess predicate
    call, and the user's TimeConstraint silently ignored. *)
 TFindProof;
 
@@ -393,7 +393,7 @@ atpEquationalizeProblemForAll[propositions_, axioms_] := Module[{
    skolem terms Subscript[c, n] / Subscript[\[FormalF], n] as COMPOUND
    terms (Subscript + formal + index = 3 symbols each).  The .pr writer
    below renames them to ATOMIC symbols, so the real Waldmeister binary
-   sees e.g. or[emwit0, not[emwit0]] at term size 4 -- while the
+   sees e.g. or[emwit0, not[emwit0]] at term size 4 - while the
    compound witness makes it size 8, flipping equationalized axioms
    like `or[not[man[x]], mortal[x]] == or[wit, not[wit]]` from
    ORIENTABLE (6 > 4) to UNORIENTABLE (6 < 8).  That single weight flip
