@@ -15,7 +15,7 @@ RelatedGuides: [THVMLink]
 
 <code>[TAtpComplete]()[*axioms*, *order*]</code> completes under the reduction ordering *order*.
 
-<code>[TAtpComplete]()["*theory*", ...]</code> completes the axioms of [AxiomaticTheory]()["*theory*"].
+<code>[TAtpComplete]()["*theory*", ...]</code> completes the axioms of <code>[AxiomaticTheory]()["*theory*"]</code>.
 
 ## Details & Options
 

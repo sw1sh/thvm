@@ -20,9 +20,9 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 ## Details & Options
 
-- *dataset* is an Association with the keys `"Features"`, a matrix with one row of 14 features for each critical pair, and `"Labels"`, `1` for a critical pair that takes part in a proof and `0` otherwise, as [TAtpCpDataset]() gives.
-- [TAtpTrainScorer]() trains a network with THVMLink's own tensor runtime and gives an Association with the keys `"Model"`, `"TrainAUC"`, `"NRows"`, `"NPositive"` and `"Hidden"`, and `"NProofs"` when it builds the dataset itself.
-- `"Model"` is the Association that [TAtpSetLearnedScorer]() takes. It holds the mean and inverse standard deviation of each feature, with which the features are standardized, and the weights of the network, which gives one number for each critical pair: the higher the number, the sooner the prover selects the pair.
+- *dataset* is an [Association]() with the keys `"Features"`, a matrix with one row of 14 features for each critical pair, and `"Labels"`, `1` for a critical pair that takes part in a proof and `0` otherwise, as [TAtpCpDataset]() gives.
+- [TAtpTrainScorer]() trains a network with THVMLink's own tensor runtime and gives an [Association]() with the keys `"Model"`, `"TrainAUC"`, `"NRows"`, `"NPositive"` and `"Hidden"`, and `"NProofs"` when it builds the dataset itself.
+- `"Model"` is the [Association]() that [TAtpSetLearnedScorer]() takes. It holds the mean and inverse standard deviation of each feature, with which the features are standardized, and the weights of the network, which gives one number for each critical pair: the higher the number, the sooner the prover selects the pair.
 - With `"Hidden" -> 0` the model is linear, with the kind `"Linear"` and the weights `"W"` and `"B"`. With `"Hidden" -> n`, it has one hidden layer of *n* rectified linear units, at most 64, with the kind `"MLP"` and the weights `"W1"`, `"B1"`, `"W2"` and `"B2"`.
 - `"TrainAUC"` is the area under the receiver operating characteristic (ROC) curve of the model on the training rows: `1` when the model ranks every label-1 row above every label-0 row, and about `0.5` for a random ranking.
 - With the forms that build the dataset, the options of [TAtpCpDataset]() are used for the proofs.

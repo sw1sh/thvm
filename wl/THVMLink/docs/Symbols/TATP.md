@@ -12,7 +12,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)"]
 
 ## Usage
 
-<code>[TATP]()[*axioms*, *conjecture*]</code> runs the saturation prover on the equational *axioms* and *conjecture*, and gives an Association describing the outcome.
+<code>[TATP]()[*axioms*, *conjecture*]</code> runs the saturation prover on the equational *axioms* and *conjecture*, and gives an [Association]() describing the outcome.
 
 <code>[TATP]()[[File]()["*file*"]]</code> runs the saturation prover on a problem in the Waldmeister `.pr` format.
 

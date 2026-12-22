@@ -25,7 +25,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 
 <code>[TFindProof]()[*conjecture*, *axioms*, "*spec*"]</code> gives the property *spec* of the proof search instead of the proof object.
 
-<code>[TFindProof]()["TPTP" -> *text*]</code> runs proof search on the TPTP problem *text* inside the Wolfram Kernel and gives a general [TProofObject]().
+<code>[TFindProof]()["TPTP" -> *text*]</code> runs proof search on the TPTP (Thousands of Problems for Theorem Provers) problem *text* inside the Wolfram Kernel and gives a general [TProofObject]().
 
 <code>[TFindProof]()["TPTP" -> *text*, "*spec*"]</code> runs proof search on the TPTP problem *text* and gives the property *spec* in TPTP's terms. The default method runs inside the Wolfram Kernel.
 
@@ -42,7 +42,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 - A list of conjectures is proved as one conjunction, and gives one [ProofObject]() with a hypothesis and a conclusion for each conjecture.
 - Every lemma of a proof that [TFindProof]() gives derives from the axioms alone: no lemma rests on a conjecture, so no conjecture of a conjunction is proved from itself or from another.
 - Predicate-logic input, with predicates, the connectives [And](), [Or](), [Not](), [Implies]() and [Equivalent](), and the quantifiers [ForAll]() and [Exists](), is converted to an equational problem and gives a `"Predicate/EquationalLogic"` proof. A pattern variable such as `x_` in a predicate axiom is universally quantified, as in an equation.
-- A problem in the TPTP (Thousands of Problems for Theorem Provers) format, given as text, as <code>[File]()["*file*"]</code> or as the Association that `TPTPImport` gives, is proved from its own axioms and negated conjecture.
+- A problem in the TPTP (Thousands of Problems for Theorem Provers) format, given as text, as <code>[File]()["*file*"]</code> or as the [Association]() that `TPTPImport` gives, is proved from its own axioms and negated conjecture.
 - [TFindProof]() gives a [Failure]() when it finds no proof, and its message says why: the axioms complete without joining the two sides of the conjecture, or the step or time budget runs out. A conjecture that is not an equation gives a <code>[Failure]()["TATPParseError", …]</code>.
 - The possible values of *spec* are:
 
@@ -61,10 +61,10 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 | `"UsedAxioms"` | the axioms as given that the proof cites, in their given order |
 | `"PreprocessedAxioms"` | the axioms as given to the prover |
 | `"TPTP"` | the proof as TPTP text in the SZS (Sutcliffe-Zimmer-Schulz) refutation format |
-| `"ProofSteps"` | that proof as a list of steps, one Association for each TPTP record, its formula read into an expression |
+| `"ProofSteps"` | that proof as a list of steps, one [Association]() for each TPTP record, its formula read into an expression |
 | `"RawTrace"` | the inference trace of the prover |
 
-- A list of specs gives an Association with one entry for each spec, and [All]() gives every spec.
+- A list of specs gives an [Association]() with one entry for each spec, and [All]() gives every spec.
 - The possible settings for [Method]() are:
 
 | | |
@@ -78,7 +78,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 | `"ENIGMA"` | critical pairs ranked by a learned model |
 | `"SMT"` | decide a ground problem by congruence closure |
 | `"VampireProcess"`, `"EproverProcess"`, `"TweeProcess"`, `"WaldmeisterProcess"` | run the external prover program |
-| `"Clausal"`, `"CASC"` | prove a first-order, typed, higher-order, or equational problem with thvm's clausal/CASC portfolio (`"CASC"` always runs in-process) |
+| `"Clausal"`, `"CASC"` | prove a first-order, typed, higher-order, or equational problem with thvm's clausal portfolio, built for CASC, the CADE (Conference on Automated Deduction) ATP (automated theorem proving) System Competition (`"CASC"` always runs in-process) |
 | `"Superposition"`, `"Resolution"`, `"AVATAR"`, `"FiniteModel"`, `"SInE"`, `"MePo"`, `"GoalPredicates"`, `"GoalWeightedCompletion"` | single clausal attempts: superposition, resolution, splitting, finite-model search, premise selection and goal-weighted completion |
 | <code>{*name*, *opt* -> *val*, …}</code> | a configuration with explicit suboptions |
 
@@ -87,11 +87,11 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 - [TimeConstraint]() is the total time for a schedule, shared among its entries: each entry gets the time left in proportion to its weight among the entries left. The weight of an entry is 1, doubled for each of the first [PortfolioFrontLoad]() entries, and multiplied by *w* for an entry <code>{*name*, …, "ScheduleShare" -> *w*}</code>. The [Automatic]() schedule gives the `"Waldmeister"` configuration six shares for a single-operator axiomatization such as `"WolframAxioms"`. With the default setting <code>[TimeConstraint]() -> [Infinity]()</code>, each entry of a schedule is given 60 seconds per unit of weight.
 - With four or more processors, the prover normalizes critical pairs on as many of them as it may run on, at most 8. The proof does not depend on the number of processors.
 - A completion without a goal keeps its [TimeConstraint]() for every *spec*. When the derivations of the rules it found do not fit in the time left, its [ProofObject]() lists the axioms only, and the message `TFindProof::cplpo` is issued.
-- With a process method, the options of the matching builder, such as `"LiftToProofObject"`, `"ParseFormulas"` and `"Binary"` of [TVampireProofObject](), are passed on to it. With the default `"LiftToProofObject" -> Automatic`, `"WaldmeisterProcess"` gives a [ProofObject](), and `"VampireProcess"`, `"TweeProcess"` and `"EproverProcess"` give the Association of the proof as the prover writes it; `"LiftToProofObject" -> True` gives a [ProofObject]() for Vampire and E.
+- With a process method, the options of the matching builder, such as `"LiftToProofObject"`, `"ParseFormulas"` and `"Binary"` of [TVampireProofObject](), are passed on to it. With the default `"LiftToProofObject" -> Automatic`, `"WaldmeisterProcess"` gives a [ProofObject](), and `"VampireProcess"`, `"TweeProcess"` and `"EproverProcess"` give the [Association]() of the proof as the prover writes it; `"LiftToProofObject" -> True` gives a [ProofObject]() for Vampire and E.
 - On Wolfram Language expressions, `Method -> "Clausal"` without suboptions writes the problem as TPTP first-order formulas and runs FindProof, thvm's clausal prover, as a separate program, found through the environment variable `THVM_FINDPROOF`, beside the paclet's library (the paclet ships it for Linux and macOS), or on the PATH; `$AtpClausalProver` gives its path, or [None]() when there is none. Every other clausal setting, and `"CASC"`, runs in the Wolfram Kernel. The clausal engine reasons by resolution and superposition, so it handles case splits and quantifier structure that the equational methods cannot; it gives the *spec* values `"Status"`, `"UsedAxioms"`, `"TPTP"`, `"ProofSteps"` and `"TProofObject"`, not a [ProofObject]().
 - <code>[TFindProof]()["TPTP" -> *text*, *spec*]</code> reads the TPTP problem *text* inside the Wolfram Kernel by default. It accepts typed `tff` and `tcf` input, with arithmetic over `$int`, `$rat` and `$real`, and `thf`, `fof` and `cnf` formulas. Its `"Status"` is the SZS status word, such as `"Theorem"`, `"CounterSatisfiable"`, `"GaveUp"` or `"Timeout"`; its `"UsedAxioms"` are the names of the formulas the proof cites, in the order the problem writes them; its `"TPTP"` is the proof in TSTP form; and its `"ProofSteps"` is that proof as a list of steps `<|"Name", "Role", "Formula", "Inference", "Parents", "Bindings", "Certificate"|>`, one per record. A step's formula, and the terms of its bindings and certificate, are read into the expressions ``Wolfram`Parser`TPTPImport`` gives a problem, but with every name as written, the outer quantifier kept and the sorts of bound variables kept: a String head for each symbol (`"f"[x]`, a constant `"c"[]`, a number `"1"[]`), variables as patterns (`X_`), [And](), [Or](), [Not](), [Implies](), [Equivalent](), [Xor](), [Equal]() and [Unequal]() for the connectives, and [ForAll]() and [Exists]() for the quantifiers, a sorted variable as <code>[Typed]()[X_, "$int"]</code>; a formula is held in [HoldForm](), so that nothing in it evaluates (`X = X` stays an equation); a type declaration stays TPTP text; `"Inference"` is the rule of the step, `"file"` for one taken from the problem (its `"Parents"` the problem's formula name), or the kind of an introduced step, such as `"arithmetic_lemma"` or `"trichotomy"`; `"Bindings"` gives the term each variable of an instance stands for; and `"Certificate"` gives the steps of an arithmetic lemma's certificate (cuts, products, squares, roundings and the final sum), or [None]().
 - The TPTP text form also accepts typed clauses (`tcf`). Its default in-process portfolio dispatches by problem class (pure unit equality, monomorphic and polymorphic typed first-order, typed arithmetic, typed higher-order, and general first-order or clausal problems) across finite-model finding, multi-lane equational completion, arithmetic decision procedures and superposition. [TimeConstraint]() is shared across the reader, decision procedures and search attempts.
-- With explicit Wolfram Language expressions (`TFindProof[conjecture, axioms, spec, Method -> "VampireProcess"]`) or TPTP text (`"TPTP" -> text`), `"VampireProcess"`, `"EproverProcess"` and `"TweeProcess"` pass the problem to the installed prover (rendering explicit expressions as TPTP `fof` records, with `--output_axiom_names on` for Vampire so `"UsedAxioms"` maps cited proof leaves back to the input axioms, and returning a [TProofObject]() when *spec* is omitted). Supply `"Arguments" -> {arg1, arg2, ...}` inside [Method]() to pass the exact argument list followed by the temporary problem filename. The external prover supplies the SZS status and proof.
+- With explicit Wolfram Language expressions (<code>[TFindProof]()[*conjecture*, *axioms*, *spec*, [Method]() -> "VampireProcess"]</code>) or TPTP text (`"TPTP" -> text`), `"VampireProcess"`, `"EproverProcess"` and `"TweeProcess"` pass the problem to the installed prover (rendering explicit expressions as TPTP `fof` records, with `--output_axiom_names on` for Vampire so `"UsedAxioms"` maps cited proof leaves back to the input axioms, and returning a [TProofObject]() when *spec* is omitted). Supply `"Arguments" -> {arg1, arg2, ...}` inside [Method]() to pass the exact argument list followed by the temporary problem filename. The external prover supplies the SZS status and proof.
 - For TF0 inputs, the library can recover sorts and Skolem witness bindings in a clausal refutation. It gives the typed records in `"TPTP"` and `"ProofSteps"` when the sorts can be recovered, and the original refutation otherwise.
 - A clausal preset such as `"Superposition"`, or <code>{"Clausal", *opt* -> *val*, …}</code>, runs a single attempt. Its suboptions choose the premises (`"AxiomRelevance"` with `"SInE"` or `"MePo"`, `"PremiseLimit"`, `"SetOfSupport"`), the ordering and literal selection, the search loop, the inferences and splitting, the simplifications, the preprocessing and the treatment of typed input; `"Strategy" -> "FiniteModel"` reports `"Satisfiable"` or `"CounterSatisfiable"` with a finite model, and `"Strategy" -> "GoalWeightedCompletion"` runs goal-weighted completion on the clauses written as equations.
 - `Method -> {"Clausal", "SearchSchedule" -> {{seconds, method}, …}}` runs a sequence of clausal attempts with one [TimeConstraint](). Each stage has its own suboptions and a cap in seconds; [All]() as a cap gives a stage the remaining time, and an early finish leaves the unused time for later stages.
@@ -354,7 +354,7 @@ TFindProof[f[f[f[a]]] == f[a], {ForAll[x, f[f[x]] == x]}, "TPTP"]
 
 ---
 
-The `"RawTrace"` spec gives the inference trace of the prover, one Association for each inference:
+The `"RawTrace"` spec gives the inference trace of the prover, one [Association]() for each inference:
 
 ```wl
 TFindProof[f[f[f[a]]] == f[a], {ForAll[x, f[f[x]] == x]}, "RawTrace"]
@@ -364,7 +364,7 @@ TFindProof[f[f[f[a]]] == f[a], {ForAll[x, f[f[x]] == x]}, "RawTrace"]
 
 ---
 
-A list of specs gives an Association:
+A list of specs gives an [Association]():
 
 ```wl
 TFindProof[OverBar[OverBar[x]] == x, "AbelianGroupAxioms", {"Status", "Path"}]
@@ -466,7 +466,7 @@ TFindProof["TPTP" -> "tff(n_type, type, n: $int).\ntff(pos, axiom, $less(0, n)).
 
 ---
 
-The `"VampireProcess"` method runs the Vampire prover program on a named theorem; with `"LiftToProofObject" -> False`, as by default for this method, the result is an Association of its proof steps:
+The `"VampireProcess"` method runs the Vampire prover program on a named theorem; with `"LiftToProofObject" -> False`, as by default for this method, the result is an [Association]() of its proof steps:
 
 ```wl
 #| eval: false
@@ -487,7 +487,7 @@ TFindProof[x ** y == y ** x, "AbelianGroupAxioms", "Status", TimeConstraint -> 2
 
 ### PortfolioFrontLoad
 
-With `PortfolioFrontLoad -> 2`, each of the first two entries of the `"Portfolio"` schedule gets twice the share of the time of each of the others, as the `"PortfolioTrace"` spec shows:
+With <code>[PortfolioFrontLoad]() -> 2</code>, each of the first two entries of the `"Portfolio"` schedule gets twice the share of the time of each of the others, as the `"PortfolioTrace"` spec shows:
 
 ```wl
 TFindProof[x ** y == y ** x, "AbelianGroupAxioms", "PortfolioTrace", Method -> "Portfolio", TimeConstraint -> 6, PortfolioFrontLoad -> 2]
