@@ -490,6 +490,9 @@ $UopCopy = 52;
 (* UOP_GATHER / UOP_SCATTER: indexed read and indexed combine along one
    axis (src/uop/gather.c, src/uop/scatter.c). *)
 $UopGather = 53; $UopScatter = 54;
+$UopIOr = 41; $UopIXor = 42; $UopDetach = 43; $UopIShl = 44;
+$UopPow = 45; $UopThreefry = 46; $UopContiguousBackward = 47;
+$UopIShr = 51; $UopSin = 55;
 (* UOP_BUFFER scope tag.  Mirrors UOP_SCOPE_GLOBAL/LOCAL/REG in src/thvm.h:
    GLOBAL = device memory (Tensor argument default), LOCAL = threadgroup-
    shared, REG = per-thread fragment. *)
@@ -543,9 +546,19 @@ $uopNames = <|
     37 -> "STORE",
     38 -> "AFTER",
     39 -> "OPT",
+    40 -> "BUFFERIZE",
+    41 -> "IOR",
+    42 -> "IXOR",
+    43 -> "DETACH",
+    44 -> "ISHL",
+    45 -> "POW",
+    46 -> "THREEFRY",
+    47 -> "CONTIGUOUS_BACKWARD",
+    51 -> "ISHR",
     52 -> "COPY",
     53 -> "GATHER",
-    54 -> "SCATTER"
+    54 -> "SCATTER",
+    55 -> "SIN"
 |>;
 
 (* Reduce-kind constants *)
@@ -1170,6 +1183,11 @@ uopCellCount[op_] := Switch[op,
     $UopStore, 3,
     $UopAfter, 2,
     $UopOpt, 3,
+    $UopCast | $UopBitcast, 2,
+    $UopCopy | $UopSin | $UopDetach | $UopContiguousBackward, 1,
+    $UopIOr | $UopIXor | $UopIShl | $UopIShr | $UopPow | $UopThreefry, 2,
+    $UopGather, 3,
+    $UopScatter, 6,
     _, 0
 ]
 
