@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 static u32 build_trivial_def(u32 slot) {
@@ -256,6 +257,14 @@ int main(void) {
       CHECK_EQ(run_num(path, "fib", n), want[n]);
     }
     CHECK_EQ(run_num_pooled(path, "fib", 2, 15), 610u);
+
+    // No more threads for this user: the run goes on with the caller's.
+    struct rlimit old, one;
+    CHECK(getrlimit(RLIMIT_NPROC, &old) == 0);
+    one = (struct rlimit){1, old.rlim_max};
+    CHECK(setrlimit(RLIMIT_NPROC, &one) == 0);
+    CHECK_EQ(run_num_pooled(path, "fib", 4, 15), 610u);
+    CHECK(setrlimit(RLIMIT_NPROC, &old) == 0);
     free(path);
   }
 

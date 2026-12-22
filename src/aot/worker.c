@@ -95,7 +95,7 @@ typedef struct {
   pthread_cond_t  cv;
   _Atomic u32     cnt;     // # workers arrived in current generation
   _Atomic u32     gen;     // bumped each release; workers wait on it
-  u32             total;
+  _Atomic u32     total;
   _Bool           spin_only;  // never sleep on the condvar
 } AotBarrier;
 
@@ -453,9 +453,16 @@ fn Term aot_run_parallel(AotProgram *program, AotTask root_task,
     args[i].run = &run;
     args[i].tid = i;
   }
-  for (u32 i = 1; i < n_threads; i++) {
-    pthread_create(&threads[i], NULL, aot_worker_main, &args[i]);
+  u32 started = 1;
+  while (started < n_threads &&
+         pthread_create(&threads[started], NULL, aot_worker_main, &args[started]) == 0) {
+    started++;
   }
+  // When the system refuses a thread, the run goes on with the ones it has: none
+  // passes the first barrier before this thread arrives there.
+  n_threads         = started;
+  run.n_threads     = started;
+  run.barrier.total = started;
   aot_worker_main(&args[0]);
   for (u32 i = 1; i < n_threads; i++) {
     pthread_join(threads[i], NULL);
