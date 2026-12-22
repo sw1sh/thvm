@@ -43,7 +43,7 @@ $body
 EOF
 }
 
-# 1. identity_lam -- smallest possible AOT'd def
+# 1. identity_lam - smallest possible AOT'd def
 emit_one "identity_lam" \
     "TLam[x, x]" \
     "Identity (id : a -> a).  Smallest possible AOT'd def.
@@ -55,7 +55,7 @@ Shows:
   - the value fallback: the body is no dispatch, so the program
     returns it as a term"
 
-# 2. tree_sum -- TOp2 sibling SPLIT on distinct destructured children:
+# 2. tree_sum - TOp2 sibling SPLIT on distinct destructured children:
 #    each sub-call uses its own binding, so no variable is duplicated.
 emit_one "tree_sum" \
     "TLam[t, TMatChain[
@@ -83,7 +83,7 @@ Shows:
 Pairs with tree_build below; together they're the canonical
 fork-friendly workload Bend2 uses to demo MT scaling."
 
-# 3. tree_build -- TCtr2 sibling SPLIT + node{} cont, with `dd` and `x`
+# 3. tree_build - TCtr2 sibling SPLIT + node{} cont, with `dd` and `x`
 #    each used twice in the node{} arm and so duplicated.
 emit_one "tree_build" \
     "TLam[d, TLam[x, TMatChain[
@@ -97,7 +97,7 @@ Bend2's compiled parallel tree sum's
 \`build\` def (same fork shape, different surface syntax).
 
 Shows:
-  - default-arm TLam destructure (binds \`dd\` to dv -- the
+  - default-arm TLam destructure (binds \`dd\` to dv - the
     matched value, since this is the chain's catch-all)
   - sibling-pair TCtr2 -> aot_alloc_cont + aot_make_split,
     cont wraps in aot_make_ctr2(2u, t->args[0], t->args[1])
@@ -110,4 +110,4 @@ Shows:
     number yet, so one behind a dup reaches the tag check"
 
 echo
-echo "done -- regenerate any time with: bash docs/core/aot_emitted_examples/_gen.sh"
+echo "done - regenerate any time with: bash docs/core/aot_emitted_examples/_gen.sh"

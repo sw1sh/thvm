@@ -119,7 +119,7 @@ base `lam_loc`:
 - It is the agent's `binder` slot (the cell that APP-LAM writes the
   bound argument to, with SUB set).
 
-The body term is `VAR(val=lam_loc)` -- a wire from the body port
+The body term is `VAR(val=lam_loc)` - a wire from the body port
 back to the binder, which is the IC string-diagram form of the
 identity lambda. APP-LAM works with one heap write (see
 [../interact/app_lam.md](../interact/app_lam.md)).

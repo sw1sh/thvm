@@ -37,7 +37,7 @@ section near the bottom of this file is the short version.
 | **UOp** | A single node in a computational graph. In our runtime, a `TAG_UOP` term whose `EXT` carries the opcode and `VAL` points to its operand cells in the heap. |
 | **opcode** | The integer in a UOp's `EXT` field that picks which kind it is (`UOP_ADD`, `UOP_RESHAPE`, `UOP_KERNEL`, ...). |
 | **arity** | Number of source operands a UOp consumes. Different per opcode; recorded in a `uop_arity[]` table for the graph walker. |
-| **leaf** | A UOp with no compute sources of its own — `UOP_CONST`, or a `TAG_TEN` reference. The bottom of an AST. |
+| **leaf** | A UOp with no compute sources of its own - `UOP_CONST`, or a `TAG_TEN` reference. The bottom of an AST. |
 | **AST** | The compute subgraph rooted at a UOp; specifically, the subtree wrapped by a `UOP_KERNEL` and walked by the dispatcher. |
 | **lazy** | The default state of a UOp graph: built but not executed. Stays lazy until a `UOP_REALIZE` is reduced. |
 
@@ -72,7 +72,7 @@ file paths, and other docs.
 | **device** | The hardware target a backend talks to: a CPU, a GPU, an accelerator. Sometimes used loosely as a synonym for Backend. |
 | **device id** | Disambiguates multiple devices of the same kind (`cpu:0`, `metal:0`, `metal:1`). Encoded in `UOP_DEVICE`. |
 | **dispatch_kernel** | Backend hook: given a compiled kernel id and a tuple of input buffer ids + an output buffer id, run the kernel. |
-| **MPS** | Metal Performance Shaders — Apple's pre-baked kernel library. The Metal backend can route some ops (matmul, conv) through MPS instead of custom MSL. |
+| **MPS** | Metal Performance Shaders - Apple's pre-baked kernel library. The Metal backend can route some ops (matmul, conv) through MPS instead of custom MSL. |
 
 ## Autograd
 
@@ -107,7 +107,7 @@ file paths, and other docs.
 
 | word | meaning |
 |-----|-----|
-| **structural signature** | Hash of a kernel's AST shape, dtypes, and reduction axes -- independent of the specific buffers it operates on. Two kernels with the same signature share a compiled binary. |
+| **structural signature** | Hash of a kernel's AST shape, dtypes, and reduction axes - independent of the specific buffers it operates on. Two kernels with the same signature share a compiled binary. |
 | **CAM** | Content-addressed memory; here, the kernel cache keyed by structural signature. |
 | **JIT** | Just-in-time compilation. The first dispatch of a kernel signature compiles it; subsequent dispatches reuse the binary. Lives in `src/jit/` (CPU C) and `src/backend/metal/` (Metal PSO cache). |
 
@@ -117,7 +117,7 @@ file paths, and other docs.
 > two sides of this project.  HVM-SUP is a runtime data primitive (a
 > labelled non-deterministic value); ATP-superposition is a logical
 > inference rule.  The IC-native ATP plan (a design the engine did
-> not follow) used the former to represent the search space of the latter -- but
+> not follow) used the former to represent the search space of the latter - but
 > they live at different layers and reading the codebase requires
 > keeping them apart.
 
@@ -130,11 +130,11 @@ file paths, and other docs.
 | **substitution** | Apply a variable assignment `σ` to a term `t`, producing `σ(t)`.  In thvm, lazy via the SUB bit on heap cells; in ATP, eager and explicit. | both |
 | **cosubstitution** (Wolfram) | The dual of substitution: instead of specializing the rule's pattern variables to fit the expression, specialize the *expression's* pattern variables to fit the rule.  See [Wolfram, "Beyond Substitution"](https://www.wolframscience.com/metamathematics/beyond-substitution-cosubstitution-and-bisubstitution/). | logic / ATP |
 | **bisubstitution** (Wolfram) | Substitution + cosubstitution mixed: both the rule pattern and the expression pattern can specialize.  Wolfram identifies this as the same operation that ATP literature calls **paramodulation**.  This *is* the basic equational inference step. | logic / ATP |
-| **unification** | Find a most-general substitution `σ` such that `σ(s) = σ(t)`.  Underlies bisubstitution / paramodulation / CP generation.  In Waldmeister: [sources/INF/Unifikation1.c](../../waldmeister/sources/INF/Unifikation1.c). | logic / ATP |
+| **unification** | Find a most-general substitution `σ` such that `σ(s) = σ(t)`.  Underlies bisubstitution / paramodulation / CP generation.  In Waldmeister: `external/waldmeister/sources/INF/Unifikation1.c` (unification). | logic / ATP |
 | **matching** | One-way unification: find `σ` such that `σ(pattern) = term`, with no constraints on `term`'s variables.  Used inside rewriting (find applicable rule) and subsumption. | logic / ATP |
 | **paramodulation** | Inference rule: given equation `s = t` and a clause `C[s']` where `s` and `s'` are unifiable with mgu `σ`, derive `σ(C[t])`.  Replaces a term *up to unification* rather than only by literal match.  Wolfram: this *is* bisubstitution. | logic / ATP |
 | **superposition (ATP)** | Refined paramodulation, central to modern ATPs (Vampire, E, Twee).  Fires only at *non-variable* positions and respects an ordering on terms.  Stronger redundancy criteria.  *Has nothing to do with HVM-SUP except sharing a name.* | logic / ATP |
-| **critical pair (CP)** | Two rules `l1 -> r1` and `l2 -> r2` whose LHSs unify on a non-variable subterm.  Their CP is the pair of distinct rewrites of the unified overlap; they should join to the same normal form for the system to be confluent.  Generated by [waldmeister/sources/INF/Grundzusammenfuehrung.c](../../waldmeister/sources/INF/Grundzusammenfuehrung.c). | logic / ATP |
+| **critical pair (CP)** | Two rules `l1 -> r1` and `l2 -> r2` whose LHSs unify on a non-variable subterm.  Their CP is the pair of distinct rewrites of the unified overlap; they should join to the same normal form for the system to be confluent.  Generated in Waldmeister by `external/waldmeister/sources/INF/Grundzusammenfuehrung.c` (ground joining). | logic / ATP |
 | **Knuth-Bendix completion** | Algorithm that takes a set of equations and tries to produce a confluent terminating rewrite system by iterating: select CP -> normalize -> orient -> add to ruleset.  Semi-decision procedure for the word problem. | logic / ATP |
 | **unfailing completion** | KB variant (Bachmair-Dershowitz-Plaisted) that handles unorientable equations by treating them as both-directional.  What Waldmeister implements. | logic / ATP |
 | **reduction ordering** | A well-founded ordering on terms, total on ground terms, that decides which side of an equation becomes the LHS of a rule.  KBO (Knuth-Bendix) and LPO (Lexicographic Path) are the standard choices. | logic / ATP |
@@ -142,7 +142,7 @@ file paths, and other docs.
 | **saturation** | A clause/rule set is saturated under an inference calculus iff every conclusion of every applicable inference is already in the set (or redundant).  Saturation = proof if `false` is derived, refutation otherwise. | logic / ATP |
 | **subsumption** | One clause/rule is subsumed by another iff the second is more general.  Subsumed clauses are deleted as redundant. | logic / ATP |
 | **PCL** | Proof-Construction Language: Schulz/Waldmeister's stepwise proof object format.  One entry per rewrite, citing parent steps + applied substitution. | logic / ATP |
-| **MNF (Multiple Normal Forms)** | Goal-directed bidirectional search that *augments* completion: the goal's two sides seed opposite-coloured fronts (GREEN from the lhs, RED from the rhs) that rewrite under `R` until an opposite-colour collision joins them.  The only detector that closes a *symmetric* goal whose two sides never share a single normal form (Boolean commutativity / `Noncontradiction` / `ExcludedMiddle`, `SKIToBCKW`).  thvm: `mnf_step` ([src/atp/_.c](../../src/atp/_.c)), gated on `use_mnf`; ported from Waldmeister's MNF.  Reached via `Method -> "GoalDirected"`. | logic / ATP |
+| **MNF (Multiple Normal Forms)** | Goal-directed bidirectional search that *augments* completion: the goal's two sides seed opposite-coloured fronts (GREEN from the lhs, RED from the rhs) that rewrite under `R` until an opposite-colour collision joins them.  The only detector that closes a *symmetric* goal whose two sides never share a single normal form (Boolean commutativity / `Noncontradiction` / `ExcludedMiddle`, `SKIToBCKW`).  thvm: `mnf_step` ([src/atp/mnf.c](../../src/atp/mnf.c)), gated on `use_mnf`; ported from Waldmeister's MNF.  Reached via `Method -> "GoalDirected"`. | logic / ATP |
 | **strategy schedule / portfolio** | An ordered list of saturator configs tried in turn until one proves + verifies (E / Vampire style).  thvm's `Automatic` schedule: Mix2 weight -> LPO + auto-precedence -> GT weight -> GoalDirected (MNF).  Cheap, broadly-effective configs first, so an easy goal closes immediately and only a hard goal pays for the later variants. | logic / ATP |
 | **CP-selection weight** | The heuristic that picks which pending critical pair to process next (Waldmeister `ClasHeuristics`).  thvm exposes Add / Max / Ord / Gt / Mix / Mix2 / Unif via `Method -> {"Completion", "CriticalPairWeight" -> ...}`; `Mix2` is the `Automatic` default. | logic / ATP |
 | **auto-precedence** | Structure-driven symbol precedence for the reduction ordering, detecting algebraic structure to orient rules a fixed precedence cannot (Waldmeister PhilMarlow).  thvm: `atp_auto_precedence` ([src/atp/precedence.c](../../src/atp/precedence.c)); `Method -> {..., "AutoPrecedence" -> True}`. | logic / ATP |
@@ -155,7 +155,7 @@ Two distinct things wear the "IC-native ATP" name, and the table above
 spans both:
 
 - **The shipped engine** ([src/atp/_.c](../../src/atp/_.c)) is a direct
-  port of Waldmeister-style **unfailing completion** -- a conventional
+  port of Waldmeister-style **unfailing completion** - a conventional
   `lhs`/`rhs` rule array, a trace DAG, KBO/LPO orderings, the MNF front
   search, and a `ProofObject` extractor.  It does *not* encode its
   search-space as HVM-SUPs; it is the working prover behind
@@ -188,36 +188,36 @@ the plan memo for the full treatment.
 
 ## Multicomputation: slices, observers, and the reduction trace
 
-> The *multiway* face of the SUP / DUP / INC machinery -- the same
+> The *multiway* face of the SUP / DUP / INC machinery - the same
 > structure the ATP section above calls *entailment cones*.  Full
 > treatment in [../multicomputation/multicomputation.md](../multicomputation/multicomputation.md); this is the
-> vocabulary table.  Nothing in the "trace" rows is implemented yet --
+> vocabulary table.  Nothing in the "trace" rows is implemented yet -
 > see [the trace plan](../multicomputation/multicomputation_trace.md).
 
 | word | meaning | which layer |
 |---|---|---|
 | **multiway system** (Wolfram) | A rewriting system viewed as the graph of *all* possible derivations: states as nodes, rule applications as edges, with derivations that reach the same state identified.  See [Wolfram, "Multicomputation"](https://writings.stephenwolfram.com/2021/09/multicomputation-a-fourth-paradigm-for-theoretical-science/). | concept |
-| **slice** | The multiway state-set at one moment of multiway time.  In thvm: **one IC term that contains SUPs** -- the slice carried in shared (compressed) form.  `collapse` / the CNF readback ([src/cnf/_.c](../../src/cnf/_.c)) enumerates the states in a slice. | runtime / IC |
+| **slice** | The multiway state-set at one moment of multiway time.  In thvm: **one IC term that contains SUPs** - the slice carried in shared (compressed) form.  `collapse` / the CNF readback ([src/cnf/_.c](../../src/cnf/_.c)) enumerates the states in a slice. | runtime / IC |
 | **branch** | One state of the slice = one leaf of the term's SUP-label tree = one path "left/right at each label". | runtime / IC |
-| **branch cylinder** | A *partial* `label -> side` map: picks out a *cone* of branches (all leaves below that point).  The compressed representative of "all branches that share this much ancestry."  A *shared sub-term* lives in the cylinder of all branches below it -- which is why one IC interaction can be many multiway events at once. | runtime / IC |
-| **branchial space / branchial graph** | The metric on branches given by how recently they forked -- in thvm, *reified* as the live SUP-label tree plus literal heap-sharing.  Two branches are branchially close iff they still point at the same cells. | concept / IC |
-| **term evolution** | A *within-branch* interaction (`APP-LAM`, `OP2-NUM-NUM`, `MAT-CTR`, `USE-VAL`, ...).  A genuine multiway event -- an edge of the states graph. | runtime / IC |
+| **branch cylinder** | A *partial* `label -> side` map: picks out a *cone* of branches (all leaves below that point).  The compressed representative of "all branches that share this much ancestry."  A *shared sub-term* lives in the cylinder of all branches below it - which is why one IC interaction can be many multiway events at once. | runtime / IC |
+| **branchial space / branchial graph** | The metric on branches given by how recently they forked - in thvm, *reified* as the live SUP-label tree plus literal heap-sharing.  Two branches are branchially close iff they still point at the same cells. | concept / IC |
+| **term evolution** | A *within-branch* interaction (`APP-LAM`, `OP2-NUM-NUM`, `MAT-CTR`, `USE-VAL`, ...).  A genuine multiway event - an edge of the states graph. | runtime / IC |
 | **slice evolution** | A *re-foliation* interaction (`APP-SUP` / `OP2-SUP` / `MAT-SUP`, the `cnf` lift-first-SUP, every `INC` rule).  The state-set is unchanged; only the SUP boundary inside the term (or the observer's order) moves.  Not a states-graph edge. | runtime / IC |
 | **fork** | A step that fans a state out 1 -> 2: a seeded `&L{a,b}`, or `DUP` commuting through a constructor (`DUP-LAM`, `DUP-CTR`, `DUP-NOD`) which manufactures a SUP.  Analogue of a string multiway system's "the rule matched in two places."  (May be sharing plumbing if a same-label `merge` follows.) | runtime / IC |
-| **split** | `DUP-SUP` with *different* labels ([dup_sup.md](../interact/dup_sup.md), commute case): the branchial cross product -- state count * 2.  Analogue of two disjoint regions of a string each branching independently. | runtime / IC |
-| **merge** | `DUP-SUP` with the *same* label ([dup_sup.md](../interact/dup_sup.md), annihilate case): two separately-tracked branches reconverge / are identified -- a diamond closes.  Analogue of a string system identifying two derivations that produce equal states (by direct equality, not hashing).  A *label collision* is a *spurious* merge -- a failure mode unique to IC's label-as-branch-identity scheme. | runtime / IC |
+| **split** | `DUP-SUP` with *different* labels ([dup_sup.md](../interact/dup_sup.md), commute case): the branchial cross product - state count * 2.  Analogue of two disjoint regions of a string each branching independently. | runtime / IC |
+| **merge** | `DUP-SUP` with the *same* label ([dup_sup.md](../interact/dup_sup.md), annihilate case): two separately-tracked branches reconverge / are identified - a diamond closes.  Analogue of a string system identifying two derivations that produce equal states (by direct equality, not hashing).  A *label collision* is a *spurious* merge - a failure mode unique to IC's label-as-branch-identity scheme. | runtime / IC |
 | **prune** | `ERA` absorbing a neighbour (`APP-ERA`, `DUP-ERA`, ... and ERA propagation): a dead-end branch dropped from the slice.  In `#SAT`, the unsatisfying assignment. | runtime / IC |
 | **observer** | Whatever sequentialises a slice into a definite *stream* of states.  In thvm: the priority collapser, [src/collapse/ordered.c](../../src/collapse/ordered.c).  A bounded computation; it cannot present a slice "all at once," it walks the branches in some order. | runtime / IC |
-| **foliation / reference frame** | A choice of how to slice multiway time -- here, the order the collapser walks the branches in, set by the `INC` (`TAG_INC`) decoration: descending into a SUP raises the priority key, an `INC` wrapper lowers it.  Different `INC` schemes = different observers; by confluence they emit the same *set* of states, only the *order* differs. | runtime / IC |
-| **causal invariance** | Wolfram's term for "any two derivations produce *isomorphic causal graphs*" -- a *strictly stronger* property than confluence (which only requires the final state to agree).  Confluence is about endpoint states; causal invariance is about the entire event structure (same events, same partial order, only interleaved differently in clock time).  Most WPP-relevant string-rewriting systems satisfy it only asymptotically; **interaction nets satisfy it strictly, by construction** -- the per-active-pair rule discipline makes every event determined by the net and every causal dependency determined by wire-provenance, neither of which depends on the schedule.  This is what makes both "the multiway states graph of a trace" a well-defined quotient *and* "the causal graph of a trace" a program invariant. | concept / IC |
-| **reduction trace** | The recorded sequence of interactions of one run, the thing the multiway / branchial / causal / token-event graphs are projections of.  Proposed encoding: a **branch-cylinder-tagged token-event graph** -- see [the trace plan](../multicomputation/multicomputation_trace.md). | proposed |
+| **foliation / reference frame** | A choice of how to slice multiway time - here, the order the collapser walks the branches in, set by the `INC` (`TAG_INC`) decoration: descending into a SUP raises the priority key, an `INC` wrapper lowers it.  Different `INC` schemes = different observers; by confluence they emit the same *set* of states, only the *order* differs. | runtime / IC |
+| **causal invariance** | Wolfram's term for "any two derivations produce *isomorphic causal graphs*" - a *strictly stronger* property than confluence (which only requires the final state to agree).  Confluence is about endpoint states; causal invariance is about the entire event structure (same events, same partial order, only interleaved differently in clock time).  Most WPP-relevant string-rewriting systems satisfy it only asymptotically; **interaction nets satisfy it strictly, by construction** - the per-active-pair rule discipline makes every event determined by the net and every causal dependency determined by wire-provenance, neither of which depends on the schedule.  This is what makes both "the multiway states graph of a trace" a well-defined quotient *and* "the causal graph of a trace" a program invariant. | concept / IC |
+| **reduction trace** | The recorded sequence of interactions of one run, the thing the multiway / branchial / causal / token-event graphs are projections of.  Proposed encoding: a **branch-cylinder-tagged token-event graph** - see [the trace plan](../multicomputation/multicomputation_trace.md). | proposed |
 | **token-event graph** (Wolfram) | Tokens (persistent atoms) as one kind of node, events (rule firings, consuming/producing tokens) as the other.  An interaction net *is* one: wires = tokens, interactions = events.  The states / branchial / causal graphs are quotients of it. | concept / IC |
-| **multiway / branchial / causal / token-event view** | The four `Graph[]` objects derivable from a trace: states + `fork`/`merge`/`term` edges; the SUP-label tree at one antichain; events + token-provenance edges; the raw token-event graph.  Proposed WL surface `TMultiwayGraph` / `TBranchialGraph` / `TCausalGraph` / `TTokenEventGraph` -- see [plans/multicomputation_trace.md, §7](../multicomputation/multicomputation_trace.md#7-wl-surface). | proposed |
+| **multiway / branchial / causal / token-event view** | The four `Graph[]` objects derivable from a trace: states + `fork`/`merge`/`term` edges; the SUP-label tree at one antichain; events + token-provenance edges; the raw token-event graph.  Proposed WL surface `TMultiwayGraph` / `TBranchialGraph` / `TCausalGraph` / `TTokenEventGraph` - see [plans/multicomputation_trace.md, §7](../multicomputation/multicomputation_trace.md#7-wl-surface). | proposed |
 
 For why this matters (debugging SUP-heavy code: spurious merges =
 label collisions, runaway splits = unintended branch dimensions; making
 the observer a first-class object; the contrast with the Wolfram
-Physics Project -- free confluence, branchial space as literal sharing,
+Physics Project - free confluence, branchial space as literal sharing,
 `INC` as foliation) see [multicomputation.md, §5 and §6](../multicomputation/multicomputation.md); the implementation sketch lives in [../multicomputation/multicomputation_trace.md](../multicomputation/multicomputation_trace.md).
 
 ## Visualization

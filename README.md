@@ -10,27 +10,32 @@ API) and the Wolfram Language (the THVMLink paclet) are the hosts.
 
 ## What it does
 
-- **Tensors (NN).** tinygrad's `Tensor` API from Python (`import thvm` in place
-  of `import tinygrad`) and from Wolfram (`TTensor`, `TUOp*`, `TFromNet`,
-  `NetTrain`). Graphs are scheduled by a port of tinygrad's rangeify, rendered
-  by one UOp DAG renderer and dispatched to CPU (clang JIT, BLAS, a UOp
-  walker), Metal or CUDA kernels. Autograd is an interaction rule
-  (`UOP_GRAD`); `TinyJit` captures and replays kernel sequences; dimensions
-  can be symbolic. Examples train LeNet and beautiful_mnist, decode GPT-2,
-  run FLUX.2 image generation, speak with the Phonon text-to-speech model and
-  recognize speech with Whisper.
-- **Theorem proving (ATP).** Unfailing Knuth-Bendix completion, faithful to
-  Waldmeister by default, with ports from Twee and Vampire, AC completion and a
-  first-order clausal front end that also reads typed problems (TPTP TF0),
-  polymorphic ones (TF1), arithmetic (TFA), Booleans as terms (TX0) and,
-  through a first-order encoding, monomorphic higher-order problems (TH0).
-  `bin/FindProof` is the CASC entry (StarExec packaging in `tools/casc/`);
-  `TFindProof` returns a Wolfram `ProofObject`;
-  `bin/CheckProof` checks TSTP proofs (`tools/proover/`).
-- **IC core.** 31 interaction rules, a weak-head stack machine, SUP-lift
-  readback and collapsers, a parallel normal-form pool, a Cheney GC, heap
-  visualizations (`THeapGraph`, `THeapDiagram`), an ahead-of-time compiler for
-  `TDef` bodies, and a multicomputation trace (`TMultiTrace`).
+- **Tensors (neural network, NN).** tinygrad's `Tensor` application programming
+  interface (API) from Python (`import thvm` in place of `import tinygrad`) and
+  from Wolfram (`TTensor`, `TUOp*`, `TFromNet`, `NetTrain`). Graphs are
+  scheduled by a port of tinygrad's rangeify, rendered by one micro-op (UOp)
+  directed acyclic graph (DAG) renderer and dispatched to central processing
+  unit (CPU: clang just-in-time (JIT) compiler, Basic Linear Algebra Subprograms
+  (BLAS), a UOp walker), Metal or Compute Unified Device Architecture (CUDA)
+  kernels. Autograd is an interaction rule (`UOP_GRAD`); `TinyJit` captures and
+  replays kernel sequences; dimensions can be symbolic. Examples train LeNet and
+  beautiful_mnist, decode GPT-2, run FLUX.2 image generation, speak with the
+  Phonon text-to-speech model and recognize speech with Whisper.
+- **Theorem proving (automated theorem proving, ATP).** Unfailing Knuth-Bendix
+  completion, faithful to Waldmeister by default, with ports from Twee and
+  Vampire, associative-commutative (AC) completion and a first-order clausal
+  front end that also reads typed problems (Thousands of Problems for Theorem
+  Provers, TPTP, TF0), polymorphic ones (TF1), arithmetic (TFA), Booleans as
+  terms (TX0) and, through a first-order encoding, monomorphic higher-order
+  problems (TH0). `bin/FindProof` is the CADE ATP System Competition (CASC)
+  command-line interface (CLI) entry (StarExec packaging in `tools/casc/`);
+  `TFindProof` returns a Wolfram `ProofObject`; `bin/CheckProof` checks
+  Thousands of Solutions from Theorem Provers (TSTP) proofs (`tools/proover/`).
+- **Interaction Calculus (IC) core.** 31 interaction rules, a weak-head stack
+  machine, superposition (SUP)-lift readback and collapsers, a parallel
+  normal-form pool, a Cheney garbage collector (GC), heap visualizations
+  (`THeapGraph`, `THeapDiagram`), an ahead-of-time compiler for `TDef` bodies,
+  and a multicomputation trace (`TMultiTrace`).
 
 ## Build
 

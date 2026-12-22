@@ -7,22 +7,22 @@ Tested by [tests/test_mat_op2.c](../../tests/test_mat_op2.c).
 ## Rule
 
 ```
-(λ{#K:h; m} #K)
---------------- APP-MAT-NUM
+(lam{#K:h; m} #K)
+----------------- APP-MAT-NUM
 h
 
-(λ{#K:h; m} #K{a, b, ...})
--------------------------- APP-MAT-CTR
+(lam{#K:h; m} #K{a, b, ...})
+---------------------------- APP-MAT-CTR
 (h a b ...)
 
-(λ{#K:h; m} &L{a, b})
---------------------- APP-MAT-SUP
+(lam{#K:h; m} &L{a, b})
+----------------------- APP-MAT-SUP
 ! H &L = h
 ! M &L = m
-&L{(λ{#K:H0; M0} a), (λ{#K:H1; M1} b)}
+&L{(lam{#K:H0; M0} a), (lam{#K:H1; M1} b)}
 
-(λ{#K:h; m} x)
--------------- APP-MAT-MIS, for any other x
+(lam{#K:h; m} x)
+---------------- APP-MAT-MIS, for any other x
 (m x)
 ```
 

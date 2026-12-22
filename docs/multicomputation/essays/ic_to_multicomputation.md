@@ -3,7 +3,7 @@
 A tour of the IC + multicomputation surface. Run cells top-to-bottom.
 The default `make wl` already builds a trace-enabled dylib so every
 cell here works out of the box.  (Pass `WL_TRACE=0` to make to opt
-out of the trace machinery -- in that case `TMultiTraceQ[]`
+out of the trace machinery - in that case `TMultiTraceQ[]`
 returns `False` and the trace cells return `$Failed`.)
 
 ## Setup
@@ -36,7 +36,7 @@ TMultiTraceQ[]
 
 `TReset[]` zeroes the heap, the WNF stack, and the interaction
 counter, so each example starts from a clean slate.  (`TInit[]` is
-one-shot allocator setup -- already done above -- and is idempotent;
+one-shot allocator setup - already done above - and is idempotent;
 `TReset[]` is what you call between independent reductions.)
 
 ```wolfram
@@ -131,7 +131,7 @@ THeapDiagram[TSup[1, 2] + 10]["Arrange"]
 TReset[]
 ```
 
-Distinct labels: DUP commutes through SUP — branchial cross product.
+Distinct labels: DUP commutes through SUP - branchial cross product.
 Each projection sees both branches.
 
 ```wolfram
@@ -142,7 +142,7 @@ Each projection sees both branches.
 {Sort[TTermVal /@ TCollapse[dpA]], Sort[TTermVal /@ TCollapse[dpB]]}
 ```
 
-Shared label: DUP annihilates against SUP — only the diagonal
+Shared label: DUP annihilates against SUP - only the diagonal
 survives.
 
 ```wolfram
@@ -159,7 +159,7 @@ survives.
 TReset[]
 ```
 
-Build a DUP'd `+` over a SUP — the canonical cross-product term.
+Build a DUP'd `+` over a SUP - the canonical cross-product term.
 
 ```wolfram
 {dp0, dp1} = TDup[TSup[1, 2] + 3]
@@ -207,7 +207,7 @@ TCausalGraph[crossOut["Trace"], VertexLabels -> Automatic, PlotLegends -> Automa
 
 A different shape: vertices are **terms** (states), not events.
 Each step of a `TMultiSteps` reduction is a slice; the slice's active
-term is unfolded at the head — every SUP-headed slice contributes one
+term is unfolded at the head - every SUP-headed slice contributes one
 vertex per leaf (so `SUP{1+3, 2+3}` is two vertices, `SUP{a, b} + 3`
 is one).  Edges are events between consecutive slices, drawn as the
 cross product of source-leaves × target-leaves so a SPLIT event fans
@@ -227,7 +227,7 @@ TMultiwayGraph[crossSteps, VertexLabels -> Automatic, PlotLegends -> Automatic]
 ```
 
 `"Branchial" -> True` overlays an undirected clique between sibling
-leaves within each SUP-headed slice — the WPP "branchial graph" view
+leaves within each SUP-headed slice - the WPP "branchial graph" view
 of parallel-world states.
 
 ```wolfram
@@ -241,9 +241,9 @@ TReset[]
 ```
 
 Labels are the IC's branchial coordinate system.  Two SUPs with
-**distinct** labels are independent dimensions -- their combination
+**distinct** labels are independent dimensions - their combination
 under an operator fans out to the full cross product.  Two SUPs with
-the **same** label are the same dimension -- they project pointwise
+the **same** label are the same dimension - they project pointwise
 (the diagonal).  Both are correct IC semantics; which one you get is
 a property of the term you wrote.
 
@@ -272,7 +272,7 @@ diagSup = TMultiTrace[TCollapse[TSup[1, 1, 2] + TSup[1, 10, 20]]]
 ```
 
 Side-by-side causal graphs.  Same arithmetic shape, different branch
-event in the middle -- the cross-label case shows a SPLIT (purple)
+event in the middle - the cross-label case shows a SPLIT (purple)
 where the shared-label case shows a MERGE (red).
 
 ```wolfram
@@ -285,7 +285,7 @@ Grid[{
 ```
 
 And the multiway view side-by-side.  Build a TMultiSteps run for each
-seed (TMultiwayGraph consumes step records, not raw traces -- the
+seed (TMultiwayGraph consumes step records, not raw traces - the
 slice-by-slice term snapshots come from there).  The cross-label
 multiway has multiple vertices per slice after the SPLIT (the SUP-leaf
 unfold); the shared-label one stays single-track because the MERGE
@@ -314,14 +314,14 @@ Grid[{
 
 Three single-interaction primitives, each at a different layer:
 
-- `TStep[t]` -- fires one interaction on `t`'s **WHNF spine**.  The
+- `TStep[t]` - fires one interaction on `t`'s **WHNF spine**.  The
   reducer picks the redex; you get the new term.  This is the
   canonical foliation.
-- `TInteract[r, t]` -- fires the **specific redex** `r` (which you
+- `TInteract[r, t]` - fires the **specific redex** `r` (which you
   picked out of `TRedexes[t]`).  Returns a richer record.  This is
-  the *observer's free choice* -- pick any antichain through the
+  the *observer's free choice* - pick any antichain through the
   causal graph.
-- `TMultiSteps[t]` -- loops `TStep` end-to-end and snapshots
+- `TMultiSteps[t]` - loops `TStep` end-to-end and snapshots
   `THeapDiagram[term]` + the trace event after every step.  This is
   `TStep` + diary.
 
@@ -333,7 +333,7 @@ TReset[]
 
 `TStep` mutates the heap and returns a **new** Term wrapper that
 points at the rewritten root.  To walk the reduction, you must chain
-the returned wrapper through each successive `TStep` -- re-stepping
+the returned wrapper through each successive `TStep` - re-stepping
 the *original* wrapper would walk back through stale cells and
 return the substituted binder value instead of the new root.
 
@@ -364,7 +364,7 @@ TTermExpr[out1]
 TItrs[]
 ```
 
-Fire the next one -- on `out1`, not on `stepTerm`.
+Fire the next one - on `out1`, not on `stepTerm`.
 
 ```wolfram
 out2 = TStep[out1]
@@ -386,9 +386,9 @@ TReset[]
 
 `TInteract[r, t]` returns `<|"result" -> newRoot, "fresh" -> {...}|>`.
 The next round of `TRedexes` should walk **from `newRoot`**, not
-from the original `t` -- same reason as above.
+from the original `t` - same reason as above.
 
-**Scope:** `TRedexes` lists *directly-fireable* interactions only --
+**Scope:** `TRedexes` lists *directly-fireable* interactions only -
 APP-LAM, OP2-NUM-NUM, DUP-SUP, ERA prunes, and similar **fold** /
 **annihilate** rules.  **Slide** rules (OP2-SUP, APP-SUP, MAT-SUP,
 EQL/AND/OR-SUP) and the wnf-inline grad/MAT-dispatch rules are NOT
@@ -421,7 +421,7 @@ fire1 = TInteract[TRedexes[interactTerm][[1]], interactTerm]
 TTermExpr[fire1["result"]]
 ```
 
-What's reducible now -- list against the new root.
+What's reducible now - list against the new root.
 
 ```wolfram
 TRedexes[fire1["result"]]
@@ -437,7 +437,7 @@ fire2 = TInteract[TRedexes[fire1["result"]][[1]], fire1["result"]]
 TTermExpr[fire2["result"]]
 ```
 
-`fire2["result"]` is a `NUM` atom -- no head-spine redex left.
+`fire2["result"]` is a `NUM` atom - no head-spine redex left.
 (`TRedexes` lists every active pair on the heap, including pre-trace
 cells from earlier experiments, so it may still return entries; what
 matters is the *root* shape.)
@@ -488,7 +488,7 @@ Grid[
 
 Same idea on a SUP-bearing term: stepping `dpStep` to WHNF walks the
 `OP2-SUP` slide and the `DUP-SUP-COM` commute.  After the commute,
-the heap holds **both** new SUPs -- `x0` (the active side, returned)
+the heap holds **both** new SUPs - `x0` (the active side, returned)
 and `x1` (substituted into the DUP's body cell, waiting for the
 sibling projection to consume).  `x1` is only reachable from
 `dpStepOther`, so we pass it as `"DiagramSeeds"` to keep both halves
@@ -506,7 +506,7 @@ splitSteps = TMultiSteps[dpStep, "DiagramSeeds" -> {dpStepOther}]
 splitSteps[[All, "Events"]] /. e_Association :> e["rule"]
 ```
 
-The diagrams as a grid -- step 2 now shows both SUPs that
+The diagrams as a grid - step 2 now shows both SUPs that
 `DUP_SUP_COM` produced.
 
 ```wolfram
@@ -528,7 +528,7 @@ Grid[
 
 ## Where next
 
-`docs/multicomputation/multicomputation.md` -- the conceptual essay (SUP = slice,
+`docs/multicomputation/multicomputation.md` - the conceptual essay (SUP = slice,
 collapser = observer, INC = foliation).
-`docs/multicomputation/multicomputation_trace.md` -- the C-side build trajectory
+`docs/multicomputation/multicomputation_trace.md` - the C-side build trajectory
 through milestones M0-M4.

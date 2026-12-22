@@ -16,7 +16,7 @@ is right when a caller needs SUPs surfaced for branching (collapse, MAT
 dispatch on a DP-headed scrutinee).  `thvm_collapse_ordered` (or
 `eval_collapse`) is right when a caller wants every multi-valued leaf
 enumerated with `TAG_INC` driving the priority.  `nf` is right when a
-caller wants every reachable redex fired -- inspection of a value, or
+caller wants every reachable redex fired - inspection of a value, or
 to drive a redex-free graph into `materialize` for kernel emission.
 
 The wnf path is modeled on HVM4's `clang/wnf/_.c`; the cnf path on
@@ -44,8 +44,8 @@ ctx->wnf_last_stack_len
 
 `WNF_STACK` and friends in the source resolve to those fields via
 macros.  We snapshot `base = WNF_S_POS` at entry so a nested `wnf()`
-call (e.g. from a frame that needs to drive an argument to WHNF first
--- `TAG_UOP / UOP_ASSIGN`, `TAG_APP` over `TAG_MAT`, `TAG_F_UOP_CHILD`)
+call (e.g. from a frame that needs to drive an argument to WHNF first:
+`TAG_UOP / UOP_ASSIGN`, `TAG_APP` over `TAG_MAT`, `TAG_F_UOP_CHILD`)
 still terminates at its own base.
 
 The stack holds `WNF_CAP` (64K) frames, and only the walk left pushes
@@ -57,8 +57,8 @@ catches the fatal puts `WNF_S_POS` back where it entered.
 
 The step-bounded form `wnf_n(t, max_steps)` checks the budget just
 *before* each interaction-firing site (every place the reducer would
-bump `ITRS`).  Free reductions -- `VAR`-SUB / `DUP` follows, frame
-pushes -- always run, so a single step resolves to a meaningful WHNF
+bump `ITRS`).  Free reductions - `VAR`-SUB / `DUP` follows, frame
+pushes - always run, so a single step resolves to a meaningful WHNF
 rather than stopping mid-deref.  On bail, the still-pending eliminator
 frames are snapshotted into `WNF_LAST_STACK` (innermost first) and the
 reducer unwinds via the same "stuck term" path the apply loop uses for
@@ -72,7 +72,7 @@ reduction.
 | --- | ------ |
 | `TAG_VAR` | unsubstituted -> WHNF; substituted -> strip SUB, re-enter the value |
 | `TAG_DP0`/`TAG_DP1` | grad-flag -> dispatch to grad-fwd/bwd; otherwise SUB-follow or push DP frame + descend into cell body |
-| `TAG_BJ0`/`TAG_BJ1` | book-time projection -- Levy-opaque under wnf; SUB-follow only, then WHNF |
+| `TAG_BJ0`/`TAG_BJ1` | book-time projection - Levy-opaque under wnf; SUB-follow only, then WHNF |
 | `TAG_APP` | push APP frame, descend into function |
 | `TAG_DUP` | walk past (DUP is a carrier, not an eliminator) |
 | `TAG_REF` | `alo_realize` the named definition; no ITRS bump (structural) |
@@ -85,7 +85,7 @@ reduction.
 | `TAG_DSU` / `TAG_DDU` | push frame, descend into label |
 | `TAG_LAM` / `TAG_ERA` / `TAG_SUP` / `TAG_MAT` / `TAG_BRI` / `TAG_INC` / default | already WHNF |
 
-`TAG_INC` is a passive priority wrapper -- wnf leaves it alone; only
+`TAG_INC` is a passive priority wrapper - wnf leaves it alone; only
 the collapse layer observes it.
 
 ### Apply dispatch
@@ -122,15 +122,15 @@ The full apply dispatch:
 | DP0/DP1 | NUM / ANY / TEN | `interact_dup_num` / `_any` / `_ten`, continue |
 | DP0/DP1 | UOP | `interact_dup_uop` (commute through lazy UOP; stuck for active UOP_KERNEL / UOP_ASSIGN) |
 | DP0/DP1 | OP2 / MAT / EQL / AND / OR / WHEN / ANN / DSU / DDU / INC | generic n-ary commute via `interact_dup_nod` (matches HVM4's `wnf_dup_nod`) |
-| DP0/DP1 | APP | **intentionally stuck** -- HVM4's `// DO NOT ADD` comment: eager DUP-APP would duplicate a beta-equivalent redex |
+| DP0/DP1 | APP | **intentionally stuck** - HVM4's `// DO NOT ADD` comment: eager DUP-APP would duplicate a beta-equivalent redex |
 | DP0/DP1 | other (REF/ALO/VAR/another DP) | stuck, rebuild |
 | OP2 | DP-headed | drive through `cnf` first |
-| OP2 | NUM (and `y` is NUM) | fire op inline -- emits `RULE_OP2_NUM_NUM` |
+| OP2 | NUM (and `y` is NUM) | fire op inline - emits `RULE_OP2_NUM_NUM` |
 | OP2 | NUM (and `y` not yet NUM) | stash WHNF'd x at `heap[loc+0]`, push F_OP2_NUM frame keyed on `loc`, descend into y |
 | OP2 | SUP | `interact_op2_sup` (clone y at SUP's label) |
 | OP2 | other | stuck, rebuild |
 | F_OP2_NUM | DP-headed | drive through `cnf` first |
-| F_OP2_NUM | NUM | fire op (x rehydrated from `heap[loc+0]`) -- emits `RULE_OP2_NUM_NUM` |
+| F_OP2_NUM | NUM | fire op (x rehydrated from `heap[loc+0]`) - emits `RULE_OP2_NUM_NUM` |
 | F_OP2_NUM | SUP | `interact_op2_num_sup` (no DUP needed; NUM is atomic) |
 | F_OP2_NUM | other | stuck, rebuild OP2(x, whnf) in place at `loc` |
 | F_UOP_CHILD | --- | re-drive the child's WHNF if it's a UOP with active descendants; advance to next active sibling or finalize parent |
@@ -201,7 +201,7 @@ Per-tag handlers in [src/cnf/_.c](../../src/cnf/_.c):
 | --- | ------- |
 | ERA / NUM / TEN / VAR / ANY / REF / ALO / PRI / INC / SUP | pass through |
 | DP0 / DP1 | `cnf_dp`: drive body through cnf, dispatch DUP-XXX inline |
-| BJ0 / BJ1 | pass through -- book-time projections unfold only during `alo_realize` |
+| BJ0 / BJ1 | pass through - book-time projections unfold only during `alo_realize` |
 | LAM | `cnf_lam`: cnf body, lift if it returns SUP |
 | CTR | `cnf_ctr`: cnf each child slot, scan for first SUP, lift |
 | APP / OP2 / EQL / AND / OR / WHEN / ANN | `cnf_node2`: cnf both slots, re-drive parent through wnf, lift if either is SUP |
@@ -245,7 +245,7 @@ original DFS position (stable sort).
 
 `TAG_INC` is a passive WNF atom: heap layout is `[body]`, `wnf` leaves
 it alone, only the collapse layer observes it.  Wrapping a sub-term in
-`INC` says "this branch is preferred" -- in interaction-net terms it's
+`INC` says "this branch is preferred" - in interaction-net terms it's
 a foliation marker, splitting the multiway tree into priority levels
 that the observer enumerates in order.
 
@@ -255,7 +255,7 @@ that the observer enumerates in order.
 grained priority semantics:
 
 - `INC` *decreases* the key (raises priority).
-- `SUP` *increases* the key (lowers priority -- deeper alternatives
+- `SUP` *increases* the key (lowers priority - deeper alternatives
   come later).
 - `ERA` drops the branch.
 
@@ -269,7 +269,7 @@ per round).
 The whole point of the multicomputation surface is **collapse with
 priority INC observers**:
 
-- A `TAG_SUP` term is a *slice* of the multiway system -- two parallel
+- A `TAG_SUP` term is a *slice* of the multiway system - two parallel
   states with shared structure.
 - DUP-SUP commute is a *split* (cross product across an outer DUP);
   DUP-SUP annihilate (same label) is a *merge*; ERA is a *prune*.
@@ -281,7 +281,7 @@ priority INC observers**:
 
 `thvm_collapse_ordered` and `eval_collapse` are the C-side observers
 honoring INC.  The WL-side observer (`TMultiSteps`) currently does
-not -- see "Design smells" below.
+not - see "Design smells" below.
 
 ## `nf`: parallel pool drain
 
@@ -295,7 +295,7 @@ Per-fire flow:
 
 1. Seed the bag with `redex_enumerate(&root, 1, ...)`'s output.
 2. Workers pop, call `redex_fire`, which:
-   - dispatches the rule (mirror of `wnf`'s apply table -- same
+   - dispatches the rule (mirror of `wnf`'s apply table - same
      `interact_*` functions, plus REF/ALO/UOP-SUP commutes that wnf
      doesn't fire eagerly because they're not on the head spine),
    - patches every heap cell holding the old redex via `heap_replace`,
@@ -308,13 +308,13 @@ Per-fire flow:
    worker bag, no full-heap re-enumerate.
 4. T>1: legacy O(HEAP_NEXT) re-enumerate after each round catches
    promotions (the inverse-index lift for the parallel path is
-   deferred -- the step session's globals race under MT).
+   deferred - the step session's globals race under MT).
 
 Composition with `materialize`: `thvm_realize` (src/schedule/realize.c)
 wraps a `wnf` / `materialize` loop, run until a pass emits no kernel,
 fires no interaction and resolves no write.  That is its only bound: a
 chain of writes that each wait for the one before takes a pass per
-write, and a loop cut short would return the chain half done --
+write, and a loop cut short would return the chain half done -
 
 ```c
 Term res = expr;
@@ -339,17 +339,17 @@ emits no fresh kernel.
 
 [src/wnf/redex.c](../../src/wnf/redex.c) defines:
 
-- `is_redex(t)` -- predicate.  APP-with-{LAM, ERA, MAT}-function,
+- `is_redex(t)` - predicate.  APP-with-{LAM, ERA, MAT}-function,
   DP-with-{SUP/LAM/ERA/NUM/TEN/CTR/ANY/BRI/UOP/OP2/MAT/EQL/AND/OR/
   WHEN/ANN/DSU/DDU/INC}-body (mirroring HVM4's `wnf_dup_nod` dispatch;
   APP intentionally absent), grad-flag DPs (always eligible), REF
   (always), ALO (always), OP2 (both slots NUM), UOP_KERNEL (always),
   UOP_ASSIGN (both slots TEN), UOP-SUP commutation (binary/unary
   elementwise UOPs with a SUP child).
-- `redex_fire(t)` -- dispatches the matching `interact_*`, patches the
+- `redex_fire(t)` - dispatches the matching `interact_*`, patches the
   heap via `heap_replace`, returns the result.  Mirrors `wnf`'s apply
   table.
-- `redex_enumerate(roots, n_roots, out, cap)` -- DFS over roots PLUS a
+- `redex_enumerate(roots, n_roots, out, cap)` - DFS over roots PLUS a
   linear scan of the live heap.  Dedup by packed Term value via a
   dynamically-sized open-addressed hash (`REDEX_DEDUP`).
 
@@ -379,7 +379,7 @@ builds, so the call sites are free.
 Every heap mutator stamps `ctx->multi_wire_prov[loc] = ITRS - 1` via
 `WIRE_PROV_BUMP`.  An event's `consumed[]` field is filled at emit
 time by reading `multi_wire_prov[term_val(term_a)]` and
-`multi_wire_prov[term_val(term_b)]` -- the producer event ids of the
+`multi_wire_prov[term_val(term_b)]` - the producer event ids of the
 two active-pair payloads.  After the trace ends, `produced[]` is
 derived dually by inverting `wire_prov`: for each loc, the event that
 last wrote it is that event's producer.
@@ -403,17 +403,17 @@ See [src/instrument/multi.c](../../src/instrument/multi.c) for the
 
 [wl/THVMLink/Kernel/Multicomputation.wl](../../wl/THVMLink/Kernel/Multicomputation.wl):
 
-- `TMultiTrace[expr]` -- run `expr` with tracing on, return
+- `TMultiTrace[expr]` - run `expr` with tracing on, return
   `<|"Result" -> ..., "Trace" -> {event, ...}|>`.
-- `TMultiTraceQ[]` -- True iff the dylib was built with `-DTHVM_TRACE`.
-- `TMultiSteps[term, maxSteps]` -- iterate `TStep` one interaction at
+- `TMultiTraceQ[]` - True iff the dylib was built with `-DTHVM_TRACE`.
+- `TMultiSteps[term, maxSteps]` - iterate `TStep` one interaction at
   a time, snapshotting `THeapDiagram` between steps.  In the
   current implementation, when the head reaches WHNF and `term_tag` is
   `TAG_SUP`, the SUP is split (push right onto a frontier stack,
   continue on left) so the stepper drives past WHNF into a CNF-style
-  collapse.  See "Design smells" -- this walk is naive left-right
+  collapse.  See "Design smells" - this walk is naive left-right
   DFS, not INC-priority.
-- `TCausalGraph[trace]` -- builds the wire-provenance causal graph
+- `TCausalGraph[trace]` - builds the wire-provenance causal graph
   from `consumed[]`.
 
 ## Design smells and inconsistencies
@@ -425,8 +425,8 @@ shape.  Listed so the next maintainer doesn't have to rediscover them.
    The WL stepper does a naive left-right collapse walk with a
    frontier stack; the C-side `thvm_collapse_ordered` and
    `eval_collapse` honor `TAG_INC` as a priority observer.  The
-   multicomputation premise is "collapse with priority INC observers"
-   -- the WL surface should drive observation through one of the
+   multicomputation premise is "collapse with priority INC observers",
+   so the WL surface should drive observation through one of the
    priority collapsers (or grow its own INC-aware frontier) rather
    than the naive walk.  This is the largest user-visible gap right
    now.
@@ -445,7 +445,7 @@ shape.  Listed so the next maintainer doesn't have to rediscover them.
    heap to fire the op.  Trace-correct, but the store/load pair is
    pure overhead when tracing is off.  A `#ifdef THVM_TRACE` split
    (or a separate frame tag for the trace-on path) would eliminate
-   it.  No benchmark has shown the cost matters yet -- before doing
+   it.  No benchmark has shown the cost matters yet - before doing
    this, measure the impact on OP2-heavy workloads.
 
 4. **AOT cache key is hand-rolled** ([Makefile](../../Makefile) or hash
@@ -474,7 +474,7 @@ shape.  Listed so the next maintainer doesn't have to rediscover them.
    parent-promotions of a long chain.
 
 7. **`TAG_BJ0`/`TAG_BJ1` Levy-opacity is asymmetric**.  Both `wnf` and
-   `cnf` pass BJ through unchanged -- duplication unfolds only when
+   `cnf` pass BJ through unchanged - duplication unfolds only when
    `alo_realize` copies a book template into dyn-heap and rewrites BJ
    back to plain DP at the binding site.  This means a BJ-rooted term
    passed to `cnf` reports as "stuck CNF" even though it logically
@@ -494,5 +494,5 @@ shape.  Listed so the next maintainer doesn't have to rediscover them.
    `STEP_USE_HEAD`, `STEP_PRE`, `STEP_FRESH_BUF` etc. are file-static
    pointers, not per-context fields.  `nf` works around this by
    refusing to attach a session at T>1.  The right shape is to move
-   these into `TContext` alongside `multi_events[]` -- once that's
+   these into `TContext` alongside `multi_events[]` - once that's
    done, the T>1 inverse-index path is unblocked.

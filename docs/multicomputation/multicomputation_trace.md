@@ -1,4 +1,4 @@
-# Multicomputation trace -- a branch-cylinder-tagged token-event log
+# Multicomputation trace - a branch-cylinder-tagged token-event log
 
 Status: **M0 trace coverage + WL surface + M1 wire provenance are
 complete.**  Every dedicated `interact_*` rule (30 rules / 32 emit
@@ -12,10 +12,10 @@ default `make wl`); and **M1 wire provenance** is in: every
 runs `WIRE_PROV_BUMP(loc)` (no-op in default builds), every event
 captures `consumed[]` from the active pair's payload locs, and
 `TCausalGraph[trace]` projects the events into a `Graph[]`.  The
-compile-time / runtime gating discipline is intact -- default-build
+compile-time / runtime gating discipline is intact - default-build
 `_wnf` is 4025 instructions (was 4022 pre-trace; +3 from the
 F_OP2_NUM frame refactor that stashes the WHNF'd x on the heap so
-the inline `OP2_NUM_NUM` emit can carry the OP2's loc -- a tiny
+the inline `OP2_NUM_NUM` emit can carry the OP2's loc - a tiny
 reducer cost in exchange for a usable consumed[] field on every
 OP2 fold).  Default `make wl` still has zero `multi_emit_body` /
 `multi_wire_prov_bump` symbols.  Still open: the inline `ITRS++` in `src/wnf/redex.c` (the
@@ -45,8 +45,8 @@ counter instrumentation pattern in
 
 ## 1. Goal
 
-From a single thvm reduction, recover -- after the fact, from a logged
-trace -- the four Wolfram-style views Stephen Wolfram draws:
+From a single thvm reduction, recover - after the fact, from a logged
+trace - the four Wolfram-style views Stephen Wolfram draws:
 
 - the **multiway states graph** (states + state-evolving events, with
   reconvergence);
@@ -57,7 +57,7 @@ trace -- the four Wolfram-style views Stephen Wolfram draws:
   quotients of);
 
 plus the **set of foliations** (orderings the observer could
-sequentialise the slice in -- the priority-collapse order picked by
+sequentialise the slice in - the priority-collapse order picked by
 `TAG_INC` decorations is one of them).  The trace should be cheap to
 produce, replayable to validate, and rich enough that the views are
 purely a host-side derivation (no second pass through the C reducer).
@@ -87,15 +87,15 @@ The plan lands on infrastructure that already exists:
   [src/interact/dup_sup.c](../../src/interact/dup_sup.c) (and the
   matching commute-case to-be-implemented, per
   [docs/interact/dup_sup.md](../interact/dup_sup.md)).  That same
-  compare decides our `MULTI_MERGE` vs `MULTI_SPLIT` family tag -- no extra
+  compare decides our `MULTI_MERGE` vs `MULTI_SPLIT` family tag - no extra
   branching logic.
-- The **CNF readback** ([src/cnf/_.c](../../src/cnf/_.c)) -- "lift the
+- The **CNF readback** ([src/cnf/_.c](../../src/cnf/_.c)) - "lift the
   first SUP to the head" is the canonical *slide* event.
-- The **priority collapser** ([src/collapse/ordered.c](../../src/collapse/ordered.c))
-  -- the concrete observer whose foliation we want to expose as a
+- The **priority collapser** ([src/collapse/ordered.c](../../src/collapse/ordered.c)):
+  the concrete observer whose foliation we want to expose as a
   first-class object.
 - The **`TAG_INC` priority wrapper**
-  ([src/thvm.h](../../src/thvm.h) at the `TAG_INC` line) -- already a
+  ([src/thvm.h](../../src/thvm.h) at the `TAG_INC` line) - already a
   no-op for state and a key-shifter for the queue; we just label its
   events as foliation-only.
 
@@ -112,9 +112,9 @@ simulation), and a v1 upgrade that adds **wire provenance** and
 **live-forest tracking** for constant-time causal-edge derivation.
 
 **Trace is optional, and free when disabled.**  The hot path of the
-reducer -- the `interact_*` functions under
+reducer - the `interact_*` functions under
 [src/interact/](../../src/interact/) that account for the bulk of
-every benchmark we care about -- must remain byte-for-byte identical
+every benchmark we care about - must remain byte-for-byte identical
 to today's compiled code when tracing is off.  Unlike `HOT_*`
 (always-on counters), the trace is not free in absolute terms, so we
 use **two stacked switches**:
@@ -128,12 +128,12 @@ use **two stacked switches**:
    [src/instrument/multi/](../../src/instrument/) is not linked into
    the binary.  Every `interact_*`, `heap_set`, `heap_alloc` compiles
    to the same instruction sequence as today; the compiler proves the
-   trace code dead and eliminates it.  Default thvm builds --
+   trace code dead and eliminates it.  Default thvm builds -
    including all production `bench-train`, `bench-atp`, AOT, and
-   user-facing WL runs -- pay nothing.
+   user-facing WL runs - pay nothing.
 2. A **runtime flag** `TContext.trace` (also off by default), used
    only inside trace-enabled builds, so you can toggle the trace on
-   and off from WL within a single session without rebuilding -- e.g.
+   and off from WL within a single session without rebuilding - e.g.
    `TMultiTrace[expr]` flips it on for `expr`, captures the
    trace, flips it back off, returns.  When toggled *off* in a
    trace-enabled build, the cost is one well-predicted branch per
@@ -186,12 +186,12 @@ typedef struct {
 
 Two intrusive requirements, both small:
 
-1. **Stable wire identity across rewrites.**  A `loc` is *not* stable
-   -- thvm's bump allocator (see [docs/core/heap.md](../core/heap.md) and
+1. **Stable wire identity across rewrites.**  A `loc` is *not* stable:
+   thvm's bump allocator (see [docs/core/heap.md](../core/heap.md) and
    [src/heap/](../../src/heap/)) reuses freed cells.  Maintain
    `wire_prov[loc] = {producing_event, generation}`, bumped on every
    `heap_set` / fresh `heap_alloc` *when tracing is on*.  A wire's
-   identity is then `(producing_event, generation, slot)` -- never
+   identity is then `(producing_event, generation, slot)` - never
    reused.  Realised via a single macro `WIRE_PROV_BUMP(loc)` placed
    inside each heap mutation site; without `THVM_TRACE` the macro
    expands to `((void)0)` and the compiler removes the call entirely,
@@ -220,8 +220,8 @@ classification and the term / slice split.  It is also the natural
 |---|---|---|
 | `APP-LAM` (beta), `OP2-NUM-NUM`, `MAT-CTR` / `SWI-NUM`, `USE-VAL`, an `EQL` leaf, `AND` / `OR` on a literal | `MULTI_TERM` | a real multiway event; replicated over the redex's cylinder |
 | `APP-SUP`, `OP2-(NUM-)SUP`, `MAT-SUP`, `DSU-SUP`, `USE-SUP`, and `cnf`'s lift-first-SUP move ([src/cnf/_.c](../../src/cnf/_.c)) | `MULTI_SLIDE` | re-foliation; state-set invariant; not a states-graph edge |
-| every `INC` rule (`APP-INC`, `OP2-INC`, `MAT-INC`, `AND` / `OR-INC`, `EQL-INC`, `USE-INC`, `DDU-INC`, `DSU-INC`) | `MULTI_SLIDE` (foliation-only) | reorders the observer's queue; carries no states / branchial content -- droppable when you want "the graph, period" |
-| a seeded `&L{a,b}`; `DUP-LAM`, `DUP-CTR`, `DUP-NOD` (a `DUP` commuting through a constructor manufactures a SUP) | `MULTI_FORK` | a state fans out 1 -> 2 (may be plumbing if a same-label `MULTI_MERGE` follows -- the states-graph replay sorts it out) |
+| every `INC` rule (`APP-INC`, `OP2-INC`, `MAT-INC`, `AND` / `OR-INC`, `EQL-INC`, `USE-INC`, `DDU-INC`, `DSU-INC`) | `MULTI_SLIDE` (foliation-only) | reorders the observer's queue; carries no states / branchial content - droppable when you want "the graph, period" |
+| a seeded `&L{a,b}`; `DUP-LAM`, `DUP-CTR`, `DUP-NOD` (a `DUP` commuting through a constructor manufactures a SUP) | `MULTI_FORK` | a state fans out 1 -> 2 (may be plumbing if a same-label `MULTI_MERGE` follows - the states-graph replay sorts it out) |
 | `DUP-SUP`, *different* label ([docs/interact/dup_sup.md](../interact/dup_sup.md), commute case) | `MULTI_SPLIT` | branchial cross product; state count * 2 |
 | `DUP-SUP`, *same* label ([docs/interact/dup_sup.md](../interact/dup_sup.md), annihilate case) | `MULTI_MERGE` | two branches reconverge / are identified; a diamond closes |
 | `ERA`-anything (`APP-ERA`, `DUP-ERA`, `OP2-ERA`, ... and ERA propagation) | `MULTI_PRUNE` | a dead branch is dropped (also: failed candidate -> ERA in collapse) |
@@ -229,7 +229,7 @@ classification and the term / slice split.  It is also the natural
 
 Implementation: each `interact_*` function in
 [src/interact/](../../src/interact/) already begins (or ends) with
-`ITRS++;` -- add an adjacent `multi_emit(rule, family, ...)` call.
+`ITRS++;` - add an adjacent `multi_emit(rule, family, ...)` call.
 The hook is a macro, not a function, so the compile-time switch can
 delete it entirely from default builds:
 
@@ -286,7 +286,7 @@ introduces no new branching anywhere.
 
 A **cylinder** is a partial map `label -> side`: a *cone* of branches
 (every leaf below that point in the live SUP-label forest).  Every
-event has one -- the cone the redex lives in -- and a *shared* sub-term
+event has one - the cone the redex lives in - and a *shared* sub-term
 contributes its cylinder to *every* event happening inside it ("do it
 once, it counts everywhere it's shared"; this is the branchial
 restatement of Levy-optimal sharing, see
@@ -300,7 +300,7 @@ Maintain the **live SUP-label forest** during the traced reduction:
 - `MULTI_PRUNE` deletes a subtree.
 
 When an event fires at cell `loc`, its **cylinder** is the path from
-the forest root down to the SUP node `loc` sits under -- read off as a
+the forest root down to the SUP node `loc` sits under - read off as a
 partial map `label -> side`, packed into `multi_cyl[]`, with
 `(cyl_off, cyl_len)` stored on the event.
 
@@ -309,7 +309,7 @@ with the loc of its nearest enclosing SUP (a `u32` side array
 `cell_sup[]` parallel to `Heap[]`, propagated as SUPs are pushed up
 by `MULTI_SLIDE` events).  Then "the cylinder of `loc`" is a walk up
 `cell_sup` until it hits zero.  The only place the heap representation
-needs an auxiliary word, and only under the trace flag -- thvm's
+needs an auxiliary word, and only under the trace flag - thvm's
 `Heap[]` itself is untouched.
 
 ## 6. Reconstructing the Wolfram views (host side)
@@ -321,7 +321,7 @@ deterministic projections.  Implemented in
 
 Soundness note: each view is a property of the *program*, not of the
 reducer's schedule.  Interaction nets are *causally invariant* in
-Wolfram's sense (a strictly stronger property than confluence -- see
+Wolfram's sense (a strictly stronger property than confluence - see
 [docs/multicomputation/multicomputation.md, §3.1 layer (4) and §5](multicomputation.md#31-a-finer-point-about-confluence)):
 the per-active-pair rule discipline makes every event determined by
 the net and every causal dependency determined by wire-provenance,
@@ -336,7 +336,7 @@ program" a well-typed object rather than an artifact of
 - **Causal graph.**  Nodes = events.  Edge `j -> i` iff
   `consumed(i) ∩ produced(j) != {}`.  v1: a set intersection on
   `WireId`s, O(1) per edge with a small per-wire hash.  v0: derived by
-  replay -- step through `EVENTS[]`, maintain the net at each step,
+  replay - step through `EVENTS[]`, maintain the net at each step,
   attribute each `consumed` slot to whichever event last wrote it.
   Branchlike vs spacelike vs timelike separation of two
   causally-incomparable events = the relation between their cylinders
@@ -350,7 +350,7 @@ program" a well-typed object rather than an artifact of
   *expanded over its cylinder*: an event with cylinder `C` contributes
   `|leaves(C)|` parallel edges in the expanded graph (state `s|_b ->
   s'|_b`, one per branch `b` in the cone).  Canonicalise states (alpha
-  + DUP-floating + the slide-quotient -- well-defined because IC is
+  + DUP-floating + the slide-quotient - well-defined because IC is
   confluent, see [docs/core/normal_form.md](../core/normal_form.md) for the
   reducer's notion of normal form) and identify; `MULTI_MERGE` events
   supply the diamond-closing edges; `MULTI_FORK` events the 1 -> 2
@@ -359,7 +359,7 @@ program" a well-typed object rather than an artifact of
   cylinder structure is a foliation; the BFS priority queue in
   [src/collapse/ordered.c](../../src/collapse/ordered.c) (with `INC`
   shifting keys) picks the canonical one.  `INC`-only events matter
-  *only* here -- they reorder the antichain traversal, they don't
+  *only* here - they reorder the antichain traversal, they don't
   change which antichain.
 - **Token-event graph.**  You already have it: tokens = `WireId`s that
   persist, events = `MultiEvent`s, the rest of the views are quotients of
@@ -370,7 +370,7 @@ program" a well-typed object rather than an artifact of
 LibraryLink bridge ([docs/core/wl.md](../core/wl.md)), echoing `THotCounters` /
 `THeapGraph` / `THeapDiagram`:
 
-- **`TMultiTrace[expr]`** -- run `expr` with tracing on, return the
+- **`TMultiTrace[expr]`** - run `expr` with tracing on, return the
   `EVENTS[]` log as a list of associations (or a WXF blob for big
   runs):
 
@@ -390,8 +390,8 @@ LibraryLink bridge ([docs/core/wl.md](../core/wl.md)), echoing `THotCounters` /
   `"Frame" -> incScheme` re-derives the *emission order* for a given
   `INC` decoration (same graph, different traversal numbering).
 - **`TBranchialGraph[trace, k]`**, **`TCausalGraph[trace]`**,
-  **`TTokenEventGraph[trace]`** -- the other three views.
-- **`TFoliations[trace]`** -- antichain enumeration; cross-checks that
+  **`TTokenEventGraph[trace]`** - the other three views.
+- **`TFoliations[trace]`** - antichain enumeration; cross-checks that
   the default one matches the actual order
   [src/collapse/ordered.c](../../src/collapse/ordered.c) used.
 
@@ -403,7 +403,7 @@ the project lives in (cf. [docs/core/heap_graph.md](../core/heap_graph.md),
 
 ## 8. Milestones
 
-- **M0 -- redex log (v0).**  `EVENTS[]` behind the trace flag; the
+- **M0 - redex log (v0).**  `EVENTS[]` behind the trace flag; the
   `family` classification on every `interact_*` in
   [src/interact/](../../src/interact/); `TMultiTrace[expr]`.
   Validate:
@@ -425,7 +425,7 @@ the project lives in (cf. [docs/core/heap_graph.md](../core/heap_graph.md),
   `TMultiTrace`), `tests/test_multi_trace.c`,
   `wl/THVMLink/Tests/multicomputation.wlt`.
 
-- **M1 -- causal graph (v1).**  Add `wire_prov[]`; emit
+- **M1 - causal graph (v1).**  Add `wire_prov[]`; emit
   `consumed` / `produced` on each event; `TCausalGraph[trace]`.
   Validate:
   - the graph is a DAG;
@@ -442,20 +442,20 @@ the project lives in (cf. [docs/core/heap_graph.md](../core/heap_graph.md),
   `src/heap/set.c` and `src/heap/alloc.c`,
   `wl/THVMLink/Kernel/Multicomputation.wl` (adds `TCausalGraph`).
 
-- **M2 -- branch tree.**  Track the live SUP-label forest; emit
+- **M2 - branch tree.**  Track the live SUP-label forest; emit
   `MULTI_FORK` / `MULTI_SPLIT` / `MULTI_MERGE` / `MULTI_PRUNE` precisely;
   `TBranchialGraph[trace, k]`.  Validate:
   - label-collision detection: a deliberately bad SAT encoding
     (independent variables given the same label)
-    must show a *spurious* `MULTI_MERGE` -- the failure mode IC's label
+    must show a *spurious* `MULTI_MERGE` - the failure mode IC's label
     discipline is meant to prevent;
   - on the SupGen-encoded SAT bench, total `MULTI_FORK` count matches the
     number of decision variables; total `MULTI_SPLIT` count matches the
     expected combinatorial expansion.
-  Files: `src/instrument/multi/forest.c` (forest tracking),
+  Planned files: `src/instrument/multi/forest.c` (forest tracking),
   `wl/THVMLink/Kernel/Multicomputation.wl` (adds `TBranchialGraph`).
 
-- **M3 -- cylinders + states graph.**  Per-cell enclosing-SUP tag
+- **M3 - cylinders + states graph.**  Per-cell enclosing-SUP tag
   (`cell_sup[]`); `cyl_*` on events;
   `TMultiwayGraph[trace]` = replay `MULTI_TERM` over cylinders +
   canonicalise + add `MULTI_MERGE` edges.  Validate:
@@ -467,13 +467,13 @@ the project lives in (cf. [docs/core/heap_graph.md](../core/heap_graph.md),
   `cell_sup[]` maintenance under `MULTI_SLIDE`),
   `wl/THVMLink/Kernel/Multicomputation.wl` (adds `TMultiwayGraph`).
 
-- **M4 -- observers / foliations.**  `TFoliations[trace]`;
+- **M4 - observers / foliations.**  `TFoliations[trace]`;
   `TMultiwayGraph[trace, "Frame" -> incScheme]`.  Validate:
   - two `INC` schemes give the *same* `TMultiwayGraph` but different
     emission order (confluence in pictures);
   - the cost-ordered observer of the IC-native ATP plan walks the
     entailment cone cheapest-first, as one foliation among many.
-  Files: `wl/THVMLink/Kernel/Multicomputation.wl` (foliation
+  Planned files: `wl/THVMLink/Kernel/Multicomputation.wl` (foliation
   enumeration + frame re-traversal);
   `wl/THVMLink/Tests/multicomputation_atp.wlt` (worked example).
 
@@ -501,7 +501,7 @@ Three concrete payoffs once M0-M3 are in:
    output is ordinary `Graph[]`, so `TMultiwayGraph[trace]` sits
    beside `ResourceFunction["MultiwaySystem"][...]` in a notebook for
    side-by-side comparison.  The contrast (IC's free confluence,
-   branchial space as literal heap-sharing, `INC` as foliation -- see
+   branchial space as literal heap-sharing, `INC` as foliation - see
    [docs/multicomputation/multicomputation.md, §5](multicomputation.md)) becomes
    showable rather than just statable.
 
@@ -522,7 +522,7 @@ end-to-end; the next-step shape is clear.
   Without `-DTHVM_TRACE`, `multi_emit` is literally `((void)0)`; the
   per-context fields don't exist on `TContext`.
 - **The runtime side-table** is one file:
-  [src/instrument/multi.c](../../src/instrument/multi.c) -- holding
+  [src/instrument/multi.c](../../src/instrument/multi.c) - holding
   `multi_emit_body`, `multi_events_push`, `multi_trace_init`,
   `multi_trace_reset`, `multi_trace_free`, `multi_trace_count`,
   `multi_trace_get`.  Everything inside the file is wrapped in
@@ -539,7 +539,7 @@ end-to-end; the next-step shape is clear.
   `RULE_UOP_ASSIGN` from both backend-copy and host-roundtrip paths.
   The one outlier is [src/interact/uop_grad.c](../../src/interact/uop_grad.c),
   which has no `ITRS++` of its own (it delegates to the per-op grad
-  cells -- whose ITRS bumps live in `src/wnf/_.c`, see below).
+  cells - whose ITRS bumps live in `src/wnf/_.c`, see below).
 - **Every inline `ITRS++` in `src/wnf/_.c` wired up** (21 sites, 17
   rules): the WHNF stack machine's per-frame cases for `OP2`, `EQL`,
   `AND`, `OR`, `WHEN`, `MAT`/`SWI`, and the two grad-cell projections.
@@ -550,31 +550,31 @@ end-to-end; the next-step shape is clear.
   twice from the same source via two Makefile targets:
   `bin/test_multi_trace` (default CFLAGS) and `bin/test_multi_trace_on`
   (`-DTHVM_TRACE`).  Default-build coverage: 2/2.  Trace-build
-  coverage: **60/60** -- the mechanism checks (runtime-flag off/on,
+  coverage: **60/60** - the mechanism checks (runtime-flag off/on,
   mid-run toggle, capacity growth), one assertion per family firing
   the expected `(rule, family)` tuple end-to-end, four inline-frame
   assertions (OP2-NUM-NUM fold, EQL-NUM, EQL-ERA, AND short-circuit),
   and the label-collision pair (followup 1 below): same shape, two
-  labelings -- distinct -> `MULTI_SPLIT` -> 4-leaf cross product;
+  labelings - distinct -> `MULTI_SPLIT` -> 4-leaf cross product;
   shared -> `MULTI_MERGE` -> 2-leaf diagonal.
 
 ### Acceptance gate verified (re-checked after wiring all rules)
 
 `make bin/test_app_lam bin/test_multi_trace` (both default CFLAGS):
 `_wnf` (which inlines the dispatch and the per-rule bodies) has
-**4022 instructions in both** binaries -- unchanged from before any
+**4022 instructions in both** binaries - unchanged from before any
 trace wiring existed, even though 30 `multi_emit(...)` call sites
 were added to `src/interact/*.c` *and* 21 more inline into
 `src/wnf/_.c` (the hot path).  `nm bin/test_multi_trace | grep
 multi_emit_body` returns nothing; `nm bin/test_multi_trace_on | grep
 multi_emit_body` returns one symbol.  (In the trace build the
-optimizer rebalances inlining once `wnf`'s body grows -- the standalone
-`_wnf` symbol disappears, merged with `_wnf_n` -- which is why the
+optimizer rebalances inlining once `wnf`'s body grows - the standalone
+`_wnf` symbol disappears, merged with `_wnf_n` - which is why the
 gate is stated over the *default* build, where the layout is what
 counts.)  The compile-time gating discipline holds: a default-build
 reducer pays zero instructions, full stop.
 
-### 10.1 Rule coverage as of this commit
+### 10.1 Rule coverage
 
 | `interact_*` | `RULE_*` | `MULTI_*` |
 |---|---|---|
@@ -609,8 +609,8 @@ reducer pays zero instructions, full stop.
 | `dup_any` | `DUP_ANY` | `DIST` |
 
 `dup_nod` is the generic eager n-ary commute, mirroring HVM4's
-`wnf_dup_nod` ([~/src/HVM4/clang/wnf/dup_nod.c](file:///Users/swish/src/HVM4/clang/wnf/dup_nod.c)).
-`DP0/DP1 \[Times] APP` is **intentionally NOT dispatched** -- HVM4's
+`wnf_dup_nod` (`clang/wnf/dup_nod.c` in the upstream HVM4 checkout).
+`DP0/DP1 \[Times] APP` is **intentionally NOT dispatched**: HVM4's
 DP-frame switch carries the comment `// !! DO NOT ADD: DP0/DP1 do
 not interact with APP.` because eager DUP-APP would duplicate a
 beta-equivalent redex.  See [src/wnf/_.c](../../src/wnf/_.c) DP-frame
@@ -620,7 +620,7 @@ default branch.  The dispatch is now active in both `src/wnf/_.c`
 drain too.
 
 Inline WHNF-frame rules in `src/wnf/_.c` (no dedicated `interact_*`
-file -- the stack machine handles them via per-frame cases):
+file - the stack machine handles them via per-frame cases):
 
 | frame / situation | `RULE_*` | `MULTI_*` |
 |---|---|---|
@@ -650,11 +650,11 @@ Provisional classifications worth a second look later:
 `DSU_NUM` / `DDU_NUM` are tagged `SLIDE` (treated as label-evaluation
 re-foliation) but a finer reading might call them `TERM`;
 `DDU_SUP` is `SLIDE` even though once the dynamic labels resolve it
-behaves like a `DUP-SUP` (`MERGE` or `SPLIT`) -- when the dynamic-
+behaves like a `DUP-SUP` (`MERGE` or `SPLIT`) - when the dynamic-
 label paths get their own per-case ITRS bumps, split it.  The tag is
 just metadata, so revising it later costs nothing.  Still unwired:
 the inline `ITRS++` sites in `src/wnf/redex.c` (the parallel-pool /
-`TInteract` per-redex driver -- most of its cases delegate to the
+`TInteract` per-redex driver - most of its cases delegate to the
 already-wired `interact_*` functions, but a handful are inline like
 `_.c`'s and would need their own emits).
 
@@ -674,7 +674,7 @@ already-wired `interact_*` functions, but a handful are inline like
 - **Slimmer struct for v0.**  `MultiEvent` carries `id, rule, family,
   term_a, term_b, delta_label` only.  `loc_a / loc_b / n_alloc /
   alloc_base / consumed[] / produced[] / cyl_off / cyl_len` are not
-  in the struct yet -- they land at M1 (wire provenance) and M3
+  in the struct yet - they land at M1 (wire provenance) and M3
   (cylinders).
 - **Id semantics**: `e->id = ITRS - 1` rather than `ITRS`.  The
   convention is `ITRS++` at the head of every `interact_*` then
@@ -704,14 +704,14 @@ already-wired `interact_*` functions, but a handful are inline like
    DUP's projections correspond pointwise to the SUP's branches);
    whether a given `MULTI_MERGE` is "spurious" or intended is a
    user-side judgement that needs to know which labels were meant to
-   be independent -- that's branch-tree metadata, M2.  (Still
+   be independent - that's branch-tree metadata, M2.  (Still
    optional: wire `src/wnf/redex.c`'s inline `ITRS++` so the
    parallel-pool / `TInteract` path is covered too.)
 2. ~~**WL surface.**~~ **Done.**
    [wl/THVMLink/CSource/thvmlink.c](../../wl/THVMLink/CSource/thvmlink.c)
    gains a `#ifdef THVM_TRACE` block of `thvm_wl_multi_trace_*`
    wrappers (init / reset / free / set / count / snapshot, plus
-   `multi_rule_name` / `multi_family_name` -- the C side in
+   `multi_rule_name` / `multi_family_name` - the C side in
    [src/instrument/multi.c](../../src/instrument/multi.c) owns the
    `RULE_*` / `MULTI_*` -> string tables, designated-initializer
    indexed so they can't drift) and `#else` stubs (so a trace-free
@@ -724,18 +724,18 @@ already-wired `interact_*` functions, but a handful are inline like
    [wl/THVMLink/Tests/multicomputation.wlt](../../wl/THVMLink/Tests/multicomputation.wlt)
    (4 tests; skips with 0-tests, not failures, under a trace-free
    dylib).  **The trace dylib is the DEFAULT** (post-M1 change to
-   the Makefile -- `WL_TRACE ?= 1`); opt out via `WL_TRACE=0 make wl`
+   the Makefile - `WL_TRACE ?= 1`); opt out via `WL_TRACE=0 make wl`
    if you need the byte-identical pre-trace dylib for benching.  The
-   default `make wl` is byte-identical to before -- no `-DTHVM_TRACE`,
+   default `make wl` is byte-identical to before - no `-DTHVM_TRACE`,
    Metal enabled, hot path untouched, `nm` shows zero
    `multi_emit_body`.  `-DTHVM_TRACE` grows `TContext` (the new fields
-   sit at the end, so `backend_metal.o`, built without it, is fine --
+   sit at the end, so `backend_metal.o`, built without it, is fine -
    it only touches earlier fields); AOT modules dlopen'd by a trace
    dylib pick up `-DTHVM_TRACE` automatically via
    [src/aot/build.c](../../src/aot/build.c)'s `#ifdef`, and the AOT
    cache key flips a bit so trace / non-trace modules never collide.
    (Aside: `aot.wlt` segfaults around test ~11 even under a *clean*
-   default dylib -- a pre-existing issue, unrelated; the AOT C tests
+   default dylib - a pre-existing issue, unrelated; the AOT C tests
    `test_aot_*` all pass.)
 3. ~~**M1: wire provenance.**~~ **Done.**  Details in
    [§10.2 M1 wire provenance](#102-m1-wire-provenance).  Adds
@@ -780,18 +780,18 @@ already-wired `interact_*` functions, but a handful are inline like
   builds a directed `Graph[]` from the events + `consumed[]` edges
   (options: `VertexLabels -> Automatic` to label each vertex with its
   rule name, `"Family" -> {...}` to filter by family).
-- **AOT cache key bumped** -- `src/aot/build.c` XORs `0x4D31`
+- **AOT cache key bumped** - `src/aot/build.c` XORs `0x4D31`
   ("M1") into the trace-build hash so cached modules from M0 (built
   against the smaller `TContext`) never get reloaded.  Bump again
   whenever the `THVM_TRACE` `TContext` layout changes.
 - **Tests.**
-  - C side: `tests/test_multi_trace.c` gains four wire-prov tests --
+  - C side: `tests/test_multi_trace.c` gains four wire-prov tests -
     sentinel-on-fresh, heap_set-stamps, two-event causal chain,
     DUP-SUP-COM stamps the freshly-allocated cells, and
     multi_trace_reset clears the wire_prov slab.  Total: default 2/2,
     trace 81/81 (was 60/60).
   - WL side: `wl/THVMLink/Tests/multicomputation.wlt` gains two
-    tests -- `"consumed"` key present + every consumed id is a valid
+    tests - `"consumed"` key present + every consumed id is a valid
     earlier event id (DAG property), and `TCausalGraph` returns a
     directed acyclic `Graph[]` with the expected vertex / edge count.
     Total: 6/6 (was 4/4); still skips with 0-tests under a trace-free
@@ -800,7 +800,7 @@ already-wired `interact_*` functions, but a handful are inline like
 ### Acceptance gate verified
 
 `_wnf` in the default build (no `-DTHVM_TRACE`) is **4025
-instructions** -- was 4022 before this work.  The +3 instructions
+instructions** - was 4022 before this work.  The +3 instructions
 come from the [F_OP2_NUM frame
 refactor](#m1-consumed-fix-f_op2_num-frame): stashing the WHNF'd x
 on the heap at `loc + 0` before pushing the frame, so the inline
@@ -814,7 +814,7 @@ expands to `((void)0)`.
 
 `WIRE_PROV_BUMP` stamps `wire_prov[loc] = ITRS - 1`.  Under the
 standard pattern `ITRS++; multi_emit(...); heap_set(...);`, this is
-the id of the event whose `multi_emit` just fired -- correct.
+the id of the event whose `multi_emit` just fired - correct.
 
 A handful of rules emit *after* their heap mutations:
 [src/interact/dsu_num.c](../../src/interact/dsu_num.c),
@@ -833,7 +833,7 @@ We do **not** fix this at M1.  Reordering the four `dsu_*`/`ddu_*`
 files to put `ITRS++` at the head was tried and rejected: it added
 +22 instructions to default `_wnf` (4022 -> 4044), violating the
 load-bearing default-build gate.  The wnf-inline rules can't be
-trivially reordered either -- they sit inside the WHNF stack machine
+trivially reordered either - they sit inside the WHNF stack machine
 and their heap_sets are intertwined with frame bookkeeping.
 
 Acceptable for M1 because:
@@ -863,14 +863,14 @@ field would be ignored by the default build.
   | gen`).  M1 only ships `consumed[]`.  Rationale: the causal graph
   is already buildable from `consumed[]` alone (edge `F -> E` iff
   some loc in `E.consumed` was last stamped by `F`).  `produced[]`
-  is a denormalisation -- helpful for token-event graphs (M3+) but
+  is a denormalisation - helpful for token-event graphs (M3+) but
   not load-bearing here.  Recoverable from `consumed[]` + the heap
   walk at the end of the trace.
 - **No `gen` field on wires yet.**  `wire_prov[loc]` is a single
   `u32` storing the producer event id, not `(event_id, gen)`.  As
   long as we're not running the Cheney GC during a traced reduction
-  -- and the M1 use case (WL `TMultiTrace[expr]`) typically
-  doesn't -- locs don't get reused, so the gen field would always be
+  (and the M1 use case, WL `TMultiTrace[expr]`, typically doesn't),
+  locs don't get reused, so the gen field would always be
   0.  Add when M3 collisions show up.
 - **`consumed[2]` not `consumed[MULTI_MAX_PORTS]`.**  Two slots is
   enough for every binary active pair we emit today; if a future rule

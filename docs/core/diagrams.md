@@ -39,10 +39,10 @@ The examples below come from [`wl/Examples/`](../../wl/Examples/)
 and are rendered by `make wl-examples`. Each PNG shows the heap
 AS CONSTRUCTED, pre-reduction.
 
-### 1. `sup-of-eras` — `SUP(ERA, ERA)`
+### 1. `sup-of-eras` - `SUP(ERA, ERA)`
 
 A SUP combining two erasers. No LAM, no cycles, no DUP. Purely
-producer → consumer flow.
+producer -> consumer flow.
 
 ![sup-of-eras](images/diagrams/sup-of-eras.png)
 
@@ -50,7 +50,7 @@ Two ERA disks feed SUP's L and R input slots. SUP's result
 dangles at the bottom (root, no carrier, so a synthetic `p0`
 wire).
 
-### 2. `identity` — `λx. x`
+### 2. `identity` - `λx. x`
 
 A single LAM whose body is a VAR back to its own binder.
 
@@ -62,7 +62,7 @@ the wire `var0`. That shared wire is the identity self-loop,
 routed around the LAM by `Arrange["Grid"]`. The dangling `p0`
 wire would be the LAM's principal if it were consumed.
 
-### 3. `era-app` — `APP(ERA, λx. x)`
+### 3. `era-app` - `APP(ERA, λx. x)`
 
 The identity applied to an eraser.
 
@@ -75,7 +75,7 @@ above APP on the right: its two aux ports at the top form the
 at the bottom drops into APP's x slot. APP's result `p1`
 dangles at the bottom.
 
-### 4. `k-combinator` — `λx. λy. x`
+### 4. `k-combinator` - `λx. λy. x`
 
 Two nested LAMs; only `x` is used, `y` is discarded.
 
@@ -88,7 +88,7 @@ binder and reappears inside LAM@1 as its body aux (since LAM@1's
 body is `x` = VAR(0)). LAM@1's own binder `var1` dangles unused
 (`y` never appears in the body).
 
-### 5. `nested-apps` — `APP(λx.x, APP(λy.y, ERA))`
+### 5. `nested-apps` - `APP(λx.x, APP(λy.y, ERA))`
 
 Two stacked applications with identities.
 
@@ -98,7 +98,7 @@ Two identity LAMs, each with its own `var<base>` self-loop at
 the top. Each sits in an APP's arg slot, principal dropping
 into that slot. The outer APP's f slot holds the inner APP.
 
-### 6. `dup-sup-annihilate` — `λx. SUP(DP0(x), DP1(x)) applied to ERA`
+### 6. `dup-sup-annihilate` - `λx. SUP(DP0(x), DP1(x)) applied to ERA`
 
 Uses the DUP/SUP interaction.
 
@@ -110,14 +110,14 @@ and R inputs. ERA sits on the left. The green LAM's identity
 self-loop routes `var0`; its principal flows down through the
 SUP/DUP chain.
 
-### 7. `church-1` — `λs. λz. s z`
+### 7. `church-1` - `λs. λz. s z`
 
 Church numeral 1. Uses `s` once, so no DUP is needed, but the
 variable reference spans two LAM scopes.
 
 ![church-1](images/diagrams/church-1.png)
 
-### 8. `church-2` — `λs. dup{s0,s1}=s; λz. s0 (s1 z)`
+### 8. `church-2` - `λs. dup{s0,s1}=s; λz. s0 (s1 z)`
 
 Church numeral 2. Uses `s` twice, so DUP splits it explicitly.
 
@@ -128,7 +128,7 @@ DUP that takes `s` as its body and splits it into `s0`
 (`dup1_dp0_lab1`) and `s1` (`dup1_dp1_lab1`) for each of the two
 uses.
 
-### 9. `church-2-applied` — `church-2 f x`
+### 9. `church-2-applied` - `church-2 f x`
 
 Church 2 applied to two arguments. Largest example.
 
@@ -162,10 +162,10 @@ ports end up on the same wire iff they are meant to connect.
 
 Additional named wires:
 
-- `binderWire[base]` = `"var<base>"` — the output end of a LAM's
+- `binderWire[base]` = `"var<base>"` - the output end of a LAM's
   binder port; VAR cells with `val = base` collapse onto this
   wire.
-- Synthetic `"p<base>"` — used when an agent has no principal
+- Synthetic `"p<base>"` - used when an agent has no principal
   carrier cell in the heap (it's the root term). The wire just
   dangles in the diagram.
 
@@ -188,7 +188,7 @@ For `Arrange["Grid"]` to route every arrow top-to-bottom and for
 
 ## Per-agent port structure
 
-### LAM — λ
+### LAM - λ
 
 | DC list   | port        | wire                                      | polarity |
 |-----|-----|-----|-----|
@@ -207,7 +207,7 @@ For `Arrange["Grid"]` to route every arrow top-to-bottom and for
   agent's slot (via `principalCellOf`). Its DC position (input
   or output) is picked dynamically.
 
-### APP — application
+### APP - application
 
 | DC list   | port   | wire                                      | polarity |
 |-----|-----|-----|-----|
@@ -220,7 +220,7 @@ For `Arrange["Grid"]` to route every arrow top-to-bottom and for
 - The result port is where the APP's term is stored in another
   agent's slot. Dynamic direction.
 
-### SUP — superposition
+### SUP - superposition
 
 | DC list   | port   | wire                                      | polarity |
 |-----|-----|-----|-----|
@@ -231,7 +231,7 @@ For `Arrange["Grid"]` to route every arrow top-to-bottom and for
 Same shape as APP: both aux slots are dualed inputs, result is
 dynamic.
 
-### DUP — duplicator
+### DUP - duplicator
 
 | DC list | port   | wire                                     | polarity |
 |-----|-----|-----|-----|
@@ -239,13 +239,13 @@ dynamic.
 | output  | dp0    | `"dup<base>_dp0_lab<lab>"`              | plain    |
 | output  | dp1    | `"dup<base>_dp1_lab<lab>"`              | plain    |
 
-- `cell[base]` holds the value being duplicated — this IS DUP's
+- `cell[base]` holds the value being duplicated - this IS DUP's
   body input, and it doubles as the "principal" connection:
   DUP terms aren't stored as values anywhere, so there is no
   separate carrier cell; DP0/DP1 references carry the outputs.
 - `lab` is read from any DP0/DP1 cell pointing back at this DUP.
 
-### ERA — eraser
+### ERA - eraser
 
 Single port, dynamic direction.
 
@@ -274,7 +274,7 @@ where `slotPortType` is:
 | `DUP.body`  (offset 0)   | Input   |
 
 Every slot currently has type Input, so in practice every dynamic
-port ends up as Output (plain, at the bottom) — but the lookup
+port ends up as Output (plain, at the bottom) - but the lookup
 keeps the rule explicit.
 
 If a dynamic port's direction comes out as "Input", it is placed
