@@ -5,7 +5,7 @@ Context: WolframInstitute`THVMLink`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/ref/TContext
 Keywords: [context, runtime context, slot, snapshot, persist, heap]
-SeeAlso: [TContextSnapshot, TInitialize, TContextStrip, TTerm, Term, TReset]
+SeeAlso: [TContextSnapshot, TInitialize, TContextStrip, TTerm, Term, TReset, TContextNew, TContextList, TContextCurrent, TContextDestroy, TInContext, TContextToTermTree]
 RelatedGuides: [THVMLink]
 ---
 
@@ -15,12 +15,12 @@ RelatedGuides: [THVMLink]
 
 <code>[TContext]()[<|"Root" -> *root*, "Cells" -> *cells*, …|>]</code> represents a portable snapshot of a runtime context.
 
-<!-- #| annotation: 26.10.19: Two roles share the head: TContext[slot] is the handle defined in Kernel/Context.wl (summary box in Format.wl), and TContext[<|...|>] is the snapshot container of Kernel/Heap.wl, which has no summary box. TContextNew, TContextCurrent, TContextList, TContextDestroy, TInContext and $TContext have no reference pages yet, so they are written as code rather than linked. Building terms inside a second context is not shown: Term, THeapRead and the other heap walkers read the current context, not the term's own, so a term from another slot reads the wrong heap. TInContext with an unallocated slot silently stays in the current context. -->
+<!-- #| annotation: 26.10.19: Two roles share the head: TContext[slot] is the handle defined in Kernel/Context.wl (summary box in Format.wl), and TContext[<|...|>] is the snapshot container of Kernel/Heap.wl, which has no summary box. $TContext has no reference page yet, so it is written as code rather than linked. Building terms inside a second context is not shown: Term, THeapRead and the other heap walkers read the current context, not the term's own, so a term from another slot reads the wrong heap. TInContext with an unallocated slot silently stays in the current context. -->
 
 ## Details & Options
 
 - A runtime context holds a heap, a book heap, named definitions, tensors, compiled kernels and compute backends.
-- Slot 0 is the default context, which every computation uses unless another one is current. `TContextNew[]` allocates slots 1 through 15, `TInContext[ctx, expr]` evaluates *expr* with *ctx* current, `TContextCurrent[]` gives the current context and `TContextDestroy[ctx]` frees a context other than slot 0.
+- Slot 0 is the default context, which every computation uses unless another one is current. <code>[TContextNew]()[]</code> allocates slots 1 through 15, <code>[TInContext]()[*ctx*, *expr*]</code> evaluates *expr* with *ctx* current, <code>[TContextCurrent]()[]</code> gives the current context, <code>[TContextList]()[]</code> lists the allocated contexts and <code>[TContextDestroy]()[*ctx*]</code> frees a context other than slot 0.
 - A context handle displays as a summary box with its slot, whether it is current, the size of its heap, and its numbers of tensors and kernels.
 - Every [TTerm]() records the slot of the context it was built in as its `"ctx"` property.
 - A snapshot is made by [TContextSnapshot](), restored by [TInitialize](), and stripped of its tensor data by [TContextStrip]().

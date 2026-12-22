@@ -5,7 +5,7 @@ Context: WolframInstitute`THVMLink`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/ref/TContextSnapshot
 Keywords: [snapshot, serialization, context, restore, heap]
-SeeAlso: [TContext, TInitialize, TContextStrip, Term, TReset]
+SeeAlso: [TContext, TInitialize, TContextStrip, TContextToTermTree, Term, TReset]
 RelatedGuides: [THVMLink]
 ---
 
