@@ -12,7 +12,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 ## Usage
 
-<code>[TTweeProof]()["*file*"]</code> runs the Twee prover on the TPTP (Thousands of Problems for Theorem Provers) problem in *file*, and gives an Association describing the result.
+<code>[TTweeProof]()["*file*"]</code> runs the Twee prover on the TPTP (Thousands of Problems for Theorem Provers) problem in *file*, and gives an [Association]() describing the result.
 
 <code>[TTweeProof]()["*theory*", "*theorem*"]</code> runs Twee on the problem file of a named theorem of an [AxiomaticTheory]() theory.
 

@@ -19,12 +19,12 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 - [TVampireProofObject]() runs [TVampireProof]() on the problem file of the theorem, and converts the proof with [TSZSDerivationToProofObject]().
 - The steps of the proof are keyed as in the proofs of [TFindProof](): `{"Axiom", n}`, `{"Hypothesis", n}`, `{"CriticalPairLemma", n}`, `{"SubstitutionLemma", n}` and `{"Conclusion", 1}`.
-- With `"LiftToProofObject" -> False`, the result is an Association with the keys `"Backend"`, `"Status"`, `"Goal"`, `"Axioms"`, `"ProofDataset"`, `"ProofLength"` and `"RuleHistogram"`, with the formulas as Vampire writes them.
+- With `"LiftToProofObject" -> False`, the result is an [Association]() with the keys `"Backend"`, `"Status"`, `"Goal"`, `"Axioms"`, `"ProofDataset"`, `"ProofLength"` and `"RuleHistogram"`, with the formulas as Vampire writes them.
 - With the default `"LiftToProofObject" -> True`, the formulas are parsed into expressions and the result is a [ProofObject](). Parsing takes a few seconds for each formula.
 - When Vampire finds no proof, the result is <code>[Failure]()["ExternalNoProof", …]</code>.
 - A theorem that the theory does not have issues the message `TFindProof::nothm` and gives a [Failure]().
 - The steps of a Vampire proof do not record the positions and orientations of the rewrites, so the `"ProofFunction"` of the [ProofObject]() cannot check them.
-- <code>[TFindProof]()["*theorem*", "*theory*", [Method]() -> "VampireProcess"]</code> gives the Association of `"LiftToProofObject" -> False`, and the [ProofObject]() when it is given `"LiftToProofObject" -> True`.
+- <code>[TFindProof]()["*theorem*", "*theory*", [Method]() -> "VampireProcess"]</code> gives the [Association]() of `"LiftToProofObject" -> False`, and the [ProofObject]() when it is given `"LiftToProofObject" -> True`.
 - The following options can be given:
 
 | | | |
@@ -45,7 +45,7 @@ TVampireProofObject["BooleanAxioms", "DroppingAlwaysTrue", TimeConstraint -> 5]
 
 <!-- => a ProofObject summary box, logic EquationalLogic -->
 
-With `"LiftToProofObject" -> False`, the result is an Association of the steps, with the formulas as Vampire writes them:
+With `"LiftToProofObject" -> False`, the result is an [Association]() of the steps, with the formulas as Vampire writes them:
 
 ```wl
 TVampireProofObject["BooleanAxioms", "DroppingAlwaysTrue", TimeConstraint -> 5, "LiftToProofObject" -> False]
@@ -85,7 +85,7 @@ TVampireProofObject["GroupAxioms", "LeftIdentity", TimeConstraint -> 5, "LiftToP
 
 ### LiftToProofObject
 
-With `"LiftToProofObject" -> False`, the result is an Association rather than a [ProofObject]():
+With `"LiftToProofObject" -> False`, the result is an [Association]() rather than a [ProofObject]():
 
 ```wl
 TVampireProofObject["GroupAxioms", "LeftIdentity", TimeConstraint -> 5, "LiftToProofObject" -> False]["Backend"]

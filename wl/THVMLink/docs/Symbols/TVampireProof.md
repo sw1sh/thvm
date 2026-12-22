@@ -12,7 +12,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)", "[Importi
 
 ## Usage
 
-<code>[TVampireProof]()["*file*"]</code> runs the Vampire prover on the TPTP (Thousands of Problems for Theorem Provers) problem in *file*, and gives an Association describing the result.
+<code>[TVampireProof]()["*file*"]</code> runs the Vampire prover on the TPTP (Thousands of Problems for Theorem Provers) problem in *file*, and gives an [Association]() describing the result.
 
 <code>[TVampireProof]()["*theory*", "*theorem*"]</code> runs Vampire on the problem file of a named theorem of an [AxiomaticTheory]() theory.
 
@@ -28,7 +28,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)", "[Importi
 | `"Strategy"` | the Vampire strategy that found the proof |
 | `"Seconds"` | the time Vampire took |
 | `"ProofLength"` | the number of steps of the proof |
-| `"Inferences"` | the steps of the proof, one Association for each |
+| `"Inferences"` | the steps of the proof, one [Association]() for each |
 | `"RawSZS"` | the output of Vampire, in the SZS (Sutcliffe-Zimmer-Schulz) format |
 
 - Each inference has the keys `"Head"`, `"Name"`, `"Role"`, `"Formula"`, `"Rule"`, `"Status"`, `"RawSource"` and `"Parents"`. Steps that only reorient an equation are left out.

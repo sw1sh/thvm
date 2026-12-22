@@ -38,7 +38,7 @@ RelatedTutorials: ["[Finding Replacement Paths with Directed Rules](FindReplaceP
 | `"RewriteTest"` | a [Success]() or [Failure]() checking that the rewrites reproduce the path |
 | `"ProofObject"` | the [ProofObject]() the path is read from |
 
-- A list of properties gives an Association, and [All]() gives every property.
+- A list of properties gives an [Association](), and [All]() gives every property.
 - [TFindEquationalPath]() gives a [Failure]() when *thm* is not proved.
 - The following options can be given:
 
@@ -173,7 +173,7 @@ TFindEquationalPath[((a \[CircleTimes] b) \[CircleTimes] c) \[CircleTimes] d == 
 
 ---
 
-A list of properties gives an Association:
+A list of properties gives an [Association]():
 
 ```wl
 TFindEquationalPath[((a \[CircleTimes] b) \[CircleTimes] c) \[CircleTimes] d == a \[CircleTimes] (b \[CircleTimes] (c \[CircleTimes] d)), {(x_ \[CircleTimes] y_) \[CircleTimes] z_ -> x_ \[CircleTimes] (y_ \[CircleTimes] z_)}, {"Path", "Justification"}]

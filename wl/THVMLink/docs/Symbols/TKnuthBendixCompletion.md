@@ -22,7 +22,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)"]
 
 <code>[TKnuthBendixCompletion]()[*axioms*, *term*, *order*]</code> gives the normal form of *term* under the system completed with the ordering *order*.
 
-<code>[TKnuthBendixCompletion]()["*theory*", ...]</code> completes the axioms of [AxiomaticTheory]()["*theory*"].
+<code>[TKnuthBendixCompletion]()["*theory*", ...]</code> completes the axioms of <code>[AxiomaticTheory]()["*theory*"]</code>.
 
 ## Details & Options
 

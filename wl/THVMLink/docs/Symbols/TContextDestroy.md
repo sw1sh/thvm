@@ -5,7 +5,7 @@ Context: WolframInstitute`THVMLink`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/ref/TContextDestroy
 Keywords: [context, destroy, free, slot, release]
-SeeAlso: [TContext, TContextNew, TContextCurrent, TContextList, TInContext, TFree]
+SeeAlso: [TContext, TContextNew, TContextCurrent, TContextList, TInContext, TReset]
 RelatedGuides: [THVMLink]
 ---
 
@@ -17,7 +17,7 @@ RelatedGuides: [THVMLink]
 
 - *ctx* is a <code>[TContext]()[*n*]</code> handle made by <code>[TContextNew]()</code>.
 - The slot becomes free, and the next <code>[TContextNew]()</code> allocates it again.
-- Slot 0, the default context, is kept: <code>[TContextDestroy]()[[TContext]()[0]]</code> does nothing and gives 0. [TFree]() tears the default context down.
+- Slot 0, the default context, is kept: <code>[TContextDestroy]()[[TContext]()[0]]</code> does nothing and gives 0. `TFree[]` tears the default context down.
 - The slot number is given whether or not a context was allocated there, so destroying the same handle twice gives the same slot twice.
 
 ## Basic Examples

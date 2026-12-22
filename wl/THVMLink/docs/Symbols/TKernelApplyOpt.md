@@ -33,7 +33,7 @@ RelatedGuides: [THVMLink]
 - Optimizations accumulate: each one applies to the plan the previous ones left.
 - The plan changes the code the kernel compiles to, not the values it computes. It takes effect when the kernel is compiled, at its first dispatch.
 - At its first dispatch the backend for the central processing unit (CPU) adds its own default optimizations to the plan.
-- An *opt* that does not fit the plan, such as an axis out of range or a factor that does not divide the axis length, gives `Failure["opt-rejected", …]` and leaves the plan unchanged. `"PADTO"` and `"NOLOCALS"` are reserved and always rejected.
+- An *opt* that does not fit the plan, such as an axis out of range or a factor that does not divide the axis length, gives <code>[Failure]()["opt-rejected", …]</code> and leaves the plan unchanged. `"PADTO"` and `"NOLOCALS"` are reserved and always rejected.
 
 ## Basic Examples
 

@@ -15,8 +15,6 @@ RelatedGuides: [THVMLink]
 
 <code>[TContextSnapshot]()[*root*]</code> also records the term *root* as the entry point of the snapshot.
 
-<!-- #| annotation: 26.10.19: TContextToTermTree has no reference page yet, so it is written as code rather than linked. -->
-
 ## Details & Options
 
 - The snapshot holds every cell of the heap from its base up to [THeapPos](), every cell of the book heap, the data of every tensor a cell refers to, the named definitions and the states of lazy allocations. [TContext]() lists its parts.
@@ -26,7 +24,7 @@ RelatedGuides: [THVMLink]
 - Taking a snapshot reads the runtime and does not change it.
 - <code>[TInitialize]()[*snap*]</code> resets the heap, writes the cells back at the same locations, recreates the tensors, and gives the root as a live [TTerm]().
 - [TContextStrip]() replaces the tensor data by shapes and dtypes, and such a snapshot restores with `"ZeroFill" -> True`.
-- `TContextToTermTree[snap]` gives the tag-name walk of the root, as [TTermExpr]() does, from the cells of the snapshot without restoring it.
+- <code>[TContextToTermTree]()[*snap*]</code> gives the tag-name walk of the root, as [TTermExpr]() does, from the cells of the snapshot without restoring it.
 
 ## Basic Examples
 
@@ -162,7 +160,7 @@ BinaryDeserialize[BinarySerialize[snap]] === snap
 
 <!-- => True -->
 
-`TContextToTermTree` walks the root through the snapshot's cells:
+[TContextToTermTree]() walks the root through the snapshot's cells:
 
 ```wl
 TContextToTermTree[snap]

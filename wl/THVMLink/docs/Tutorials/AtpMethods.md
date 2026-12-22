@@ -327,7 +327,7 @@ TFindProof[
 ]
 ```
 
-`"SetOfSupport" -> True` starts with the background clauses active and allows only inferences with at least one parent descended from the negated conjecture; an exhausted search then gives up. `"All"` also makes every literal of the initially active clauses eligible, and `"Passive"` keeps the background clauses in the passive queue while still requiring a parent derived from the goal. `False` allows inferences between background axioms, and [Automatic]() uses the attempt's usual setting. The FindProof flags are `--fol-sos=2` for [True]() and `--fol-sos=3` for `"All"`. Premise selection and the set of support combine:
+`"SetOfSupport" -> True` starts with the background clauses active and allows only inferences with at least one parent descended from the negated conjecture; an exhausted search then gives up. `"All"` also makes every literal of the initially active clauses eligible, and `"Passive"` keeps the background clauses in the passive queue while still requiring a parent derived from the goal. [False]() allows inferences between background axioms, and [Automatic]() uses the attempt's usual setting. The FindProof flags are `--fol-sos=2` for [True]() and `--fol-sos=3` for `"All"`. Premise selection and the set of support combine:
 
 ```wl
 TFindProof[
