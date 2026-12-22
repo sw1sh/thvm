@@ -297,6 +297,7 @@ takes Vampire's order of search, each described in its section below:
 | `vorder=1` | Vampire's passive container and its generation order |
 | `vavatar=1` | on Discount lanes with AVATAR on, Vampire's AVATAR in place of the engine's |
 | `hyp_assume=1` | a TPTP `hypothesis` read as an assumption, no goal clause |
+| `split_entry=1` | with AVATAR on and `sac` off, input clauses are split as they enter the search |
 | `otter_fd=2`, `otter_fsr=1` | on Otter and limited resource lanes, simplification by the passive clauses and of the input clauses |
 | `vpp.ss`, `vpp.st`, `vpp.sd`, `vpp.sgt` | SInE in the preprocessing port in place of the formula-level one, which leaves the units in Vampire's order |
 
@@ -307,6 +308,17 @@ The decoder reads the option names of Vampire 5.0.1 and those 5.1.2
 replaced them with: `ss=on` is `ss=axioms`, `ss=on:ssat=axiom` is
 `ss=included`, and `sos=on:sosts=on` is `sos=all`. `sosat` and the other
 values of `ssat` are reported as unsupported.
+
+With `split_entry=1` an input clause waits for its turn in Vampire's
+unprocessed queue. On that turn the clauses that entered before it
+demodulate it and cut its literals, AVATAR splits what is left, and only
+then does it simplify the clauses before it, the order of
+`SaturationAlgorithm::doUnprocessedLoop`. A Discount lane has no
+simplifying clauses yet and only takes the splits in entry order. The key
+needs `vorder=1`. Without it AVATAR splits every input as it is inserted,
+before any other clause has simplified it.
+`tests/atp/atp_inproc_split_entry.sh` checks an input that the previous
+one reduces to a unit, which needs no split.
 
 ## Vampire's passive container: `THVM_FOL_VQ`
 
@@ -1936,10 +1948,9 @@ behind it, is the list of what trace-level parity still needs:
   while the engine activates a partly rewritten copy and spends its search
   under it.
 - The order the input clauses meet AVATAR when it splits at insertion
-  (`sac` off). Vampire splits them as they leave its unprocessed queue,
-  which they enter in reverse list order; the engine splits them as they
-  are inserted, in clause number order. Passing Vampire's clause numbers
-  to the engine as its tie-break would let it insert in Vampire's order.
+  (`sac` off), without `split_entry`. Vampire splits them as they leave
+  its unprocessed queue; the engine splits them as they are inserted, in
+  clause number order.
 - The order of the clauses of a formula. The engine's clausifiers list
   them in another order than Vampire's, which changes the clause numbers
   and with them the ties of the passive queues.

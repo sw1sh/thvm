@@ -1880,7 +1880,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(kws),      TPTP_CFG_FIELD(kmz),         TPTP_CFG_FIELD(age_depth),
   TPTP_CFG_FIELD(vav_fsr),  TPTP_CFG_FIELD(vav_thaw_fs),
   TPTP_CFG_FIELD(vav_pick_fs),
-  TPTP_CFG_FIELD(otter_fsr), TPTP_CFG_FIELD(otter_fd),
+  TPTP_CFG_FIELD(otter_fsr), TPTP_CFG_FIELD(otter_fd),   TPTP_CFG_FIELD(split_entry),
   TPTP_CFG_FIELD(fd_mode),
   TPTP_CFG_FIELD(bd_mode),  TPTP_CFG_FIELD(fgj),
   TPTP_CFG_FIELD(fdi),
@@ -2067,6 +2067,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "vpp.fde") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "otter_fd") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "otter_fsr") == 0 && (v < 0 || v > 1)) ||
+      (strcmp(key, "split_entry") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "hyp_assume") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "er") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "prc") == 0 && (v < 0 || v > 1)) ||

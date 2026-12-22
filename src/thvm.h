@@ -3328,6 +3328,7 @@ typedef struct {
   u8          discount;
   u8          fsr;           // forward subsumption resolution
   u8          otter_fsr;     // include retained passive side clauses
+  u8          split_entry;   // AVATAR splits an input clause on its entry turn (cnf_vgen_entry)
   u8          fsd;           // forward subsumption demodulation
   u8          bsd;           // backward subsumption demodulation
   u8          gs_on, gs_entered;

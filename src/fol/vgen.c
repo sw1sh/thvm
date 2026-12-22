@@ -94,6 +94,9 @@ typedef struct {
 } CnfVgFd;
 
 #define CNF_VG_NO_FD 0xFFFFFFFFu
+// CnfVgNew.bd past the backward replacements (1 + is_sub): an input shortened
+// on its entry turn (cnf_vgen_entry_fsr).
+#define CNF_VG_SIMPLIFIED 3u
 
 #define CNF_VG_UNPACKED   0xFFFFFFFFu
 #define CNF_VG_PACK_DEPTH 1024u
@@ -2243,7 +2246,10 @@ static void cnf_vg_turn(CnfState *s, CnfVgen *vg, const CnfVgNew *e, u8 turn) {
   u8 goal_saved = s->goal_next;
   s->goal_next |= e->goal;
   vg->turning = 1u;
-  if (e->bd) {
+  if (e->bd == CNF_VG_SIMPLIFIED) {
+    vg->snap_ok = 0u;
+    cnf_consider(s, c, e->rule, e->pa, e->pb);
+  } else if (e->bd) {
     // A backward replacement keeps the number it took when it was built.
     vg->cur = e->num;
     cnf_bdem_turn(s, e->pa, e->pb, c, e->asum, (u8)(e->bd - 1u), turn);
@@ -2922,10 +2928,10 @@ static u8 cnf_vg_input_eq(const CnfState *s) {
 // container (Saturation/SaturationAlgorithm.cpp:1186-1213): one rewrite
 // by a clause that entered before it (ForwardDemodulation::perform,
 // here cnf_vstep) sends the replacement to the queue behind the inputs,
-// and when the input stays, Otter's onClauseRetained lets it rewrite
-// them (Saturation/Otter.cpp:64-69).  Clauses still to enter are parked,
-// so no rule of theirs applies.
-static void cnf_vgen_entry_demod(CnfState *s, u32 id) {
+// 1 when it did.  When the input stays, Otter's onClauseRetained lets it
+// rewrite the others (Saturation/Otter.cpp:64-69, cnf_vg_entry_turn).
+// Clauses still to enter are parked, so no rule of theirs applies.
+static u8 cnf_vgen_entry_rewrite(CnfState *s, u32 id) {
   cnf_otter_sync(s);
   FolClause *c = s->clauses[id];
   u32        best = ~0u;
@@ -2933,7 +2939,7 @@ static void cnf_vgen_entry_demod(CnfState *s, u32 id) {
   FolClause *d = cnf_vstep(s, c, s->cassume[id], &best);
   if (d != NULL && cnf_aset_subset(s, s->cassume[s->ueq[best]], s->cassume[id])) {
     cnf_bdem_replace(s, s->ueq[best], id, c, d, 1u, s->n, mark, gc_snap, kbo_snap);
-    return;
+    return 1u;
   }
   if (d != NULL) {
     fol_clause_free(d);
@@ -2941,9 +2947,49 @@ static void cnf_vgen_entry_demod(CnfState *s, u32 id) {
   cnf_reclaim(mark, gc_snap, kbo_snap);
   if (g_cnf_late) {
     s->status = ATP_ABORTED;
-    return;
+    return 1u;
   }
-  cnf_backward_demod(s, id);
+  return 0u;
+}
+
+// Subsumption resolution of an entering input. The shorter clause waits
+// behind the other inputs like any replacement (forwardSimplify, addNewClause).
+static u8 cnf_vgen_entry_fsr(CnfState *s, CnfVgen *vg, u32 id) {
+  if (!s->fsr) {
+    return 0u;
+  }
+  u64          mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  u32          side = FOL_NO_PARENT;
+  CnfClauseSig sig;
+  cnf_stored_sig(s, id, &sig);
+  FolClause *d = cnf_fsr_shorten_ex(s, s->clauses[id], s->cassume[id], &side, 0u, &sig);
+  if (g_cnf_late) {
+    fol_clause_free(d);
+    s->status = ATP_ABORTED;
+    return 1u;
+  }
+  if (d == NULL) {
+    return 0u;
+  }
+  if (!vt_grow((void **)&vg->pend, &vg->cap_pend, vg->n_pend + 1u, sizeof(CnfVgNew))) {
+    fol_clause_free(d);
+    return 0u;
+  }
+  cnf_retire(s, id);
+  u32 at = cnf_vg_pack_clause(vg, d);
+  if (at != CNF_VG_UNPACKED) {
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+  }
+  vg->pend[vg->n_pend++] = (CnfVgNew){ .c = d, .rule = FOL_INF_RESOLVE, .pa = side, .pb = id,
+                                       .num = cnf_vg_built(vg), .at = at, .fd = CNF_VG_NO_FD,
+                                       .bd = CNF_VG_SIMPLIFIED };
+  return 1u;
+}
+
+// Vampire splits a clause as it leaves the unprocessed queue, simplified
+// (SaturationAlgorithm.cpp:912-990): the inputs are stored whole until then.
+static u8 cnf_split_waits(const CnfState *s) {
+  return s->split_entry && s->vgen != NULL && !s->vgen->entered;
 }
 
 // An input waiting for its entry turn is in no demodulation index yet:
@@ -2978,6 +3024,27 @@ static void cnf_vg_bd_fill(CnfState *s, CnfVgen *vg, const u8 *hid) {
 
 static void cnf_vg_entry_turn(CnfState *s, CnfVgen *vg, u32 i);
 
+// Discount simplifies a clause when it is selected, so there an input only
+// splits on its entry turn.
+static void cnf_vg_split_inputs(CnfState *s) {
+  u32 n = s->n, n_order = s->n_entry_order;
+  u8 *seen = s->split_entry && !s->sac && s->avatar_on ? (u8 *)calloc((size_t)n + 1u, 1u) : NULL;
+  if (seen == NULL) {
+    return;
+  }
+  for (u32 k = 0u; k < n_order + n && s->status == ATP_RUNNING; k++) {
+    u32 i = k < n_order ? s->entry_order[k] : n_order + n - 1u - k;
+    if (i >= n || seen[i]) {
+      continue;
+    }
+    seen[i] = 1u;
+    if (s->clauses[i] != NULL && !s->cpicked[i] && !s->cstale[i] && s->cassume[i] == 0u) {
+      (void)cnf_given_split(s, i);
+    }
+  }
+  free(seen);
+}
+
 static void cnf_vgen_entry(CnfState *s) {
   CnfVgen *vg = s->vgen;
   vg->entered = 1u;
@@ -2993,6 +3060,7 @@ static void cnf_vgen_entry(CnfState *s) {
   // through it (addInputSOSClause, SaturationAlgorithm.cpp:643-690); the
   // other inputs still take their turn.
   if (s->discount || (s->n_active != 0u && !s->sos_on) || s->n == 0u) {
+    cnf_vg_split_inputs(s);
     cnf_vg_bd_fill(s, vg, NULL);
     if (s->fdi != NULL) {
       for (u32 i = 0; i < s->n; i++) {
@@ -3014,7 +3082,7 @@ static void cnf_vgen_entry(CnfState *s) {
       continue;
     }
     if (s->clauses[i] != NULL && !s->cstale[i] &&
-        (s->cpicked[i] || (s->cassume[i] == 0u && s->trace[i].rule == FOL_INF_INPUT))) {
+        (s->cpicked[i] || (s->cassume[i] == 0u && (s->split_entry || s->trace[i].rule == FOL_INF_INPUT)))) {
       s->cstale[i] = 1u;
       hid[i] = s->cpicked[i] ? 1u : 2u;
     }
@@ -3062,11 +3130,21 @@ static void cnf_vg_entry_turn(CnfState *s, CnfVgen *vg, u32 i) {
   s->cstale[i] = 0u;
   if (g_cnf_late) {
     s->status = ATP_ABORTED;
-  } else if (s->clauses[i] != NULL && !s->bs_off) {
+  }
+  if (s->split_entry && s->status == ATP_RUNNING && s->clauses[i] != NULL &&
+      (cnf_vgen_entry_fsr(s, vg, i) || (s->otter_fd == 2u && cnf_vgen_entry_rewrite(s, i)) ||
+       (!s->sac && cnf_given_split(s, i)))) {
+    if (i < vg->n_waiting) {
+      vg->waiting[i] = 0u;
+    }
+    return;
+  }
+  if (s->status == ATP_RUNNING && s->clauses[i] != NULL && !s->bs_off) {
     cnf_backward_subsume(s, i);
   }
-  if (s->otter_fd == 2u && s->status == ATP_RUNNING && s->clauses[i] != NULL) {
-    cnf_vgen_entry_demod(s, i);
+  if (s->otter_fd == 2u && s->status == ATP_RUNNING && s->clauses[i] != NULL &&
+      (s->split_entry || !cnf_vgen_entry_rewrite(s, i))) {
+    cnf_backward_demod(s, i);
   }
   if (i < vg->n_waiting) {
     vg->waiting[i] = 0u;

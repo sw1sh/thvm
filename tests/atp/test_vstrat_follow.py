@@ -62,6 +62,13 @@ class Follow(unittest.TestCase):
             self.assertIn("sos=3", keys(options))
         self.assertFalse([k for k in keys("sosts=on") if k.startswith("sos=") and k != "sos=0"])
 
+    def test_inputs_split_on_their_entry_turn(self):
+        for strategy in ("dis+10_1024_10", "lrs+10_1_10"):
+            self.assertIn("split_entry=1", vstrat.spec(vstrat.follow(decode(strategy))).split(","))
+        for strategy in ("dis+10_1024_av=off_10", "lrs+10_1_sac=on_10"):
+            keys = vstrat.spec(vstrat.follow(decode(strategy))).split(",")
+            self.assertFalse([k for k in keys if k == "split_entry=1"])
+
     def test_initializer(self):
         init = vstrat.cinit("check", vstrat.follow(decode("lrs+10_4_tgt=full:ss=included:sgt=8_10")))
         for field in (".vorder = 1", ".hyp_assume = 1", ".otter_fd = 2", ".ss = 2", ".sgt = 8", ".st = 1.0f"):

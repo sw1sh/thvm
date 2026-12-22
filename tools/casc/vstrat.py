@@ -967,7 +967,7 @@ def spec(c):
             "goal_tier", "sine", "lpo", "fsr", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
             "rev_pol", "kws", "kmz", "age_depth", "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10",
             "input_eq_resolution", "sos", "unfold_defs", "updr_off", "tgt", "vq", "vorder", "hyp_assume", "otter_fd",
-            "otter_fsr", "lcm", "drc", "doe", "bs_off",
+            "otter_fsr", "split_entry", "lcm", "drc", "doe", "bs_off",
             "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "alpa", "aac_none", "amm_off", "anc", "acc", "add",
             "vpp.tgt", "vpp.gsp", "vpp.ins", "vpp.fde", "vpp.updr", "vpp.erd", "vpp.ss", "vpp.sd", "vpp.sgt",
             "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"]
@@ -1009,6 +1009,8 @@ def follow(c):
         c["otter_fd"] = 2
         if c["fsr"]:
             c["otter_fsr"] = 1
+    if c.get("avatar") and not c.get("sac"):
+        c["split_entry"] = 1
     if c.get("fsine") is not None:
         tolerance, depth, generality, included = c["fsine"]
         c["vpp.ss"], c["vpp.st"], c["vpp.sd"], c["vpp.sgt"] = 2 if included else 1, tolerance, depth, generality
@@ -1210,7 +1212,7 @@ def cinit(name, c):
     for k in ("s2a", "s2a_formula", "s2pl", "s2agt", "slsq", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
               "rev_pol", "age_depth",
               "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
-              "hyp_assume", "otter_fd", "otter_fsr",
+              "hyp_assume", "otter_fd", "otter_fsr", "split_entry",
               "lcm", "drc", "doe", "bs_off", "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "alpa", "aac_none",
               "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
         if c.get(k):

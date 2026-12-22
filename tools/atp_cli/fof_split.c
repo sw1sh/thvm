@@ -3026,6 +3026,7 @@ typedef struct {
   u8     kmz;         // give weight 0 to a maximal nonconstant function
   u8     age_depth;   // 1 derivation-depth age queue ((age, pri, id) min-heap)
   u8     otter_fsr;   // forward subsumption resolution with passive side clauses
+  u8     split_entry; // AVATAR splits the inputs on their entry turns, simplified (needs vorder)
   u8     otter_fd;    // 1 retained passive units, 2 also normalize backward replacements
   u8     fd_mode;     // forward demodulation: 0 all, 1 preordered, 2 off
   u8     bd_mode;     // backward demodulation: 0 all, 1 preordered, 2 off
@@ -4493,6 +4494,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   s->context_subsumption = cfg->context_subsumption;
   s->otter_fd = s->discount ? 0u : cfg->otter_fd;
   s->otter_fsr = cfg->otter_fsr && !s->discount;
+  s->split_entry = cfg->split_entry;
   long sos_mode = fof_env_long("THVM_FOL_SOS", 0);
   if (cfg->sos != 0 && (g_embedded_active || getenv("THVM_FOL_SOS") == NULL)) {
     sos_mode = cfg->sos;

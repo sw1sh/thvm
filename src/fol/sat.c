@@ -221,6 +221,8 @@ static void cnf_lrs_order_free(CnfLrsOrder *o);
 static void cnf_vgen_free(CnfState *s);
 static u8   cnf_vgen_older(const CnfState *s, u32 a, u32 b);
 static u8   cnf_vgen_consider_raw(CnfState *s);
+static u8   cnf_split_waits(const CnfState *s);
+static u8   cnf_given_split(CnfState *s, u32 given_id);
 static u8   cnf_vgen_turn(CnfState *s);
 static u8   cnf_vgen_step(CnfState *s, FolClause *c, FolClause *d, u32 unit);
 static void cnf_vgen_fd_restore(CnfState *s, FolClause *c);
@@ -3864,7 +3866,7 @@ static i32 cnf_store_sig(CnfState *s, FolClause *c, FolInference rule, u32 paren
       return id;
     }
   }
-  if (!s->sac) {
+  if (!s->sac && !cnf_split_waits(s)) {
     i32 sp = cnf_try_split(s, c, rule, parent_a, parent_b, goal_force, -1, 0u);
     if (sp == -2) {
       sp = cnf_vav_nonsplit(s, c, rule, parent_a, parent_b, goal_force, -1);
@@ -13637,6 +13639,9 @@ fn AtpStatus cnf_step(CnfState *s) {
 
   if (s->vgen != NULL && !s->vgen->entered) {
     cnf_vgen_entry(s);
+    if (s->status == ATP_RUNNING && s->vav_on && s->vav_dirty) {
+      cnf_vav_recompute(s);
+    }
     if (s->status != ATP_RUNNING) {
       return s->status;
     }
