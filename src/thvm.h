@@ -1560,6 +1560,9 @@ fn void heap_perm_reset(void);
 fn int  gc_enabled(void);
 fn u64  gc_from_start(void);
 fn u64  gc_from_end(void);
+fn u64  heap_end(void);
+fn void heap_host_end_set(u64 end);
+fn void thvm_register_core_prims(void);
 // First cell of the live heap: the active semi-space's first node cell, 0
 // without the collector.  After an odd number of collections the live cells
 // sit in the high half and the low half is dead, so a heap walk starts here.

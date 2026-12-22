@@ -3541,7 +3541,9 @@ EXTERN_C DLLEXPORT int thvm_wl_aot_run(WolframLibraryData libData,
   const char *nm   = MArgument_getUTF8String(args[1]);
   u64 input        = (u64)MArgument_getInteger(args[2]);
 
+  THVM_WL_RECOVER(aot_run);
   u64 result = thvm_aot_load_and_run(path, nm, input);
+  THVM_WL_DONE();
 
   if (libData != NULL && libData->UTF8String_disown != NULL) {
     libData->UTF8String_disown((char *)path);
@@ -3564,7 +3566,9 @@ EXTERN_C DLLEXPORT int thvm_wl_aot_run4(WolframLibraryData libData,
   u64 in2 = (u64)MArgument_getInteger(args[4]);
   u64 in3 = (u64)MArgument_getInteger(args[5]);
 
+  THVM_WL_RECOVER(aot_run4);
   u64 result = thvm_aot_load_and_run4(path, nm, in0, in1, in2, in3);
+  THVM_WL_DONE();
 
   if (libData != NULL && libData->UTF8String_disown != NULL) {
     libData->UTF8String_disown((char *)path);
@@ -3616,9 +3620,8 @@ EXTERN_C DLLEXPORT int thvm_wl_term_new_book_ctr(WolframLibraryData libData,
 // Phase 7 iter J + Q: parallel-pool variant.  Args:
 //   [path, name, n_threads, arg0, arg1, arg2, arg3]
 // Dispatches the AOT'd def through aot_run_parallel with n_threads
-// workers via the dylib's pooled run entry.  iter Q's per-worker
-// CURRENT_WNF_STATE init in aot_worker_main makes spawned pthreads
-// safe for AOT bodies that re-enter wnf.
+// workers.  Each worker's own CURRENT_WNF_STATE (aot_worker_main) makes
+// bodies that re-enter wnf safe.
 EXTERN_C DLLEXPORT int thvm_wl_aot_run4_pooled(WolframLibraryData libData,
                                                 mint argc, MArgument *args,
                                                 MArgument res) {

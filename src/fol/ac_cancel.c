@@ -138,7 +138,7 @@ static void cnf_ac_close(CnfState *s, const CnfAcPlan *p, u32 pos, u32 neg,
                          u32 assoc, u32 comm, u8 reverse) {
   // As in unit-resulting resolution, no collection point occurs inside
   // the inference. Reserve space for path copies and the closing rename.
-  u64 limit = gc_enabled() ? gc_from_end() : thvm_heap_cells();
+  u64 limit = heap_end();
   u64 mark  = HEAP_NEXT;
   if (mark >= limit || limit - mark < 512u * (p->n + 1u)) {
     return;

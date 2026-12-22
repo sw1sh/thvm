@@ -1,8 +1,8 @@
 // src/aot/build.c -- compile one def to a dylib and run it.  The emitted
 // program (emit.c) follows the embedded runtime source in one TU (translation
 // unit) and is built with the CPU JIT's compiler (cpu_cc) into
-// /tmp/aot_<name>_<hash>.dylib, cached by content.  The run entries take the
-// host's TContext, so the dylib works on the host's heap, DEFS and callbacks.
+// /tmp/aot_<name>_<hash>.dylib, cached by content.  Its run entry takes an
+// AotHost (worker.c), so the dylib works on the host's heap and definitions.
 
 #ifndef THVM_AOT_BUILD_INCLUDED
 #define THVM_AOT_BUILD_INCLUDED
@@ -33,7 +33,7 @@ static u64 aot_fnv1a64(const char *s) {
   return h;
 }
 
-// The dylib's source: runtime, emitted program, run entries.  Caller frees.
+// The dylib's source: runtime, emitted program, run entry.  Caller frees.
 fn char *aot_wrap_emit_for_dylib(const char *emit_src,
                                  const char *name) {
   size_t cap = (size_t)thvm_runtime_src_len + strlen(emit_src)
@@ -44,17 +44,8 @@ fn char *aot_wrap_emit_for_dylib(const char *emit_src,
   int n = snprintf(out, cap,
     "// auto-wrapped by thvm_aot_compile_to_dylib for \"%s\"\n"
     "//\n"
-    "// Shared-heap dylib (Phase 6 iter A + X): the thvm runtime\n"
-    "// (src/thvm.c flattened) is INLINED at the top of this file.\n"
-    "// Static-inline helpers must live in the same translation\n"
-    "// unit to be reachable from the per-program emit, so linking\n"
-    "// against a precompiled .o would require an extern-ifying\n"
-    "// refactor of `fn = static inline` -- deferred.  At run()\n"
-    "// entry the host's CURRENT_CTX is wired in so every helper\n"
-    "// operates on the SAME heap, DEFS, ITRS, callback tables as\n"
-    "// the host.\n"
-    "//\n"
-    "// Host calls: aot_program_%s_run(host_ctx, input_term).\n"
+    "// The runtime (src/thvm.c with its includes inlined) comes first, since its\n"
+    "// helpers are static inline.  The host calls aot_program_%s_run.\n"
     "\n"
     "// === BEGIN inlined thvm runtime ===\n",
     name, name);
@@ -81,57 +72,15 @@ fn char *aot_wrap_emit_for_dylib(const char *emit_src,
   pos += emit_len;
   out[pos] = '\0';
 
-  // Run entries: the host passes its CURRENT_CTX and up to 4 input Terms.
   int m = snprintf(out + pos, cap - pos,
     "\n"
-    "u64 aot_program_%s_run(void *host_ctx, u64 in0, u64 in1, u64 in2, u64 in3) {\n"
-    "  // Point this dylib's CURRENT_CTX pointer at the host's\n"
-    "  // TContext struct.  All subsequent runtime calls inline'd\n"
-    "  // from src/thvm.c read/write through CURRENT_CTX, so they\n"
-    "  // operate on the host's HEAP / DEFS / ITRS / callbacks /\n"
-    "  // device buffers.  No thvm_init -- that would re-zero the\n"
-    "  // host's state.\n"
-    "  CURRENT_CTX = (TContext *)host_ctx;\n"
-    "  // Bind the calling thread's TLS WNF spine to the shared\n"
-    "  // ctx's wnf_state.  Required because the dispatch fast-path\n"
-    "  // calls wnf() on non-WHNF inputs (TAG_OP2/TAG_REF/etc.) --\n"
-    "  // wnf reads CURRENT_WNF_STATE which is per-thread TLS.  The\n"
-    "  // dylib has its own TLS slot, zero-initialised; bind it now.\n"
-    "  CURRENT_WNF_STATE = &CURRENT_CTX->wnf_state;\n"
-    "  // Populate this dylib's static PRIM_TABLE with the core\n"
-    "  // primitives (THVM_PRIM_PRI, etc.).  The host already did\n"
-    "  // this during its own thvm_init, but the dylib's #include\n"
-    "  // \"src/thvm.c\" gave it a SEPARATE static PRIM_TABLE -- so\n"
-    "  // a TPri redex inside the AOT'd code would otherwise miss\n"
-    "  // the core PRI prim and refuse to fire.  Call once per run;\n"
-    "  // re-registration is idempotent (same C function pointers).\n"
-    "  thvm_register_core_prims();\n"
+    "u64 aot_program_%s_run(const AotHost *host, u32 n_threads,\n"
+    "                       u64 in0, u64 in1, u64 in2, u64 in3) {\n"
     "  AotProgram p;\n"
     "  aot_program_%s_register(&p);\n"
-    "  AotTask root = aot_make_task(FN_%s, AOT_RET_ROOT,\n"
-    "                                (Term)in0, (Term)in1, (Term)in2, (Term)in3);\n"
-    "  Term r = aot_run_serial(&p, root);\n"
-    "  return (u64)r;\n"
-    "}\n"
-    "\n"
-    "// Phase 7 iter J: parallel variant -- runs the AOT'd def via the\n"
-    "// work-stealing pool with n_threads workers.  n_threads <= 1\n"
-    "// short-circuits to aot_run_serial inside aot_run_parallel.\n"
-    "// iter Q wired per-worker CURRENT_WNF_STATE in aot_worker_main\n"
-    "// so spawned pthreads no longer SEGV on wnf re-entry.\n"
-    "u64 aot_program_%s_run_pooled(void *host_ctx, u32 n_threads,\n"
-    "                              u64 in0, u64 in1, u64 in2, u64 in3) {\n"
-    "  CURRENT_CTX = (TContext *)host_ctx;\n"
-    "  CURRENT_WNF_STATE = &CURRENT_CTX->wnf_state;\n"
-    "  thvm_register_core_prims();\n"
-    "  AotProgram p;\n"
-    "  aot_program_%s_register(&p);\n"
-    "  AotTask root = aot_make_task(FN_%s, AOT_RET_ROOT,\n"
-    "                                (Term)in0, (Term)in1, (Term)in2, (Term)in3);\n"
-    "  Term r = aot_run_parallel(&p, root, n_threads);\n"
-    "  return (u64)r;\n"
+    "  AotTask root = aot_make_task(FN_%s, AOT_RET_ROOT, in0, in1, in2, in3);\n"
+    "  return aot_run_hosted(&p, host, root, n_threads);\n"
     "}\n",
-    name, name, name,
     name, name, name);
 
   if (m < 0 || (size_t)m >= cap - pos) { free(out); return NULL; }
@@ -318,11 +267,12 @@ fn char *thvm_aot_compile_to_dylib(u32 def_id, const char *name) {
   return cpu_jit_publish(tmp_path, dyl_path) ? strdup(dyl_path) : NULL;
 }
 
-// Calls the dylib's aot_program_<name>_run(CURRENT_CTX, in0..in3) (unused
-// inputs 0) and returns the result Term, or 0 on failure.  The handle is never
-// closed: dlopen of the same path returns the same refcounted handle.
-fn u64 thvm_aot_load_and_run4(const char *dylib_path, const char *name,
-                               u64 in0, u64 in1, u64 in2, u64 in3) {
+// Runs the dylib's program on n_threads workers (serially when n_threads <= 1),
+// unused inputs 0; the result Term, or 0 when the dylib does not load.  The
+// handle is never closed: dlopen of the same path returns the same one.
+fn u64 thvm_aot_load_and_run4_pooled(const char *dylib_path, const char *name,
+                                     u32 n_threads,
+                                     u64 in0, u64 in1, u64 in2, u64 in3) {
   if (!dylib_path || !name) return 0;
 
   void *h = dlopen(dylib_path, RTLD_NOW | RTLD_LOCAL);
@@ -334,7 +284,7 @@ fn u64 thvm_aot_load_and_run4(const char *dylib_path, const char *name,
 
   char sym[256];
   snprintf(sym, sizeof sym, "aot_program_%s_run", name);
-  typedef u64 (*RunFn)(void *, u64, u64, u64, u64);
+  typedef u64 (*RunFn)(const AotHost *, u32, u64, u64, u64, u64);
   RunFn run = (RunFn)dlsym(h, sym);
   if (!run) {
     fprintf(stderr, "thvm_aot_load_and_run: dlsym %s failed: %s\n",
@@ -343,39 +293,18 @@ fn u64 thvm_aot_load_and_run4(const char *dylib_path, const char *name,
     return 0;
   }
 
-  return run((void *)CURRENT_CTX, in0, in1, in2, in3);
+  AotHost host = {CURRENT_CTX, heap_end(), thvm_heap_exhaust_jmp};
+  return run(&host, n_threads, in0, in1, in2, in3);
 }
 
-// One input (C tests, the Wolfram bridge's integer entry).
+fn u64 thvm_aot_load_and_run4(const char *dylib_path, const char *name,
+                              u64 in0, u64 in1, u64 in2, u64 in3) {
+  return thvm_aot_load_and_run4_pooled(dylib_path, name, 1, in0, in1, in2, in3);
+}
+
 fn u64 thvm_aot_load_and_run(const char *dylib_path, const char *name,
-                              u64 input) {
+                             u64 input) {
   return thvm_aot_load_and_run4(dylib_path, name, input, 0, 0, 0);
-}
-
-// Likewise through aot_program_<name>_run_pooled, on n_threads workers
-// (serial when n_threads <= 1).
-fn u64 thvm_aot_load_and_run4_pooled(const char *dylib_path,
-                                      const char *name,
-                                      u32 n_threads,
-                                      u64 in0, u64 in1, u64 in2, u64 in3) {
-  if (!dylib_path || !name) return 0;
-  void *h = dlopen(dylib_path, RTLD_NOW | RTLD_LOCAL);
-  if (!h) {
-    fprintf(stderr, "thvm_aot_load_and_run_pooled: dlopen %s failed: %s\n",
-            dylib_path, dlerror());
-    return 0;
-  }
-  char sym[256];
-  snprintf(sym, sizeof sym, "aot_program_%s_run_pooled", name);
-  typedef u64 (*RunPooledFn)(void *, u32, u64, u64, u64, u64);
-  RunPooledFn run = (RunPooledFn)dlsym(h, sym);
-  if (!run) {
-    fprintf(stderr, "thvm_aot_load_and_run_pooled: dlsym %s failed: %s\n",
-            sym, dlerror());
-    dlclose(h);
-    return 0;
-  }
-  return run((void *)CURRENT_CTX, n_threads, in0, in1, in2, in3);
 }
 
 #endif  // THVM_AOT_BUILD_INCLUDED

@@ -125,6 +125,29 @@ VerificationTest[
     TestID -> "TAOTRun on never-compiled name returns a Failure"
 ]
 
+(* === A def with no compiled form, and a recursion without end === *)
+
+VerificationTest[
+    TInit[];
+    TDef["aotTensor", TTensor[{1., 2.}]];
+    Head /@ {TAOTEmit["aotTensor"], TAOTCompile["aotTensor"]},
+    {Failure, Failure},
+    {TAOTEmit::noform, TAOTCompile::fail},
+    TestID -> "A def that holds a tensor has no compiled form"
+]
+
+VerificationTest[
+    TInit[];
+    TDef["aotEndless",
+        TLam[n, TMatChain[<|0 -> TNum[0]|>,
+            TLam[k, TOp2["+", TApp[TRef["aotEndless"], k], TApp[TRef["aotEndless"], k]]]][n]]];
+    TAOTCompile["aotEndless"];
+    {Head[TAOTRun["aotEndless", 1]], TTermVal[TAOTRun["aotEndless", 0]]},
+    {Failure, 0},
+    {TAOTRun::noterm},
+    TestID -> "A recursion without end returns a Failure and leaves the kernel running"
+]
+
 (* === fib(N) end-to-end: exercises value-position TOp2 emit + recursion ===
    Iter C-D landed TAG_OP2/TAG_APP in value position; the recursive
    args here (k - 1, k - 2) hit that path.  NUM in / NUM out -- fits

@@ -36,7 +36,7 @@ fn void thvm_fatal(const char *msg) {
 }
 
 fn u64 heap_alloc(u64 size) {
-  u64 cap = gc_enabled() ? gc_from_end() : thvm_heap_cells();
+  u64 cap = heap_end();
   u64 at  = (u64)__atomic_fetch_add(&CURRENT_CTX->heap_next, size,
                                     __ATOMIC_RELAXED);
   if (at + size > cap) {

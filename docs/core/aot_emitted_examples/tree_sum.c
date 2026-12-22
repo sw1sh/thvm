@@ -4,7 +4,7 @@
 // Bend2-style:
 //   sum(leaf{v})    = v
 //   sum(node{l, r}) = sum(l) + sum(r)
-// 
+//
 // Shows:
 //   - dead-arm pruning (CTR-only chain)
 //   - leaf arm: TLam[v, v] -> args[0] inlined directly
@@ -13,7 +13,7 @@
 //   - sibling-pair TOp2 -> aot_alloc_cont + aot_make_split
 //   - OP2 fold cont: lv + rv constant-folded from OP_ADD
 //   - dispatch table: FN_tree_sum + CONT_tree_sum_0
-// 
+//
 // Pairs with tree_build below; together they're the canonical
 // fork-friendly workload Bend2 uses to demo MT scaling.
 //
@@ -47,8 +47,9 @@ static AotResult par_tree_sum_cont_0(AotProgram *p, AotTask *t) {
 
 static AotResult par_tree_sum_entry(AotProgram *p, AotTask *t) {
   (void)p; (void)t;
-  /* dispatch on t->args[0] (Phase 2 iter 5) */
-  Term dv = wnf(t->args[0]);
+  /* dispatch on t->args[0] */
+  Term dv = t->args[0];
+  if (term_tag(dv) != TAG_CTR && term_tag(dv) != TAG_NUM) dv = cnf(dv);
   /* dead-arm pruned: chain is CTR-only (some arm destructures) */
   if (term_tag(dv) == TAG_CTR && term_ext(dv) == 0u) {
     return aot_make_value(term_ctr_at(dv, 0));
