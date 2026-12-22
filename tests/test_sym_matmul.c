@@ -38,5 +38,5 @@ int main(void){ thvm_init(); int f=0;
   printf("  S=40: %d mismatches gemm=%llu   S=96: %d mismatches gemm=%llu\n",
          bad5, (unsigned long long)g5, bad2, (unsigned long long)g2);
   if (bad5 || bad2) f++;
-  if (g5 == 0 || g2 == 0) { printf("  (note: GEMM did not fire -- fix unexercised)\n"); f++; }
+  if (HAVE_BLAS && (g5 == 0 || g2 == 0)) { printf("  (note: GEMM did not fire -- fix unexercised)\n"); f++; }
   printf("  %s (%d failures)\n", f==0?"ok":"FAIL", f); return f==0?0:1; }

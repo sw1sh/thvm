@@ -677,7 +677,7 @@ static void test_fusion(void) {
   realize_into(mm, got_m, EN * K);
   check_bytes(got_m, want_m, EN * K, "gather @ M");
   CHECK_EQ(KERNELS_NEXT - k0, 2u);
-  CHECK(cpu_blas_gemm_dispatch_dag_count() > g0);
+  CHECK(!HAVE_BLAS || cpu_blas_gemm_dispatch_dag_count() > g0);
   check_dispatch(k0);
 }
 
