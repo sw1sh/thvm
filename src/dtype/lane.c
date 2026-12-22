@@ -1,4 +1,4 @@
-// dtype/lane.c -- convert elements between any wired dtype's storage
+// dtype/lane.c: convert elements between any wired dtype's storage
 // and f32.
 //
 // to_fp32_lane(dst, src, dt, n) reads `n` `dt` elements from `src`

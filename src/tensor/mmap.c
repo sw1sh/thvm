@@ -6,7 +6,7 @@
 // CPU TenDesc's buffer straight at the mapped bytes (zero copy; the OS
 // pages them in lazily), and defer any device upload to the existing
 // UOP_COPY path.  A CPU op over the tensor consumes the mapped bytes
-// directly; a COPY to Metal/CUDA uploads.  So no new backend is needed --
+// directly; a COPY to Metal/CUDA uploads.  So no new backend is needed;
 // the mmap-backed CPU TenDesc + the existing lazy COPY *is* the disk
 // tensor.
 //
@@ -85,15 +85,15 @@ static void disk_map_release(void *handle) {
 }
 
 // After a disk-mapped weight has been uploaded to a device, its host
-// pages are pure duplication of the device copy -- and they were paged
+// pages are pure duplication of the device copy; and they were paged
 // fully resident by the MADV_WILLNEED prefetch at map time.  Drop them
 // with MADV_DONTNEED so they no longer count against RSS; the mapping
 // stays valid (file-backed, PROT_READ), so a later CPU read just
 // re-faults the bytes from the SSD.  `cpu_buf_id` must be a CPU buf
 // whose on_release is disk_map_release (a disk tensor); for any other
 // buf this is a no-op.  Without this, a multi-GB safetensors weight set
-// is held TWICE during a forward -- the host mmap (~8GB for Qwen3-4B)
-// PLUS the device upload (~8GB) -- and the host half is the difference
+// is held TWICE during a forward; the host mmap (~8GB for Qwen3-4B)
+// PLUS the device upload (~8GB); and the host half is the difference
 // between a ~9GB and a ~14GB resident set.
 fn void thvm_disk_buf_dontneed(u32 cpu_buf_id) {
   if (CPU_BUFS == NULL || cpu_buf_id == 0 || cpu_buf_id >= CPU_BUFS_NEXT)
@@ -120,7 +120,7 @@ fn void thvm_disk_buf_dontneed(u32 cpu_buf_id) {
 // One reader thread covers a [start, end) byte segment of a file: pread()s it
 // front-to-back through a throwaway buffer so the pages land in the unified
 // page cache.  Splitting a big file across several segment-readers raises the
-// SSD queue depth -- a single sequential reader saturates one I/O stream
+// SSD queue depth; a single sequential reader saturates one I/O stream
 // (~1-2 GB/s on this NVMe), but N parallel pread streams hit ~the device's full
 // bandwidth, so a 7.7 GB transformer warms in ~1.5 s instead of ~4 s.  This is
 // what lets the prefetch fully LEAD the zero-copy fault-in (fault_ms -> ~0).
@@ -422,7 +422,7 @@ fn Term thvm_tensor_mmap(const char *path, u64 byte_offset, u64 nbytes,
   }
   // Prefetch: a disk tensor is mapped only to be read once (upload to a
   // device, or a CPU op).  Without a hint the first read faults pages in
-  // one-by-one off the SSD in access order -- for a multi-GB weight file
+  // one-by-one off the SSD in access order; for a multi-GB weight file
   // mapped as ~hundreds of scattered tensors that is ~0.8 GB/s of random
   // faults.  MADV_WILLNEED kicks off async sequential readahead per region
   // so the bytes are resident (near SSD sequential bandwidth) by the time
@@ -434,8 +434,8 @@ fn Term thvm_tensor_mmap(const char *path, u64 byte_offset, u64 nbytes,
   // load time (the Qwen3-4B encoder pages ~8GB before a single weight is
   // uploaded).  Paired with the upload-time MADV_DONTNEED (materialize_copy),
   // leaving WILLNEED off keeps the host working set to roughly one weight at
-  // a time -- each weight faults in only when the upload reads it, then its
-  // pages are dropped -- trading a little cold-start readahead for a much
+  // a time; each weight faults in only when the upload reads it, then its
+  // pages are dropped; trading a little cold-start readahead for a much
   // smaller peak RSS on a memory-bound, upload-everything-once forward.
   static int no_willneed = -1;
   if (no_willneed < 0) {

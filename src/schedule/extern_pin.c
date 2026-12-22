@@ -14,7 +14,7 @@
 // Raised 2048 -> 65536: a cold JIT capture of the Krea DiT holds a WL TTerm
 // wrapper per cached weight (~500) PLUS per realized velocity-net intermediate
 // (~800), well past 2048.  Beyond the old cap extern_pin_term SILENTLY DROPPED
-// the excess, so mark_gc_preserve never reached those buffers -- the
+// the excess, so mark_gc_preserve never reached those buffers; the
 // capture-recycle mark-park sweep then parked a still-live weight/intermediate
 // and the replay read a recycled buffer (wrong image).  The capture-sweep's
 // mark_heap_rooted_preserve overlay now backstops correctness regardless of
@@ -53,7 +53,7 @@ fn void extern_pin_clear(void) {
 // extern_pin_handle_drop(handle_id) which releases the pin.
 //
 // WL's ManagedLibraryExpression ids are monotonically increasing
-// across the entire kernel session -- once a long-running test
+// across the entire kernel session; once a long-running test
 // suite or notebook drives the counter past the array cap, every
 // subsequent associate would silently drop, breaking the pin /
 // GC contract.  We grow the backing array on demand instead.

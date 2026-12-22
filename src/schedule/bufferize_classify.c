@@ -159,7 +159,7 @@ static void bufferize_walk_rec(Term t, u8 *visited) {
   bufferize_node_get_or_add(loc, op);
 
   u8 ar = uop_arity(op);
-  // Dedup children by loc -- repeated refs (MUL[x, x]) count as
+  // Dedup children by loc; repeated refs (MUL[x, x]) count as
   // a single consumer.
   u64 seen[MAX_UOP_SRC] = {0};
   u8  n_seen = 0;
@@ -726,8 +726,8 @@ static u64 bufferize_movement_compute_source(u64 loc, u32 depth) {
 
 // Realize what an indexed op's storage operand `t` reads (see
 // BUFFERIZE_REASON_INDEXED_SRC): nothing when the operand is structural,
-// else the compute source under its view chain -- never the view itself, as
-// the MAXPOOL_INPUT seed -- or, when the chain holds a PAD, the operand node.
+// else the compute source under its view chain; never the view itself, as
+// the MAXPOOL_INPUT seed; or, when the chain holds a PAD, the operand node.
 static void bufferize_seed_indexed_operand(Term t) {
   Term r = term_resolve(t);
   if (term_tag(r) != TAG_UOP || uop_indexed_operand_is_structural(r)) {

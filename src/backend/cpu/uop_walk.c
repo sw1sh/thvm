@@ -1255,7 +1255,7 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
   UWalkRed identity = uwalk_reduce_identity(kind, is_int, dt);
   // Walk down the chain of same-kind UOP_REDUCE shells.  Each shell may
   // itself be multi-axis (mirrors tinygrad REDUCE with src=(body,
-  // range_0, range_1, ...) -- uop/ops.py + schedule/indexing.py:94).
+  // range_0, range_1, ...); uop/ops.py + schedule/indexing.py:94).
   while (term_tag(cur) == TAG_UOP && term_ext(cur) == UOP_REDUCE
          && chain_len < UWALK_MAX_RANGES) {
     u32 ckind = uop_reduce_kind(cur);
@@ -1628,7 +1628,7 @@ static int uwalk_emit_store(UWalkCtx *c, Term store) {
   return 1;
 }
 
-// Walk an UOP_AFTER chain (mirrors rmu_emit_after) -- emits each store
+// Walk an UOP_AFTER chain (mirrors rmu_emit_after); emits each store
 // in chain order. The walker doesn't need barriers (single-threaded).
 static int uwalk_emit_after(UWalkCtx *c, Term after);
 
@@ -1672,7 +1672,7 @@ static int uwalk_emit_after(UWalkCtx *c, Term after) {
 // addressing lands on the correct elements.
 //
 // Returns 0; never bails (pre-mat path would have for packed nibbles
-// but the walker doesn't pre-mat -- packed dtypes are out of scope for
+// but the walker doesn't pre-mat; packed dtypes are out of scope for
 // the F6-finish landing).
 static int uwalk_resolve_input_ptr(KernelEntry *ke, u32 slot, u32 buf_id,
                                    void **out_ptr) {
@@ -1684,8 +1684,8 @@ static int uwalk_resolve_input_ptr(KernelEntry *ke, u32 slot, u32 buf_id,
   }
   TenDesc const *td = &TENS[tid];
   // ShapeTracker-chain composed into the INDEX (input_chain_composed):
-  // the emitted address already folds the FULL chain -- the public
-  // view's strides+offset AND every inner prior_views step -- down to a
+  // the emitted address already folds the FULL chain; the public
+  // view's strides+offset AND every inner prior_views step; down to a
   // raw-buffer element index.  Biasing by view.offset here would
   // double-apply it; pass the raw buffer pointer untouched.
   if (ke->input_chain_composed != NULL && slot < ke->n_inputs
@@ -1764,7 +1764,7 @@ fn int cpu_uop_walk(KernelEntry *ke, u32 *in_buf_ids, u32 out_buf_id) {
   }
   int  ok   = 0;
   Term root = lift->store_root;
-  // Resolve raw pointers (no pre-mat -- the lifter's view-stride
+  // Resolve raw pointers (no pre-mat; the lifter's view-stride
   // addressing reads the underlying buffer directly).
   for (u32 i = 0; i < lift->n_inputs; i++) {
     ctx.in_terms [i] = lift->in_bufs[i];
