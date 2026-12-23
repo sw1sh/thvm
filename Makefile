@@ -622,18 +622,17 @@ $(BIN)/test_%: tests/test_%.c $(SRC) | $(BIN)
 # === py/ ctypes bindings (libthvm_py.{dylib,so}) =====================
 # Single-TU build of src/thvm.c + extern-C wrapper that re-exports the
 # static-inline UOp constructors, so ctypes can drive thvm from Python.
+PY_THVM_OBJ     := $(BUILD)/py_thvm.o
+# The object follows its flags as well as its sources: they change when a
+# backend is switched, or when OpenBLAS or CUDA is installed later.
+PY_FLAGS := $(ATP_DEFINES) $(if $(filter Darwin,$(UNAME_S)),$(if $(METAL_OBJ),-DTHVM_HAS_METAL) $(METAL_DEFINES),$(SO_TLS_FLAGS) $(CUDA_DEFINES) $(CBLAS_CFLAGS))
+$(BUILD)/py_thvm.flags: FORCE | $(BUILD)
+	$(call generate,printf '%s\n' '$(subst ','\'',$(PY_FLAGS))')
+
 ifeq ($(UNAME_S),Darwin)
 PY_DYLIB        := py/thvm/libthvm_py.dylib
-PY_THVM_OBJ     := $(BUILD)/py_thvm.o
-# Switching backends must invalidate the object even if the source
-# and an existing backend_metal.o are both older than the library.
-PY_MODE := $(BUILD)/py_thvm.$(if $(METAL_OBJ),metal,cpu)
-$(PY_MODE): | $(BUILD)
-	@rm -f $(BUILD)/py_thvm.cpu $(BUILD)/py_thvm.metal
-	@touch $@
-
-$(PY_THVM_OBJ): py/csource/thvm_py.c $(SRC) $(PY_MODE) | $(BUILD)
-	clang -fPIC -O2 $(ATP_DEFINES) $(if $(METAL_OBJ),-DTHVM_HAS_METAL) $(METAL_DEFINES) \
+$(PY_THVM_OBJ): py/csource/thvm_py.c $(SRC) $(BUILD)/py_thvm.flags | $(BUILD)
+	clang -fPIC -O2 $(PY_FLAGS) \
 	    -Wno-unused-function -Wno-unused-variable -Wno-int-conversion \
 	    -c -o $@ $<
 $(PY_DYLIB): $(PY_THVM_OBJ) $(METAL_OBJ) $(METAL_LIBPATH)
@@ -645,9 +644,8 @@ endif
 
 ifeq ($(UNAME_S),Linux)
 PY_SO           := py/thvm/libthvm_py.so
-PY_THVM_OBJ     := $(BUILD)/py_thvm.o
-$(PY_THVM_OBJ): py/csource/thvm_py.c $(SRC) | $(BUILD)
-	$(CC) -fPIC -O2 $(SO_TLS_FLAGS) $(CUDA_DEFINES) $(ATP_DEFINES) $(CBLAS_CFLAGS) \
+$(PY_THVM_OBJ): py/csource/thvm_py.c $(SRC) $(BUILD)/py_thvm.flags | $(BUILD)
+	$(CC) -fPIC -O2 $(PY_FLAGS) \
 	    -Wno-unused-function -Wno-unused-variable -Wno-int-conversion \
 	    -c -o $@ $<
 $(PY_SO): $(PY_THVM_OBJ)
