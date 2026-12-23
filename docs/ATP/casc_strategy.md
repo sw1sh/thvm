@@ -803,20 +803,44 @@ with `THVM_TPTP_LANE`.
 | `focus-new` | Repeat the arity search with NewCNF clausification. |
 
 The [opening probes](finite_models.md#where-it-runs) reuse the loaded
-clauses. The later `focus-support` and `focus-active` searches run
-from 96 clauses up. The goal transformation runs below 192 clauses.
-For inputs of at least 64 KiB or with includes and at least 40 clauses,
-the schedule moves the reversed-polarity set-of-support search ahead
-of the remaining variants when there are fewer than 512 clauses. At
-4,000 clauses and above the schedule moves two short relevance searches
-earlier for large inputs. A failed selection leaves the full problem
-available. Saturating a subset cannot establish satisfiability. The
+clauses. Below 512 clauses the slots of `TPTP_SMALL_SLOTS` follow (next
+section). From 512 clauses up the slots of `TPTP_LARGE_SLOTS` run first,
+then the later `focus-support`, `focus-active`,
+`focus-sos`, `focus-age` and `focus-queue` searches run between the
+clausal lists, and at 4,000 clauses and above the schedule moves two
+short relevance searches earlier for large inputs. A failed selection
+leaves the full problem available. Saturating a subset cannot establish satisfiability. The
 NewCNF search reloads the input only after the finite-model builder
 has finished using its saved grounding. It requires the default naming
 threshold and a wall budget of at least two seconds.
 
 `tests/atp/atp_inproc_fof_focus.sh` checks each lane on an included
 axiom set, replays its proof and changes the conjecture to an open goal.
+
+#### First-order inputs: fitted slots
+
+First-order inputs of 12 to 511 clauses outside the effectively
+propositional fragment take their lanes and slots from one table,
+`TPTP_SMALL_SLOTS` (`tools/atp_cli/tptp_portfolio.c`), in seconds of a
+15 s wall. The slots add up to about 11 s; the model search, the unit
+equality lanes and the reload with naming get the rest.
+
+The table was fitted. 87 lanes of the portfolio and 74 of Vampire's casc
+strategies (`TPTP_VS_LANES`, the `vs-` lanes, which make their own
+clauses as Vampire does) each ran alone for 1.5 s on 354 problems that the
+portfolio missed or proved late. `tools/casc/fit_slots.c` then picks the
+(lane, slot) pair with the most new problems per second until the time is
+spent, and puts the pairs in the order of their gain per second. In
+ten-fold cross-validation, with the versions of one problem in one fold,
+the fit proves 318 of the 354 where the earlier schedule proves 280.
+
+On inputs of 512 clauses or more the same fit proves fewer problems than
+the clausal lists (219 against 233 of 267, held out), so those stay. About
+4 s of fitted lanes, `TPTP_LARGE_SLOTS`, run before them, and the lists
+share what is left. On 653 large inputs outside the fit these slots leave
+the number of proofs where it was (306 against 304); they are there for
+speed: the proofs found either way take 973 s instead of 1,309 s, and 45
+of them under a second instead of 4.
 
 #### Clausal search
 

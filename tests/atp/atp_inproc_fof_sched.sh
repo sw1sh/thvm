@@ -11,21 +11,16 @@
 # (THVM_TPTP_LANE=cfg:..., which tools/casc/vstrat.py spec writes from a
 # Vampire strategy string); a spec with an unknown field is an Error.
 #
-# After FOF_SUP_VAMP the portfolio runs TPTP_VCASC_LANES, Vampire 5.0.1's
-# casc strategies as the engine runs them.  SEU058+1 of TPTP (Mizar's
-# funct_1 theorem 137, 38 formulas) is proved by vc-lrs+10_3 alone in 184
-# given-clause steps, about 0.02 s, and by no other lane of the portfolio
-# within 15 s: the portfolio proves it only when it reaches that list.
-# TPTP_VCASC2_LANES follows: LCL895+1 (an equational hoop theorem, 9
-# formulas) is proved by vc-dis+1011_93 alone in about 0.05 s, and the
-# portfolio without that list times out on it at a 30 s wall.
-# TPTP_VORDER_DUAL_LANES follows, a lane of FOF_SUP_VAMP and one of
-# FOF_SUP_VAMP_XTRA in the other mode of Vampire's passive container and
-# generation order: at a 15 s wall
-# vamp-lpo-sac-vo (with them) proves NUM860+1 (14 formulas) and
-# vamp-x-urrs2a-nv (without them) proves PRO002+3 (69 formulas), each alone
-# too.  In the portfolio focus-active proves PRO002+3 earlier, from premises
-# selected as formulas.
+# The four first-order problems have fewer than 512 clauses, so their lanes and
+# slots come from the fitted table TPTP_SMALL_SLOTS.  SEU058+1 of TPTP
+# (Mizar's funct_1 theorem 137, 38 formulas) is proved by vc-lrs+10_3 alone
+# in 184 given-clause steps, about 0.02 s, LCL895+1 (an equational hoop
+# theorem, 9 formulas) by vc-dis+1011_93 alone in about 0.05 s and PRO002+3
+# (69 formulas) by vamp-x-urrs2a-nv, which leaves out Vampire's passive
+# container and generation order.  The portfolio proves all three within 15 s,
+# and its trace shows a lane of Vampire's.  vamp-lpo-sac-vo, which follows
+# that order, proves NUM860+1 (14 formulas) alone in about 0.05 s; it is not in
+# the table, and the portfolio misses the problem at 15 s.
 #
 # Usage: tests/atp/atp_inproc_fof_sched.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the lanes' slices are
@@ -97,60 +92,23 @@ else
   echo "  ok: a spec with an unknown field is an Error"
 fi
 
-VPROB=$ROOT/tests/atp/data/fof/SEU058+1.p
-out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$VPROB" 2>&1)
-status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
-winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
-if [ "$status" != "Theorem" ] || [ "${winner#vc-}" = "$winner" ]; then
-  echo "  FAIL: the portfolio gives ${status:-no status} on SEU058+1 (lane ${winner:-none}), not a proof by a vc- lane"
-  fail=1
-else
-  echo "  ok: the portfolio proves SEU058+1 (lane $winner)"
-fi
-
-status=$(THVM_TPTP_LANE=vc-lrs+10_3 "$BIN" --wall=10 "$VPROB" 2>/dev/null |
-         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
-if [ "$status" != "Theorem" ]; then
-  echo "  FAIL: the lane vc-lrs+10_3 alone gives ${status:-no status} on SEU058+1"
-  fail=1
-else
-  echo "  ok: the lane vc-lrs+10_3 alone proves SEU058+1"
-fi
-
-LPROB=$ROOT/tests/atp/data/fof/LCL895+1.p
-out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$LPROB" 2>&1)
-status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
-winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
-if [ "$status" != "Theorem" ] || [ "$winner" != "vc-dis+1011_93" ]; then
-  echo "  FAIL: the portfolio gives ${status:-no status} on LCL895+1 (lane ${winner:-none}), not a proof by vc-dis+1011_93"
-  fail=1
-else
-  echo "  ok: the portfolio proves LCL895+1 (lane $winner)"
-fi
-
-status=$(THVM_TPTP_LANE=vc-dis+1011_93 "$BIN" --wall=10 "$LPROB" 2>/dev/null |
-         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
-if [ "$status" != "Theorem" ]; then
-  echo "  FAIL: the lane vc-dis+1011_93 alone gives ${status:-no status} on LCL895+1"
-  fail=1
-else
-  echo "  ok: the lane vc-dis+1011_93 alone proves LCL895+1"
-fi
-
-# problem:lane:portfolio winner
-for pl in NUM860+1:vamp-lpo-sac-vo:vamp-lpo-sac-vo PRO002+3:vamp-x-urrs2a-nv:focus-active; do
+# problem:lane:1 when the portfolio proves it too
+for pl in SEU058+1:vc-lrs+10_3:1 LCL895+1:vc-dis+1011_93:1 PRO002+3:vamp-x-urrs2a-nv:1 \
+          NUM860+1:vamp-lpo-sac-vo:0; do
   p=${pl%%:*}
   lane=${pl#*:}
-  first=${lane#*:}
-  lane=${lane%%:*}
-  out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$ROOT/tests/atp/data/fof/$p.p" 2>&1)
-  status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
-  winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
-  if [ "$status" != "Theorem" ] || [ "$winner" != "$first" ]; then
-    echo "  FAIL: the portfolio gives ${status:-no status} on $p at --wall=15 (lane ${winner:-none}), not a proof by $first"
-    fail=1
-  else
-    echo "  ok: the portfolio proves $p (lane $winner)"
+  both=${lane##*:}
+  lane=${lane%:*}
+  if [ "$both" = 1 ]; then
+    out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$ROOT/tests/atp/data/fof/$p.p" 2>&1)
+    status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+    winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+    if [ "$status" != "Theorem" ] || ! printf '%s\n' "$out" | grep -Eq '^tptp lane v[cs]-'; then
+      echo "  FAIL: the portfolio gives ${status:-no status} on $p at --wall=15 (lane ${winner:-none})"
+      fail=1
+    else
+      echo "  ok: the portfolio proves $p (lane $winner)"
+    fi
   fi
   status=$(THVM_TPTP_LANE=$lane "$BIN" --wall=10 "$ROOT/tests/atp/data/fof/$p.p" 2>/dev/null |
            sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)

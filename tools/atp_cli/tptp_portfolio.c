@@ -1229,6 +1229,404 @@ static const FofPpCfg TPTP_VORDER_DUAL_LANES[] = {
    .s2a = 10000, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 2.0},
 };
 
+// Vampire 5.1.2's casc strategies as tools/casc/vstrat.py follow maps them, each with the clauses
+// Vampire makes of the formulas. TPTP_SMALL_SLOTS and TPTP_LARGE_SLOTS run them.
+static const FofPpCfg TPTP_VS_LANES[] = {
+  //  dis+10_3:10_to=lpo:flr=on:sac=on:ep=RST
+  {.name = "vs-dis+10_3:10", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 1, .sup = 1,
+   .discount = 1, .sac = 1, .lpo = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY,
+   .age_depth = 1, .bd_mode = 2, .ep = 3, .vq = 1, .vorder = 2, .hyp_assume = 1, .drc = 1,
+   .bs_off = 1, .flr = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8,
+   .vpp = {.fde = 1, .updr = 1, .erd = 1}, .fsr = 1, .awr_age = 3, .awr_wt = 10, .goal_tier = -1,
+   .sine = -1},
+  // 
+  // lrs+10_16:1_bsr=unit_only:sp=reverse_frequency:lcm=predicate:avsq=on:bs=unit_only:kws=inv_frequency:gtg=exists_sym
+  {.name = "vs-lrs+10_16:1", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 1, .sup = 1,
+   .discount = 0, .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
+   .kws = FOF_KWS_INV_FREQUENCY, .bsr = 2, .age_depth = 1, .bd_mode = 2, .vq = 1, .vorder = 2,
+   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .lcm = 1, .drc = 1,
+   .bs_unit = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .gtg = 4, .cnf = 4, .nm = 8,
+   .vpp = {.fde = 1, .updr = 1, .erd = 1}, .lrs_horizon = 4.6189f, .sq_avatar = {.on = 1}, .fsr = 1,
+   .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  lrs+2_64_to=lpo:sas=cadical:sos=on:sac=on:st=1.5:aac=none:ss=on:ssat=axiom
+  {.name = "vs-lrs+2_64", .select = CNF_SELECT_VAMP_2, .avatar = 1, .sup = 1, .discount = 0,
+   .sac = 1, .lrs = 1, .lpo = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1,
+   .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .aac_none = 1, .add = 2, .cnf = 4,
+   .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 2, .st = 1.5f}, .lrs_horizon = 24.2424f,
+   .fsr = 1, .awr_age = 1, .awr_wt = 64, .goal_tier = -1, .sine = -1},
+  //  dis-1010_1_anc=none:sims=off:etr=on:sos=on:nwc=2:sd=2:kws=arity:aac=none:ss=on:sgt=10
+  {.name = "vs-dis-1010_1", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 1,
+   .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .kws = FOF_KWS_ARITY,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .rev_pol = 1, .age_depth = 1, .bd_mode = 2, .etr = 1,
+   .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .sims_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .aac_none = 1, .anc = 1,
+   .add = 2, .nwc100 = 200, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 1,
+   .sd = 2, .sgt = 10, .st = 1.0f}, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1,
+   .sine = -1},
+  // 
+  // lrs+1011_8:1_plsq=on:plsqc=3:sp=reverse_arity:erd=off:plsqr=32,1:lcm=reverse:acc=on:flr=on:slsq=on:s2a=on:kws=precedence:ep=RS:nm=32
+  {.name = "vs-lrs+1011_8:1", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 0, .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_REVERSE_ARITY,
+   .kws = FOF_KWS_PRECEDENCE, .s2a_formula = 1, .erd_off = 1, .age_depth = 1, .bd_mode = 2, .ep = 2,
+   .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .lcm = 2,
+   .drc = 1, .bs_off = 1, .flr = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .acc = 1, .add = 2,
+   .cnf = 4, .nm = 32, .vpp = {.fde = 1, .updr = 1}, .lrs_horizon = 22.4719f, .sq_pos = {.on = 1,
+   .ncut = 1, .cut = {3.0f}, .nratio = 2, .ratio = {32u, 1u}}, .sq_sine = {.on = 1}, .fsr = 1,
+   .awr_age = 8, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  lrs-1002_1_sd=20:ss=on:sgt=8
+  {.name = "vs-lrs-1002_1", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .rev_pol = 1, .age_depth = 1,
+   .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2,
+   .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1, .vav_queue = 1,
+   .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 1,
+   .sd = 20, .sgt = 8, .st = 1.0f}, .lrs_horizon = 3.1201f, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1},
+  //  lrs+1002_1_to=lpo:sos=on:sd=3:ss=on:sgt=16
+  {.name = "vs-lrs+1002_1", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lpo = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1,
+   .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8,
+   .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 1, .sd = 3, .sgt = 16, .st = 1.0f},
+   .lrs_horizon = 1.1947f, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  dis+1010_1024_tgt=ground:sp=reverse_frequency:nm=16:av=off:ss=on
+  {.name = "vs-dis+1010_1024", .select = CNF_SELECT_VAMP_1010, .avatar = 0, .sup = 1, .discount = 1,
+   .lma = 1, .lma_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .age_depth = 1, .bd_mode = 2,
+   .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .drc = 1, .bs_off = 1, .cnf = 4,
+   .nm = 16, .vpp = {.tgt = 1, .fde = 1, .updr = 1, .erd = 1, .ss = 1, .st = 1.0f}, .fsr = 1,
+   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1},
+  // 
+  // dis-1011_1_tgt=full:prc=on:bsd=on:sp=unary_first:avsql=on:acc=on:fd=preordered:avsqc=1:st=4:avsq=on:kws=precedence:avsqr=1,16:bd=all:ins=10:ss=on
+  {.name = "vs-dis-1011_1", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_UNARY_FIRST, .kws = FOF_KWS_PRECEDENCE,
+   .bsd = 1, .rev_pol = 1, .age_depth = 1, .fd_mode = 1, .input_eq_resolution = 1, .vq = 1,
+   .vorder = 2, .hyp_assume = 1, .split_entry = 1, .drc = 1, .prc = 1, .bs_off = 1, .vavatar = 1,
+   .vav_queue = 1, .vav_fsr = 1, .acc = 1, .add = 2, .cnf = 4, .nm = 8, .vpp = {.tgt = 2, .ins = 10,
+   .fde = 1, .updr = 1, .erd = 1, .ss = 1, .st = 4.0f}, .sq_avatar = {.on = 1, .layered = 1,
+   .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {1u, 16u}}, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1},
+  //  dis+1011_93_tgt=ground:lsd=100:nwc=1.2:lftc=20:bs=on:kws=inv_precedence:av=off
+  {.name = "vs-dis+1011_93", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1,
+   .discount = 1, .lsd = 100, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY,
+   .kws = FOF_KWS_INV_PRECEDENCE, .age_depth = 1, .bd_mode = 2, .vq = 1, .vorder = 2,
+   .hyp_assume = 1, .drc = 1, .nwc100 = 120, .cnf = 4, .nm = 8, .vpp = {.tgt = 1, .fde = 1,
+   .updr = 1, .erd = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 93, .goal_tier = -1, .sine = -1},
+  //  lrs-1011_1_st=5:avsq=on:avsqr=1,16:ep=R:ss=on:ssat=axiom
+  {.name = "vs-lrs-1011_1", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 0, .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .rev_pol = 1,
+   .age_depth = 1, .bd_mode = 2, .ep = 1, .input_eq_resolution = 1, .vq = 1, .vorder = 2,
+   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1,
+   .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8, .vpp = {.fde = 1,
+   .updr = 1, .erd = 1, .ss = 2, .st = 5.0f}, .lrs_horizon = 11.4286f, .sq_avatar = {.on = 1,
+   .nratio = 2, .ratio = {1u, 16u}}, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1,
+   .sine = -1},
+  //  dis-1011_10_tgt=ground:plsq=on:lsd=10:nwc=5:s2agt=64:s2a=on:av=off:ss=on:sgt=20
+  {.name = "vs-dis-1011_10", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1,
+   .discount = 1, .lsd = 10, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .s2a_formula = 1,
+   .s2agt = 64, .rev_pol = 1, .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1,
+   .vorder = 2, .hyp_assume = 1, .drc = 1, .bs_off = 1, .nwc100 = 500, .cnf = 4, .nm = 8,
+   .vpp = {.tgt = 1, .fde = 1, .updr = 1, .erd = 1, .ss = 1, .sgt = 20, .st = 1.0f},
+   .sq_pos = {.on = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 10, .goal_tier = -1, .sine = -1},
+  // 
+  // lrs+34_16:1_anc=all_dependent:to=lpo:sp=unary_first:sos=on:urr=full:fd=off:sac=on:aac=none:bd=preordered:ss=on
+  {.name = "vs-lrs+34_16:1", .select = CNF_SELECT_E_34, .avatar = 1, .sup = 1, .discount = 0,
+   .sac = 1, .lrs = 1, .lpo = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_UNARY_FIRST,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2, .age_depth = 1, .fd_mode = 2, .bd_mode = 1,
+   .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1,
+   .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1,
+   .aac_none = 1, .anc = 2, .add = 2, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1,
+   .ss = 1, .st = 1.0f}, .lrs_horizon = 7.722f, .fsr = 1, .awr_age = 16, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1},
+  //  lrs+1010_1_fde=unused:sos=on:urr=ec_only:sac=on:gtgl=3:sd=2:gtg=exists_all:ss=on
+  {.name = "vs-lrs+1010_1", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 0,
+   .sac = 1, .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 1, .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1,
+   .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .gtg = 3, .gtgl = 3, .cnf = 4,
+   .nm = 8, .vpp = {.fde = 2, .updr = 1, .erd = 1, .ss = 1, .sd = 2, .st = 1.0f},
+   .lrs_horizon = 1.9685f, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  ott+1002_10_sfv=off:tgt=full:nwc=1:newcnf=on:kws=inv_arity:fsd=on:bd=preordered
+  {.name = "vs-ott+1002_10", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 0,
+   .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .kws = FOF_KWS_INV_ARITY, .fsd = 1,
+   .age_depth = 1, .bd_mode = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2,
+   .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .sfv_off = 1, .vavatar = 1,
+   .vav_queue = 1, .vav_fsr = 1, .add = 2, .nwc100 = 100, .cnf = 5, .nm = 8, .vpp = {.tgt = 2,
+   .fde = 1, .updr = 1, .erd = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 10, .goal_tier = -1,
+   .sine = -1},
+  // 
+  // lrs+1011_3:1_to=lpo:plsq=on:plsqc=1:sp=reverse_frequency:sos=on:plsqr=64,1:fd=preordered:rp=on:aac=none:bd=all:ins=1
+  {.name = "vs-lrs+1011_3:1", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 0, .lrs = 1, .lpo = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .age_depth = 1, .fd_mode = 1, .vq = 1, .vorder = 2,
+   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1,
+   .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .aac_none = 1, .add = 2, .cnf = 4, .nm = 8,
+   .vpp = {.ins = 1, .fde = 1, .updr = 1, .erd = 1}, .lrs_horizon = 3.4843f, .sq_pos = {.on = 1,
+   .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {64u, 1u}}, .fsr = 1, .awr_age = 3, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1},
+  // 
+  // dis+1011_32_anc=all:to=lpo:drc=off:sp=reverse_frequency:fs=off:fd=preordered:sac=on:nicw=on:avsq=on:add=on:bd=preordered:fsr=off
+  {.name = "vs-dis+1011_32", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 1, .sac = 1, .lpo = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
+   .age_depth = 1, .fd_mode = 1, .bd_mode = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .drc = 2,
+   .bs_off = 1, .fs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .anc = 3, .add = 1,
+   .nicw = 1, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1}, .sq_avatar = {.on = 1},
+   .fsr = 0, .awr_age = 1, .awr_wt = 32, .goal_tier = -1, .sine = -1},
+  //  dis-1011_128_urr=on:bce=on:fd=off:av=off:fsr=off
+  {.name = "vs-dis-1011_128", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1,
+   .discount = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .urr = 3, .bce = 1,
+   .rev_pol = 1, .age_depth = 1, .fd_mode = 2, .bd_mode = 2, .vq = 1, .vorder = 2, .hyp_assume = 1,
+   .drc = 1, .bs_off = 1, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1}, .fsr = 0,
+   .awr_age = 1, .awr_wt = 128, .goal_tier = -1, .sine = -1},
+  //  ott+10_1_drc=ordering:urr=on:br=off:cond=on:s2a=on:gtg=position:ss=on:sgt=8
+  {.name = "vs-ott+10_1", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 1, .sup = 1, .discount = 0,
+   .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .s2a_formula = 1, .urr = 3, .cond = 1,
+   .no_br = 1, .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2,
+   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 3, .bs_off = 1,
+   .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .gtg = 5, .cnf = 4, .nm = 8,
+   .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 1, .sgt = 8, .st = 1.0f}, .fsr = 1, .awr_age = 1,
+   .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  lrs+4_1_sfv=off:sosts=on:sos=on:av=off
+  {.name = "vs-lrs+4_1", .select = CNF_SELECT_VAMP_4, .avatar = 0, .sup = 1, .discount = 0,
+   .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_ALL,
+   .age_depth = 1, .bd_mode = 2, .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2,
+   .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .sfv_off = 1, .cnf = 4, .nm = 8,
+   .vpp = {.fde = 1, .updr = 1, .erd = 1}, .lrs_horizon = 87.4317f, .fsr = 1, .awr_age = 1,
+   .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  // 
+  // dis-1011_1_anc=none:to=lpo:plsq=on:prc=on:plsqc=3:fdtod=off:sp=reverse_frequency:sos=on:plsqr=2804223,1048576:lsd=20:nwc=1:flr=on:prac=on:cond=fast:st=3:gtgl=2:bs=unit_only:ep=RS:nm=10:ins=25:amm=off:gtg=all:ss=on:ssat=axiom
+  {.name = "vs-dis-1011_1b", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 1, .lsd = 20, .lpo = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .cond = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 2, .ep = 2,
+   .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .split_entry = 1, .drc = 1,
+   .prc = 1, .bs_unit = 1, .flr = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .amm_off = 1,
+   .anc = 1, .add = 2, .gtg = 1, .gtgl = 2, .nwc100 = 100, .cnf = 4, .nm = 10, .vpp = {.ins = 25,
+   .fde = 1, .updr = 1, .erd = 1, .ss = 2, .st = 3.0f}, .sq_pos = {.on = 1, .ncut = 1,
+   .cut = {3.0f}, .nratio = 2, .ratio = {2804223u, 1048576u}}, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1},
+  //  lrs-1011_1_sos=on:sd=1:ss=on:sgt=64
+  {.name = "vs-lrs-1011_1b", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 0, .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .rev_pol = 1, .age_depth = 1, .bd_mode = 2,
+   .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1,
+   .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2,
+   .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 1, .sd = 1, .sgt = 64,
+   .st = 1.0f}, .lrs_horizon = 0.9648f, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1,
+   .sine = -1},
+  // 
+  // lrs+1002_5:4_plsq=on:sims=off:sp=const_frequency:sos=on:fs=off:plsqr=256,1:acc=on:fd=off:s2agt=32:s2a=on:aac=none:fsr=off
+  {.name = "vs-lrs+1002_5:4", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_CONST_FREQUENCY,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .s2a_formula = 1, .s2agt = 32, .age_depth = 1, .fd_mode = 2,
+   .bd_mode = 2, .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .fs_off = 1, .sims_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1,
+   .aac_none = 1, .acc = 1, .add = 2, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1},
+   .lrs_horizon = 32.2581f, .sq_pos = {.on = 1, .nratio = 2, .ratio = {256u, 1u}}, .fsr = 0,
+   .awr_age = 5, .awr_wt = 4, .goal_tier = -1, .sine = -1},
+  // 
+  // dis+1011_12:1_bsr=unit_only:plsq=on:plsqc=2:sos=on:fs=off:plsqr=32,1:lsd=20:fd=off:s2a=on:nm=16:fsr=off:amm=off
+  {.name = "vs-dis+1011_12:1", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 1, .lsd = 20, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY,
+   .sos = FOF_SOS_ACTIVE_AXIOMS, .s2a_formula = 1, .bsr = 2, .age_depth = 1, .fd_mode = 2,
+   .bd_mode = 2, .vq = 1, .vorder = 2, .hyp_assume = 1, .split_entry = 1, .drc = 1, .bs_off = 1,
+   .fs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .amm_off = 1, .add = 2, .cnf = 4,
+   .nm = 16, .vpp = {.fde = 1, .updr = 1, .erd = 1}, .sq_pos = {.on = 1, .ncut = 1, .cut = {2.0f},
+   .nratio = 2, .ratio = {32u, 1u}}, .fsr = 0, .awr_age = 12, .awr_wt = 1, .goal_tier = -1,
+   .sine = -1},
+  //  lrs+11_128_lcm=predicate:nwc=20:slsqc=4:slsq=on:cts=off:slsql=off:nm=2:av=off:fsr=off
+  {.name = "vs-lrs+11_128", .select = CNF_SELECT_LOOKAHEAD_11, .avatar = 0, .sup = 1, .discount = 0,
+   .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .age_depth = 1, .bd_mode = 2,
+   .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .split_entry = 1, .lcm = 1, .drc = 1,
+   .bs_off = 1, .nwc100 = 2000, .cnf = 4, .nm = 2, .vpp = {.fde = 1, .updr = 1, .erd = 1},
+   .lrs_horizon = 11.236f, .sq_sine = {.on = 1, .layered = 2, .ncut = 1, .cut = {4.0f}}, .fsr = 0,
+   .awr_age = 1, .awr_wt = 128, .goal_tier = -1, .sine = -1},
+  //  dis-1010_2:3_sfv=off:fde=unused:sp=reverse_frequency:flr=on:st=9:av=off:ss=on
+  {.name = "vs-dis-1010_2:3", .select = CNF_SELECT_VAMP_1010, .avatar = 0, .sup = 1, .discount = 1,
+   .lma = 1, .lma_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .rev_pol = 1, .age_depth = 1,
+   .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .drc = 1,
+   .bs_off = 1, .sfv_off = 1, .flr = 1, .cnf = 4, .nm = 8, .vpp = {.fde = 2, .updr = 1, .erd = 1,
+   .ss = 1, .st = 9.0f}, .fsr = 1, .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1},
+  //  ott+1010_1_to=lpo:fde=none:sos=on:urr=on:st=2.5:cts=off:sd=4:ins=10:gsp=on:ss=on
+  {.name = "vs-ott+1010_1", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 0,
+   .lpo = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS,
+   .urr = 3, .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2,
+   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1,
+   .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8, .vpp = {.gsp = 1,
+   .ins = 10, .updr = 1, .erd = 1, .ss = 1, .sd = 4, .st = 2.5f}, .fsr = 1, .awr_age = 1,
+   .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  dis+11_4_prc=on:fd=preordered:kws=arity_squared:av=off
+  {.name = "vs-dis+11_4", .select = CNF_SELECT_LOOKAHEAD_11, .avatar = 0, .sup = 1, .discount = 1,
+   .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .kws = FOF_KWS_ARITY_SQUARED,
+   .age_depth = 1, .fd_mode = 1, .bd_mode = 2, .vq = 1, .vorder = 2, .hyp_assume = 1, .drc = 1,
+   .prc = 1, .bs_off = 1, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1}, .fsr = 1,
+   .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = -1},
+  //  dis+1010_4_sos=on:sac=on:sd=1:ss=on
+  {.name = "vs-dis+1010_4", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 1,
+   .sac = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS,
+   .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1,
+   .drc = 1, .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8,
+   .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 1, .sd = 1, .st = 1.0f}, .fsr = 1, .awr_age = 1,
+   .awr_wt = 4, .goal_tier = -1, .sine = -1},
+  // 
+  // dis+1010_3_tgt=full:plsq=on:drc=off:fde=unused:sp=arity:acc=on:nwc=20:flr=on:avsqc=2:sac=on:s2pl=on:st=3:avsq=on:s2at=5:sd=10:avsqr=52993,1048576:gtg=exists_sym:ss=on
+  {.name = "vs-dis+1010_3", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 1,
+   .sac = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_ARITY, .s2pl = 1, .age_depth = 1,
+   .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .drc = 2,
+   .bs_off = 1, .flr = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .acc = 1, .add = 2, .gtg = 4,
+   .nwc100 = 2000, .cnf = 4, .nm = 8, .vpp = {.tgt = 2, .fde = 2, .updr = 1, .erd = 1, .ss = 1,
+   .sd = 10, .st = 3.0f}, .s2at = 5.0f, .sq_pos = {.on = 1}, .sq_avatar = {.on = 1, .ncut = 1,
+   .cut = {2.0f}, .nratio = 2, .ratio = {52993u, 1048576u}}, .fsr = 1, .awr_age = 1, .awr_wt = 3,
+   .goal_tier = -1, .sine = -1},
+  //  dis+10_1_s2agt=32:st=3:s2a=on:sd=1:gtg=position:ss=on
+  {.name = "vs-dis+10_1", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 1, .sup = 1, .discount = 1,
+   .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .s2a_formula = 1, .s2agt = 32,
+   .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1,
+   .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2,
+   .gtg = 5, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 1, .sd = 1,
+   .st = 3.0f}, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  lrs+1004_1_sosts=on:sp=occurrence:sos=on:erd=off:aac=none:ep=RS
+  {.name = "vs-lrs+1004_1", .select = CNF_SELECT_VAMP_1004, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lma = 1, .lma_explicit = 1, .sos = FOF_SOS_ACTIVE_ALL, .erd_off = 1, .age_depth = 1,
+   .bd_mode = 2, .ep = 2, .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1,
+   .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1,
+   .aac_none = 1, .add = 2, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1}, .lrs_horizon = 9.1743f,
+   .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  dis+10_1_plsq=on:plsqc=1:plsqr=32,1:st=2:sd=1:bd=all:sup=off:ss=on
+  {.name = "vs-dis+10_1b", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 1, .sup = 0, .discount = 1,
+   .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .age_depth = 1, .input_eq_resolution = 1,
+   .vq = 1, .vorder = 2, .hyp_assume = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1,
+   .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1,
+   .ss = 1, .sd = 1, .st = 2.0f}, .sq_pos = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2,
+   .ratio = {32u, 1u}}, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  // 
+  // lrs+21_1_to=lpo:slsqr=16,1:fs=off:acc=on:alpa=true:slsq=on:sd=3:aac=none:doe=on:fsr=off:sup=off:ss=on:er=filter:ssat=axiom:sgt=10
+  {.name = "vs-lrs+21_1", .select = CNF_SELECT_SPASS_21, .avatar = 1, .sup = 0, .discount = 0,
+   .lrs = 1, .lpo = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .age_depth = 1,
+   .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2,
+   .split_entry = 1, .drc = 1, .doe = 1, .bs_off = 1, .fs_off = 1, .vavatar = 1, .vav_queue = 1,
+   .vav_fsr = 1, .alpa = 1, .aac_none = 1, .acc = 1, .add = 2, .cnf = 4, .nm = 8, .vpp = {.fde = 1,
+   .updr = 1, .erd = 1, .ss = 2, .sd = 3, .sgt = 10, .st = 1.0f}, .lrs_horizon = 31.746f,
+   .sq_sine = {.on = 1, .nratio = 2, .ratio = {16u, 1u}}, .fsr = 0, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1},
+  // 
+  // dis-1011_1_plsq=on:drc=off:fde=none:bsd=on:lma=off:plsqr=1,2:bce=on:rp=on:nwc=20:st=10:bs=unit_only:doe=on:av=off:ss=on:er=filter:ssat=axiom:sgt=88
+  {.name = "vs-dis-1011_1c", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1,
+   .discount = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .bsd = 1, .bce = 1,
+   .rev_pol = 1, .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2,
+   .hyp_assume = 1, .drc = 2, .doe = 1, .bs_unit = 1, .nwc100 = 2000, .cnf = 4, .nm = 8,
+   .vpp = {.updr = 1, .erd = 1, .ss = 2, .sgt = 88, .st = 10.0f}, .sq_pos = {.on = 1, .nratio = 2,
+   .ratio = {1u, 2u}}, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  // 
+  // dis+1011_1_slsqr=8,1:fd=off:kmz=on:flr=on:slsq=on:sac=on:st=2:sd=30:aac=none:ep=RS:ss=on:sgt=10
+  {.name = "vs-dis+1011_1", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 1, .sac = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .age_depth = 1,
+   .fd_mode = 2, .bd_mode = 2, .ep = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2,
+   .hyp_assume = 1, .drc = 1, .bs_off = 1, .flr = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1,
+   .aac_none = 1, .add = 2, .kmz = 1, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1,
+   .ss = 1, .sd = 30, .sgt = 10, .st = 2.0f}, .sq_sine = {.on = 1, .nratio = 2, .ratio = {8u, 1u}},
+   .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  lrs+1011_32_tgt=full:alpa=true:st=5:sd=1:ss=on:er=filter:ssat=axiom
+  {.name = "vs-lrs+1011_32", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 0, .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .age_depth = 1,
+   .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2,
+   .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1, .vav_queue = 1,
+   .vav_fsr = 1, .alpa = 1, .add = 2, .cnf = 4, .nm = 8, .vpp = {.tgt = 2, .fde = 1, .updr = 1,
+   .erd = 1, .ss = 2, .sd = 1, .st = 5.0f}, .lrs_horizon = 18.6916f, .fsr = 1, .awr_age = 1,
+   .awr_wt = 32, .goal_tier = -1, .sine = -1},
+  //  lrs-1010_8_tgt=ground:drc=off:br=off:slsq=on:kws=frequency:ss=on
+  {.name = "vs-lrs-1010_8", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .kws = FOF_KWS_FREQUENCY,
+   .no_br = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1,
+   .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 2,
+   .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8,
+   .vpp = {.tgt = 1, .fde = 1, .updr = 1, .erd = 1, .ss = 1, .st = 1.0f}, .lrs_horizon = 22.7273f,
+   .sq_sine = {.on = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 8, .goal_tier = -1, .sine = -1},
+  // 
+  // lrs+10_1_plsq=on:s2agt=16:slsqc=1:slsq=on:st=5:s2a=on:sd=3:av=off:gtg=exists_top:ss=on
+  {.name = "vs-lrs+10_1", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 0, .sup = 1, .discount = 0,
+   .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .s2a_formula = 1, .s2agt = 16,
+   .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1,
+   .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .gtg = 2, .cnf = 4,
+   .nm = 8, .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 1, .sd = 3, .st = 5.0f},
+   .lrs_horizon = 4.5506f, .sq_pos = {.on = 1}, .sq_sine = {.on = 1, .ncut = 1, .cut = {1.0f}},
+   .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  lrs+10_1_sos=on:sd=2:gtg=position:ss=on
+  {.name = "vs-lrs+10_1b", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS,
+   .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1,
+   .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1,
+   .vav_queue = 1, .vav_fsr = 1, .add = 2, .gtg = 5, .cnf = 4, .nm = 8, .vpp = {.fde = 1, .updr = 1,
+   .erd = 1, .ss = 1, .sd = 2, .st = 1.0f}, .lrs_horizon = 14.8148f, .fsr = 1, .awr_age = 1,
+   .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  //  lrs+1002_16:1_sos=on:acc=on:urr=full:fd=off:newcnf=on:sd=1:sup=off:ss=on:ssat=axiom
+  {.name = "vs-lrs+1002_16:1", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 0, .discount = 0,
+   .lrs = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS,
+   .urr = 2, .age_depth = 1, .fd_mode = 2, .bd_mode = 2, .input_eq_resolution = 1, .vq = 1,
+   .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .acc = 1, .add = 2, .cnf = 5, .nm = 8,
+   .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 2, .sd = 1, .st = 1.0f}, .lrs_horizon = 1.3184f,
+   .fsr = 1, .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  // 
+  // dis-1010_4096_sp=occurrence:erd=off:newcnf=on:st=-1:gtgl=4:sd=1:av=off:gtg=exists_sym:ss=on:ssat=axiom
+  {.name = "vs-dis-1010_4096", .select = CNF_SELECT_VAMP_1010, .avatar = 0, .sup = 1, .discount = 1,
+   .lma = 1, .lma_explicit = 1, .erd_off = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 2,
+   .input_eq_resolution = 1, .vq = 1, .vorder = 2, .hyp_assume = 1, .drc = 1, .bs_off = 1, .gtg = 4,
+   .gtgl = 4, .cnf = 5, .nm = 8, .vpp = {.fde = 1, .updr = 1, .ss = 2, .sd = 1, .st = -1.0f},
+   .fsr = 1, .awr_age = 1, .awr_wt = 4096, .goal_tier = -1, .sine = -1},
+  //  ott+1011_2_lsd=20:rp=on:sac=on:newcnf=on:kws=arity:er=filter
+  {.name = "vs-ott+1011_2", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 0, .lsd = 20, .sac = 1, .lma = 1, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY,
+   .kws = FOF_KWS_ARITY, .age_depth = 1, .bd_mode = 2, .vq = 1, .vorder = 2, .hyp_assume = 1,
+   .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1,
+   .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 5, .nm = 8, .vpp = {.fde = 1, .updr = 1,
+   .erd = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 2, .goal_tier = -1, .sine = -1},
+};
+
+
+// Lanes and slots, in seconds of a 15 s wall, that tools/casc/fit_slots.c fitted to runs of each
+// lane alone (docs/ATP/casc_strategy.md).
+typedef struct {
+  const char *lane;
+  float       sec;
+} TptpSlot;
+
+// All the clausal lanes of FOF inputs below 512 clauses.
+static const TptpSlot TPTP_SMALL_SLOTS[] = {
+  {"vs-dis+10_3:10", 0.04f}, {"vs-lrs+10_16:1", 0.08f}, {"vs-lrs+2_64", 0.04f},
+  {"vs-dis-1010_1", 0.08f}, {"vs-lrs+1011_8:1", 0.04f}, {"vs-lrs-1002_1", 0.05f},
+  {"vamp-s-n10w", 0.18f}, {"vs-lrs+1002_1", 0.08f}, {"vs-dis+1010_1024", 0.04f},
+  {"vs-dis-1011_1", 0.35f}, {"vs-dis+1011_93", 0.25f}, {"vamp-n10w", 0.04f},
+  {"vs-lrs-1011_1", 0.04f}, {"vs-dis-1011_10", 0.04f}, {"vs-lrs+34_16:1", 0.05f},
+  {"vamp-x-urrs2a", 0.08f}, {"vs-lrs+1010_1", 0.12f}, {"vs-ott+1002_10", 1.00f},
+  {"vs-lrs+1011_3:1", 0.04f}, {"vs-dis+1011_32", 0.04f}, {"vs-dis-1011_128", 0.04f},
+  {"vs-ott+10_1", 0.18f}, {"vs-lrs+4_1", 0.05f}, {"vs-dis-1011_1b", 0.04f}, {"vc-lrs+10_3", 0.08f},
+  {"vc-dis+1010_3", 0.70f}, {"focus-ground", 0.04f}, {"vs-lrs-1011_1b", 0.04f},
+  {"vs-lrs+1002_5:4", 0.04f}, {"vs-dis+1011_12:1", 0.04f}, {"vamp-sos", 0.12f},
+  {"vamp-s-urr", 0.05f}, {"vs-lrs+11_128", 0.08f}, {"focus-neg", 0.12f}, {"vamp-sx-s10", 0.08f},
+  {"vamp-lpo-av", 0.12f}, {"focus-prune", 0.50f}, {"vs-dis-1010_2:3", 0.25f},
+  {"vs-ott+1010_1", 0.25f}, {"vamp-x-urrs2a-nv", 1.00f}, {"vs-dis+11_4", 0.25f},
+  {"vs-dis+1010_4", 0.04f}, {"vamp-lpo", 0.08f}, {"vamp-rev", 0.25f}, {"vamp-pre0", 0.12f},
+  {"vs-dis+1010_3", 1.40f}, {"vs-dis+10_1", 0.04f}, {"vamp-s-n10", 0.05f},
+  {"vc-dis-1011_10", 0.08f}, {"vamp-x-lpo-arity", 0.04f}, {"vc-lrs+34_16:1", 0.05f},
+  {"vamp-lpo-n10", 0.18f}, {"vs-lrs+1004_1", 0.04f}, {"vs-dis+10_1b", 0.05f}, {"vamp-pre", 0.04f},
+  {"vamp-sx-sossac", 0.08f}, {"vs-lrs+21_1", 0.04f}, {"vc-lrs-1002_1", 0.18f},
+  {"vs-dis-1011_1c", 0.04f}, {"vc-dis+1011_93", 0.04f}, {"vs-dis+1011_1", 0.08f},
+  {"focus-support", 0.08f}, {"vs-lrs+1011_32", 1.40f}, {"vs-lrs-1010_8", 0.04f},
+};
+
+
+// Before the clausal phases of larger FOF inputs.
+static const TptpSlot TPTP_LARGE_SLOTS[] = {
+  {"vs-dis-1010_1", 0.05f}, {"vs-lrs-1011_1", 0.04f}, {"vs-ott+10_1", 0.18f},
+  {"vs-lrs+10_1", 0.50f}, {"vs-lrs+10_1b", 0.05f}, {"vs-lrs-1011_1b", 0.08f},
+  {"vs-lrs+1002_5:4", 0.08f}, {"vs-lrs+1002_16:1", 0.18f}, {"vs-dis-1011_1", 0.12f},
+  {"vs-ott+1002_10", 0.35f}, {"vs-lrs+1011_3:1", 0.18f}, {"vs-lrs+1002_1", 0.35f},
+  {"vs-lrs+4_1", 0.70f}, {"vs-dis-1010_4096", 0.35f}, {"vs-ott+1011_2", 0.50f},
+  {"vs-ott+1010_1", 0.04f}, {"focus-order", 0.18f},
+};
+
+
 // Two of Vampire's casc strategies for TFA problems, run after FOF_SUP_VAMP
 // on the first load.  Vampire's runs add z3 (sas=z3), which the engine
 // lacks; without it, alone, the first proves ITP359_1 in 0.08 s and the
@@ -2257,6 +2655,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {TPTP_CNF_FOCUS, sizeof TPTP_CNF_FOCUS / sizeof TPTP_CNF_FOCUS[0]},
     {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
     {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
+    {TPTP_VS_LANES, sizeof TPTP_VS_LANES / sizeof TPTP_VS_LANES[0]},
     {TPTP_VORDER_DUAL_LANES, sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0]},
     {TPTP_TFA_VCASC_LANES, sizeof TPTP_TFA_VCASC_LANES / sizeof TPTP_TFA_VCASC_LANES[0]},
     {&TPTP_TFA_VCASC_LRS, 1u},
@@ -2518,6 +2917,193 @@ static int tptp_thf_project(TptpSolveOptions options, double end) {
     }
   }
   return 0;
+}
+
+static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, const TptpSlot *slots,
+                          size_t n, double wall, double deadline, TptpSolveOptions options,
+                          u64 heap_base) {
+  for (size_t i = 0; i < n; i++) {
+    int r = tptp_run_cfg(clauses, goals, count, tptp_lane_by_name(slots[i].lane),
+                         cli_wall_now() + slots[i].sec * wall / 15.0, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  return 0;
+}
+
+// The clausal phases of CNF inputs, tiny FOF inputs and those of 512 clauses or more.
+static int tptp_clausal_phases(FolClause **clauses, const u8 *goals, int count, int is_fof, int focus,
+                               int large_in, int huge_in, int has_inc, TptpCnfInfo info,
+                               double wall, double deadline, TptpSolveOptions options, u64 heap_base) {
+  int r;
+  double rem = deadline - cli_wall_now();
+  int fof_sine_first = (is_fof && count >= 4000) ? 1 : 0;
+  int broad = focus && fof_sine_first;
+  double initial = rem;
+  if (fof_sine_first) {
+    if (has_inc) {
+      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
+                       cli_wall_now() + 0.16 * rem, deadline, options, heap_base);
+      if (r != 0) {
+        return r;
+      }
+    }
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
+                          sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
+                          (broad ? 0.06 : 0.07) * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
+                          sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
+                          (broad ? 0.19 : 0.24) * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
+                        sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
+                        (broad ? 0.13 : fof_sine_first ? 0.16 : focus ? 0.233 :
+                         !is_fof && count <= 64 && !info.eq && info.nonhorn ? 0.32 : 0.26) * rem,
+                        deadline, options, heap_base);
+  if (r != 0) {
+    return r;
+  }
+  // A clausal opening can consume a quarter of the budget. Preserve
+  // both discount groups when the early queues use their full slices.
+  double base = is_fof ? rem : fmax(rem, fmin(24.0, wall));
+  r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC_LANES,
+                        sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0],
+                        0.11 * base, deadline, options, heap_base);
+  if (r != 0) {
+    return r;
+  }
+  r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC2_LANES,
+                        sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0],
+                        0.05 * base, deadline, options, heap_base);
+  if (r != 0) {
+    return r;
+  }
+  if (focus) {
+    // Reserve both short premise selections on large libraries. Even
+    // when the early queues run to their limits, these must still run.
+    const struct {
+      const FofPpCfg *lane;
+      double share;
+    } passes[] = {
+      {&TPTP_CFG_SINE_TGT, broad && large_in ? 0.035 : 0.0},
+      {&TPTP_CFG_SINE_REV, broad && large_in ? 0.035 : 0.0},
+      {&TPTP_FOF_FOCUS[FOCUS_SUPPORT], broad ? 0.030 : 0.014},
+      {&TPTP_FOF_FOCUS[FOCUS_ACTIVE],  0.019},
+      {&TPTP_FOF_FOCUS[FOCUS_SOS],     0.018},
+      {&TPTP_FOF_FOCUS[FOCUS_LRS],     broad ? 0.011 : 0.0},
+      {&TPTP_FOF_FOCUS[FOCUS_AGE],     broad ? 0.0 : 0.040},
+      {&TPTP_FOF_FOCUS[FOCUS_QUEUE],   broad ? 0.058 : 0.078},
+    };
+    double before = cli_wall_now();
+    for (size_t j = 0; j < sizeof passes / sizeof passes[0]; j++) {
+      if (passes[j].share > 0) {
+        r = tptp_run_loaded(clauses, goals, count, passes[j].lane,
+                            cli_wall_now() + passes[j].share * rem, deadline, options, heap_base);
+        if (r != 0) {
+          return r;
+        }
+      }
+    }
+    if (!broad) {
+      rem = fmax(0.0, rem - (cli_wall_now() - before));
+    }
+  }
+  // Keep the short alternative-order passes at their original length.
+  r = tptp_run_cfg_list(clauses, goals, count, TPTP_VORDER_DUAL_LANES,
+                        sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0],
+                        0.022 * initial, deadline, options, heap_base);
+  if (r != 0) {
+    return r;
+  }
+  r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
+                        sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
+                        0.08 * rem, deadline, options, heap_base);
+  if (r != 0) {
+    return r;
+  }
+  // Paid from TPTP_CFG_LPO_SOS, which proved no FOF problem in a traced run
+  // of 3557 FOF/MIX problems, and on large FOF from SINE_TGT and SINE_REV.
+  if (is_fof) {
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_EPR_LANES,
+                          sizeof TPTP_EPR_LANES / sizeof TPTP_EPR_LANES[0],
+                          0.03 * initial, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  if (!fof_sine_first) {
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
+                          sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
+                          0.04 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  if (!broad && large_in && is_fof) {
+    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_TGT,
+                     cli_wall_now() + 0.035 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  if (!fof_sine_first && has_inc && is_fof) {
+    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
+                     cli_wall_now() + (focus ? 0.055 : 0.10) * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  if (!fof_sine_first && (large_in || (is_fof && count > 20))) {
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
+                          sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
+                          (focus ? 0.15 : 0.12) * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  if (!huge_in && is_fof) {
+    double budget = focus ? 0.032 * wall : 0.04 * rem;
+    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_UNFOLD,
+                     cli_wall_now() + budget, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  if (!is_fof) {
+    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_LPO_SOS,
+                     cli_wall_now() + 0.035 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  if (!broad && large_in) {
+    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV,
+                     cli_wall_now() + (is_fof ? 0.035 : 0.05) * rem, deadline, options,
+                     heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV_SOS,
+                   cli_wall_now() + 0.06 * rem, deadline, options, heap_base);
+  if (r != 0) {
+    return r;
+  }
+  r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
+                        sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
+                        (large_in ? 0.02 : 0.035) * rem, deadline, options, heap_base);
+  if (r != 0) {
+    return r;
+  }
+  return tptp_run_cfg(clauses, goals, count, &TPTP_CFG_AV,
+                      cli_wall_now() + 0.015 * rem, deadline, options, heap_base);
 }
 
 static const char *tptp_solve(const char *text, double deadline, TptpSolveOptions options) {
@@ -4085,7 +4671,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     // (the KRS status constants): the multi-sorted search alone takes a
     // second slice at once.
     if (fmb_keep && fmb_ms_promising() &&
-        tptp_resume_fmb_slice_ex(pre, 0, cli_wall_now() + fmin(3.0, 0.1 * wall), deadline, heap_base, TPTP_FMB_SORTS)) {
+        tptp_resume_fmb_slice_ex(pre, 0, cli_wall_now() + fmin(6.0, 0.2 * wall), deadline, heap_base, TPTP_FMB_SORTS)) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
@@ -4155,201 +4741,19 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
 
   // Non-EPR FOF / CNF: the clausal phases, then resumable FMB, the UEQ lanes and a reload.
   {
-    double rem = deadline - cli_wall_now();
-    int fof_sine_first = (is_fof && count >= 4000) ? 1 : 0;
-    int broad = focus && fof_sine_first;
-    double initial = rem;
-    if (fof_sine_first) {
-      if (has_inc) {
-        r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
-                         cli_wall_now() + 0.16 * rem, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-      }
-      r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
-                            sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
-                            (broad ? 0.06 : 0.07) * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-      r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
-                            sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
-                            (broad ? 0.19 : 0.24) * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                          sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                          (broad ? 0.13 : fof_sine_first ? 0.16 : focus ? 0.233 :
-                           cnf && count <= 64 && !info.eq && info.nonhorn ? 0.32 : 0.26) * rem,
-                          deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
-    // A clausal opening can consume a quarter of the budget. Preserve
-    // both discount groups when the early queues use their full slices.
-    double base = cnf && !is_epr ? fmax(rem, fmin(24.0, wall)) : rem;
-    r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC_LANES,
-                          sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0],
-                          0.11 * base, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC2_LANES,
-                          sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0],
-                          0.05 * base, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
+    int small = focus && count < 512;
     if (focus) {
-      // Reserve both short premise selections on large libraries. Even
-      // when the early queues run to their limits, these must still run.
-      const struct {
-        const FofPpCfg *lane;
-        double share;
-      } passes[] = {
-        {&TPTP_CFG_SINE_TGT, broad && large_in ? 0.035 : 0.0},
-        {&TPTP_CFG_SINE_REV, broad && large_in ? 0.035 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_SUPPORT], count >= 96 ? (broad ? 0.030 : 0.014) : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_ACTIVE],  count >= 96 ? 0.019 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_GROUND],  count < 192 ? 0.034 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_SOS],   count >= 512 ? 0.018 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_LRS],   count < 512 || broad ? 0.011 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_PRUNE], count < 512 ? 0.013 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_ARITY], count < 512 ? 0.012 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_ORDER], count < 512 ? 0.011 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_URR],   count < 512 ? 0.012 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_AGE],   count >= 512 && !broad ? 0.040 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_NEAR],  count < 512 ? 0.074 : 0.0},
-        {&TPTP_FOF_FOCUS[FOCUS_QUEUE], broad ? 0.058 : 0.078},
-        {&TPTP_FOF_FOCUS[FOCUS_WIDE],  count < 512 ? 0.061 : 0.0},
-      };
-      double before = cli_wall_now();
-      for (size_t j = 0; j < sizeof passes / sizeof passes[0]; j++) {
-        if (passes[j].share > 0) {
-          r = tptp_run_loaded(clauses, goals, count, passes[j].lane,
-                              cli_wall_now() + passes[j].share * rem, deadline, options, heap_base);
-          if (r != 0) {
-            return tptp_status_from_r(r);
-          }
-        }
-      }
-      if (!broad) {
-        rem = fmax(0.0, rem - (cli_wall_now() - before));
-      }
+      r = tptp_run_slots(clauses, goals, count, small ? TPTP_SMALL_SLOTS : TPTP_LARGE_SLOTS,
+                         small ? sizeof TPTP_SMALL_SLOTS / sizeof TPTP_SMALL_SLOTS[0]
+                               : sizeof TPTP_LARGE_SLOTS / sizeof TPTP_LARGE_SLOTS[0],
+                         wall, deadline, options, heap_base);
     }
-    int early_sos = focus && large_in && count < 512;
-    if (early_sos) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV_SOS,
-                       cli_wall_now() + 0.06 * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
+    if (r == 0 && !small) {
+      r = tptp_clausal_phases(clauses, goals, count, is_fof, focus, large_in, huge_in, has_inc,
+                              info, wall, deadline, options, heap_base);
     }
-    // Keep the short alternative-order passes at their original length.
-    r = tptp_run_cfg_list(clauses, goals, count, TPTP_VORDER_DUAL_LANES,
-                          sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0],
-                          0.022 * initial, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
-                          sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
-                          0.08 * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
-    // Paid from TPTP_CFG_LPO_SOS, which proved no FOF problem in a traced run
-    // of 3557 FOF/MIX problems, and on large FOF from SINE_TGT and SINE_REV.
-    if (is_fof) {
-      r = tptp_run_cfg_list(clauses, goals, count, TPTP_EPR_LANES,
-                            sizeof TPTP_EPR_LANES / sizeof TPTP_EPR_LANES[0],
-                            0.03 * initial, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    if (!fof_sine_first) {
-      r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
-                            sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
-                            0.04 * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    if (!broad && large_in && is_fof) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_TGT,
-                       cli_wall_now() + 0.035 * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    if (!fof_sine_first && has_inc && is_fof) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
-                       cli_wall_now() + (focus ? 0.055 : 0.10) * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    if (!fof_sine_first && (large_in || (is_fof && count > 20))) {
-      r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
-                            sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
-                            (focus && count >= 512 ? 0.15 : 0.12) * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    if (focus && count < 512) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_AV,
-                       cli_wall_now() + 0.018 * initial, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    if (!huge_in && is_fof) {
-      double budget = focus && count >= 512 ? 0.048 * wall : 0.04 * rem;
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_UNFOLD,
-                       cli_wall_now() + budget, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    if (!is_fof) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_LPO_SOS,
-                       cli_wall_now() + 0.035 * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    if (!broad && large_in) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV,
-                       cli_wall_now() + (is_fof ? 0.035 : 0.05) * rem, deadline, options,
-                       heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    if (!early_sos) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV_SOS,
-                       cli_wall_now() + 0.06 * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
-                          sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
-                          (large_in ? 0.02 : 0.035) * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
-    if (!focus || count >= 512) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_AV,
-                       cli_wall_now() + 0.015 * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
-      }
     }
     // Not for a climb that refuted its sizes deep past its constants (fmb_deep).
     if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep && cli_wall_now() < deadline &&

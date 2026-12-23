@@ -588,7 +588,7 @@ search state stays: a resumed slot gives it the same share first when a
 sort is fixed, and the rest of the space is searched when the single-sorted
 search reaches its budget. The in-process portfolio
 (`tools/atp_cli/tptp_portfolio.c`) gives the multi-sorted search a
-slot of its own at once, for `min(3, 0.1 * wall)` seconds, when the first
+slot of its own at once, for `min(6, 0.2 * wall)` seconds, when the first
 slot ends with vectors left and a sort fixed at a constant count past the
 size the single-sorted search reached (`fmb_ms_promising`: the KRS status
 sort takes 19 elements with the climb at 9). The single-sorted search

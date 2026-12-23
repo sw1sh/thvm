@@ -1238,12 +1238,14 @@ def cinit(name, c):
         f.append(".sos = %s" % sos[c["sos"]])
     for k in ("s2a", "s2a_formula", "s2pl", "s2agt", "slsq", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
               "rev_pol", "age_depth",
-              "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
+              "fd_mode", "bd_mode", "fgj", "ep", "etr", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
               "hyp_assume", "otter_fd", "otter_fsr", "split_entry",
               "lcm", "drc", "prc", "doe", "bs_off", "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "aac_none",
               "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))
+    if c.get("nwc10"):
+        f.append(".nwc100 = %d" % (10 * c["nwc10"]))
     if c.get("gtgl") == 0:
         f.append(".gtgl_explicit = 1")
     for k in ("cnf", "nm", "max_lits"):
