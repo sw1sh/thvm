@@ -490,7 +490,9 @@ static void cnf_fd_free(CnfFdRec *r) {
 }
 
 typedef struct FolSccS FolScc;
+typedef struct FolSmtS FolSmt;
 static void fol_scc_free(FolScc *cc);
+static void fol_smt_free(FolSmt *z);
 
 fn void cnf_free(CnfState *s) {
   if (s == NULL) return;
@@ -574,6 +576,7 @@ fn void cnf_free(CnfState *s) {
   free(s->vav_sel);
   free(s->vav_atom);
   fol_scc_free(s->vav_cc);
+  fol_smt_free(s->vav_z);
   free(s->parked);
   free(s->cstale);
   free(s->cpark_by);
@@ -2836,6 +2839,10 @@ static u8 cnf_is_active(CnfState *s, u32 id) {
   return cnf_aset_active(s, s->cassume[id]);
 }
 
+// cindexed, next to its bits 1 (indexed) and 2 (activated).
+enum { CNF_LA_START = 4u, CNF_SOS_TOTAL = 8u, CNF_UEQ_INDEXED = 16u, CNF_VAV_NONSPLIT = 32u,
+       CNF_THEORY_CONFLICT = 64u };
+
 // Park an inactive clause for later reactivation (a passive pop, or
 // an active clause hit as a skipped inference partner), or one that
 // clause by (~0u: none) simplified under assumptions id lacks.  cstale
@@ -3487,8 +3494,6 @@ fail:
   return -1;
 }
 
-enum { CNF_LA_START = 4u, CNF_SOS_TOTAL = 8u, CNF_UEQ_INDEXED = 16u, CNF_VAV_NONSPLIT = 32u };
-
 // Vampire AVATAR mode: component guard g, named but its clause gone,
 // is selected again: store the clause anew (Splitter.cpp:796-808).
 static void cnf_vav_readd(CnfState *s, u32 g) {
@@ -3622,21 +3627,63 @@ static i32 cnf_vav_nonsplit(CnfState *s, FolClause *c, FolInference rule,
   return id;
 }
 
-// Vampire's congruence closure (acc=on).
+// Vampire's congruence closure (acc=on), and with arithmetic (sas=z3).
 #include "scc.c"
+#include "smt.c"
 
 fn u8 cnf_tautology(const CnfState *s, const FolClause *c) {
   return fol_is_tautology(c) || (s->etr && fol_scc_tautology(c));
 }
 
-// One conflict of congruence closure as Vampire records it
+// The clauses of z's refutation, each with its theory or its two parents:
+// the id of the last one, -1 when memory runs out.
+static i32 cnf_smt_store(CnfState *s, FolSmt *z) {
+  u32  top = (u32)z->conf + 1u;
+  i32 *id = (i32 *)calloc((size_t)top, sizeof *id);
+  i32  last = -1;
+  if (id == NULL) {
+    return -1;
+  }
+  id[top - 1u] = 1;
+  for (u32 i = top; i-- > 0u;) {
+    if (id[i] != 0 && z->step[i].pa >= 0) {
+      id[z->step[i].pa] = id[z->step[i].pb] = 1;
+    }
+  }
+  for (u32 i = 0u; i < top; i++) {
+    const FolSmtStep *p = &z->step[i];
+    if (id[i] == 0) {
+      continue;
+    }
+    FolClause *c = p->n <= g_fol_lit_limit ? fol_clause_new(p->n) : NULL;
+    for (u32 k = 0u; c != NULL && k < p->n; k++) {
+      u32 x = z->lit[p->off + k];
+      c->lits[k] = fol_smt_fact_lit(z, x / 2u);
+      c->lits[k].sign ^= (u8)(x & 1u);
+    }
+    last = c == NULL || z->fail ? -1
+         : cnf_add_clause_traced(s, c, (FolInference)p->rule, p->pa < 0 ? FOL_NO_PARENT : (u32)id[p->pa],
+                                 p->pb < 0 ? FOL_NO_PARENT : (u32)id[p->pb]);
+    if (last < 0) {
+      fol_clause_free(c);
+      break;
+    }
+    s->cpicked[(u32)last] = 1u;
+    id[i] = last;
+  }
+  free(id);
+  return last;
+}
+
+// One conflict of a theory as Vampire records it
 // (SAT2FO::createConflictClause, SAT/SAT2FO.cpp:105-116): the negated
 // core lits[core[0..n)] (Vampire vars vars[]) goes to Vampire's solver;
-// the engine stores the ground clause, valid in the theory of equality,
+// the engine stores the ground clause, valid in the theory of equality
+// or the end of z's refutation,
 // and the guard clause it gives under the component names, the record a
 // proof cites with the names' definitions.
 static void cnf_vav_conflict(CnfState *s, const FolLit *lits, const u32 *vars, const i32 *core,
-                             u32 n) {
+                             u32 n, FolSmt *z) {
   i32 sl[FOL_MAX_LITS] = { 0 };
   u32 gp[FOL_MAX_LITS], gn[FOL_MAX_LITS], np = 0u, nn = 0u;
   FolClause *t = (n <= g_fol_lit_limit) ? fol_clause_new(n) : NULL;
@@ -3672,12 +3719,18 @@ static void cnf_vav_conflict(CnfState *s, const FolLit *lits, const u32 *vars, c
     fol_clause_free(t);
     return;
   }
-  i32 id = cnf_add_clause_traced(s, t, FOL_INF_CC, FOL_NO_PARENT, FOL_NO_PARENT);
-  if (id < 0) {
+  i32 id;
+  if (z != NULL) {
     fol_clause_free(t);
+    id = cnf_smt_store(s, z);
+  } else if ((id = cnf_add_clause_traced(s, t, FOL_INF_CC, FOL_NO_PARENT, FOL_NO_PARENT)) < 0) {
+    fol_clause_free(t);
+  }
+  if (id < 0) {
     return;
   }
   s->cpicked[(u32)id] = 1u;
+  s->cindexed[(u32)id] |= CNF_THEORY_CONFLICT;
   u32 e = s->n_split++;
   s->split_pos[e]  = pos;
   s->split_neg[e]  = neg;
@@ -3701,6 +3754,84 @@ static void cnf_vav_conflict(CnfState *s, const FolLit *lits, const u32 *vars, c
 // unknown).  Past the deadline it keeps the last model, which the caller's
 // next poll discards with the search.
 static inline int cnf_wall_fired(void);
+
+// The literals of the model that name ground units, and their vars.
+static u32 cnf_vav_ground(const CnfState *s, FolLit *lits, u32 *vars) {
+  u32 n = 0u;
+  for (u32 v = 1; v <= s->vav_nvars; v++) {
+    if (s->vav_atom[v - 1u] == (Term)~0ull) {
+      continue;
+    }
+    int a = vsat_value(s->vsat, v);
+    if (a == 2) {
+      continue;
+    }
+    lits[n].atom = s->vav_atom[v - 1u];
+    lits[n].sign = (a == 1) ? 0u : 1u;
+    vars[n++] = v;
+  }
+  return n;
+}
+
+// The same with arithmetic, one conflict a model (fol_smt_check).
+static void cnf_trace_lit(FolLit l, FILE *out);
+static int cnf_vav_smt(CnfState *s) {
+  int r = 1;
+  while (r == 1 && s->status == ATP_RUNNING && !cnf_wall_fired()) {
+    u32     nv = s->vav_nvars;
+    FolLit *lits = (FolLit *)malloc(((size_t)nv + 1u) * sizeof(FolLit));
+    u32    *vars = (u32 *)malloc(((size_t)nv + 1u) * sizeof(u32));
+    if (s->vav_z == NULL) {
+      s->vav_z = fol_smt_new();
+    }
+    FolSmt *z = s->vav_z;
+    u32     n = lits != NULL && vars != NULL && z != NULL ? cnf_vav_ground(s, lits, vars) : 0u;
+    u64     h = 1u;
+    for (u32 i = 0u; i < n; i++) {
+      h = cnf_mix64(h ^ (2u * vars[i] + lits[i].sign));
+    }
+    int ok = n == 0u || h == z->clear ? 1 : fol_smt_check(z, lits, vars, n);
+    if (cnf_vav_tracing() && n > 0u && h != z->clear) {
+      fprintf(stderr, "[TG] theory check: %u literals, %d, %u nodes (%u %u %u %u), %u pivots, %u rows%s", n, ok,
+              z->nodes, z->splits[0], z->splits[1], z->splits[2], z->splits[3], z->pivots, z->nrow,
+              ok == 0 ? "," : "\n");
+      for (u32 i = 0u; ok == 0 && i < z->step[z->conf].n; i++) {
+        u32 f = z->lit[z->step[z->conf].off + i] / 2u;
+        fputs(i > 0u ? " & " : " ", stderr);
+        cnf_trace_lit(z->fact[f].lit, stderr);
+      }
+      fputs(ok == 0 ? "\n" : "", stderr);
+    }
+    if (ok == 0) {
+      const FolSmtStep *p = &z->step[z->conf];
+      i32              *core = (i32 *)malloc(((size_t)p->n + 1u) * sizeof *core);
+      for (u32 i = 0u; core != NULL && i < p->n; i++) {
+        core[i] = (i32)(z->lit[p->off + i] / 2u);
+      }
+      if (core != NULL) {
+        cnf_vav_conflict(s, lits, vars, core, p->n, z);
+      }
+      free(core);
+      s->smt_conflicts++;
+      ok = s->vsat->mvalid;   // kept: the conflict could not be recorded
+      r = ok ? 1 : s->status == ATP_RUNNING ? vsat_solve(s->vsat) : 0;
+    }
+    if (ok != 0 && z != NULL) {
+      z->clear = h;
+    }
+    if (z != NULL && z->fail) {
+      fol_smt_free(z);
+      s->vav_z = NULL;
+    }
+    free(lits);
+    free(vars);
+    if (ok != 0) {
+      break;
+    }
+  }
+  return r;
+}
+
 static int cnf_vav_dp(CnfState *s) {
   for (;;) {
     if (cnf_wall_fired()) {
@@ -3718,19 +3849,7 @@ static int cnf_vav_dp(CnfState *s) {
       free(vars);
       return 1;
     }
-    u32 n = 0u;
-    for (u32 v = 1; v <= nv; v++) {
-      if (s->vav_atom[v - 1u] == (Term)~0ull) {
-        continue;
-      }
-      int a = vsat_value(s->vsat, v);
-      if (a == 2) {
-        continue;
-      }
-      lits[n].atom = s->vav_atom[v - 1u];
-      lits[n].sign = (a == 1) ? 0u : 1u;
-      vars[n++] = v;
-    }
+    u32 n = cnf_vav_ground(s, lits, vars);
     fol_scc_reset(cc);
     for (u32 i = 0; i < n; i++) {
       fol_scc_add(cc, lits[i], (i32)i);
@@ -3771,7 +3890,7 @@ static int cnf_vav_dp(CnfState *s) {
     }
     for (u32 j = (k == nu) ? nu : 0u; j-- > 0u && s->status == ATP_RUNNING;) {
       if (nu == 1u || sz[j] <= minsz + 1u) {
-        cnf_vav_conflict(s, lits, vars, buf + off[j], off[j + 1u] - off[j]);
+        cnf_vav_conflict(s, lits, vars, buf + off[j], off[j + 1u] - off[j], NULL);
         added++;
       }
     }
@@ -3808,8 +3927,8 @@ static void cnf_vav_recompute(CnfState *s) {
     return;
   }
   int r = vsat_solve(s->vsat);
-  if (r == 1 && s->vav_acc) {
-    r = cnf_vav_dp(s);
+  if (r == 1 && (s->vav_acc || (s->smt_on == 2u && fol_arith_on()))) {
+    r = s->smt_on == 2u && fol_arith_on() ? cnf_vav_smt(s) : cnf_vav_dp(s);
     if (s->status != ATP_RUNNING) {
       return;
     }
@@ -4151,7 +4270,7 @@ fn void cnf_set_ev(CnfState *s, u8 mode) {
 }
 fn void cnf_set_smt(CnfState *s, u8 on) {
   if (s != NULL) {
-    s->smt_on = on != 0u;
+    s->smt_on = on;
   }
 }
 fn void cnf_set_awr(CnfState *s, u32 age, u32 wt) { if (s) { s->awr_age = age; s->awr_wt = wt; } }
@@ -13851,7 +13970,7 @@ fn AtpStatus cnf_step(CnfState *s) {
       return s->status;
     }
   }
-  if (s->smt_on && s->avatar_on && fol_arith_on()) {
+  if (s->smt_on == 1u && s->avatar_on && fol_arith_on()) {
     cnf_smt_check(s);
     if (s->status != ATP_RUNNING) {
       return s->status;

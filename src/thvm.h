@@ -3653,6 +3653,7 @@ typedef struct {
   Term         *vav_atom;    // by var - 1: the atom of its ground units, ~0 none
   u32           vav_nvars, vav_lvl_cap;
   struct FolSccS *vav_cc;    // acc=on: Vampire's congruence closure (src/fol/scc.c)
+  struct FolSmtS *vav_z;     // sas=z3: the same with linear arithmetic (src/fol/smt.c)
   u32           vav_mismatch; // Vampire's theory unsatisfiable, the
                               //   engine's not (diagnostic)
   // SAT-model-guided activation (full AVATAR's focusing discipline):
@@ -3692,7 +3693,7 @@ typedef struct {
   u8          norm_ineq;    // 1 normalize, 2 also fold normalized input comparisons
   u8          uwa_unit;
   u8          uwa_sup;
-  u8          smt_on;
+  u8          smt_on;        // 1 arithmetic of model units, 2 fol_smt_check on each model
   u8          smt_pred;
   u8          smt_fun;
   u8          smt_nested_used;

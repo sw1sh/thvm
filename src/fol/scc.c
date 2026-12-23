@@ -40,6 +40,8 @@ typedef struct FolSccS {
   u32       *sv, scap, sn;
   u64       *pk;                // pair key -> name (0 empty)
   u32       *pv, pcap, pn;
+  u64       *ok;                // the same for pairs met while a class has their key
+  u32       *ov, ocap, on;
   FolSccEq  *pend, *neq, *unsat;
   u32        npend, cpend, nneq, cneq, nunsat, cunsat;
   u32        top, bot;          // TRUE and FALSE
@@ -146,6 +148,8 @@ static void fol_scc_free(FolScc *cc) {
   free(cc->sv);
   free(cc->pk);
   free(cc->pv);
+  free(cc->ok);
+  free(cc->ov);
   free(cc->pend);
   free(cc->neq);
   free(cc->unsat);
@@ -234,7 +238,9 @@ static u32 fol_scc_sym(FolScc *cc, u64 key) {
   return f;
 }
 
-// getPairName.
+// getPairName.  Once classes merge the table also names pairs by their
+// representatives: a new pair whose key such a name has is another pair,
+// congruent to it until the next reset.
 static u32 fol_scc_pair(FolScc *cc, u32 a, u32 b) {
   if (a == 0u || b == 0u) {
     return 0u;
@@ -242,6 +248,10 @@ static u32 fol_scc_pair(FolScc *cc, u32 a, u32 b) {
   u8 added;
   u64 key = fol_scc_pkey(a, b);
   u32 c = fol_scc_lookup(cc, &cc->pk, &cc->pv, &cc->pcap, &cc->pn, key, ~0u, &added);
+  u8 taken = !added && !cc->oom && (cc->pa[c] != a || cc->pb[c] != b);
+  if (taken) {
+    c = fol_scc_lookup(cc, &cc->ok, &cc->ov, &cc->ocap, &cc->on, key, ~0u, &added);
+  }
   if (!added) {
     return c;
   }
@@ -249,7 +259,18 @@ static u32 fol_scc_pair(FolScc *cc, u32 a, u32 b) {
   if (f == 0u) {
     return 0u;
   }
-  fol_scc_set(cc, key, f);
+  if (taken) {
+    cc->ov[fol_scc_slot(cc->ok, cc->ocap, key)] = f;
+  } else {
+    fol_scc_set(cc, key, f);
+  }
+  if (taken || cc->repr[a] != 0u || cc->repr[b] != 0u) {
+    u64 sig = fol_scc_pkey(fol_scc_deref(cc, a), fol_scc_deref(cc, b));
+    u32 o = fol_scc_lookup(cc, &cc->pk, &cc->pv, &cc->pcap, &cc->pn, sig, f, &added);
+    if (!added && o != f) {
+      fol_scc_eq_push(cc, &cc->pend, &cc->npend, &cc->cpend, (FolSccEq){o, f, -2});
+    }
+  }
   cc->pa[f] = a;
   cc->pb[f] = b;
   fol_scc_push(cc, &cc->use[a], f);
@@ -350,6 +371,14 @@ static void fol_scc_reset(FolScc *cc) {
   }
   if (cc->pcap > 0u) {
     fol_scc_rehash(cc, &cc->pk, &cc->pv, &cc->pcap, cc->pcap);
+  }
+  for (u32 i = 0u; i < cc->ocap && cc->on > 0u; i++) {
+    if (cc->ok[i] != 0u) {
+      u8 added;
+      fol_scc_lookup(cc, &cc->pk, &cc->pv, &cc->pcap, &cc->pn, cc->ok[i], cc->ov[i], &added);
+      cc->ok[i] = 0u;
+      cc->on--;
+    }
   }
   cc->nneq   = 1u;
   cc->nunsat = 0u;

@@ -1001,6 +1001,8 @@ def follow(c):
         return c
     c["vorder"] = 2
     c["hyp_assume"] = 1
+    if c.get("smt"):
+        c["smt"] = 2
     if c.get("avatar"):
         c["vavatar"] = 1
         c["vav_queue"] = 1

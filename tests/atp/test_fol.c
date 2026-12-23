@@ -1050,6 +1050,214 @@ static void test_ordering_record(void) {
   CHECK(lpo_fired > 1000u);
 }
 
+// --- differential tests of the solver
+
+static u64 g_rnd = 88172645463325252ull;
+static u32 rnd(u32 n) {
+  g_rnd ^= g_rnd << 13;
+  g_rnd ^= g_rnd >> 7;
+  g_rnd ^= g_rnd << 17;
+  return (u32)((g_rnd >> 20) % n);
+}
+
+typedef struct { int k[3], xy, c; u8 op, sign; } SmtRow;
+
+static int smt_row_holds(const SmtRow *r, const int *x) {
+  int l = r->k[0] * x[0] + r->k[1] * x[1] + r->k[2] * x[2] + r->xy * x[0] * x[1];
+  return (r->op ? l < r->c : l == r->c) != (r->sign != 0u);
+}
+
+// Random comparisons over three integers.  With bounds on them among the
+// literals enumeration gives the answer; without, a refutation has no model.
+static void test_smt_check(void) {
+  TEST_BEGIN("fol/smt-check-matches-enumeration");
+  ar_setup();
+  for (int i = -7; i <= 7; i++) {
+    fol_arith_num(ar_lab(i), &(FolArNum){FOL_AR_INT, i, 1});
+  }
+  Term x[3] = {k(L_a), k(L_b), k(L_c)};
+  u32  wrong = 0u, open = 0u, refuted = 0u, consistent = 0u, nonlinear = 0u;
+  for (u32 round = 0u; round < 3000u; round++) {
+    SmtRow row[5];
+    FolLit lits[11];
+    u32    keys[11], n = 2u + rnd(4u), m = n, products = 0u;
+    for (u32 i = 0u; i < n; i++) {
+      SmtRow *r = &row[i];
+      *r = (SmtRow){.c = (int)rnd(7u) - 3, .op = rnd(4u) != 0u, .sign = (u8)rnd(2u)};
+      Term sum = ar_num(0);
+      for (u32 j = 0u; j < 3u; j++) {
+        r->k[j] = (int)rnd(5u) - 2;
+        sum = r->k[j] != 0 ? ar_sum(sum, ar_prod(ar_num(r->k[j]), x[j])) : sum;
+      }
+      if (rnd(5u) == 0u) {
+        r->xy = rnd(2u) ? 1 : -1;
+        sum = ar_sum(sum, ar_prod(ar_num(r->xy), ar_prod(x[0], x[1])));
+        products++;
+      }
+      lits[i] = (FolLit){pred2(r->op ? AR_LESS : FOL_LAB_EQ, sum, ar_num(r->c)), r->sign};
+      keys[i] = i + 1u;
+    }
+    for (u32 j = 0u; j < 6u && round % 2u == 0u; j++, m++) {
+      lits[m] = (FolLit){pred2(AR_LESS, x[j / 2u], ar_num(j % 2u ? 7 : -6)), (u8)(j % 2u == 0u)};
+      keys[m] = m + 1u;
+    }
+    u8 model = 0u;
+    for (int a = -6; a <= 6 && !model; a++) {
+      for (int b = -6; b <= 6 && !model; b++) {
+        for (int c = -6; c <= 6 && !model; c++) {
+          u32 i = 0u;
+          while (i < n && smt_row_holds(&row[i], (int[]){a, b, c})) {
+            i++;
+          }
+          model = i == n;
+        }
+      }
+    }
+    FolSmt *z = fol_smt_new();
+    int     r = fol_smt_check(z, lits, keys, m);
+    wrong      += (r == 0 && model) || (r == 1 && m > n && !model);
+    open       += products == 0u && m > n && r < 0;
+    refuted    += r == 0;
+    consistent += r == 1;
+    nonlinear  += products != 0u && r == 0;
+    fol_smt_free(z);
+  }
+  CHECK_EQ(wrong, 0u);
+  CHECK_EQ(open, 0u);
+  CHECK(refuted > 100u && consistent > 100u && nonlinear > 5u);
+  fol_arith_reset();
+}
+
+// Equality of terms that arithmetic makes equal reaches the functions over
+// them, and the conflict names only what it needs.
+static void test_smt_combination(void) {
+  TEST_BEGIN("fol/smt-check-combines-equality-and-arithmetic");
+  ar_setup();
+  Term    a = k(L_a), b = k(L_b), c = k(L_c);
+  FolLit  lits[] = {{pred2(AR_LESS, c, a), 0u}, {pred2(AR_LESS, b, a), 1u}, {pred2(AR_LESS, a, b), 1u},
+                    {pred2(FOL_LAB_EQ, pred1(L_f, a), pred1(L_f, b)), 1u}};
+  FolSmt *z = fol_smt_new();
+  CHECK_EQ(fol_smt_check(z, lits, (u32[]){1u, 2u, 3u, 4u}, 4u), 0);
+  const FolSmtStep *p = &z->step[z->conf];
+  u32 cited = 0u;
+  for (u32 i = 0u; i < p->n; i++) {
+    cited |= 1u << (z->lit[p->off + i] / 2u);
+  }
+  CHECK_EQ(cited, 14u);
+  CHECK_EQ(fol_smt_check(z, lits, (u32[]){1u, 2u, 3u, 4u}, 3u), 1);
+  fol_smt_free(z);
+  fol_arith_reset();
+}
+
+// Whether step i is a resolvent of its parents.
+static u8 smt_resolvent(const FolSmt *z, i32 i) {
+  const FolSmtStep *p = &z->step[i], *a = &z->step[p->pa], *b = &z->step[p->pb];
+  for (u32 j = 0u; j < a->n; j++) {
+    u32 x = z->lit[a->off + j];
+    u8  ok = fol_smt_step_has(z, p->pb, x ^ 1u);
+    for (u32 k = 0u; k < a->n + b->n && ok; k++) {
+      u32 y = z->lit[k < a->n ? a->off + k : b->off + k - a->n];
+      ok = y == (k < a->n ? x : x ^ 1u) || fol_smt_step_has(z, i, y);
+    }
+    if (ok) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
+// A refutation: each clause is a resolvent or holds by itself, and the last
+// one negates literals of the input.
+static u32 smt_bad_steps(FolSmt *z, const FolLit *lits, u32 n) {
+  u32 bad = 0u;
+  for (i32 i = 0; i <= z->conf; i++) {
+    const FolSmtStep *p = &z->step[i];
+    FolLit neg[32];
+    u32    keys[32];
+    if (p->n > 32u) {
+      return 1u;
+    }
+    for (u32 j = 0u; j < p->n; j++) {
+      u32 x = z->lit[p->off + j];
+      neg[j] = fol_smt_fact_lit(z, x / 2u);
+      neg[j].sign ^= (u8)(1u - (x & 1u));
+      keys[j] = j + 1u;
+      u8 input = i != z->conf;
+      for (u32 k = 0u; k < n && !input; k++) {
+        input = lits[k].sign == neg[j].sign && kbo_eq(lits[k].atom, neg[j].atom);
+      }
+      bad += !input;
+    }
+    if (p->pa >= 0) {
+      bad += !smt_resolvent(z, i);
+      continue;
+    }
+    FolSmt *one = fol_smt_new();
+    bad += fol_smt_check(one, neg, keys, p->n) != 0;
+    fol_smt_free(one);
+  }
+  return bad;
+}
+
+// The solver keeps its terms between calls.  A term first met after a call
+// that made it equal to another is still a term of its own.
+static void test_smt_persistent(void) {
+  TEST_BEGIN("fol/smt-check-keeps-terms-apart-between-calls");
+  ar_setup();
+  Term a = k(L_a), zero = ar_num(0);
+  for (u32 side = 0u; side < 2u; side++) {
+    Term   x = side ? a : zero, y = side ? zero : a;
+    FolLit lits[] = {{pred2(FOL_LAB_EQ, a, zero), 0u}, {pred2(FOL_LAB_EQ, pred1(L_f, x), ar_num(1)), 0u},
+                     {pred2(AR_LESS, pred1(L_f, y), ar_num(2)), 1u}};
+    FolSmt *z = fol_smt_new();
+    CHECK_EQ(fol_smt_check(z, lits, (u32[]){1u, 2u}, 2u), 1);
+    CHECK_EQ(fol_smt_check(z, lits, (u32[]){1u, 2u, 3u}, 3u), 0);
+    CHECK_EQ(z->step[z->conf].n, 3u);
+    CHECK_EQ(fol_smt_check(z, lits + 1, (u32[]){2u, 3u}, 2u), 1);
+    fol_smt_free(z);
+  }
+
+  TEST_BEGIN("fol/smt-check-agrees-with-a-fresh-solver");
+  enum { POOL = 40u };
+  u32 differ = 0u, bad = 0u, refuted = 0u, consistent = 0u;
+  for (u32 round = 0u; round < 150u; round++) {
+    FolLit pool[POOL];
+    for (u32 i = 0u; i < POOL; i++) {
+      Term side[2];
+      for (u32 j = 0u; j < 2u; j++) {
+        Term t = k((u32[]){L_a, L_b, L_c}[rnd(3u)]);
+        t = rnd(3u) == 0u ? ar_num((int)rnd(4u)) : t;
+        for (u32 d = rnd(3u); d-- > 0u;) {
+          t = pred1(L_f, t);
+        }
+        side[j] = rnd(4u) == 0u ? ar_sum(t, ar_num(1)) : t;
+      }
+      pool[i] = (FolLit){pred2(rnd(3u) == 0u ? AR_LESS : FOL_LAB_EQ, side[0], side[1]), (u8)(rnd(3u) == 0u)};
+    }
+    FolSmt *z = fol_smt_new();
+    for (u32 call = 0u; call < 25u; call++) {
+      FolLit lits[6];
+      u32    keys[6], n = 2u + rnd(5u), at = rnd(POOL);
+      for (u32 i = 0u; i < n; i++, at = (at + 1u + rnd(6u)) % POOL) {
+        lits[i] = pool[at];
+        keys[i] = at + 1u;
+      }
+      FolSmt *fresh = fol_smt_new();
+      int     r = fol_smt_check(z, lits, keys, n), one = fol_smt_check(fresh, lits, keys, n);
+      differ     += r != one;
+      refuted    += r == 0;
+      consistent += r == 1;
+      bad        += r == 0 ? smt_bad_steps(z, lits, n) : 0u;
+      fol_smt_free(fresh);
+    }
+    fol_smt_free(z);
+  }
+  CHECK_EQ(differ, 0u);
+  CHECK_EQ(bad, 0u);
+  CHECK(refuted > 100u && consistent > 100u);
+  fol_arith_reset();
+}
+
 static CnfState *lma_state(u8 on) {
   static const u32 w[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
   static const u32 p[16] = {0,1,2,3,4,5,6,7,8,9,13,10,14,11,12,15};
@@ -8962,6 +9170,9 @@ int main(void) {
   test_discrimination_tree();
   test_discrimination_tree_order();
   test_ordering_record();
+  test_smt_check();
+  test_smt_combination();
+  test_smt_persistent();
   test_vgen_prc_variables();
   test_vgen_prc_guard();
   test_vgen_equality_sorts();

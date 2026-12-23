@@ -667,6 +667,46 @@ checked bounds. When the writer inlines multiple splits, the checker
 propagates their cited ground literals using structural atom identity.
 See `tests/atp/atp_inproc_smt_pred.sh` for direct and combined proofs.
 
+### Equality and arithmetic together: `smt=2`
+
+The checks above look at a few shapes of conflict. With
+`avatar=1,vavatar=1,smt=2` a model of the splits must instead have a model
+in the theory, as under Vampire's `sas=z3`. After each satisfiable solve
+the ground units that the model selects go to `fol_smt_check`
+(`src/fol/smt.c`), and a refuted set becomes a conflict clause of the SAT
+solver, which then looks for another model (`cnf_vav_smt` in
+`src/fol/sat.c`). The solver joins three parts:
+
+- congruence closure (`src/fol/scc.c`) for equations and predicates;
+- a simplex tableau over exact rationals for comparisons and arithmetic
+  equations (Dutertre and de Moura, CAV 2006), which rounds a bound on
+  integers and splits an integer of fractional value;
+- the terms they share. Equal terms of one class are equal in the tableau.
+  When the tableau gives two terms one value and a congruence or a
+  disequality needs to tell them apart, the search splits into `u < v`,
+  `v < u` and `u = v`.
+
+A product of two unknowns is one unknown to the tableau. Lemmas on signs
+and bounds of its factors are added as the values call for them.
+
+A refutation is a tree of ground clauses: each is an instance of one theory
+(`arithmetic_tautology` or a congruence) or a resolvent of two, and the
+last one denies the units it used. These clauses are stored like any
+others, so the proof prints them and the strict checker replays each one.
+
+The answer 1 means that nothing was refuted. It is no model: products, the
+limits at the top of `smt.c` and numbers past 90 bits leave cases open. No
+saturated search on arithmetic input reports a model, with this check or
+without ([typed_first_order.md](typed_first_order.md)). Terms, rows and values stay
+between calls, while bounds and classes belong to one call. The classes are
+undone before a new term is read, since a term that is only equal to
+another one in the last model must not take its place in later ones
+(`fol/smt-check-keeps-terms-apart-between-calls`).
+
+`THVM_FOL_TRACE_GIVEN=1` prints a line `[TG] theory check:` per call.
+`vstrat.py follow` asks for `smt=2` where the strategy has `sas=z3`. The
+lanes of the schedules keep `smt=1`.
+
 ## Tests
 
 - `tests/atp/test_fol.c`: `fol/avatar-sat-guard-both-sides` (a split whose
@@ -684,7 +724,10 @@ See `tests/atp/atp_inproc_smt_pred.sh` for direct and combined proofs.
   `fol/arith-ground-refute` and `fol/arith-theory-check` (the arithmetic
   of ground units, plain and under AVATAR), `fol/arith-smt-check` (a
   contradictory arithmetic split and a split with a consistent branch),
-  and the earlier AVATAR tests of the file.
+  the `fol/smt-check-*` tests (random ground literals against small
+  models, one solver used for many calls against a fresh one, and every
+  step of a refutation on its own), and the earlier AVATAR tests of the
+  file.
 - `tests/atp/test_atp_avatar.c`: the `sup-av` attempt with `--proof` on the
   problems of `tests/atp/data/avatar/` (many components, the incremental
   theory, a split over a Skolem constant), each proof fed to CheckProof's
@@ -698,13 +741,10 @@ See `tests/atp/atp_inproc_smt_pred.sh` for direct and combined proofs.
 - **AVATAR modulo theories, in full.** Vampire closes most of its TFA
   proofs with `avatar_smt_refutation`: the guard theory together with the
   arithmetic of the ground components, decided by Z3 (Reger, Suda and
-  Voronkov, "AVATAR Modulo Theories", GCAI 2016). The engine's theory check
-  (Arithmetic of ground units, above) refutes the active ground arithmetic
-  units by linear arithmetic, so the components `c < 3` and `5 < c` exclude
-  each other once both are active; the SAT solver itself still sees only
-  guards, so it may pick a model that arithmetic rejects and learn the
-  conflict one refutation at a time, and nonlinear arithmetic is opaque
-  beyond the products of equations.
+  Voronkov, "AVATAR Modulo Theories", GCAI 2016). `smt=2` does the same
+  with a solver of its own. It has no quantifiers, no arrays and no complete
+  method for products, and it is in no scheduled lane yet. Z3 may pick
+  another model, so the traces of the two provers part at the first choice.
 - **The schedule.** The AVATAR lanes keep their slots and walls from the
   fit made with the old layer; a refit over every lane is the remedy for
   attempts that now finish sooner or later than their slot assumes.

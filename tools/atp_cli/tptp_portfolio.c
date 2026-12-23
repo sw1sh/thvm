@@ -2094,7 +2094,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "lrs_weight_only") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "lrs_admission") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "thi") == 0 && (v < 0 || v > 4)) ||
-      (strcmp(key, "smt") == 0 && (v < 0 || v > 1)) ||
+      (strcmp(key, "smt") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "smt_pred") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "smt_fun") == 0 && (v < 0 || v > 8)) ||
       (strcmp(key, "smt_fixed") == 0 && (v < 0 || v > 1)) ||

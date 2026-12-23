@@ -2005,9 +2005,9 @@ static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
     }
     u32 np, nn = 0u;
     const u32 *gp = cnf_aset_list(s, s->split_pos[e], &np);
-    // A congruence closure conflict names its literals by both signs:
+    // A theory conflict names its literals by both signs:
     // the definitions of the negated names are premises too.
-    const u32 *gn = (s->trace[s->split_orig[e]].rule == FOL_INF_CC)
+    const u32 *gn = (s->cindexed[s->split_orig[e]] & CNF_THEORY_CONFLICT)
                       ? cnf_aset_list(s, s->split_neg[e], &nn) : NULL;
     for (u32 i = 0; i < np + nn; i++) {
       u32 g = (i < np) ? gp[i] : gn[i - np];
@@ -4661,7 +4661,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   }
   CnfSmtInts smt_ints;
   if (cfg->smt) {
-    cnf_set_smt(s, 1u);
+    cnf_set_smt(s, cfg->smt);
     s->smt_pred = cfg->smt_pred;
     s->smt_fun = cfg->smt_fun;
     if (s->smt_fun >= 4u && !g_fol_ar_hooks.integer_only && g_fol_ar_hooks.int_constant) {
