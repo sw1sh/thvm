@@ -489,6 +489,7 @@ typedef struct {
   // a twin-less member): candidates then splice their own twins.
   const AtpFtCell *root_ft;
 #endif
+  u8        late;            // past the deadline: every further visit returns
 } MnfExpCtx;
 
 #if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
@@ -543,17 +544,16 @@ static u32 mnf_exp_visit(const u32 *p, u32 p_len, void *raw) {
   MnfExpCtx *c = (MnfExpCtx *)raw;
   AtpState  *s = c->s;
   AtpMnf    *m = c->m;
-  if (m->joined) return 0u;
+  if (m->joined || c->late) return 0u;
   // Throttled wall-deadline / abort poll (a deep front over a large
-  // rule set can spend seconds inside one expansion).
+  // rule set can spend seconds inside one expansion, and one visit of a
+  // large term copies it for each of its candidates).
   {
     static u32 tick = 0u;
-    if ((++tick & 0x3FFu) == 0u) {
-      if (s->wall_deadline_us != 0u) {
-        u64 now = atp_now_us();
-        if (now != 0u && now >= s->wall_deadline_us) return 0u;
-      }
-      if (thvm_atp_abort_hook != NULL && thvm_atp_abort_hook()) return 0u;
+    if ((++tick & 0xFu) == 0u) {
+      c->late = (u8)(atp_wall_passed(s) ||
+                     (thvm_atp_abort_hook != NULL && thvm_atp_abort_hook()));
+      if (c->late) return 0u;
     }
   }
   Term t = cp_subterm_at(c->root, p, p_len);
@@ -1095,7 +1095,7 @@ static void mnf_verify(AtpState *s, AtpMnf *m) {
 //    against many newly-derived rules without ever returning to
 //    thvm_atp_step's per-step wall check, so a hard goal can run far
 //    past TimeConstraint inside one mnf_step.  Poll the deadline here
-//    (throttled to every 256th call, since clock_gettime per node over
+//    (throttled to every 16th call, since clock_gettime per node over
 //    a 400k-node table is pure overhead) and bail; goal_check returns
 //    and the next step iteration reports ATP_TIMEOUT.
 //  - Heap pressure.  Between node expansions every live MNF term is
@@ -1108,7 +1108,7 @@ static void mnf_verify(AtpState *s, AtpMnf *m) {
 //    goal still closes by single-NF or a later collision.
 static int mnf_loop_guard(AtpState *s, AtpMnf *m) {
   static u32 tick = 0u;
-  if ((++tick & 0xFFu) == 0u) {
+  if ((++tick & 0xFu) == 0u) {
     if (s->wall_deadline_us != 0u) {
       u64 now = atp_now_us();
       if (now != 0u && now >= s->wall_deadline_us) return 1;
