@@ -15,6 +15,10 @@
 // Two more run without an opt:
 //   C  out[i] = sum_j x[i]                            the body reads no j.
 //   D  out[i] = sum_j sum_k z[i,j,k]                  one kind, two REDUCEs.
+// And one is read as C source only:
+//   E  out[i] = sum_j sum_k y[i,j] * z[j,k], j and k 16 long, UPCAST i, UNROLL k:
+//      j's loop unrolls, k's lanes stay a loop inside it.  Both unrolled, with a
+//      padded convolution's masks in the body, took clang two minutes.
 #include "../src/thvm.c"
 #include "tu_probes.h"
 #include "test.h"
@@ -270,6 +274,32 @@ static void test_same_kind_nest(void) {
   check_plain(uop_store(out, i, sum), out, z, zv, NI * NJ * NK, want, "D");
 }
 
+static void test_upcast_reduce_unrolls_one_loop(void) {
+  u32 ydims[1] = { 4 * 16 }, zdims[1] = { 16 * 16 }, odims[1] = { 4 };
+  Term y    = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, ydims, 1);
+  Term z    = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, zdims, 2);
+  Term out  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, odims, 0);
+  Term k16  = uop_const(DT_INT32, 16);
+  Term i    = uop_range(0, KAX_LOOP, 4), j = uop_range(1, KAX_REDUCE, 16), k = uop_range(2, KAX_REDUCE, 16);
+  Term ay   = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, i, k16), j);
+  Term az   = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, j, k16), k);
+  Term body = uop_binary(UOP_MUL, uop_index_e(y, ay), uop_index_e(z, az));
+  Term root = uop_store(out, i, uop_reduce_ranges(REDUCE_SUM, 2, (Term[]){ j, k }, body));
+  root = uop_dag_apply_kopt(root, (KOpt){ KOP_UNROLL, 2, 16 });
+  root = (root != 0) ? uop_dag_apply_kopt(root, (KOpt){ KOP_UPCAST, 0, 4 }) : 0;
+  CHECK(root != 0);
+  if (root == 0) {
+    return;
+  }
+  static char src[32768];
+  FILE *fp = fmemopen(src, sizeof src, "w");
+  cg_render_uop_kernel_c(root, "k_nested", out, (Term[]){ y, z }, 2, fp);
+  fclose(fp);
+  CHECK(strstr(src, "_3 = 0.0f;") != NULL);            // four accumulators
+  CHECK(strstr(src, "#pragma unroll(16)") != NULL);
+  CHECK(strstr(src, "unroll_count(16)") == NULL);
+}
+
 int main(void) {
   thvm_init();
   TEST_BEGIN("nested-reduce-unroll/inner-reduce-owns-its-unroll");
@@ -280,6 +310,8 @@ int main(void) {
   test_unread_range_still_counts();
   TEST_BEGIN("nested-reduce-unroll/same-kind-nest");
   test_same_kind_nest();
+  TEST_BEGIN("nested-reduce-unroll/upcast-reduce-unrolls-one-loop");
+  test_upcast_reduce_unrolls_one_loop();
   thvm_free();
   TEST_REPORT();
 }

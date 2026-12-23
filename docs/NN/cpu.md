@@ -155,6 +155,9 @@ renderer.
   1.0 fused). tinygrad's compiler fuses every product by default.
   thvm compiles with contraction off, so that a compiled kernel and
   the walker agree bit for bit.
+  Short reduce loops unroll while the unrolls they nest multiply to at
+  most 16 (`RMU_REDUCE_UNROLL_MAX`); a reduce with several accumulators
+  that passes it keeps its split lanes as a loop.
 - [render_metal.c](../../src/codegen/render_metal.c): `cg_emit_metal`
   and `cg_emit_tile_metal`. Lifts every accepted kernel shape
   (matmul, conv2d_flat, elementwise, reduce, movement-fused) to a
