@@ -1,5 +1,6 @@
 #!/bin/bash
 # benchmark_casc.sh WORKER MANIFEST DEST [PART [JOBS [BLOCK]]]: part PART of the plan in blocks of BLOCK.
+# SAMPLE is the number of inputs the manifest must have, 9823 for the published sample on TPTP v10.0.0.
 # Linux, per-pair CPU pinning. Reuse an output directory only for the same manifest and binaries.
 set -euo pipefail
 export LC_ALL=C
@@ -15,6 +16,7 @@ dest=$(realpath "$3")
 part=${4:-0}
 jobs=${5:-14}
 block=${6:-400}
+sample=${SAMPLE:-9823}
 export TPTP DRIVER CHECKER VAMPIRE worker dest
 for f in "$DRIVER" "$CHECKER" "$VAMPIRE" "$worker"; do
   [[ $f = /* && -x "$f" ]]
@@ -24,13 +26,13 @@ manifest() {
   sha256sum "$input" "$DRIVER" "$CHECKER" "$VAMPIRE" "$worker" "$dest/plan" "$0"
 }
 if [ ! -e "$dest/manifest" ]; then
-  awk -F '\t' '
+  awk -F '\t' -v size="$sample" '
     NF != 4 || $1 !~ /^[A-Za-z0-9._+^-]+$/ || $3 !~ /^[A-Z0-9]+$/ || seen[$1]++ {bad=1}
     # Excluded by benchmark_tables.wl.
     $1 ~ /^SWV238(\+1|-10)$/ {bad=1}
     {rows[NR-1]=$1" "$3}
     END {
-      if(bad || NR!=9823)exit 1
+      if(bad || NR!=size)exit 1
       for(i=0;i<NR;i++) print i,rows[(3691*i)%NR],i%2?"V":"T"
     }' "$input" > "$dest/plan"
   mkdir -p "$dest/rows" "$dest/logs" "$dest/tmp"

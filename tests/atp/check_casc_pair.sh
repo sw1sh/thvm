@@ -113,6 +113,13 @@ test -f "$d/valid/part.25"
 if bash tools/casc/benchmark_casc.sh "$d/worker" "$d/all" "$d/valid" 1 1 9823; then exit 1; fi
 test -f "$d/valid/part.1"
 test ! -s "$d/valid/part.1"
+# SAMPLE names the size of the list on another TPTP release, which must match exactly too.
+if SAMPLE=9801 bash tools/casc/benchmark_casc.sh "$d/worker" "$d/all" "$d/release" 1 1 9801; then exit 1; fi
+test ! -e "$d/release/manifest"
+head -9801 "$d/all" > "$d/fewer"
+if SAMPLE=9801 bash tools/casc/benchmark_casc.sh "$d/worker" "$d/fewer" "$d/release" 1 1 9801; then exit 1; fi
+test -s "$d/release/manifest"
+test "$(wc -l < "$d/release/plan")" = 9801
 
 # Recover the table and independently read the prover and checker streams.
 out=$d/audit
