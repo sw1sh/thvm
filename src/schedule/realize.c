@@ -77,10 +77,10 @@ fn int realize_kernel_failed(void) {
   if (kid == 0) {
     return 0;
   }
-  Backend const *b = TENS[KERNELS[kid].output_tid].backend;
+  Backend *b = TENS[KERNELS[kid].output_tid].backend;
   snprintf(REALIZE_ERROR, sizeof REALIZE_ERROR,
            "kernel kid=%u did not run on %s, so its output holds no result", kid,
-           b != NULL ? thvm_dev_label(b->id) : "no device");
+           b != NULL ? thvm_dev_label(backend_device_code(b)) : "no device");
   return 1;
 }
 
