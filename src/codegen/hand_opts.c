@@ -439,8 +439,9 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
 
   // Tensor cores (heuristic.py:27-44), then return: KOP_TC wraps the REDUCE and,
   // in place of tinygrad's M/N upcasts, every 8-multiple LOOP axis goes GLOBAL
-  // (the parallel simdgroup grid).  CPU has no tensor cores.
-  if (!on_cpu) {
+  // (the parallel simdgroup grid).  CPU has no tensor cores, and CUDA's take
+  // only some matmuls.
+  if (!on_cpu && (!hand_opt_kernel_is_cuda(ke) || rmu_cuda_tc_fits(ke->cached_lift.store_root))) {
     u32 K = 0;
     if (hand_opt_classify_matmul(ke, &K)) {
       static const u32 tc_tiles[] = {8, 16, 32};

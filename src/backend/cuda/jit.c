@@ -656,7 +656,7 @@ fn void cuda_launch_shape(struct KernelEntry *ke, u32 *grid_x, u32 *block_x) {
   u32 m = 0, n = 0;
   RMU_CUDA_SM = cuda_device_sm();
   if (ke->cached_lift.store_root != 0
-      && rmu_cuda_tc_tile(uop_recognise_tc_parallel(ke->cached_lift.store_root), &tile, &m, &n)) {
+      && rmu_cuda_tc_tile(rmu_cuda_tc_root(ke->cached_lift.store_root), &tile, &m, &n)) {
     *grid_x  = (m / (tile.local_m * tile.rm * 16u)) * (n / (tile.local_n * tile.rn * 16u));
     *block_x = tile.local_m * tile.local_n * 32u;
     return;

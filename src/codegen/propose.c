@@ -7,6 +7,7 @@ static u32 propose_reduce_axis_size_from_dag(KernelEntry const *ke) {
 }
 
 static u32 propose_append_unique(KOpt *out, u32 n, u32 cap, KOpt cand);
+static int rmu_cuda_tc_fits(Term root);  // codegen/render_uop.c
 
 static int propose_tc_classify(KernelEntry const *ke, u32 *out_dtype,
                                UopDagGemmShape *out_shape) {
@@ -301,13 +302,9 @@ fn u32 kernel_opts_propose(KernelEntry const *ke, KOpt *out, u32 cap) {
       return 0;
     }
   }
-  if (propose_cuda_backend_enabled() && ke->cached_lift.store_root != 0) {
-    u32 dtype = 0;
-    UopDagGemmShape shape;
-    if (propose_tc_classify(ke, &dtype, &shape)
-        && (dtype == DT_FP32 || dtype == DT_BF16)) {
-      return 0;
-    }
+  if (propose_cuda_backend_enabled() && ke->cached_lift.store_root != 0
+      && rmu_cuda_tc_fits(ke->cached_lift.store_root)) {
+    return 0;
   }
 
   if (propose_metal_tile_enabled() && ke->cached_lift.store_root != 0) {

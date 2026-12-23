@@ -2228,9 +2228,42 @@ static const char *rmu_cuda_wmma_elem(u32 dt) {
        :                                       NULL;
 }
 
+// Whether WMMA fragments take the matmul `root` stores, 2-D or with one batch
+// axis: 16-bit operands, and M, N and K multiples of 16.  Any other matmul gets
+// the ordinary opts, as tinygrad's f32 one does (codegen/opt/postrange.py:185).
+static int rmu_cuda_tc_fits(Term root) {
+#ifdef THVM_HAS_CUDA
+  RMU_CUDA_SM = cuda_device_sm();
+#endif
+  u32 k = 0, m = 0, n = 0, unit = 0;
+  if (uop_classify_matmul(root, &k, &unit)) {
+    if (unit != 0 || !uop_matmul_mn_axes(root, NULL, &m, NULL, &n)) return 0;
+  } else if (!uop_classify_batched_matmul(root, NULL, NULL, NULL, &m, NULL, &n, &k)) {
+    return 0;
+  }
+  if (m % 16 != 0 || n % 16 != 0 || k % 16 != 0) return 0;
+  Term red = heap_read(term_val(root) + 2);
+  if (term_ext(red) == UOP_OPT) red = uop_opt_target(red);
+  Term mul = uop_reduce_src(red);
+  for (u32 i = 0; i < 2; i++) {
+    Term idx = rmu_peel_cast(heap_read(term_val(mul) + i));
+    if (term_tag(idx) != TAG_UOP || term_ext(idx) != UOP_INDEX_E
+        || rmu_cuda_wmma_elem(uop_buffer_dtype(heap_read(term_val(idx)))) == NULL) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// `root` as the renderer and the launch see it: a bare 2-D matmul WMMA takes is
+// wrapped in OPT_TC with M and N KAX_GLOBAL, as render_metal.c does.
+static Term rmu_cuda_tc_root(Term root) {
+  return rmu_cuda_tc_fits(root) ? uop_recognise_tc_parallel(root) : root;
+}
+
 // The tile of a CUDA matmul that rmu_emit_matmul_tc_tiled_cuda renders, one
 // block of local_m * local_n * 32 threads per output tile: 1 with the tile, M
-// and N, or 0 when `root` (uop_recognise_tc_parallel's) renders otherwise.  The
+// and N, or 0 when `root` (rmu_cuda_tc_root's) renders otherwise.  The
 // declared __launch_bounds__, the body and the launch (cuda_launch_shape) all
 // decide here: CUDA refuses a launch past the declared bound.
 static int rmu_cuda_tc_tile(Term root, RmuTcTile *tile, u32 *m, u32 *n) {
@@ -6289,9 +6322,7 @@ fn void cg_render_uop_kernel_cuda_root(Term root, const char *kernel_name,
                                        FILE *fp) {
   if (fp == NULL) fp = stderr;
   if (kernel_name == NULL) kernel_name = "uop_kernel";
-  // Stamp a TC matmul's M and N KAX_GLOBAL (K, M, N multiples of 8), as
-  // render_metal.c does; cuda_launch_shape repeats this to size the launch.
-  root = uop_recognise_tc_parallel(root);
+  root = rmu_cuda_tc_root(root);
   u32      n_inputs  = 0;
   RmuSlots slots     = rmu_slots_open(root, &n_inputs);
   Term    *slot_bufs = slots.bufs;
