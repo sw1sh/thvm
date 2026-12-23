@@ -158,28 +158,6 @@ static u32 ru_device_max_bufs(void) {
   }
 }
 
-// Which of bufferize_classify's realize marks seed the walk: the root
-// (tinygrad's STORE, indexing.py:49), its REDUCE marks, and the correctness
-// realizes below.  The walk derives the rest.
-fn int ru_seed_boundary_holds(u32 reasons) {
-  if (reasons & BUFFERIZE_REASON_ROOT) return 1;
-  // A REDUCE_MAX's input must be a buffer so the forward window max and the
-  // backward argmax mask see the same ties (else /count reads RECIP(0)).
-  if (reasons & BUFFERIZE_REASON_MAXPOOL_INPUT) return 1;
-  // The argmax mask and its normalizer must materialize, or the /count
-  // tie-split fuses into the N=1 conv-weight backward reduce, which misreads
-  // the count over the size-1 batch axis (a zero grad).
-  if (reasons & BUFFERIZE_REASON_MAXPOOL_MASK) return 1;
-  // An indexed op's storage operand: only a buffer or a view of a leaf is
-  // addressable by the op's computed address (ru_index_leaf).  A SCATTER
-  // is always its own read-modify-write kernel (ru_lower_scatter).
-  if (reasons & BUFFERIZE_REASON_INDEXED_SRC) return 1;
-  if (reasons & BUFFERIZE_REASON_SCATTER) return 1;
-  // A contraction for the GEMM paths and the first half of a split REDUCE.
-  if (reasons & BUFFERIZE_REASON_REDUCE) return 1;
-  return 0;
-}
-
 // tinygrad's resolve(s != 1) (uop/ops.py:64) is False only for an s that is 1:
 // a symbolic extent is never one.
 static int ru_extent_is_one(u32 extent) {
@@ -965,18 +943,14 @@ static int ru_walk(Term root) {
   u32 root_node = bufferize_info_find(term_val(root));
   if (root_node == 0xFFFFFFFFu) return 0;
 
-  // indexing.py:195, the realize map: the bufferize_classify realize marks that
-  // ru_seed_boundary_holds keeps, the root standing in for tinygrad's STORE.
+  // indexing.py:195, the realize map: bufferize_classify's seeds, the root standing
+  // in for tinygrad's STORE.
   // tinygrad's pm_generate_realize_map (indexing.py:45-54) also realizes
   // MSELECT/MSTACK srcs, custom-kernel inputs and a self-reading STORE's src;
   // prepare already turned a bare STAGE or COPY into a STORE
-  // (prepare.py:220-230).  The MULTI, MATMUL and FANIN_CAP reasons alone do not
-  // seed: the walk derives those realizes, as tinygrad does
-  // (indexing.py:245-276).
+  // (prepare.py:220-230).  The walk derives the rest (indexing.py:245-276).
   for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
-    if (!BUFFERIZE_NODES[i].realized) continue;
-    if (!ru_seed_boundary_holds(BUFFERIZE_NODES[i].reasons)) continue;
-    RU_REALIZE_MAP[i].realized = 1;
+    RU_REALIZE_MAP[i].realized |= BUFFERIZE_NODES[i].reasons != 0;
   }
 
   // indexing.py:207: consumers before producers (RU_TOPO_ORDER).
@@ -1459,7 +1433,7 @@ static int ru_keeps_buffer(u32 i, Term value) {
       && !ru_buffer_in_reduce(uop_reduce_src(value), &n_bufs)) {
     return 0;
   }
-  if (info->realized && ru_seed_boundary_holds(info->reasons)) {
+  if (info->reasons != 0) {
     return 1;
   }
   int in_reduce = ru_buffer_in_reduce(value, &n_bufs);

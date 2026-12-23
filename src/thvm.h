@@ -1611,9 +1611,8 @@ u32          kvar_collect_from_dag(Term root, u32 *out_ids, u32 cap);
 u32          kernel_kvar_value(struct KernelEntry const *ke, u32 var_id);
 
 // === schedule ===
-// bufferize_classify walks the UOp DAG rooted at `root`, marks
-// kernel boundaries (root + multi-consumer + REDUCE), runs the named
-// realize-rewrite rules and then the unified rangeify pass.
+// bufferize_classify walks the UOp DAG rooted at `root`, seeds the nodes that
+// must be buffers (BUFFERIZE_REASON_*), then runs the unified rangeify pass.
 // UOpInfo / BUFFERIZE_NODES is the dense per-walked-UOp table that
 // the classifier populates and materialize.c walks.
 #define BUFFERIZE_NODES_CAP 16384
@@ -1623,7 +1622,6 @@ typedef struct {
   u32 reasons;
   u32 cmap_head;          // linked-list head into CMAP_LL; UINT32_MAX = empty
   u8  op;
-  u8  realized;
 } UOpInfo;
 extern UOpInfo BUFFERIZE_NODES[BUFFERIZE_NODES_CAP];
 extern u32     BUFFERIZE_NODES_LEN;
@@ -1640,52 +1638,31 @@ typedef struct { u64 consumer_loc; u32 next; } CMapNode;
 extern CMapNode CMAP_LL[CMAP_LL_CAP];
 extern u32      CMAP_LL_LEN;
 
-// Why bufferize_classify realizes a node (UOpInfo.reasons bits).
-#define BUFFERIZE_REASON_ROOT        (1u << 0)
-#define BUFFERIZE_REASON_MULTI       (1u << 1)
-#define BUFFERIZE_REASON_REDUCE      (1u << 2)
-#define BUFFERIZE_REASON_FANIN_CAP   (1u << 3)
-// Bit 4 is unassigned.
-// Maxpool-input pre-realize (ROUTE A): the activation a REDUCE_MAX reduces must
-// be a materialized buffer so the forward window-max and the backward argmax
-// mask (CMPEQ) read ONE buffer and ties are bit-exact (else count 0 -> RECIP(0)
-// NaN in the /count tie-split).  This is a CORRECTNESS realize, so the faithful
-// seed honors it too (not just the heuristic MULTI seed).
-#define BUFFERIZE_REASON_MAXPOOL_INPUT (1u << 5)
-#define BUFFERIZE_REASON_MATMUL      (1u << 6)
-// Maxpool backward mask pre-realize (ROUTE A, part 2): the argmax mask
-// CMPEQ(a, lift(MAX(a))) and its mask_norm (= mask * RECIP(count)) must
-// materialize in their OWN kernel so the windowed /count tie-split divide does
-// not fuse into the downstream conv-weight backward SUM-reduce.  Fused into an
-// N=1 weight-grad reduce, the walker's nested-reduce-iter mis-reads the count
-// over the size-1 batch axis -> the mask matches nothing -> zero grad (a
-// BatchNorm between relu and maxpool makes the activation a longer elementwise
-// chain than the bare relu case).  Like MAXPOOL_INPUT this is a CORRECTNESS
-// realize, so the faithful seed honors it too (not just the heuristic MULTI
-// seed, which faithful drops).
-#define BUFFERIZE_REASON_MAXPOOL_MASK (1u << 7)
-// Bit 8 is unassigned.
-// fp8 weight -> bf16 cast force-realized to feed a matmul (see
-// bufferize_fp8_cast_feeds_matmul).  Without realizing the cast the scalar
-// matmul re-decodes each fp8 weight element M times in its inner reduce loop
-// (5x slower).  But the realized bf16 IS a single-use transient -- its only
-// consumer is the matmul reduce in the SAME realize -- so it must be FREED at
-// end-of-realize.  On Metal it gets a legacy (non-arena) alloc whose kloc+0
-// output cell mark_heap_rooted_preserve would otherwise pin forever (the
-// 13MB-per-matmul leak: 24GB base + per-step growth).  This reason flags the
-// boundary so emit records its tid in FP8_TRANSIENT_TIDS and end-of-realize
-// frees it after the consuming matmul has fired.
-#define BUFFERIZE_REASON_FP8_TRANSIENT (1u << 9)
-// A storage operand of an indexed op (GATHER slot 0, SCATTER slots 1 and 2)
-// is read through an address the op builds itself (ru_index_leaf), so it
-// must be a leaf the address reaches through views alone
-// (uop_indexed_operand_is_structural) or a buffer.  This reason realizes
-// the compute source under such an operand's view chain; the faithful
-// seed honors it and rangeify reads the buffer through it.
-#define BUFFERIZE_REASON_INDEXED_SRC (1u << 10)
-// Every SCATTER is its own kernel: a serial read-modify-write of its
-// output (rangeify_unified.c ru_lower_scatter).  The faithful seed honors it.
-#define BUFFERIZE_REASON_SCATTER (1u << 11)
+// Why bufferize_classify seeds a node as a buffer (UOpInfo.reasons bits): the root,
+// a contraction or the first half of a split reduce (REDUCE; MATMUL marks a matmul
+// among them), and what must be a buffer for a right value.
+#define BUFFERIZE_REASON_ROOT          (1u << 0)
+#define BUFFERIZE_REASON_REDUCE        (1u << 1)
+#define BUFFERIZE_REASON_MATMUL        (1u << 2)
+// The activation a REDUCE_MAX reduces: the window max and the backward argmax mask
+// (CMPEQ) must read one buffer, or a tie counts 0 and RECIP(0) is NaN.
+#define BUFFERIZE_REASON_MAXPOOL_INPUT (1u << 3)
+// The argmax mask CMPEQ(a, lift(MAX(a))) and its mask_norm (mask * RECIP(count)):
+// fused into a conv weight's gradient at batch 1, the walker reads the count over the
+// size-1 batch axis, the mask matches nothing, and the gradient is zero.
+#define BUFFERIZE_REASON_MAXPOOL_MASK  (1u << 4)
+// An fp8 weight's cast to bf16 under a matmul (bufferize_fp8_cast_feeds_matmul):
+// fused, the matmul decodes each weight once per row.  Emit records the buffer in
+// FP8_TRANSIENT_TIDS and the end of the realize frees it, as the matmul is its only
+// reader; without that Metal keeps it for good.
+#define BUFFERIZE_REASON_FP8_TRANSIENT (1u << 5)
+// A storage operand of an indexed op (GATHER slot 0, SCATTER slots 1 and 2), read at
+// an address the op computes (ru_index_leaf): a leaf under views
+// (uop_indexed_operand_is_structural) or a buffer.
+#define BUFFERIZE_REASON_INDEXED_SRC   (1u << 6)
+// A SCATTER, its own kernel: a serial read-modify-write of its output
+// (ru_lower_scatter).
+#define BUFFERIZE_REASON_SCATTER       (1u << 7)
 
 // Leaf utilities other compilation units (realize_classify,
 // gc_mark, wnf/redex, interact/uop_kernel) reference.

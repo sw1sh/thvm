@@ -51,7 +51,7 @@ int main(void) {
   CHECK_EQ(bufferize_is_realized(mul2), 1);
   CHECK(bufferize_reasons(mul2) & BUFFERIZE_REASON_ROOT);
 
-  TEST_BEGIN("realize-classify/shared-subexpr-multi-consumer-realized");
+  TEST_BEGIN("realize-classify/shared-subexpr-is-no-seed");
   // shared = a + b; out = shared * shared (two distinct parents
   // would be needed to trigger multi-consumer; MUL[shared, shared]
   // dedups to one).  Build a real fan-out:
@@ -59,17 +59,14 @@ int main(void) {
   //   left   = shared * c
   //   right  = shared * a
   //   root   = left + right
-  // shared has 2 distinct UOp parents (left, right) -> realized.
+  // shared has 2 distinct UOp parents (left, right), which the walk weighs.
   Term shared = uop_binary(UOP_ADD, a, b);
   Term left   = uop_binary(UOP_MUL, shared, c);
   Term right  = uop_binary(UOP_MUL, shared, a);
   Term root   = uop_binary(UOP_ADD, left, right);
   bufferize_classify(root);
   CHECK_EQ(bufferize_consumer_count(shared), 2);
-  CHECK_EQ(bufferize_is_realized(shared), 1);
-  CHECK(bufferize_reasons(shared) & BUFFERIZE_REASON_MULTI);
-  // The single-consumer intermediates (left, right) are NOT
-  // realized.
+  CHECK_EQ(bufferize_is_realized(shared), 0);
   CHECK_EQ(bufferize_is_realized(left), 0);
   CHECK_EQ(bufferize_is_realized(right), 0);
   // The root is always realized.

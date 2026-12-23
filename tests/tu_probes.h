@@ -28,7 +28,7 @@ static u8 bufferize_is_realized(Term uop_term) {
   if (term_ext(uop_term) == UOP_KERNEL) return 1;   // already realized
   u32 idx = bufferize_info_find(term_val(uop_term));
   if (idx == 0xFFFFFFFFu) return 0;
-  return BUFFERIZE_NODES[idx].realized;
+  return BUFFERIZE_NODES[idx].reasons != 0;
 }
 
 static u32 bufferize_consumer_count(Term uop_term) {

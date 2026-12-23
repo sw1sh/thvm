@@ -246,53 +246,13 @@ Replay slot packing is deliberately conservative:
 Set `THVM_JIT_REPLAY_PACK=0` to disable this rewrite when bisecting a
 memory or correctness issue.
 
-Large multi-consumer `EXPAND` relaxation is a separate schedule
-classification rule for Metal tile graphs.  It avoids materializing a
-global buffer for an expanded broadcast view when the expanded view is
-at least 8x larger than its source and the source subtree has no
-reduction.  Set `THVM_INLINE_MULTI_CONSUMER_EXPAND=0` to disable it.
-
-Removable-bufferize relaxation is now the default Metal tile policy
-for small pure multi-consumer producers.  `realize_classify` still
-seeds the multi-consumer boundary, but the named
-`remove-removable-bufferize` rewrite clears it when the producer
-subtree is pure, reduction-free, within the op/consumer budget, and
-its consumers remain legal for rangeify/tile lowering.  Set
-`THVM_REMOVE_REMOVABLE_BUFFERIZE=0` to disable it while bisecting.
-The default cost guards are `THVM_REMOVE_BUFFERIZE_MAX_OPS=32` and
-`THVM_REMOVE_BUFFERIZE_MAX_CONSUMERS=8`.
-
-Large pure movement/elementwise producer relaxation remains as an
-experimental extra probe for Metal tile graphs.  When explicitly
-enabled, a multi-consumer producer can be recomputed inside each
-consumer instead of materialized when:
-
-- its output has at least `THVM_INLINE_MULTI_CONSUMER_PURE_MIN_NUMEL`
-  elements, default `65536`;
-- the subtree contains at least one movement op;
-- the subtree contains no reductions or side-effecting ops.
-
-Set `THVM_INLINE_MULTI_CONSUMER_PURE=1` to enable this extra
-relaxation.
-It targets im2col-style PAD/RESHAPE/ADD producers where writing a
-large global movement buffer may be worse than duplicating the index
-expression inside the consumers.  It is default-off for now: the broad
-BS=32 beautiful-mnist probe reduced replay dispatch count only
-slightly but produced unsupported fat kernels that fell back to
-`metal-jit`/`metal-op` and caused a large memory regression.  The
-Metal fan-in cap still runs afterward, so over-wide ADD/MUL trees are
-split before codegen hits the direct buffer-argument limit.
-
-After replay slot packing, large multi-consumer `EXPAND` relaxation,
-and the conservative Metal fan-in cap, the current BS=32
-`beautiful_mnist` training replay retains about `1.63GB` of live Metal
-buffers and no longer falls back to `metal-op` for the two 34-input
-gradient-accumulation kernels.  That is much better than the earlier
-`5.3GB` audited replay set, but it is still too large for broad
-autotune sweeps.  Use bounded one-step canaries until the remaining
-conv/backward movement producers are fused or recomputed inside their
-consumers.  The current bounded canary packs about `1112` dispatch
-outputs.
+A value with several readers gets no buffer for that alone.  The schedule
+stores it where its readers index it differently, and
+`ru_keeps_buffer`
+([src/schedule/rangeify_unified.c](../../src/schedule/rangeify_unified.c))
+drops the buffer again where recomputing the value is cheap, as tinygrad's
+`remove_bufferize` does (`schedule/rangeify.py:46-102`).  An expanded
+broadcast view is never a buffer of its own.
 
 `DUMP_MEMORY_PLAN=1` on `wl/Examples/beautiful-mnist/bench-train.wls`
 prints the largest live Metal buffers with producer-kernel metadata.
@@ -379,19 +339,10 @@ Boundary fusion policy runs in `bufferize_classify`
 alongside `rangeify_unified`
 ([src/schedule/rangeify_unified.c](../../src/schedule/rangeify_unified.c)).
 Metal direct Metal Shading Language (MSL) kernels can bind at most 30 input buffers without
-argument buffers.  With `DEV=metal THVM_TILE=1`,
-`bufferize_classify` therefore splits over-wide ADD/MUL expression
-trees before materialization.  The default cap is:
-
-```text
-THVM_METAL_FUSION_MAX_INPUTS=24
-```
-
-The default is below the hard 30-buffer Metal binding limit because
-real kernels often need extra scalar/tile/runtime buffers after
-classification.  Lower it only for focused tests.  Raising it above 30
-does not make direct Metal buffer binding legal; it should wait for
-argument-buffer support.
+argument buffers, so `ru_limit_bufs` (tinygrad's `_limit_bufs`,
+`schedule/rangeify.py:176-198`) stores sources of a wider kernel until it
+binds at most 31 buffers, its output included.  `THVM_MAX_KERNEL_BUFFERS`
+changes that cap.
 
 Memory diagnostics should be read with fusion diagnostics:
 

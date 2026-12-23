@@ -52,7 +52,7 @@ Both compilers lower a tensor program to device kernels through structurally ide
 ### thvm stages
 
 1. **UOP DAG construction** (`src/uop/*.c`) - immutable, heap-consed (`TAG_UOP`) so identical subtrees dedup. Opcodes: data (`UOP_LOAD`/`STORE`/`CONST`/`CAST`/`BITCAST`), compute (`ADD`/`MUL`/`NEG`/`DIV`/`REDUCE`), movement (`RESHAPE`/`PERMUTE`/`EXPAND`/`PAD`/`SHRINK`/`FLIP`), special (`RANGE`/`BUFFER`/`OPT`). The UOp constructors constant-fold and apply algebraic identities as they build.
-2. **Bufferize classify / realize-seed** (`src/schedule/bufferize_classify.c`) - marks boundary nodes that must materialize, builds `BUFFERIZE_NODES[]` (per-node UOpInfo: opcode, consumer count, reasons bitmask, realized flag) and `CMAP_LL[]` (linked-list consumer map). This is the seed-mode decision point.
+2. **Bufferize classify / realize-seed** (`src/schedule/bufferize_classify.c`) - marks boundary nodes that must materialize, builds `BUFFERIZE_NODES[]` (per-node UOpInfo: opcode, consumer count, and the reasons that seed it) and `CMAP_LL[]` (linked-list consumer map). This is the seed-mode decision point.
 3. **Rangeify unified** (`src/schedule/rangeify_unified.c`) - the port of `run_rangeify`. Kahn-order reverse-topo walk assigning `RU_RANGE_MAP` (per-node in/out range tuples), `RU_REALIZE_MAP` (realize flags), `RU_ENDING_RANGES` (axes closed by downstream EXPANDs). `ru_keeps_buffer` decides which realized nodes keep their buffer: those become `UOP_BUFFERIZE`, read through INDEX; every other node is computed in its consumers' kernels, its ranges replaced by each consumer's indices (`ru_read_node`, tinygrad's `substitute`).
 4. **Materialize** (`src/schedule/materialize.c`) - one `KernelEntry` per boundary, whose inputs are the tensors its `UOP_STORE` root reads, numbered at their first read (`kernel_bind_inputs`, tinygrad's `split_store`); cross-realize dedup via `MATERIALIZED_LOC_CACHE`.
 5. **Render** (`src/codegen/render_uop.c` + `hand_opts.c` + `render_metal.c`) - hand-opts mutate the axis schedule, then a shared bottom-up walk emits MSL / CUDA C / C99.
@@ -183,7 +183,6 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
 |---|---|---|
 | `SPLIT_REDUCEOP` | tinygrad's split of a large reduce into two (`src/schedule/split_reduceop.c`) | 1 |
 | `THVM_TILE` | Enable Metal conv2d tiling (autotune cache key) | unset |
-| `THVM_METAL_FUSION_MAX_INPUTS` | Cap inputs to a fused Metal kernel | unset |
 
 **Hand-coded optimization heuristic** (GPU only)
 

@@ -94,7 +94,6 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 | `THVM_METAL_GRAPH_REPLAY` | (impl) | Metal graph replay. |
 | `THVM_METAL_GRAPH_MAX_DISPATCHES` | (impl) | Max dispatches per Metal graph. |
 | `THVM_METAL_GRAPH_TRACE` | off | Trace Metal graph construction. |
-| `THVM_METAL_FUSION_MAX_INPUTS` | (impl) | Max inputs to a fused Metal kernel. |
 | `THVM_METAL_BATCH` | (impl) | Metal dispatch batching. |
 | `THVM_METAL_DEFER_BYTES` | (impl) | Deferred-allocation byte threshold. |
 | `THVM_METAL_FREELIST_BYTES` | (impl) | Metal freelist byte cap. |
