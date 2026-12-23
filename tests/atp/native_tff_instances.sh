@@ -22,10 +22,11 @@ check() {
 corpus=${3:-${TPTP:?supply the TPTP root as argument 3 or set TPTP}}
 prior=${4:-$data/DAT033_1.prior}
 export TPTP="$stage"
-mkdir "$stage/Axioms"
-cp "$corpus/Axioms/DAT002_0.ax" "$stage/Axioms/"
+mkdir "$stage/Axioms" "$stage/original"
+cp "$corpus/Axioms/DAT002_0.ax" "$stage/original/"
 # TPTP v10.0.1 renamed this file; the saved proof includes the old name.
-cp "$corpus/Axioms/DAT002_1.ax" "$stage/Axioms/DAT002=1.ax"
+cp "$corpus/Axioms/DAT002_1.ax" "$stage/original/DAT002=1.ax"
+cp "$stage/original/"* "$stage/Axioms/"
 cp "$saved/input" "$stage/input"
 cp "$saved/proof.p" "$stage/valid.p"
 check valid VerifiedGood
@@ -48,7 +49,7 @@ reject() {
   local src=$saved/proof.p dst=$stage/$1.p
   if [[ $# == 3 ]]; then
     cp "$saved/proof.p" "$dst"
-    src=$corpus/Axioms/$3
+    src=$stage/original/$3
     dst=$stage/Axioms/$3
   fi
   sed "$2" "$src" > "$dst"
