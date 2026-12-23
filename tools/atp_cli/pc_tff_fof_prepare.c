@@ -197,6 +197,8 @@ static void pc_tff_fof_reset_erasure(void) {
   memset(g_ta_present, 0, sizeof g_ta_present);
   g_ta_present_set = (I10StrSet){0};
   memset(pc_tff_fof_normalized, 0, sizeof pc_tff_fof_normalized);
+  memset(pc_tff_fof_earlier, 0, sizeof pc_tff_fof_earlier);
+  memset(pc_tff_fof_earlier_normalized, 0, sizeof pc_tff_fof_earlier_normalized);
 }
 
 // A library may repeat a common declaration or axiom in several

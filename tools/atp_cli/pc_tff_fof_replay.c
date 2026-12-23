@@ -179,8 +179,9 @@ static int pc_erased_source(const PcStep *step, int iff, const I10StrMap *uses) 
                !strcmp(in->role, "negated_conjecture") ? PC_ROLE_NEGCONJ : PC_ROLE_AXIOM;
     return hypothesis == step->erased_hypothesis && step->role == role &&
            (pc_erased_original(step, in, pc_tff_fof_normalized[i], iff, uses) ||
-            pc_erased_original(step, &pc_tff_fof_earlier[i], pc_tff_fof_earlier_normalized[i],
-                               iff, uses));
+            (pc_tff_fof_earlier[i].f != NULL &&
+             pc_erased_original(step, &pc_tff_fof_earlier[i], pc_tff_fof_earlier_normalized[i],
+                                iff, uses)));
   }
   return 0;
 }
