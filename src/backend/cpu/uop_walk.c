@@ -5,8 +5,7 @@
 // A subterm walks in the evaluator its rendered C type picks (uwalk_term_dtype):
 // a float op computes in a double and rounds a float result to f32, as C does.
 
-// Limits: an int ALU result stays i64 until a CAST, REDUCE or store wraps it,
-// and clang's fma contraction (arm64) rounds once where the walker rounds twice.
+// Limit: an int ALU result stays i64 until a CAST, REDUCE or store wraps it.
 
 #define UWALK_MAX_RANGES   32
 #define UWALK_MAX_REDUCES  64
@@ -1343,7 +1342,14 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
   u32    adt = uwalk_term_dtype(c, red);
   u32    sdt = (kind == REDUCE_MAX) ? DT_FP64 : uwalk_dtype_promote(adt, bdt);
   double acc = identity.f;
+  int    mac = bdt == DT_FP32 && rmu_is_f32_mac(kind, adt, body) && cpu_jit_fma();   // THVM_MAC
   do {
+    if (mac) {
+      f32 a = (f32)uwalk_cast_float(c, heap_read(term_val(body) + 0), DT_FP32);
+      f32 b = (f32)uwalk_cast_float(c, heap_read(term_val(body) + 1), DT_FP32);
+      acc   = fmaf(a, b, (f32)acc);
+      continue;
+    }
     double v = uwalk_convert_float(c, body, bdt, sdt);
     acc = uwalk_round(adt, (kind == REDUCE_MAX)  ? ((v > acc) ? v : acc)
                          : (kind == REDUCE_PROD) ? acc * v : acc + v);

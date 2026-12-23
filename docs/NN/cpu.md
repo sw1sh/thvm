@@ -145,6 +145,16 @@ renderer.
   lane and folds the arrays in a second loop (`RmuHeld`). A float sum
   folds in element order, which clang does not vectorize; apart from
   it, the exponentials vectorize, and the result keeps its bits.
+  A sum of f32 products of padded loads (a condition on the indices
+  guards the load) adds each one with a fused multiply-add where the
+  CPU has it (`THVM_MAC`), and so does the walker. Such loads stay
+  scalar, so an operation less counts: a padded 3x3 convolution of 16
+  channels runs in 16 ms, 33 before. Any other product is multiplied
+  and added: clang computes those products as vectors and waits on the
+  additions, and a fused addition takes longer (a dot product 0.5 ms,
+  1.0 fused). tinygrad's compiler fuses every product by default.
+  thvm compiles with contraction off, so that a compiled kernel and
+  the walker agree bit for bit.
 - [render_metal.c](../../src/codegen/render_metal.c): `cg_emit_metal`
   and `cg_emit_tile_metal`. Lifts every accepted kernel shape
   (matmul, conv2d_flat, elementwise, reduce, movement-fused) to a

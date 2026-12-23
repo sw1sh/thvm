@@ -71,6 +71,17 @@ static int cpu_jit_native(void) {
 #endif
 }
 
+// 1 iff a compiled kernel's THVM_MAC is one fused instruction (THVM_MAC_SRC).
+static int cpu_jit_fma(void) {
+#if defined(__aarch64__)
+  return 1;
+#elif defined(__x86_64__)
+  return cpu_jit_native() && __builtin_cpu_supports("fma");
+#else
+  return 0;
+#endif
+}
+
 // The on-disk dylib of one kernel (stem "", keyed by its source hash) or of
 // one combined cold-start batch (stem "comb_", keyed by the batch key);
 // "native" marks a cpu_jit_native build.
@@ -293,12 +304,13 @@ fn int cpu_jit_write_file(char const *path, char const *text) {
 // Spawned without a shell; diagnostics are dropped unless `loud` (an injected
 // kernel has no walker to fall back on) or THVM_CPU_JIT_VERBOSE=1.  No errno, as
 // tinygrad compiles (runtime/support/compiler_cpu.py), so a sqrt is an
-// instruction, not a libm call; contraction stays off, so a kernel's floats
-// match the walker's.  tinygrad's -march=native on x86-64 only with clang: gcc
-// 11 with AVX-512 miscompiles a where over three 10x10 buffers.  And without
-// AVX-512, where tinygrad keeps it: clang 14's AVX-512 code for these scalar
-// lanes ran a 512^3 broadcast GEMM in 27 ms, its AVX2 code in 10 (conv 64 -> 32
-// channels 35 -> 39, tinygrad 41).  The dylibs stay in this machine's /tmp.
+// instruction, not a libm call.  Contraction stays off, so a kernel's floats
+// match the walker's; a sum of masked products asks for it by name (THVM_MAC).
+// tinygrad's -march=native on x86-64 only with clang: gcc 11 with AVX-512
+// miscompiles a where over three 10x10 buffers.  And without AVX-512, where
+// tinygrad keeps it: clang 14's AVX-512 code for these scalar lanes ran a 512^3
+// broadcast GEMM in 27 ms, its AVX2 code in 10 (conv 64 -> 32 channels 35 -> 39,
+// tinygrad 41).  The dylibs stay in this machine's /tmp.
 fn int cpu_jit_compile_shared(char const *src_path, char const *dl_path, int loud) {
   char opt[8], bracket[40], tmp[640];
   cpu_jit_tmp_path(tmp, sizeof tmp, dl_path);

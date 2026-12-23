@@ -1732,12 +1732,54 @@ static void rmu_emit_held_or_term(Term src, char const *held, FILE *fp) {
   }
 }
 
+// What `t` computes itself, apart from a nested reduce's: bit 1 a load masked by
+// its indices (a padded one), bit 2 an exponential.
+static u32 rmu_masks_and_exp2(Term t) {
+  if (term_tag(t) != TAG_UOP) {
+    return 0;
+  }
+  u32 op = term_ext(t);
+  if (op == UOP_INDEX_E || op == UOP_REDUCE) {
+    return 0;
+  }
+  u32 got = op == UOP_EXP2 ? 2u
+          : op == UOP_IWHERE && rmu_index_is_pure(heap_read(term_val(t) + 0)) ? 1u : 0u;
+  for (u32 i = 0, n = rmu_walk_arity(op); i < n; i++) {
+    got |= rmu_masks_and_exp2(heap_read(term_val(t) + i));
+  }
+  return got;
+}
+
+// A SUM of float32 products of masked loads, which a C kernel and the CPU
+// walker add with one rounding where the CPU has the instruction.  Tinygrad's
+// compiler fuses every `acc + a * b` by default.  Here only the masked ones
+// gain: they stay scalar, so an operation less counts (a padded 3x3 convolution
+// 33 -> 16 ms), while clang computes other products as vectors, a ReLU's
+// included, and waits on the additions, which a fused one makes longer (a dot
+// product 0.5 -> 1.0 ms).  A sum of exponentials may fold its products from an
+// array (RmuHeld), so it adds them plainly.
+static int rmu_is_f32_mac(u32 kind, u32 dt, Term src) {
+  return kind == REDUCE_SUM && dt == DT_FP32 && term_tag(src) == TAG_UOP
+      && term_ext(src) == UOP_MUL && rmu_dtype_of(src) == DT_FP32
+      && rmu_masks_and_exp2(src) == 1;
+}
+
+// A float32 product C computes in doubles (a double CONST in it) stays one.
+#define THVM_MAC_SRC \
+  "#ifndef THVM_MAC\n" \
+  "#if defined(__FMA__) || defined(__aarch64__)\n" \
+  "#define THVM_MAC(a, b, c) ({ __auto_type _ma = (a); __auto_type _mb = (b); " \
+  "_Generic(_ma * _mb, float: __builtin_fmaf(_ma, _mb, c), default: (c) + _ma * _mb); })\n" \
+  "#else\n" \
+  "#define THVM_MAC(a, b, c) ((c) + (a) * (b))\n" \
+  "#endif\n#endif\n"
+
 // `<acc> = combine(acc, src);` for the REDUCE kind, src read from `held` when
-// that names its value.  A MAX in C compares, as
+// that names its value, a product fused when `mac`.  A MAX in C compares, as
 // tinygrad lowers MAX without a native op (codegen/decomp/op.py:84); a bool
 // SUM or MAX is an OR (uop/symbolic.py:163-166), a bool PROD an AND.
 static void rmu_emit_reduce_combine(const char *acc_name, u32 kind, u32 dt,
-                                    Term src, char const *held, FILE *fp) {
+                                    Term src, char const *held, int mac, FILE *fp) {
   if (rmu_holds_int(dt) && dtype_is_bool(dt)) {
     fprintf(fp, "%s = %s %c ((", acc_name, acc_name, (kind == REDUCE_PROD) ? '&' : '|');
     rmu_emit_held_or_term(src, held, fp);
@@ -1749,6 +1791,14 @@ static void rmu_emit_reduce_combine(const char *acc_name, u32 kind, u32 dt,
     rmu_emit_held_or_term(src, held, fp);
     fprintf(fp, "; %s = (%s < _v) ? _v : %s; }\n", acc_name, acc_name, acc_name);
   } else {
+    if (mac && term_tag(src) == TAG_UOP && term_ext(src) == UOP_MUL) {
+      fprintf(fp, "%s = THVM_MAC(", acc_name);
+      rmu_emit_term(heap_read(term_val(src) + 0), fp);
+      fputs(", ", fp);
+      rmu_emit_term(heap_read(term_val(src) + 1), fp);
+      fprintf(fp, ", %s);\n", acc_name);
+      return;
+    }
     // The accumulator is float: on Metal a bf16 body widens by the bit pattern
     // (rmu_emit_bf16_helpers), not by the compiler's implicit conversion.
     int bf = RMU_TARGET == CG_TARGET_METAL && rmu_dtype_of(src) == DT_BF16;
@@ -3395,13 +3445,16 @@ typedef struct {
   Term range;     // the innermost loop's RANGE, 0 when values fold where computed
   u32  axis;      // the accumulators' axis: `_vals<axis>_<lane>[]`
   u32  n_lanes;
+  int  mac;       // the values fold with THVM_MAC (rmu_is_f32_mac)
 } RmuHeld;
 
 #define RMU_HELD_MIN 4u
 #define RMU_HELD_MAX 32u    // the heuristic's longest full UNROLL
 
-static RmuHeld rmu_held_of(Term innermost, Term src, u32 axis, u32 n_lanes) {
-  RmuHeld h = { 0, axis, n_lanes };
+// Decided on the reduce's own `src`, as the walker does: a lane's constants can
+// fold its mask away.
+static RmuHeld rmu_held_of(Term innermost, Term src, u32 kind, u32 dt, u32 axis, u32 n_lanes) {
+  RmuHeld h = { 0, axis, n_lanes, RMU_TARGET == CG_TARGET_C && rmu_is_f32_mac(kind, dt, src) };
   u32 ext = uop_range_extent(innermost);
   if (RMU_TARGET == CG_TARGET_C && ext >= RMU_HELD_MIN && ext <= RMU_HELD_MAX
       && rmu_reduce_holds(src, uop_range_axis_id(innermost))) {
@@ -3429,7 +3482,7 @@ static void rmu_emit_reduce_value(RmuHeld const *h, u32 k, char const *acc_name,
                                   u32 kind, u32 dt, Term src, FILE *fp, u32 depth) {
   for (u32 d = 0; d < depth; d++) fputs("  ", fp);
   if (h->range == 0) {
-    rmu_emit_reduce_combine(acc_name, kind, dt, src, NULL, fp);
+    rmu_emit_reduce_combine(acc_name, kind, dt, src, NULL, h->mac, fp);
     return;
   }
   fprintf(fp, "_vals%u_%u[a%u] = ", h->axis, k, uop_range_axis_id(h->range));
@@ -3455,7 +3508,7 @@ static void rmu_emit_held_fold(RmuHeld const *h, char const *acc_name, u32 kind,
     }
     snprintf(held, sizeof held, "_vals%u_%u[a%u]", h->axis, k, uop_range_axis_id(h->range));
     for (u32 d = 0; d < depth; d++) fputs("  ", fp);
-    rmu_emit_reduce_combine(acc, kind, dt, src, held, fp);
+    rmu_emit_reduce_combine(acc, kind, dt, src, held, 0, fp);
   }
 }
 
@@ -3976,7 +4029,7 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
     u8  pa_full[MAX_DIM];
     rmu_reduce_full_unroll(red_ranges, red_kind_opts, red_factor_opts, red_n_axes, pa_full);
     RmuHeld pa_held = rmu_held_of(n_inner > 0 ? out_ranges[n_out - 1] : red_ranges[red_n_axes - 1],
-                                  red_src, red_axis, pa_total);
+                                  red_src, red_kind, red_dt, red_axis, pa_total);
     for (u32 ai = 0; ai < red_n_axes; ai++) {
       int arrays = rmu_emit_held_arrays(&pa_held, red_ranges[ai], fp, pa_red_depth);
       if (!arrays && red_kind_opts[ai] == UOP_OPT_UNROLL) {
@@ -4118,7 +4171,7 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   u8  red_full[MAX_DIM];
   rmu_reduce_full_unroll(red_ranges, red_kind_opts, red_factor_opts, red_n_axes, red_full);
   RmuHeld held = rmu_held_of(n_inner > 0 ? out_ranges[n_out - 1] : red_ranges[red_n_axes - 1],
-                             red_src, red_axis, 1);
+                             red_src, red_kind, red_dt, red_axis, 1);
   for (u32 ai = 0; ai < red_n_axes; ai++) {
     if (!rmu_emit_held_arrays(&held, red_ranges[ai], fp, red_depth)
         && red_kind_opts[ai] == UOP_OPT_UNROLL) {
@@ -4322,7 +4375,7 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
     n_decomp++;
   }
   RmuHeld held = rmu_held_of(n_decomp > 0 ? decomp_ranges[n_decomp - 1] : axis_ranges[r_n_axes - 1],
-                             r_src, r_axis, n_lanes);
+                             r_src, r_kind, r_dt, r_axis, n_lanes);
   // On GPU a short outermost reduce axis unrolls fully.
   if (RMU_TARGET != CG_TARGET_C && reduce_extent > 0
       && reduce_extent <= RMU_REDUCE_UNROLL_MAX) {
@@ -5113,6 +5166,7 @@ fn void cg_render_uop_kernel_c(Term root, const char *kernel_name,
   // stores, valid at any base offset.
   fputs("typedef float float4 __attribute__((vector_size(16),"
         "aligned(4)));\n", fp);
+  fputs(THVM_MAC_SRC, fp);
   // Guarded: several kernels can share one source file.
   fputs("#ifndef THVM_XEXP2F\n#define THVM_XEXP2F\n", fp);
   fputs(THVM_XEXP2F_SRC, fp);
@@ -5250,6 +5304,7 @@ fn void cg_render_uop_kernel_c_root(Term root, const char *kernel_name,
   // stores, valid at any base offset.
   fputs("typedef float float4 __attribute__((vector_size(16),"
         "aligned(4)));\n", fp);
+  fputs(THVM_MAC_SRC, fp);
   // Guarded: several kernels can share one source file.
   fputs("#ifndef THVM_XEXP2F\n#define THVM_XEXP2F\n", fp);
   fputs(THVM_XEXP2F_SRC, fp);
