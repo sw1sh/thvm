@@ -523,6 +523,31 @@ static char const *rmu_index_wide_type(void) {
   return (RMU_TARGET == CG_TARGET_METAL) ? "long" : "long long";
 }
 
+// A BITCAST on a GPU, tinygrad's as_type<D>((S)(x)) and tg_bitcast<D>((S)(x))
+// (renderer/cstyle.py:379, :437): the inner cast undoes C's promotion to int.  A
+// value that computes in float (fp8, and on CUDA half and bf16) gives its bits
+// from its stored type, and takes them back through it.
+static void rmu_emit_gpu_bitcast(Term src, u32 dst_dt, FILE *fp) {
+  int cuda   = RMU_TARGET == CG_TARGET_CUDA;
+  u32 src_dt = rmu_dtype_of(src);
+  fprintf(fp, "%s(%s<%s>(",
+          dst_dt == DT_FP8E4M3         ? "thvm_fp8e4m3_decode"
+          : dst_dt == DT_FP8E5M2       ? "thvm_fp8e5m2_decode"
+          : cuda && dst_dt == DT_FP16  ? "__half2float"
+          : cuda && dst_dt == DT_BF16  ? "__bfloat162float"
+          :                              "",
+          cuda ? "thvm_bitcast" : "as_type", rmu_gpu_type_name(dst_dt));
+  if (src_dt == DT_FP8E4M3 || src_dt == DT_FP8E5M2) {
+    fputs(src_dt == DT_FP8E4M3 ? "thvm_fp8e4m3_encode(" : "thvm_fp8e5m2_encode(", fp);
+  } else if (!cuda && src_dt == DT_BF16) {
+    fputs("thvm_f2bf(", fp);  // rmu_emit_bf16_helpers
+  } else {
+    fprintf(fp, "(%s)(", rmu_gpu_type_name(src_dt));
+  }
+  rmu_emit_term(src, fp);
+  fputs(")))", fp);
+}
+
 static void rmu_emit_term(Term t, FILE *fp) {
   if (RMU_HOIST_N > 0) {
     char const *hn = rmu_hoist_lookup(t);
@@ -724,9 +749,11 @@ static void rmu_emit_term(Term t, FILE *fp) {
       if (narrow) {
         fprintf(fp, "((%s)", rmu_c_type_name(dt));
       }
-      fprintf(fp, "%s(", fn_name);
+      // C converts an integer argument to double; the GPUs' overloads do not pick one.
+      int as_float = RMU_TARGET != CG_TARGET_C && dtype_is_int(dt);
+      fprintf(fp, as_float ? "%s((float)(" : "%s(", fn_name);
       rmu_emit_term(heap_read(loc + 0), fp);
-      fputs(narrow ? "))" : ")", fp);
+      fputs(narrow || as_float ? "))" : ")", fp);
       return;
     }
     case UOP_CAST: case UOP_BITCAST: {
@@ -741,25 +768,8 @@ static void rmu_emit_term(Term t, FILE *fp) {
           fprintf(fp, "THVM_BITCAST(%s, ", type_name);
           rmu_emit_term(src, fp);
           fputs(")", fp);
-        } else if (RMU_TARGET == CG_TARGET_CUDA) {
-          // nvrtc has no as_type: 32-bit reinterprets use the __*_as_*
-          // intrinsics, and other dtypes fall back to a value cast.
-          const char *intrin =
-              (dst_dt == DT_FP32)  ? "__uint_as_float" :
-              (dst_dt == DT_INT32) ? "__float_as_int"  : NULL;
-          if (intrin != NULL) {
-            fprintf(fp, "%s(", intrin);
-            rmu_emit_term(src, fp);
-            fputs(")", fp);
-          } else {
-            fprintf(fp, "((%s)", type_name);
-            rmu_emit_term(src, fp);
-            fputs(")", fp);
-          }
         } else {
-          fprintf(fp, "as_type<%s>(", type_name);
-          rmu_emit_term(src, fp);
-          fputs(")", fp);
+          rmu_emit_gpu_bitcast(src, dst_dt, fp);
         }
       } else if (RMU_TARGET == CG_TARGET_CUDA
                  && (dst_dt == DT_FP16 || dst_dt == DT_BF16
@@ -1053,27 +1063,17 @@ static int rmu_term_has_call(Term t, u32 depth) {
   return 0;
 }
 
-// 1 iff the kernel under `t` casts to fp8.
-static int rmu_term_casts_fp8(Term t, u32 depth) {
+// 1 iff the kernel under `t` casts to dtype a or b, or takes the bits of one.
+static int rmu_term_casts(Term t, u32 a, u32 b, u32 depth) {
   if (depth > RMU_MAX_WALK_DEPTH || term_tag(t) != TAG_UOP) return 0;
   u32 op = term_ext(t);
-  if (op == UOP_CAST) {
-    u32 dt = term_val(heap_read(term_val(t) + 1));
-    if (dt == DT_FP8E4M3 || dt == DT_FP8E5M2) return 1;
+  if (op == UOP_CAST || op == UOP_BITCAST) {
+    u32 dst = term_val(heap_read(term_val(t) + 1));
+    u32 src = op == UOP_BITCAST ? rmu_dtype_of(heap_read(term_val(t))) : dst;
+    if (dst == a || dst == b || src == a || src == b) return 1;
   }
   for (u32 i = 0, n = rmu_walk_arity_kernel(op); i < n; i++) {
-    if (rmu_term_casts_fp8(heap_read(term_val(t) + i), depth + 1)) return 1;
-  }
-  return 0;
-}
-
-// 1 when the kernel casts a value to bf16 (it may have no bf16 slot).
-static int rmu_term_casts_bf16(Term t, u32 depth) {
-  if (depth > RMU_MAX_WALK_DEPTH || term_tag(t) != TAG_UOP) return 0;
-  u32 op = term_ext(t);
-  if (op == UOP_CAST && term_val(heap_read(term_val(t) + 1)) == DT_BF16) return 1;
-  for (u32 i = 0, n = rmu_walk_arity_kernel(op); i < n; i++) {
-    if (rmu_term_casts_bf16(heap_read(term_val(t) + i), depth + 1)) return 1;
+    if (rmu_term_casts(heap_read(term_val(t) + i), a, b, depth + 1)) return 1;
   }
   return 0;
 }
@@ -4681,7 +4681,7 @@ fn void cg_render_uop_kernel(Term root, const char *kernel_name,
     if (has_fp8) rmu_emit_fp8_helpers(fp);
   }
   {
-    int has_bf16 = rmu_slot_dtype(out_buf) == DT_BF16 || rmu_term_casts_bf16(root, 0);
+    int has_bf16 = rmu_slot_dtype(out_buf) == DT_BF16 || rmu_term_casts(root, DT_BF16, DT_BF16, 0);
     for (u32 i = 0; i < n_inputs && !has_bf16; i++) {
       has_bf16 = rmu_slot_dtype(in_bufs[i]) == DT_BF16;
     }
@@ -4746,10 +4746,10 @@ fn void cg_render_uop_kernel_root(Term root, const char *kernel_name,
   fputc('\n', fp);
   fputs("using namespace metal;\n\n", fp);
   // fp8 decode helpers if any input/output is fp8 (rmu_emit_fp8_helpers).
-  if (rmu_kernel_has_fp8_input(slot_bufs, n_inputs) || rmu_term_casts_fp8(root, 0)) {
+  if (rmu_kernel_has_fp8_input(slot_bufs, n_inputs) || rmu_term_casts(root, DT_FP8E4M3, DT_FP8E5M2, 0)) {
     rmu_emit_fp8_helpers(fp);
   }
-  if (rmu_kernel_has_bf16_slot(slot_bufs, n_inputs) || rmu_term_casts_bf16(root, 0)) {
+  if (rmu_kernel_has_bf16_slot(slot_bufs, n_inputs) || rmu_term_casts(root, DT_BF16, DT_BF16, 0)) {
     rmu_emit_bf16_helpers(fp);
   }
   fprintf(fp, "kernel void %s(\n", kernel_name);
@@ -5097,8 +5097,11 @@ fn void cg_render_uop_kernel_cuda_root(Term root, const char *kernel_name,
     fputs("using namespace nvcuda;\n", fp);
   }
   fputs("typedef unsigned int uint;\n", fp);
+  // tinygrad's tg_bitcast (renderer/cstyle.py:450).
+  fputs("template <class T, class F> __device__ __forceinline__ T thvm_bitcast(F v) "
+        "{ union U { F f; T t; }; U u; u.f = v; return u.t; }\n", fp);
   // The fp8 decoders and encoders if a slot is fp8 or the kernel casts to it.
-  if (rmu_kernel_has_fp8_input(slot_bufs, n_inputs) || rmu_term_casts_fp8(root, 0)) {
+  if (rmu_kernel_has_fp8_input(slot_bufs, n_inputs) || rmu_term_casts(root, DT_FP8E4M3, DT_FP8E5M2, 0)) {
     rmu_emit_fp8_helpers(fp);
   }
   // nvrtc predefines no <math.h> macros, and the MAX init uses -INFINITY.

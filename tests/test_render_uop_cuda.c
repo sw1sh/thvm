@@ -413,6 +413,43 @@ int main(void) {
     free(cu);
   }
 
+  // === A bit cast keeps the bits of the stored type ===================
+  TEST_BEGIN("render-uop-cuda/bitcast-goes-through-the-stored-type");
+  {
+    static struct { u32 src, dst; char const *want; } const cases[] = {
+      { DT_UINT16, DT_FP16,    "__half2float(thvm_bitcast<__half>((unsigned short)(" },
+      { DT_FP16,   DT_UINT16,  "(thvm_bitcast<unsigned short>((__half)(" },
+      { DT_UINT16, DT_BF16,    "__bfloat162float(thvm_bitcast<__nv_bfloat16>((unsigned short)(" },
+      { DT_FP32,   DT_INT32,   "(thvm_bitcast<int>((float)(" },
+      { DT_UINT8,  DT_FP8E4M3, "thvm_fp8e4m3_decode(thvm_bitcast<unsigned char>((unsigned char)(" },
+      { DT_FP8E5M2, DT_UINT8,  "(thvm_bitcast<unsigned char>(thvm_fp8e5m2_encode(" },
+    };
+    u32 dims[1] = { 8 };
+    for (u32 i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+      Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, cases[i].dst, 1, dims, 0);
+      Term in  = uop_buffer_inst(UOP_SCOPE_GLOBAL, cases[i].src, 1, dims, 1);
+      Term r   = uop_range(0, KAX_LOOP, 8);
+      char *cu = render_cuda(uop_store(out, r, uop_bitcast(uop_index_e(in, r), cases[i].dst)), "k_bits");
+      CHECK(contains(cu, cases[i].want));
+      if (!contains(cu, cases[i].want)) {
+        fprintf(stderr, "  want %s in\n%s\n", cases[i].want, cu);
+      }
+      free(cu);
+    }
+  }
+
+  // === sqrt of an integer =============================================
+  TEST_BEGIN("render-uop-cuda/int-sqrt-takes-a-float");
+  {
+    u32  dims[1] = { 8 };
+    Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_INT32, 1, dims, 0);
+    Term in  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_INT32, 1, dims, 1);
+    Term r   = uop_range(0, KAX_LOOP, 8);
+    char *cu = render_cuda(uop_store(out, r, uop_unary(UOP_SQRT, uop_index_e(in, r))), "k_isqrt");
+    CHECK(contains(cu, "sqrt((float)(in0[a0]))"));
+    free(cu);
+  }
+
   // === OPT_TC fallback -> scalar accumulator (non-16 shape) ==========
   TEST_BEGIN("render-uop-cuda/tc-non-16-multiple-falls-back-to-scalar");
   {
