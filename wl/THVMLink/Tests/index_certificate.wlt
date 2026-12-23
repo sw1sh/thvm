@@ -4,9 +4,9 @@
 VerificationTest[
     TInit[];
     x = TTensorCreate[Range[1., 32.]];
-    TIndexCertificate[ArrayReshape[Transpose[ArrayReshape[x, {4, 8}]], {32}], "Rewrites"],
-    {"th.mul1" -> ("a0 * 1" -> "a0"), "th.recomb1" -> ("((a0 / 4) * 4) + (a0 % 4)" -> "a0"),
-     "th.affinediv" -> ("((a0 * 4) + a1) / 4" -> "a0"), "th.affinemod" -> ("((a0 * 4) + a1) % 4" -> "a1")},
+    KeySort @ Association @ TIndexCertificate[ArrayReshape[Transpose[ArrayReshape[x, {4, 8}]], {32}], "Rewrites"],
+    <|"th.affinediv" -> ("((a0 * 4) + a1) / 4" -> "a0"), "th.affinemod" -> ("((a0 * 4) + a1) % 4" -> "a1"),
+      "th.mul1" -> ("a0 * 1" -> "a0"), "th.recomb1" -> ("((a0 / 4) * 4) + (a0 % 4)" -> "a0")|>,
     TestID -> "index-certificate/transpose-rewrites"
 ]
 
