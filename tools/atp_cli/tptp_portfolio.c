@@ -259,7 +259,7 @@ static const char *const TPTP_VORDER_LANES[] = {
   "vamp-lpo-av", "vamp-lpo-n10", "vamp-lpo-sac-vo", "vamp-lrg", "vamp-n10", "vamp-pre0", "vamp-rev",
   "vamp-s-n10", "vamp-s-n10w", "vamp-sos", "vamp-sos-sac", "vamp-sx-s10", "vamp-sx-sos",
   "vamp-sx-sossac", "vamp-sx-thf", "vamp-urr", "vamp-urr1", "vamp-urr2", "vamp-x-tgt",
-  "vamp-x-urrs2a",
+  "vamp-x-tgt-net", "vamp-x-urrs2a",
 };
 
 static u8 tptp_lane_vorder(const char *name) {
@@ -939,6 +939,15 @@ static const FofPpCfg TPTP_CFG_NEWCNF = {
   .der = 1, .no_br = 1, .age_depth = 1, .bd_mode = 1, .sos = FOF_SOS_ACTIVE_ALL,
   .unfold_defs = 1, .drc = 1, .bs_off = 1, .cnf = 1 + FOF_CNF_NEWCNF, .nm = 6,
   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 1.0,
+};
+
+// FOF_SUP_VAMP_XTRA's vamp-x-tgt under the learned clause priority, ten selections by it
+// to one by age (docs/ATP/clause_net.md).
+static const FofPpCfg TPTP_CFG_NET = {
+  .name = "vamp-x-tgt-net", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
+  .discount = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .tgt = 1, .fsr = 1, .der = 1,
+  .awr_age = 1, .awr_wt = 10, .net = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
+  .formula_sine = &FOF_SINE_X_SD20, .share = 1.0,
 };
 
 static const FofPpCfg TPTP_CFG_SINE_INC = {
@@ -2123,6 +2132,10 @@ static const TptpSlot TPTP_LARGE_SLOTS[] = {
   {"vs-ott+1010_1", 0.04f}, {"focus-order", 0.18f},
 };
 
+// On FOF inputs outside EPR, before the model search and the other clausal lanes: a lane
+// under the learned clause priority (docs/ATP/clause_net.md).
+static const TptpSlot TPTP_NET_SLOTS[] = {{"vamp-x-tgt-net", 3.00f}};
+
 // All the clausal lanes of CNF inputs outside EPR: up to 64 clauses, up to 512, and above.
 static const TptpSlot TPTP_CNF_SMALL_SLOTS[] = {
   {"vamp-lrg", 0.12f}, {"vs-lrs+0_1", 0.05f}, {"vs-ott+10_1b", 0.12f}, {"vs-dis+21_1024", 0.05f},
@@ -2891,6 +2904,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(tfa_descent),
   TPTP_CFG_FIELD(tf0_projection),
   TPTP_CFG_FIELD(sorts),
+  TPTP_CFG_FIELD(net),
   TPTP_CFG_FIELD(theory_flattening),
   TPTP_CFG_FIELD(ev_offset),
   TPTP_CFG_FIELD(norm_ineq),
@@ -3061,6 +3075,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "urr_tags") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "tfa_iff") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "sorts") == 0 && (v < 0 || v > 2)) ||
+      (strcmp(key, "net") == 0 && (v < 0 || v > 1)) ||
       ((!strcmp(key, "tfa_descent") || !strcmp(key, "tf0_projection")) && (v < 0 || v > 1)) ||
       (strcmp(key, "tfa_simple") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "theory_flattening") == 0 && (v < 0 || v > 1)) ||
@@ -3215,6 +3230,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {&TPTP_CFG_SINE_TGT, 1u},
     {&TPTP_CFG_UNFOLD, 1u},
     {&TPTP_CFG_LPO_SOS, 1u},
+    {&TPTP_CFG_NET, 1u},
     {&TPTP_CFG_SINE_REV, 1u},
     {&TPTP_CFG_SINE_REV_SOS, 1u},
     {&TPTP_CFG_NATIVE_SOS, 1u},
@@ -5256,6 +5272,13 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       slots.n = 0;
     }
     fmb_keep = (count <= 2000) ? 1 : 0;
+    if (is_fof && !is_epr) {
+      r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(TPTP_NET_SLOTS), wall, deadline, options, heap_base);
+      if (r != 0) {
+        embedded_free(pre);
+        return tptp_status_from_r(r);
+      }
+    }
     r = tptp_first_order_open(clauses, goals, count, pre, is_epr, focus, cnf && !is_epr,
                               wall, deadline, options, heap_base);
     if (r != 0) {
@@ -5383,7 +5406,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
 
   // Non-EPR FOF / CNF: the clausal phases, then resumable FMB, the UEQ lanes and a reload.
   {
-    r = tptp_run_slots(clauses, goals, count, slots, wall, deadline, options, heap_base);
+    // The time of TPTP_NET_SLOTS comes out of the end of the table, not out of the model
+    // search's last slot.
+    int    parked   = pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep;
+    double fmb_slot = is_fof && fitted && parked ? 0.12 * wall : 0.0;
+    r = tptp_run_slots(clauses, goals, count, slots, wall, deadline - fmb_slot, options, heap_base);
     if (r == 0 && phases) {
       r = tptp_herbrand(clauses, goals, count, cli_wall_now() + 0.01 * wall, deadline, heap_base);
     }
@@ -5400,7 +5427,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       double fmb_cap = !g_cli_fof_conjecture ? 24.0 : 18.0;
       double fmb_frac = cnf && count <= 32 && info.eq ? 0.11 : 0.20;
       double fmb_rem_frac = !g_cli_fof_conjecture ? 0.75 : 0.55;
-      double fmb_more = fmin(fmb_cap, fmin(fmb_frac * wall, fmb_rem_frac * (deadline - cli_wall_now())));
+      double fmb_more = fmin(fmb_cap, fmin(fmb_frac * wall,
+                                           fmax(fmb_slot, fmb_rem_frac * (deadline - cli_wall_now()))));
       double fmb_end = cli_wall_now() + fmb_more;
       int ok = g_fmb.resumable
                  ? tptp_resume_fmb_slice(pre, 0, fmb_end, deadline, heap_base)

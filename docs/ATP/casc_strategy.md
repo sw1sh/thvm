@@ -825,7 +825,10 @@ First-order inputs of 12 to 511 clauses outside the effectively
 propositional fragment take their lanes and slots from one table,
 `TPTP_SMALL_SLOTS` (`tools/atp_cli/tptp_portfolio.c`), in seconds of a
 15 s wall. The slots add up to about 11 s; the model search, the unit
-equality lanes and the reload with naming get the rest.
+equality lanes and the reload with naming get the rest. Before them, on
+first-order input of any size, one lane runs under a
+[learned clause priority](clause_net.md) for 3 s; the last slots of the
+table then find no time left, and the model search keeps 1.8 s after them.
 
 The table was fitted. 87 lanes of the portfolio and 74 of Vampire's casc
 strategies (`TPTP_VS_LANES`, the `vs-` lanes, which make their own

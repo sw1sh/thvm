@@ -214,6 +214,9 @@ static void cnf_sq_lrs_tick(CnfState *s, u32 reach);
 static u8 cnf_lrs_excludes(const CnfState *s, const FolClause *c, FolInference rule,
                            u32 a, u32 b, u32 age, u32 weight);
 static void cnf_sq_store(CnfState *s, u32 id, u32 main);
+static void cnf_pf_set(CnfState *s, u32 id);
+static void cnf_pf_start(CnfState *s);
+static void cnf_pf_free(CnfState *s);
 static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference rule,
                           u32 parent_a, u32 parent_b, u32 stored_id);
 // Unit equation id of s rewrote a clause: a portfolio lane counts the uses of its lemmas.
@@ -504,6 +507,7 @@ static void fol_smt_free(FolSmt *z);
 
 fn void cnf_free(CnfState *s) {
   if (s == NULL) return;
+  cnf_pf_free(s);
   cnf_vgen_free(s);
   for (u32 i = 0; i < s->n; i++) {
     if (s->clauses[i] != NULL) fol_clause_free(s->clauses[i]);
@@ -1935,6 +1939,9 @@ static i32 cnf_add_clause_sig(CnfState *s, FolClause *c, FolInference rule,
     if (!s->discount && !proof_prefix) {
       cnf_idx_sub_insert(s, id);
     }
+  }
+  if (s->pf != NULL) {
+    cnf_pf_set(s, id);
   }
   s->passive[s->n_passive++] = id;   // age (FIFO) lane
   cnf_pq_push(s, id);                // pick-best lane
@@ -8642,6 +8649,9 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
               if (cnf_goal(s, (u32)id) || cnf_goal(s, cid_g)) {
                 s->cgoal[(u32)oid] = s->cgoal[(u32)id] | s->cgoal[cid_g];
                 s->cpri[(u32)oid]  = cnf_pri_key(s, oc, s->cweight[(u32)oid], s->cgoal[(u32)oid]);
+                if (s->pf != NULL) {
+                  cnf_pf_set(s, (u32)oid);
+                }
                 cnf_pq_push(s, (u32)oid);
                 if (s->age_depth || s->s2a_coeff > 0u) {
                   cnf_apq_push(s, (u32)oid);
@@ -14213,6 +14223,7 @@ static void cnf_gen_thi(CnfState *s, u32 id) {
 #include "uwa.c"
 #include "bound_resolution.c"
 #include "ac_cancel.c"
+#include "pri_net.c"
 
 // Split at activation (sac): the given's components, or under Vampire's
 // AVATAR its name as a non-splittable.  1 when the given is consumed.
@@ -14304,6 +14315,12 @@ fn AtpStatus cnf_step(CnfState *s) {
   }
   if (s->otter_fd) {
     cnf_otter_sync(s);
+  }
+  if (s->pf != NULL) {
+    cnf_pf_start(s);
+    if (s->status != ATP_RUNNING) {
+      return s->status;
+    }
   }
   u32 given_id = cnf_pop_passive(s);
   if (given_id == ~0u) {

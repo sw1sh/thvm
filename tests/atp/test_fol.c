@@ -14387,6 +14387,73 @@ int main(void) {
     CHECK(!fol_arith_on());
   }
 
+  TEST_BEGIN("fol/pri-net");
+  {
+    // Symbol-anonymous counts of a stored clause, with the goal input's
+    // symbols as the goal set, and the trace columns of a derived clause.
+    CnfState *s = cnf_init(64);
+    CHECK(cnf_set_pri_net(s));
+    CHECK(!cnf_set_pri_net(s));
+    FolClause *g = fol_clause_new(1u);
+    g->lits[0] = (FolLit){.atom = pred1(P_P, k(L_a)), .sign = 1u};
+    CHECK_EQ(cnf_add_clause_goal(s, g, 1u), 0);
+    // R(f(X0), a) | f(X0) != X1 | Q(c)
+    FolClause *c = fol_clause_new(3u);
+    c->lits[0] = (FolLit){.atom = pred2(P_R, pred1(L_f, v(0)), k(L_a)), .sign = 0u};
+    c->lits[1] = (FolLit){.atom = pred2(FOL_LAB_EQ, pred1(L_f, v(0)), v(1)), .sign = 1u};
+    c->lits[2] = (FolLit){.atom = pred1(P_Q, k(L_c)), .sign = 0u};
+    CHECK_EQ(cnf_add_clause(s, c), 1);
+    cnf_pf_goal_input(s, 0u);
+    cnf_pf_goal_input(s, 1u);
+    float f[CNF_PF_OWN];
+    CHECK(cnf_pf_features(s, 1u, f));
+    const float want[CNF_PF_OWN] = {3, 2, 1, 1, 0, 1, 13, 5, 2, 3, 2, 5, 1,
+                                      0, FOL_INF_INPUT, 0, 0, 0, 0, 0, 0};
+    for (u32 j = 0; j < CNF_PF_OWN; j++) {
+      if (j != 19u) {
+        CHECK(f[j] == want[j]);
+      }
+    }
+    CHECK(f[19] == (float)s->cpri[1]);
+    CHECK(cnf_pf_features(s, 0u, f));
+    CHECK(f[0] == 1.0f && f[2] == 1.0f && f[6] == 3.0f && f[11] == 2.0f && f[12] == 2.0f);
+    CHECK(f[16] == 1.0f);
+    // Q(a) from both: one past its parents' age, goal-related through ~P(a).
+    FolClause *d = fol_clause_new(1u);
+    d->lits[0] = (FolLit){.atom = pred1(P_Q, k(L_a)), .sign = 0u};
+    CHECK_EQ(cnf_add_clause_traced(s, d, FOL_INF_RESOLVE, 0u, 1u), 2);
+    CHECK(cnf_pf_features(s, 2u, f));
+    CHECK(f[11] == 2.0f && f[12] == 1.0f);
+    CHECK(f[13] == 1.0f && f[14] == (float)FOL_INF_RESOLVE && f[15] == 2.0f && f[16] == 1.0f);
+    CHECK(!cnf_pf_features(s, 3u, f));
+    cnf_free(s);
+    // P(a), P(X) => P(f(X)), ~P(f(f(a))): armed, the waiting clauses are scored at the
+    // first selection and the search ends as without the net; split queues are refused.
+    for (u32 split = 0; split < 2u; split++) {
+      CnfState *n = cnf_init(256);
+      if (split) {
+        CnfSqCfg sl = {.on = 1u, .layered = 2u, .nratio = 2u, .ratio = {1000u, 1u}};
+        CHECK(cnf_set_split_queues(n, NULL, &sl, NULL));
+      }
+      CHECK(cnf_set_pri_net(n));
+      FolClause *in[3] = {fol_clause_new(1u), fol_clause_new(2u), fol_clause_new(1u)};
+      in[0]->lits[0] = (FolLit){.atom = pred1(P_P, k(L_a)), .sign = 0u};
+      in[1]->lits[0] = (FolLit){.atom = pred1(P_P, v(0)), .sign = 1u};
+      in[1]->lits[1] = (FolLit){.atom = pred1(P_P, pred1(L_f, v(0))), .sign = 0u};
+      in[2]->lits[0] = (FolLit){.atom = pred1(P_P, pred1(L_f, pred1(L_f, k(L_a)))), .sign = 1u};
+      for (u32 i = 0; i < 3u; i++) {
+        CHECK((i == 2u ? cnf_add_clause_goal(n, in[i], 1u) : cnf_add_clause(n, in[i])) >= 0);
+      }
+      CHECK(!n->pf->ready);
+      CHECK_EQ(cnf_run(n), split ? ATP_ABORTED : ATP_PROVED);
+      if (!split) {
+        CHECK(n->pf->ready && n->pf->glob[0] == 3.0f && n->pf->glob[3] == 1.0f);
+        CHECK(n->pf->sym[P_P].level == 0u && n->pf->sym[P_P].freq == 4u);
+      }
+      cnf_free(n);
+    }
+  }
+
   TEST_BEGIN("fol/arith-cautious-irreflexive");
   {
     ar_setup();

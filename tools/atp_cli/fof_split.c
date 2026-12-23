@@ -3241,6 +3241,7 @@ typedef struct {
   u8     tf0_projection;
   u8     tfa_iff;
   u8     sorts;             // of an isolated typed lane: 0 equality per sort, 1 tags, 2 guards
+  u8     net;               // the learned clause priority orders the weight queue (cnf_set_pri_net)
   AtpSineOptions tfa_fsine; // isolated TFA lane, before sort erasure, zero tolerance disables
 } FofPpCfg;
 
@@ -4564,6 +4565,10 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   CnfState *s = cnf_init(budget);
   lemma_share_forget();
   if (s == NULL) return 0;
+  if (cfg->net != 0u && !cnf_set_pri_net(s)) {
+    cnf_free(s);
+    return 0;
+  }
   if (!cnf_set_passive_queues_theory(s, &cfg->sq_pos, &cfg->sq_sine, &cfg->sq_avatar,
                                      &cfg->sq_theory, &cfg->sq_ground_unit, cfg->theory_d, cfg->nicw)) {
     cnf_free(s);

@@ -3212,6 +3212,7 @@ typedef struct {
 } CnfSqCfg;
 
 struct CnfSq;
+struct CnfPf;
 struct CdclS;
 struct VsatS;
 
@@ -3303,6 +3304,7 @@ typedef struct {
   u32         slsq_cutoff;
   u8          slsq_turn;
   struct CnfSq *sq;         // explicit nested split queues
+  struct CnfPf *pf;         // the learned clause priority (cnf_set_pri_net), NULL off
   // Per-clause variable-slot count (fol_clause_nvars), the snapshot
   // width for subsumption backtracking.
   u32        *cnvars;

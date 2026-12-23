@@ -18,7 +18,8 @@
 # theorem, 9 formulas) by vc-dis+1011_93 alone in about 0.05 s and PRO002+3
 # (69 formulas) by vamp-x-urrs2a-nv, which leaves out Vampire's passive
 # container and generation order.  The portfolio proves all three within 15 s,
-# and its trace shows a lane of Vampire's.  vamp-lpo-sac-vo, which follows
+# SEU058+1 by the lane under the learned clause priority, which runs before the
+# table; the trace of the other two shows a lane of Vampire's.  vamp-lpo-sac-vo, which follows
 # that order, proves NUM860+1 (14 formulas) alone in about 0.05 s; it is not in
 # the table, and the portfolio misses the problem at 15 s.
 #
@@ -92,18 +93,22 @@ else
   echo "  ok: a spec with an unknown field is an Error"
 fi
 
-# problem:lane:1 when the portfolio proves it too
-for pl in SEU058+1:vc-lrs+10_3:1 LCL895+1:vc-dis+1011_93:1 PRO002+3:vamp-x-urrs2a-nv:1 \
+# problem:lane:1 when the portfolio proves it too, net when by vamp-x-tgt-net
+for pl in SEU058+1:vc-lrs+10_3:net LCL895+1:vc-dis+1011_93:1 PRO002+3:vamp-x-urrs2a-nv:1 \
           NUM860+1:vamp-lpo-sac-vo:0; do
   p=${pl%%:*}
   lane=${pl#*:}
   both=${lane##*:}
   lane=${lane%:*}
-  if [ "$both" = 1 ]; then
+  if [ "$both" != 0 ]; then
+    want='v[cs]-'
+    if [ "$both" = net ]; then
+      want='vamp-x-tgt-net .* r=1$'
+    fi
     out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$ROOT/tests/atp/data/fof/$p.p" 2>&1)
     status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
     winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
-    if [ "$status" != "Theorem" ] || ! printf '%s\n' "$out" | grep -Eq '^tptp lane v[cs]-'; then
+    if [ "$status" != "Theorem" ] || ! printf '%s\n' "$out" | grep -Eq "^tptp lane $want"; then
       echo "  FAIL: the portfolio gives ${status:-no status} on $p at --wall=15 (lane ${winner:-none})"
       fail=1
     else
