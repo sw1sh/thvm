@@ -24,7 +24,7 @@ fn void jit_capture_record_gather(u32 src_tid, u32 dst_buf);
 // The capture-recycle pool (jit/capture.c, Metal only): push parks a dead
 // captured intermediate for same-size reuse, pop adopts one for a captured
 // kernel output, drain forgets the survivors at each pass end, as
-// mem_plan_drain_freelist does for the freelist.  Outside a capture all three
+// mem_plan_drain does for the freelist.  Outside a capture all three
 // do nothing.
 fn int  jit_caprecycle_push(Backend *b, u32 buf_id);
 fn u32  jit_caprecycle_pop(Backend *b, u64 nbytes);
@@ -1260,23 +1260,19 @@ static void materialize_subst_cached_inplace(Term root) {
 
 #define BOUNDARY_DEPTH_INVALID 0xFFFFFFFFu
 static u32 BOUNDARY_DEPTH    [BUFFERIZE_NODES_CAP];
-// Per boundary, the deepest BOUNDARY_DEPTH among its consumers, filled by
-// boundary_compute_last_use; the freelist planner recycles the output once
-// emission passes it.  0 = no consumer is a realize boundary: the realize root
-// (the caller reads it) or a preserved orphan, never recycled.
-static u32 BOUNDARY_LAST_USE [BUFFERIZE_NODES_CAP];
 // Per boundary, its post-order DFS position from the realize sink, the order
 // kernel_fire_by_id dispatches in (producers first, in slot order).
-// BOUNDARY_ORDER is sorted by it because the arena recycles a slot once its
-// boundary's position passes, and a (depth, loc) order can diverge from
+// BOUNDARY_ORDER is sorted by it because the planners recycle a buffer once its
+// last reader's position passes, and a (depth, loc) order can diverge from
 // dispatch.  tinygrad plans over the linear schedule (schedule/memory.py:28).
 // 0xFFFFFFFF = unvisited (an orphan preserved tensor, ordered by depth).
 static u32 BOUNDARY_FIRE_SEQ [BUFFERIZE_NODES_CAP];
 // Per boundary, the latest BOUNDARY_ORDER position among its realized
-// consumers, so the arena recycles a slot only after its last reader fires (a
-// shallower consumer can fire after the deepest one, so BOUNDARY_LAST_USE's
-// depth cannot say).  tinygrad's last_appearance (schedule/memory.py:32).  0 =
-// no realized-boundary consumer.
+// consumers, so the arena and the freelist recycle a buffer only after its last
+// reader fires (a shallower consumer can fire after the deepest one, so a depth
+// cannot say).  tinygrad's last_appearance (schedule/memory.py:32).  0 = no
+// realized-boundary consumer (the first position reads no boundary): the
+// realize root, which the caller reads, or a preserved orphan, never recycled.
 static u32 BOUNDARY_LAST_USE_POS [BUFFERIZE_NODES_CAP];
 
 #define VISIT_BAIL 0xDEADBEEFu
@@ -1340,28 +1336,28 @@ static void visit_memo_store(VisitMemo *m, u64 loc, u32 ref) {
 
 // Per-pass freelist planner, the freelist analogue of tinygrad's
 // memory_plan_rewrite: before each kernel allocates its output, every recorded
-// output whose last_use_depth has passed goes onto its backend's free-list, and
-// the next same-size tensor_alloc pops it.  Safe on Metal: the pass dispatches
-// nothing while it emits (wnf fires the kernels afterwards), so
-// metal_buf_freelist_try_pop's memset races no GPU work.
-// mem_plan_drain_freelist pulls the leftovers back at the pass end, so the next
-// pass cannot recycle a buffer the chain rule's fresh UOps still reference.
+// output whose last reader has been emitted goes onto its backend's free-list,
+// and the next same-size tensor_alloc pops it.  Safe on Metal: the pass
+// dispatches nothing while it emits (wnf fires the kernels afterwards), so
+// metal_buf_freelist_try_pop's memset races no GPU work.  mem_plan_drain pulls
+// the leftovers back before anything runs: a launch allocates too (an output
+// whose refcount is 0, a temporary) and would take a buffer that a planned
+// kernel still writes.
 
 #define MEM_PLAN_CAP BOUNDARY_ORDER_CAP
-// last_use_depth of a cross-pass shared buffer in its producing sub-pass: above
-// any BOUNDARY_DEPTH, so mem_plan_push_dead never frees it there.  The last
+// last_use of a cross-pass shared buffer in its producing sub-pass: above any
+// BOUNDARY_ORDER position, so mem_plan_push_dead never frees it there.  The last
 // consuming sub-pass frees it (xpass_shared_input_plan), the freelist
 // counterpart of arena_compute extending a shared slot to the pass end.
 #define MEM_PLAN_LAST_USE_NEVER 0xFFFFFFFEu
 typedef struct {
   u32      buf_id;
-  u32      last_use_depth;
+  u32      last_use;      // the last reader's BOUNDARY_ORDER position
   Backend *backend;
   u8       pushed;
   // 1 for a cross-pass shared input freed in its last consuming sub-pass
-  // (xpass_shared_input_plan): no later pass reads it, so
-  // mem_plan_drain_freelist leaves it on the freelist, unlike an in-pass output
-  // whose TenDesc the next fixpoint iteration may still reference.
+  // (xpass_shared_input_plan): no later root of the bundle reads it, so it stays
+  // on the freelist for them until the whole bundle is planned.
   u8       shared_free;
 } MemPlanEntry;
 
@@ -1397,19 +1393,25 @@ static int mem_plan_backend_enabled(Backend const *b) {
   return 0;
 }
 
-static void mem_plan_reset(void) { MEM_PLAN_LEN = 0; }
+// Start a sub-pass's plan, keeping the shared frees of the bundle's earlier
+// roots for mem_plan_drain(1).
+static void mem_plan_reset(void) {
+  u32 keep = 0;
+  for (u32 i = 0; i < MEM_PLAN_LEN; i++) {
+    if (MEM_PLAN[i].pushed && MEM_PLAN[i].shared_free) MEM_PLAN[keep++] = MEM_PLAN[i];
+  }
+  MEM_PLAN_LEN = keep;
+}
 
-// Pull every planner push that no in-pass buf_alloc re-issued back off its
-// free-list.  thvm_realize loops materialize and wnf to a fixed point, and a
-// push surviving into the next pass could hand that pass a buffer whose TenDesc
-// the chain rule's fresh UOps still reference.  Reuse within one emit loop is
-// unaffected.
-static void mem_plan_drain_freelist(void) {
+// Pull the planner pushes that no planned output took back off their free-lists:
+// a sub-pass's own outputs when it ends (shared 0), the bundle's shared inputs
+// once every root is planned (shared 1).  thvm_realize loops materialize and wnf
+// to a fixed point, so a push that stayed could also hand the next pass a buffer
+// whose TenDesc the chain rule's fresh UOps still reference.
+static void mem_plan_drain(u8 shared) {
   for (u32 i = 0; i < MEM_PLAN_LEN; i++) {
     MemPlanEntry *e = &MEM_PLAN[i];
-    if (!e->pushed)                       continue;
-    // Dead after this, its last consuming sub-pass: leave it on the freelist.
-    if (e->shared_free)                   continue;
+    if (!e->pushed || e->shared_free != shared) continue;
     Backend *b = e->backend;
     if (b == NULL || b->buf_freelist_remove == NULL) continue;
     if (!mem_plan_backend_enabled(b))     continue;
@@ -1420,30 +1422,30 @@ static void mem_plan_drain_freelist(void) {
   jit_caprecycle_drain();
 }
 
-static void mem_plan_record(u32 buf_id, u32 last_use_depth, Backend *b) {
+static void mem_plan_record(u32 buf_id, u32 last_use, Backend *b) {
   if (b == NULL || buf_id == 0)              return;
   if (b->buf_freelist_push == NULL)          return;   // backend opts out
   if (!mem_plan_backend_enabled(b))          return;
   if (MEM_PLAN_LEN >= MEM_PLAN_CAP)          return;
   MemPlanEntry *e = &MEM_PLAN[MEM_PLAN_LEN++];
   e->buf_id         = buf_id;
-  e->last_use_depth = last_use_depth;
+  e->last_use       = last_use;
   e->backend        = b;
   e->pushed         = 0;
   e->shared_free    = 0;
 }
 
 // Record a cross-pass shared input for recycling in its last consuming
-// sub-pass: mem_plan_push_dead frees it once current_depth passes its last
-// reader there, and mem_plan_drain_freelist does not pull it back.
-static void mem_plan_record_shared_free(u32 buf_id, u32 last_use_depth, Backend *b) {
+// sub-pass: mem_plan_push_dead frees it once emission passes its last reader
+// there, and it stays free for the bundle's later roots.
+static void mem_plan_record_shared_free(u32 buf_id, u32 last_use, Backend *b) {
   if (b == NULL || buf_id == 0)              return;
   if (b->buf_freelist_push == NULL)          return;
   if (!mem_plan_backend_enabled(b))          return;
   if (MEM_PLAN_LEN >= MEM_PLAN_CAP)          return;
   MemPlanEntry *e = &MEM_PLAN[MEM_PLAN_LEN++];
   e->buf_id         = buf_id;
-  e->last_use_depth = last_use_depth;
+  e->last_use       = last_use;
   e->backend        = b;
   e->pushed         = 0;
   e->shared_free    = 1;
@@ -1458,37 +1460,26 @@ static void mem_plan_push_shared_dead(u32 buf_id, Backend *b) {
   if (b->buf_freelist_push == NULL)          return;
   if (!mem_plan_backend_enabled(b))          return;
   if (b->buf_refcount != NULL && b->buf_refcount(buf_id) > 1) return;
+  if (MEM_PLAN_LEN >= MEM_PLAN_CAP)          return;
   // A captured (jit-pinned) buffer refuses the freelist: park it on the
   // capture-recycle pool instead.
-  if (jit_caprecycle_push(b, buf_id)) {
-    if (MEM_PLAN_LEN >= MEM_PLAN_CAP)        return;
-    MemPlanEntry *pe = &MEM_PLAN[MEM_PLAN_LEN++];
-    pe->buf_id         = buf_id;
-    pe->last_use_depth = MEM_PLAN_LAST_USE_NEVER;
-    pe->backend        = b;
-    pe->pushed         = 1;
-    pe->shared_free    = 1;
-    return;
+  if (!jit_caprecycle_push(b, buf_id)) {
+    b->buf_freelist_push(buf_id);
   }
-  b->buf_freelist_push(buf_id);
-  if (MEM_PLAN_LEN >= MEM_PLAN_CAP)          return;
   MemPlanEntry *e = &MEM_PLAN[MEM_PLAN_LEN++];
   e->buf_id         = buf_id;
-  e->last_use_depth = MEM_PLAN_LAST_USE_NEVER;   // already pushed
+  e->last_use       = MEM_PLAN_LAST_USE_NEVER;   // already pushed
   e->backend        = b;
   e->pushed         = 1;
-  e->shared_free    = 1;                          // drain must not pull back
+  e->shared_free    = 1;
 }
 
-static void mem_plan_push_dead(u32 current_depth) {
+// Free every recorded buffer whose last reader precedes position pos.
+static void mem_plan_push_dead(u32 pos) {
   for (u32 i = 0; i < MEM_PLAN_LEN; i++) {
     MemPlanEntry *e = &MEM_PLAN[i];
     if (e->pushed)                              continue;
-    // 0: no realize-boundary consumer (the sink, the realize root, a preserved
-    // orphan).  The caller reads it after the realize, so it is never pushed:
-    // the next alloc would hand its storage to a fresh intermediate.
-    if (e->last_use_depth == 0)                 continue;
-    if (e->last_use_depth >= current_depth)     continue;
+    if (e->last_use >= pos)                     continue;
     if (e->buf_id == 0)                         continue;
     Backend *b = e->backend;
     if (b == NULL || b->buf_freelist_push == NULL || !mem_plan_backend_enabled(b)) {
@@ -1611,7 +1602,7 @@ static int arena_boundary_is_plannable(u32 ord_idx) {
   // last_use 0: no realize-boundary consumer (the realize root, a preserved
   // orphan).  tinygrad's held_bufs keep result buffers out of
   // memory_plan_rewrite (schedule/memory.py:12-13).
-  if (BOUNDARY_LAST_USE[binfo] == 0) return 0;
+  if (BOUNDARY_LAST_USE_POS[binfo] == 0) return 0;
   // A root that another root also reads has an in-pass consumer; it is
   // still held (see XPassCCEntry.held).
   if (xpass_is_held(loc)) {
@@ -1619,7 +1610,7 @@ static int arena_boundary_is_plannable(u32 ord_idx) {
   }
   // Single consumer only.  A multi-consumer output can be aliased through
   // DUP/SUP or read by the next pass of the realize loop's chain rule, which
-  // the per-pass BOUNDARY_LAST_USE cannot see.  tinygrad's one-pass schedule
+  // the per-pass BOUNDARY_LAST_USE_POS cannot see.  tinygrad's one-pass schedule
   // has no such limit.
   if (BUFFERIZE_NODES[binfo].consumer_count != 1) return 0;
   return 1;
@@ -1874,80 +1865,11 @@ static u32 boundary_depth_rec(u64 loc) {
   return d;
 }
 
-// Raise BOUNDARY_LAST_USE of each realized boundary below from_loc to
-// visiting_depth, descending through non-realized intermediates: visit()
-// inlines those into the consuming kernel, so the buffer it reads is the
-// realized node below them.  visited holds per-loc epoch stamps; the caller
-// bumps epoch per parent instead of clearing it.
-static void boundary_last_use_descend(u64 from_loc, u32 visiting_depth,
-                                      u32 *visited, u32 epoch) {
-  if (from_loc >= HEAP_NEXT) return;
-  if (visited[from_loc] == epoch) return;
-  visited[from_loc] = epoch;
-  u32 idx = bufferize_info_find(from_loc);
-  if (idx == 0xFFFFFFFFu) return;
-  if (BUFFERIZE_NODES[idx].realized) {
-    if (visiting_depth > BOUNDARY_LAST_USE[idx]) {
-      BOUNDARY_LAST_USE[idx] = visiting_depth;
-    }
-    return;     // its children are walked as a parent
-  }
-  u8 ar = uop_arity(BUFFERIZE_NODES[idx].op);
-  u64 seen[MAX_UOP_SRC] = {0};
-  u8  n_seen = 0;
-  for (u8 c = 0; c < ar; c++) {
-    Term child = term_resolve(heap_read(from_loc + c));
-    if (term_tag(child) != TAG_UOP)         continue;
-    if (term_ext(child) == UOP_KERNEL)      continue;
-    u64 cloc = term_val(child);
-    u8  dup  = 0;
-    for (u8 j = 0; j < n_seen; j++) if (seen[j] == cloc) { dup = 1; break; }
-    if (dup) continue;
-    seen[n_seen++] = cloc;
-    boundary_last_use_descend(cloc, visiting_depth, visited, epoch);
-  }
-}
-
-// For each realized parent at depth D, raise BOUNDARY_LAST_USE of every
-// realized boundary it reads (through non-realized intermediates) to D.  The
-// freelist planner may then recycle a buffer at depth last_use + 1, when every
-// reader has emitted.
-static void boundary_compute_last_use(void) {
-  for (u32 i = 0; i < BUFFERIZE_NODES_CAP; i++) BOUNDARY_LAST_USE[i] = 0;
-  if (HEAP_NEXT == 0) return;
-  // Epoch stamps, one u32 per loc: calloc starts them at 0 (never visited), so
-  // epochs start at 1.
-  u32 *visited = (u32 *)calloc(HEAP_NEXT, sizeof(u32));
-  if (visited == NULL) return;
-  u32 epoch = 0;
-  for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
-    UOpInfo *p = &BUFFERIZE_NODES[i];
-    if (!p->realized)                              continue;
-    u32 p_depth = BOUNDARY_DEPTH[i];
-    if (p_depth == BOUNDARY_DEPTH_INVALID)         continue;
-    u8 ar = uop_arity(p->op);
-    u64 seen[MAX_UOP_SRC] = {0};
-    u8  n_seen = 0;
-    // A fresh epoch per parent: each parent's walk stands alone.
-    epoch++;
-    for (u8 c = 0; c < ar; c++) {
-      Term child = term_resolve(heap_read(p->loc + c));
-      if (term_tag(child) != TAG_UOP)         continue;
-      if (term_ext(child) == UOP_KERNEL)      continue;
-      u64 cloc = term_val(child);
-      u8  dup  = 0;
-      for (u8 j = 0; j < n_seen; j++) if (seen[j] == cloc) { dup = 1; break; }
-      if (dup) continue;
-      seen[n_seen++] = cloc;
-      boundary_last_use_descend(cloc, p_depth, visited, epoch);
-    }
-  }
-  free(visited);
-}
-
-// The position form of boundary_last_use_descend: raise BOUNDARY_LAST_USE_POS
-// of each buffer reached to visiting_pos, the consuming parent's BOUNDARY_ORDER
-// index.
+// Raise BOUNDARY_LAST_USE_POS of each buffer read below from_loc to
+// visiting_pos, the consuming parent's BOUNDARY_ORDER index, descending through
+// non-realized intermediates: visit() inlines those into the consuming kernel.
+// visited holds per-loc epoch stamps; the caller bumps epoch per parent instead
+// of clearing it.
 static u32 boundary_index_for_loc(u64 loc);
 static void boundary_last_use_pos_descend(u64 from_loc, u32 visiting_pos,
                                           u32 *visited, u32 epoch) {
@@ -1987,12 +1909,13 @@ static void boundary_last_use_pos_descend(u64 from_loc, u32 visiting_pos,
 
 // Fill BOUNDARY_LAST_USE_POS: for each realized parent at BOUNDARY_ORDER
 // position P, raise every realized boundary it reads to P, so each boundary
-// ends at its latest-firing reader, where the arena closes its lifetime.  Runs
+// ends at its latest-firing reader, where the planners close its lifetime.  Runs
 // after topo_sort_boundaries has built BOUNDARY_ORDER and the loc hash.
 static void boundary_compute_last_use_pos(void) {
   for (u32 i = 0; i < BUFFERIZE_NODES_CAP; i++) BOUNDARY_LAST_USE_POS[i] = 0;
   if (HEAP_NEXT == 0) return;
-  // Epoch stamps, as in boundary_compute_last_use.
+  // One u32 per loc: calloc starts the stamps at 0 (never visited), so epochs
+  // start at 1.
   u32 *visited = (u32 *)calloc(HEAP_NEXT, sizeof(u32));
   if (visited == NULL) return;
   u32 epoch = 0;
@@ -3020,7 +2943,6 @@ static void topo_sort_boundaries(Term root) {
   for (u32 i = 0; i < BUFFERIZE_NODES_CAP; i++)
     BOUNDARY_DEPTH[i] = BOUNDARY_DEPTH_INVALID;
   boundary_depth_rec(term_val(root));
-  boundary_compute_last_use();
   // BOUNDARY_ORDER follows the fire sequence, the dispatch order (see
   // BOUNDARY_FIRE_SEQ).
   boundary_compute_fire_seq(root);
@@ -4091,8 +4013,8 @@ static int boundary_refs_tid_rec(u64 loc, u32 tid, u8 *visited, u64 cap) {
 // Free shared buffers in their last consuming sub-pass, after the topo sort and
 // before the emit loop.  For each cached shared tid whose last root is this
 // sub-pass (MATERIALIZE_CURRENT_ROOT + 1 == last_root): if this pass reads it,
-// record it to be freed after the deepest BOUNDARY_DEPTH that reads it; if not,
-// only earlier siblings did, so free it now.  Either way it goes right after
+// record it to be freed after the last boundary that reads it; if not, only
+// earlier siblings did, so free it now.  Either way it goes right after
 // its last cross-root reader, tinygrad's last_appearance
 // (schedule/memory.py:32, 44).
 static void xpass_shared_input_plan(void) {
@@ -4106,24 +4028,13 @@ static void xpass_shared_input_plan(void) {
     XPassSharedTid *st = &XPASS_SHARED_TIDS[s];
     if (st->last_root != MATERIALIZE_CURRENT_ROOT + 1) continue;
     if (st->tid == 0) continue;
-    u32 best_depth = 0;
-    int referenced = 0;
-    for (u32 bi = 0; bi < BOUNDARY_ORDER_LEN; bi++) {
-      u64 bloc = BOUNDARY_ORDER[bi];
-      u32 binfo = bufferize_info_find(bloc);
-      if (binfo == 0xFFFFFFFFu) continue;
+    u32 last = MEM_PLAN_LAST_USE_NEVER;
+    for (u32 bi = BOUNDARY_ORDER_LEN; bi-- > 0 && last == MEM_PLAN_LAST_USE_NEVER;) {
       memset(visited, 0, cap);
-      if (!boundary_refs_tid_rec(bloc, st->tid, visited, cap)) continue;
-      referenced = 1;
-      u32 d = BOUNDARY_DEPTH[binfo];
-      if (d != BOUNDARY_DEPTH_INVALID && d > best_depth) best_depth = d;
+      if (boundary_refs_tid_rec(BOUNDARY_ORDER[bi], st->tid, visited, cap)) last = bi;
     }
-    if (referenced) {
-      // Freed after its last reader here.  A depth-0 reader (a sink) would
-      // never be pushed (mem_plan_push_dead's sink guard), so that buffer is
-      // left to the pool rollback.
-      if (best_depth > 0)
-        mem_plan_record_shared_free(TENS[st->tid].buf_id, best_depth, CURRENT_BACKEND);
+    if (last != MEM_PLAN_LAST_USE_NEVER) {
+      mem_plan_record_shared_free(TENS[st->tid].buf_id, last, CURRENT_BACKEND);
     } else {
       // No reader in this last sub-pass or after it: free it now.
       mem_plan_push_shared_dead(TENS[st->tid].buf_id, CURRENT_BACKEND);
@@ -4172,8 +4083,7 @@ static Term emit_kernel_for_boundary(u32 bi) {
 
   // Freelist planner: push every earlier output whose last reader has emitted,
   // so tensor_alloc below pops a same-size buffer instead of growing the table.
-  u32 this_depth = BOUNDARY_DEPTH[idx];
-  mem_plan_push_dead(this_depth);
+  mem_plan_push_dead(bi);
 
   // The arena slot arena_compute assigned (memory_plan_rewrite's suballocation,
   // schedule/memory.py:47-52), else a fresh tensor_alloc.  The output lives on
@@ -4400,7 +4310,7 @@ static Term emit_kernel_for_boundary(u32 bi) {
     }
   }
 
-  // Record the output for freelist recycling, except with BOUNDARY_LAST_USE 0
+  // Record the output for freelist recycling, except with BOUNDARY_LAST_USE_POS 0
   // (the realize root or a preserved orphan, which the caller reads
   // afterwards), a multi-consumer output (aliased through DUP/SUP, or read
   // outside the tracked DAG by an optimizer's UOP_ASSIGN) or a held root.  A
@@ -4409,7 +4319,7 @@ static Term emit_kernel_for_boundary(u32 bi) {
   // the consuming sub-pass (xpass_shared_input_plan), as tinygrad closes a
   // lifetime after its last appearance in the whole schedule
   // (schedule/memory.py:28-32, 44).
-  if (BOUNDARY_LAST_USE[idx] > 0
+  if (BOUNDARY_LAST_USE_POS[idx] > 0
       && BUFFERIZE_NODES[idx].consumer_count == 1
       && !xpass_is_held(boundary_loc)) {
     if (xpass_is_shared(boundary_loc)) {
@@ -4417,7 +4327,7 @@ static Term emit_kernel_for_boundary(u32 bi) {
                       CURRENT_BACKEND);
       xpass_shared_tid_add(out_tid, xpass_last_root(boundary_loc), boundary_loc);
     } else {
-      mem_plan_record(TENS[out_tid].buf_id, BOUNDARY_LAST_USE[idx],
+      mem_plan_record(TENS[out_tid].buf_id, BOUNDARY_LAST_USE_POS[idx],
                       CURRENT_BACKEND);
     }
   }
@@ -5527,6 +5437,8 @@ fn Term thvm_materialize(Term term) {
       children[i] = thvm_materialize(term_ctr_at(term, i));
     }
     MATERIALIZE_CURRENT_ROOT = saved_root;
+    mem_plan_drain(1);
+    MEM_PLAN_LEN = 0;
     Term bundle = term_new_ctr(term_ext(term), children, n);
     free(children);
     return bundle;
@@ -5706,7 +5618,7 @@ fn Term thvm_materialize(Term term) {
       // attempt minted: the retry re-issues their tids to other tensors.
       weight_move_purge_from(tens_at_start);
       materialized_loc_purge_from(tens_at_start);
-      mem_plan_drain_freelist();
+      mem_plan_drain(0);
       // Drop the arena allocation's +1 here too (see the end of the pass).  The
       // rewound view TenDescs never decref their arena parent, so the arena
       // waits for the pool rollback, a transient leak per failed pass;
@@ -5734,7 +5646,7 @@ fn Term thvm_materialize(Term term) {
   // End of pass: pull the planner's leftover pushes back off the free-lists, so
   // the next materialize of the realize loop cannot recycle a buffer whose tid
   // the chain rule's fresh UOps still reference.
-  mem_plan_drain_freelist();
+  mem_plan_drain(0);
   // Drop the +1 the arena's allocation holds: each live view holds one ref, so
   // the arena is freed when its last view is released instead of leaking until
   // shutdown.

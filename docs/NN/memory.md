@@ -46,9 +46,15 @@ This rollback is intentionally conservative.  It preserves buffers
 reachable from heap roots and result chains, then releases only what is
 proven unreachable.  That keeps correctness ahead of memory savings.
 
-The schedule planner also recycles CPU buffers: it pushes proven-dead
-same-pass outputs onto the CPU freelist, then drains unused pushes at the
-end of the pass so reuse cannot leak into a later WNF/materialize pass.
+The schedule planner also recycles whole buffers within a realize, on every
+backend (`mem_plan_*` in
+[src/schedule/materialize.c](../../src/schedule/materialize.c)): before it
+allocates a kernel's output, each planned output whose last reader fires
+earlier goes onto the freelist.  What no later output took is pulled back
+before anything runs: a pass's own outputs when the pass ends, and the
+buffers that several results share once every result is planned.  A launch
+allocates from the same freelist, and would hand out storage that a planned
+kernel still writes.
 
 The rollback covers only the buffers of the realize that just ran. The
 buffer of an older result whose `TTerm` wrapper the Wolfram Language has
@@ -129,8 +135,7 @@ The root marker is backend-aware: every reachable `TAG_TEN` preserves
 its owning backend buffer.  Metal rollback first flushes outstanding
 dispatch, then drops or freelists unpreserved buffers allocated after
 the boundary.  This is still conservative: it only reclaims storage
-that is no longer rooted by the heap/result chain, and it does not
-enable speculative planner reuse for Metal.
+that is no longer rooted by the heap/result chain.
 
 ## Metal Batch Retention
 
@@ -338,17 +343,14 @@ That points to three separate memory jobs:
 
 Current policy:
 
-- CPU schedule reuse is on; unused freelist pushes drain at the end of each pass.
-- Metal speculative schedule reuse is disabled.
-- Metal still performs normal refcount-driven reuse after real decrefs.
+- Schedule reuse is on for the CPU, Metal and CUDA; unused freelist pushes
+  are pulled back before a kernel runs.  `THVM_METAL_REUSE_BUFS=0` and
+  `THVM_CUDA_REUSE_BUFS=0` turn it off.
+- A buffer is reused after its last reader in firing order, not in graph
+  depth: a shallow kernel can fire after a deeper one.
+- Every backend also reuses a buffer after its last real decref.
 - Large performance sweeps stay blocked until Metal profiles prove
   retained memory is bounded under repeated steps.
-
-Why Metal planner reuse is disabled: a schedule planner can decide an
-output is dead in graph order, but Metal also has command-buffer order
-and a deferred-decref queue.  Without a Metal-specific drain/proof
-equivalent to CPU's end-of-pass freelist drain, pushing planner-dead
-Metal buffers to the freelist risks reusing storage too early.
 
 ## Fusion And Memory
 
