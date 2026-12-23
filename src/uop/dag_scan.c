@@ -1246,7 +1246,9 @@ int uop_dag_extract_conv2d_flat_shape(Term addr_w, Term addr_x,
 }
 
 // The distinct RANGEs under `root` as (axis_id, axis_type, extent), sorted by
-// axis_id, at most `cap`.  An AFTER is a leaf here (uop_arity 0).
+// axis_id.  Of more than `cap`, plain REDUCE axes are left out, never one a launch
+// grid counts; 0 when the others alone exceed it.  An AFTER is a leaf here
+// (uop_arity 0).
 u32 uop_dag_collect_axes(Term root, u32 *out_axis_id, u32 *out_axis_type,
                          u32 *out_extent, u32 cap) {
   if (root == 0 || term_tag(root) != TAG_UOP || cap == 0) return 0;
@@ -1264,11 +1266,19 @@ u32 uop_dag_collect_axes(Term root, u32 *out_axis_id, u32 *out_axis_type,
       u32 ext  = uop_range_extent(t);
       int seen = 0;
       for (u32 i = 0; i < n; i++) if (out_axis_id[i] == aid) { seen = 1; break; }
-      if (!seen && n < cap) {
-        out_axis_id[n]   = aid;
-        out_axis_type[n] = at;
-        out_extent[n]    = ext;
-        n++;
+      u32 slot = n;
+      if (!seen && n == cap && at != KAX_REDUCE) {
+        for (slot = 0; slot < n && out_axis_type[slot] != KAX_REDUCE; slot++) {}
+        if (slot == n) {
+          uop_walk_free(&w);
+          return 0;
+        }
+      }
+      if (!seen && slot < cap) {
+        out_axis_id[slot]   = aid;
+        out_axis_type[slot] = at;
+        out_extent[slot]    = ext;
+        n += slot == n;
       }
       continue;
     }

@@ -1119,28 +1119,46 @@ static int rmu_term_casts(Term t, u32 a, u32 b, u32 depth) {
   return 0;
 }
 
-// Collect the distinct REDUCEs of `t` (up to MAX_DIM), inner before outer.
-static void rmu_collect_reduces(Term t, Term *reduces, u32 *n_out) {
-  if (term_tag(t) != TAG_UOP) return;
-  if (*n_out >= MAX_DIM) return;
-  u32 op = term_ext(t);
+// The distinct REDUCEs of a term, inner before outer.  Free `at` after use.
+typedef struct {
+  Term *at;
+  u32   n;
+  u32   cap;
+} RmuReduces;
+
+static int rmu_has_reduce(RmuReduces const *r, Term t) {
+  for (u32 i = 0; i < r->n; i++) {
+    if (r->at[i] == t) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void rmu_collect_reduces(Term t, RmuReduces *r) {
+  if (term_tag(t) != TAG_UOP) {
+    return;
+  }
+  u32 op  = term_ext(t);
   u64 loc = term_val(t);
   if (op == UOP_REDUCE) {
-    for (u32 i = 0; i < *n_out; i++) {
-      if (reduces[i] == t) return;
+    if (rmu_has_reduce(r, t)) {
+      return;
     }
     // Body first: a nested REDUCE's `_acc` is declared before its reader's.
-    rmu_collect_reduces(heap_read(loc + 0), reduces, n_out);
-    if (*n_out >= MAX_DIM) return;
-    for (u32 i = 0; i < *n_out; i++) {
-      if (reduces[i] == t) return;
+    rmu_collect_reduces(heap_read(loc + 0), r);
+    if (r->n == r->cap) {
+      r->cap = r->cap ? 2 * r->cap : 16;
+      r->at  = (Term *)realloc(r->at, r->cap * sizeof *r->at);
+      if (r->at == NULL) {
+        thvm_fatal("rmu_collect_reduces: out of memory");
+      }
     }
-    reduces[*n_out] = t;
-    (*n_out)++;
+    r->at[r->n++] = t;
     return;
   }
   for (u32 i = 0, n = rmu_walk_arity(op); i < n; i++) {
-    rmu_collect_reduces(heap_read(loc + i), reduces, n_out);
+    rmu_collect_reduces(heap_read(loc + i), r);
   }
 }
 
@@ -4435,15 +4453,16 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
   // Output axes some reduce depends on.  The others are broadcast axes (the
   // column of a row softmax): they stay serial loops inside the reduce's
   // thread, so the reduce runs once per row instead of once per element.
-  u32 reduce_dep_axes[RMU_MAX_RANGES];
+  RmuReduces  found     = {0};
+  rmu_collect_reduces(value, &found);
+  Term const *reduces   = found.at;
+  u32         n_reduces = found.n;
+  u32         reduce_dep_axes[RMU_MAX_RANGES];
   u32 n_reduce_dep = 0;
   int any_reduce_dep = 0;
   {
-    Term hoist_reduces[RMU_MAX_RANGES];
-    u32  n_hoist = 0;
-    rmu_collect_reduces(value, hoist_reduces, &n_hoist);
-    for (u32 i = 0; i < n_hoist; i++) {
-      Term r_src = heap_read(term_val(hoist_reduces[i]) + 0);
+    for (u32 i = 0; i < n_reduces; i++) {
+      Term r_src = heap_read(term_val(reduces[i]) + 0);
       Term r_ranges[RMU_MAX_RANGES];
       u32  r_n = 0;
       rmu_collect_ranges_through_reduce_kernel(r_src, r_ranges, &r_n);
@@ -4497,9 +4516,6 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
   rmu_compute_global_decode_ctx(ranges, n_ranges, promote_global,
                                 opt_kinds, &g_decode);
 
-  Term reduces[RMU_MAX_RANGES];
-  u32  n_reduces = 0;
-  rmu_collect_reduces(value, reduces, &n_reduces);
   RMU_SPLIT_N = 0;
   for (u32 i = 0; i < n_ranges && RMU_SPLIT_N < RMU_MAX_RANGES; i++) {
     if (!range_is_inner_decomp[i]) {
@@ -4519,7 +4535,10 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
   // required_pos[i]: 1 + the position of the deepest output loop reduce i's
   // body uses, so it emits right after that loop opens; 0 hoists it above all
   // output loops.
-  u32 required_pos[RMU_MAX_RANGES] = {0};
+  u32 *required_pos = (u32 *)calloc(2 * (size_t)n_reduces + 1, sizeof(u32));
+  if (required_pos == NULL) {
+    thvm_fatal("rmu_emit_store: out of memory");
+  }
   for (u32 i = 0; i < n_reduces; i++) {
     Term r_src = heap_read(term_val(reduces[i]) + 0);
     Term r_ranges[RMU_MAX_RANGES];
@@ -4559,7 +4578,7 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
   // parent_idx[i]: the innermost reduce whose axes reduces[i]'s body uses; it
   // emits inside that parent's loops (rmu_emit_one_reduce_lb), a root
   // (RMU_REDUCE_NO_PARENT) at its required_pos.
-  u32 parent_idx[RMU_MAX_RANGES];
+  u32 *parent_idx = required_pos + n_reduces;
   for (u32 i = 0; i < n_reduces; i++) parent_idx[i] = RMU_REDUCE_NO_PARENT;
   for (u32 i = 0; i < n_reduces; i++) {
     Term r_src_i = uop_reduce_src(reduces[i]);
@@ -4722,6 +4741,8 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
     for (u32 d = 0; d < body_depth; d++) fputs("  ", fp);
     fputs("}\n", fp);
   }
+  free(required_pos);
+  free(found.at);
 }
 
 // Emit an AFTER chain: the earlier side effect first, then a threadgroup

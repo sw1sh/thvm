@@ -1994,9 +1994,10 @@ int uop_dag_is_reduce_unroll_kernel(Term root);
 
 // Enumerate the distinct UOP_RANGE leaves of the DAG rooted at `root`,
 // ordered by ascending axis_id; writes (axis_id, axis_type, extent)
-// triples to the parallel out_* arrays.  Returns the count (clipped to
-// `cap`).  Used by kernel_hand_coded_opts to inspect the current axis
-// structure between kernel_apply_opt mutations.
+// triples to the parallel out_* arrays.  Returns the count, at most `cap`:
+// what does not fit is a plain REDUCE axis, or the count is 0.  Used by
+// kernel_hand_coded_opts to inspect the current axis structure between
+// kernel_apply_opt mutations.
 u32 uop_dag_collect_axes(Term root, u32 *out_axis_id, u32 *out_axis_type,
                          u32 *out_extent, u32 cap);
 

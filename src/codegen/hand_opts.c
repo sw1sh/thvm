@@ -84,17 +84,18 @@ static u32 hand_opt_unrollable_dims(HandOptAxes const *ax, Term root, u32 *out) 
 
 // 1 if the C renderer holds the values of the reduce over `aid`.
 static int hand_opt_reduce_holds(Term root, u32 aid) {
-  Term reduces[MAX_DIM];
-  u32  n = 0;
-  rmu_collect_reduces(heap_read(term_val(root) + 2), reduces, &n);
-  for (u32 i = 0; i < n; i++) {
-    for (u32 j = 0; j < uop_reduce_n_axes(reduces[i]); j++) {
-      if (uop_reduce_axis(reduces[i], j) == aid) {
-        return rmu_reduce_holds(uop_reduce_src(reduces[i]), aid);
+  RmuReduces r     = {0};
+  Term       owner = 0;
+  rmu_collect_reduces(heap_read(term_val(root) + 2), &r);
+  for (u32 i = 0; i < r.n && owner == 0; i++) {
+    for (u32 j = 0; j < uop_reduce_n_axes(r.at[i]); j++) {
+      if (uop_reduce_axis(r.at[i], j) == aid) {
+        owner = r.at[i];
       }
     }
   }
-  return 0;
+  free(r.at);
+  return owner != 0 && rmu_reduce_holds(uop_reduce_src(owner), aid);
 }
 
 // len(k.axes_of(*types)) (postrange.py:90).

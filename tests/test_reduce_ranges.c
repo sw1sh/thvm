@@ -178,6 +178,55 @@ static void test_same_kind_nest_is_not_merged(void) {
   CHECK_EQ(uop_reduce_axis(inner, 0), 5);
 }
 
+// out[i] = sum over r of sum_j x[j] * (r + 1), or of x[i, j] when `rows`: `n`
+// REDUCEs in one kernel, each over its own axis r + 1.
+static Term many_root(u32 n, int rows) {
+  Term i   = uop_range(0, KAX_LOOP, NI);
+  Term sum = 0;
+  for (u32 r = 0; r < n; r++) {
+    Term j    = uop_range(r + 1, KAX_REDUCE, NJ);
+    Term x    = uop_index_e(buffer(1, NI * NJ), rows ? scaled_sum(i, NJ, j) : j);
+    Term each = uop_reduce_ranges(REDUCE_SUM, 1, &j, uop_binary(UOP_MUL, x, uop_const(DT_FP32, (f32)(r + 1))));
+    sum       = r == 0 ? each : uop_binary(UOP_ADD, sum, each);
+  }
+  return uop_store(buffer(0, NI), i, sum);
+}
+
+static void test_a_kernel_holds_any_number_of_reduces(void) {
+  u32 n = 40;
+  for (int rows = 0; rows < 2; rows++) {
+    FILE *fp = tmpfile();
+    cg_render_uop_kernel_c_root(many_root(n, rows), "k", fp);
+    long  len = ftell(fp);
+    char *src = (char *)calloc(1, (size_t)len + 1);
+    rewind(fp);
+    CHECK_EQ(fread(src, 1, (size_t)len, fp), (size_t)len);
+    fclose(fp);
+    for (u32 r = 1; r <= n; r++) {
+      char decl[32];
+      snprintf(decl, sizeof decl, "float _acc%u = ", r);
+      CHECK(strstr(src, decl) != NULL);
+    }
+    free(src);
+  }
+}
+
+static void test_a_full_axis_list_keeps_the_output_axes(void) {
+  u32 ids[8], types[8], exts[8];
+  for (int rows = 0; rows < 2; rows++) {
+    for (u32 cap = 1; cap <= 8; cap++) {
+      CHECK_EQ(uop_dag_collect_axes(many_root(40, rows), ids, types, exts, cap), cap);
+      CHECK_EQ(ids[0], 0);
+      CHECK_EQ(types[0], KAX_LOOP);
+      CHECK_EQ(exts[0], NI);
+    }
+  }
+  Term ij = scaled_sum(uop_range(0, KAX_LOOP, NI), NJ, uop_range(1, KAX_LOOP, NJ));
+  Term cp = uop_store(buffer(0, NI * NJ), ij, uop_index_e(buffer(1, NI * NJ), ij));
+  CHECK_EQ(uop_dag_collect_axes(cp, ids, types, exts, 2), 2);
+  CHECK_EQ(uop_dag_collect_axes(cp, ids, types, exts, 1), 0);
+}
+
 int main(void) {
   thvm_init();
   TEST_BEGIN("reduce-ranges/rangeify-builds-the-ranges");
@@ -194,6 +243,10 @@ int main(void) {
   test_swap_and_renumber_move_the_ids();
   TEST_BEGIN("reduce-ranges/each-reduce-owns-its-axes");
   test_each_reduce_owns_its_axes();
+  TEST_BEGIN("reduce-ranges/a-kernel-holds-any-number-of-reduces");
+  test_a_kernel_holds_any_number_of_reduces();
+  TEST_BEGIN("reduce-ranges/a-full-axis-list-keeps-the-output-axes");
+  test_a_full_axis_list_keeps_the_output_axes();
   TEST_BEGIN("reduce-ranges/same-kind-nest-is-not-merged");
   test_same_kind_nest_is_not_merged();
   thvm_free();
