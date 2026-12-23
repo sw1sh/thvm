@@ -673,7 +673,8 @@ time left: `FOF_SUP_VAMP`, `TPTP_VCASC_LANES`, `TPTP_VCASC2_LANES`, `TPTP_VORDER
 SInE, unfolding and reverse-polarity lanes, `FOF_SUP_VAMP_XTRA` and `sup-av`; then the finite-model
 finder resumes, the UEQ lanes run, and FOF input is clausified again with naming for a last pass.
 FOF input of 12 to 511 clauses replaces those lists by one fitted table of lanes and slots,
-`TPTP_SMALL_SLOTS`, and larger FOF input runs `TPTP_LARGE_SLOTS` before them
+`TPTP_SMALL_SLOTS`, and larger FOF input runs `TPTP_LARGE_SLOTS` before them, above 2,000 clauses also before the model
+search
 ([casc_strategy.md](casc_strategy.md#first-order-inputs-fitted-slots)).
 The two `TPTP_VCASC` lists hold Vampire 5.0.1 casc strategies as the clausal engine runs them
 ([vampire_port.md](vampire_port.md), `tools/casc/vstrat.py`). `tools/casc/fit_inproc.py` fits such a

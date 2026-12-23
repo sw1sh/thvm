@@ -11,6 +11,11 @@
 // problems solved outside the part of each fold's fit; the versions of one
 // problem share a fold. OPENING=FILE names "lane slot" lines that run first,
 // outside the budget, and SHOW=1 prints the schedule.
+//
+// SETUP=SEC is for inputs whose clauses take a while to make: a slot then
+// counts the search alone, a lane that needs more than SEC to make its clauses
+// fails, and each lane costs its mean setup up to SEC beside its slot. RUNS
+// must hold the lanes that failed too.
 
 #include <math.h>
 #include <stdio.h>
@@ -32,6 +37,8 @@ typedef struct {
 static char   g_problem[MAX_PROBLEMS][24], g_lane[MAX_LANES][64];
 static double g_base[MAX_PROBLEMS], g_weight[MAX_PROBLEMS], g_margin;
 static float  g_sec[MAX_PROBLEMS][MAX_LANES];  // of the proof, or -1
+static float  g_setup[MAX_PROBLEMS][MAX_LANES], g_overhead[MAX_LANES];
+static double g_setup_max;
 static int    g_nproblem, g_nlane, g_nopening;
 static Pick   g_opening[64];
 
@@ -68,7 +75,22 @@ static int fold_of(int problem, int folds) {
 
 static int solves(int problem, int lane, double slot) {
   double sec = g_sec[problem][lane];
+  if (g_setup_max > 0.0) {
+    double setup = g_setup[problem][lane];
+    return sec >= 0.0 && setup <= g_setup_max && (sec - setup) * g_margin <= slot;
+  }
   return sec >= 0.0 && sec * g_margin <= slot;
+}
+
+// The mean time a lane takes beside its slot.
+static void set_overhead(void) {
+  for (int l = 0; l < g_nlane; l++) {
+    double sum = 0.0;
+    for (int p = 0; p < g_nproblem; p++) {
+      sum += fmin(g_setup[p][l], g_setup_max);
+    }
+    g_overhead[l] = g_setup_max > 0.0 ? (float)(sum / g_nproblem) : 0.0f;
+  }
 }
 
 // A problem counts less once other pairs solve it already.
@@ -105,8 +127,8 @@ static int fit(const unsigned char *use, double budget, Pick *out) {
     int lane = -1;
     for (int l = 0; l < g_nlane; l++) {
       for (int s = 0; s < N_SLOTS; s++) {
-        double add = SLOTS[s] - got[l];
-        if (add <= 1e-9 || spent + add > budget + 1e-9) {
+        double add = SLOTS[s] - got[l] + (got[l] > 0.0 ? 0.0 : g_overhead[l]);
+        if (SLOTS[s] - got[l] <= 1e-9 || spent + add > budget + 1e-9) {
           continue;
         }
         double rate = gain(use, covered, l, got[l], SLOTS[s]) / (add + LANE_OVERHEAD);
@@ -121,7 +143,7 @@ static int fit(const unsigned char *use, double budget, Pick *out) {
       break;
     }
     cover(use, covered, lane, got[lane], slot);
-    spent += slot - got[lane];
+    spent += slot - got[lane] + (got[lane] > 0.0 ? 0.0 : g_overhead[lane]);
     got[lane] = slot;
     int at = g_nopening;
     while (at < n && out[at].lane != lane) {
@@ -135,7 +157,8 @@ static int fit(const unsigned char *use, double budget, Pick *out) {
     int best = i;
     double top = -1.0;
     for (int j = i; j < (i < g_nopening ? i + 1 : n); j++) {
-      double rate = gain(use, covered, out[j].lane, 0.0, out[j].slot) / (out[j].slot + LANE_OVERHEAD);
+      double rate = gain(use, covered, out[j].lane, 0.0, out[j].slot) /
+                    (out[j].slot + g_overhead[out[j].lane] + LANE_OVERHEAD);
       if (rate > top) {
         top = rate;
         best = j;
@@ -159,7 +182,7 @@ static double score(const unsigned char *use, const Pick *picks, int n, double *
         *seconds += at + g_sec[p][picks[i].lane];
         break;
       }
-      at += picks[i].slot;
+      at += picks[i].slot + fmin(g_setup[p][picks[i].lane], g_setup_max);
     }
   }
   return solved;
@@ -180,6 +203,9 @@ static void read_runs(const char *path) {
   double sec, setup;
   while (fscanf(f, "%63s %63s %63s %lf %lf", name, lane, status, &sec, &setup) == 5) {
     int p = problem_index(name), l = lane_index(lane);
+    if (p >= 0) {
+      g_setup[p][l] = (float)setup;
+    }
     if (p >= 0 && (!strcmp(status, "Theorem") || !strcmp(status, "Unsatisfiable") ||
                    !strcmp(status, "ContradictoryAxioms"))) {
       g_sec[p][l] = (float)fmax(sec, 0.001);
@@ -196,6 +222,7 @@ int main(int argc, char **argv) {
   double budget = atof(argv[1]);
   int folds = atoi(argv[2]);
   g_margin = atof(argv[3]);
+  g_setup_max = getenv("SETUP") != NULL ? atof(getenv("SETUP")) : 0.0;
   FILE *f = open_or_die(argv[4]);
   while (g_nproblem < MAX_PROBLEMS && fscanf(f, "%23s %lf %lf%*[^\n]", g_problem[g_nproblem],
                                              &g_base[g_nproblem], &g_weight[g_nproblem]) == 3) {
@@ -210,6 +237,7 @@ int main(int argc, char **argv) {
   for (int i = 5; i < argc; i++) {
     read_runs(argv[i]);
   }
+  set_overhead();
   if (getenv("OPENING") != NULL) {
     f = open_or_die(getenv("OPENING"));
     char lane[64];

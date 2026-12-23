@@ -803,7 +803,9 @@ with `THVM_TPTP_LANE`.
 | `focus-new` | Repeat the arity search with NewCNF clausification. |
 
 The [opening probes](finite_models.md#where-it-runs) reuse the loaded
-clauses. Below 512 clauses the slots of `TPTP_SMALL_SLOTS` follow (next
+clauses. Above 2,000 clauses they come after the slots of
+`TPTP_LARGE_SLOTS`: the model search takes up to 0.9 s of 15 there, and most
+proofs need less than 0.1 s. Below 512 clauses the slots of `TPTP_SMALL_SLOTS` follow (next
 section). From 512 clauses up the slots of `TPTP_LARGE_SLOTS` run first,
 then the later `focus-support`, `focus-active`,
 `focus-sos`, `focus-age` and `focus-queue` searches run between the
@@ -841,6 +843,16 @@ share what is left. On 653 large inputs outside the fit these slots leave
 the number of proofs where it was (306 against 304); they are there for
 speed: the proofs found either way take 973 s instead of 1,309 s, and 45
 of them under a second instead of 4.
+
+A slot counts the lane's search. The clauses a lane makes for itself take
+from 0.02 to 0.5 s on such inputs, as long as many slots, so each lane also
+has up to 0.01 of the wall for them. On 304 inputs of more than 2,000
+clauses this and the order above prove 101 problems instead of 99, 52
+instead of 31 of them under a second. `SETUP=0.15` makes `fit_slots` count
+the same way.
+
+A lane that infers only with the clauses of the goal (`sos=2` and `sos=3`)
+is left out where the input has no goal.
 
 #### Clausal search
 

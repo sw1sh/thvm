@@ -3079,6 +3079,7 @@ static double g_fof_pp_min_frac = 0.0;
 static double g_fof_pp_enter     = 0.0;
 static double g_fof_pp_work_enter = 0.0;
 static double g_fof_pp_setup_sec = 0.0;
+static double g_fof_pp_search_sec = 0.0;   // limit on the search after the setup, 0 = none
 static u32    g_fof_pp_steps     = 0u;
 
 enum {
@@ -5329,6 +5330,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   // same clock.  The run's wall deadline stays the hard stop, between
   // steps and inside one.
   double wall_left = g_cli_wall_sec - (cli_wall_now() - g_cli_main_t0);
+  if (g_fof_pp_search_sec > 0.0) {
+    wall_left = fmin(wall_left, g_fof_pp_search_sec);
+  }
   double wall_guard = wall_frac * wall_left;
   if (wall_guard < 0.0) wall_guard = 0.0;
   double t0 = cli_wall_now();

@@ -382,6 +382,24 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   return r;
 }
 
+// A slot counts its lane's search. Making the lane's clauses of a large input
+// can take as long as the slot, so that has up to this many seconds of its own.
+static double g_tptp_slot_setup = 0.0;
+
+// Whether a lane that infers only with the goal's clauses has none of them. It
+// would file all the axioms, which takes a second for 20000 clauses, and stop.
+static int tptp_unsupported(const FofPpCfg *cfg, const u8 *goals, int count) {
+  if (cfg->gtg != 0u || (cfg->sos != FOF_SOS_ACTIVE_AXIOMS && cfg->sos != FOF_SOS_ACTIVE_ALL)) {
+    return 0;
+  }
+  for (int i = 0; i < count; i++) {
+    if (goals[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
                            const FofPpCfg *base, double lane_end, double deadline,
                            TptpSolveOptions options, u64 heap_base) {
@@ -389,8 +407,13 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
     lane_end = deadline;
   }
   double now = cli_wall_now();
-  if (lane_end <= now || embedded_abort_requested()) {
+  if (lane_end <= now || embedded_abort_requested() || tptp_unsupported(base, goals, count)) {
     return 0;
+  }
+  g_fof_pp_search_sec = 0.0;
+  if (g_tptp_slot_setup > 0.0) {
+    g_fof_pp_search_sec = lane_end - now;
+    lane_end            = fmin(deadline, lane_end + g_tptp_slot_setup);
   }
   g_fof_pp_setup_sec = 0.0;
   g_fof_pp_steps     = 0u;
@@ -434,6 +457,7 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
     result = 0;
   }
   thvm_atp_arm_lpo_wall(0.0);
+  g_fof_pp_search_sec = 0.0;
   thvm_heap_exhausted = 0;
   g_embedded_oom = 0;
   g_tp_giveup_trap = saved_giveup;
@@ -3361,9 +3385,14 @@ static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, TptpS
   for (size_t i = 0; i < slots.n; i++) {
     const char *lane = slots.v[i].lane;
     double      end  = cli_wall_now() + slots.v[i].sec * wall / 15.0;
-    int r = strcmp(lane, "herbrand") == 0
-              ? tptp_herbrand(clauses, goals, count, end, deadline, heap_base)
-              : tptp_run_cfg(clauses, goals, count, tptp_lane_by_name(lane), end, deadline, options, heap_base);
+    int         r;
+    if (strcmp(lane, "herbrand") == 0) {
+      r = tptp_herbrand(clauses, goals, count, end, deadline, heap_base);
+    } else {
+      g_tptp_slot_setup = 0.01 * wall;
+      r = tptp_run_cfg(clauses, goals, count, tptp_lane_by_name(lane), end, deadline, options, heap_base);
+      g_tptp_slot_setup = 0.0;
+    }
     if (r != 0) {
       return r;
     }
@@ -5202,10 +5231,29 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
               options.order == NULL && count >= 12;
   TptpCnfInfo info = {0};
   int fmb_keep = 0;
+  TptpSlots slots = is_epr                 ? (TptpSlots){0}
+                    : focus && count < 512 ? TPTP_SLOTS(TPTP_SMALL_SLOTS)
+                    : focus                ? TPTP_SLOTS(TPTP_LARGE_SLOTS)
+                    : !cnf                 ? (TptpSlots){0}
+                    : count <= 64          ? TPTP_SLOTS(TPTP_CNF_SMALL_SLOTS)
+                    : count <= 512         ? TPTP_SLOTS(TPTP_CNF_SLOTS)
+                                           : TPTP_SLOTS(TPTP_CNF_LARGE_SLOTS);
+  int fitted = cnf || (focus && count < 512);
+  int phases = slots.n == 0;
   if (!is_tff && !is_thf && options.fsr == 0 && options.sos == 0 && options.order == NULL) {
     if (fof_one_elt_sat(clauses, count) == 1 && fof_one_elt_claim_embedded(pre)) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+    }
+    // The model search below takes up to 0.9 s of 15 on formulas this large,
+    // and most of their proofs need less than 0.1 s.
+    if (count > 2000 && focus) {
+      r = tptp_run_slots(clauses, goals, count, slots, wall, deadline, options, heap_base);
+      if (r != 0) {
+        embedded_free(pre);
+        return tptp_status_from_r(r);
+      }
+      slots.n = 0;
     }
     fmb_keep = (count <= 2000) ? 1 : 0;
     r = tptp_first_order_open(clauses, goals, count, pre, is_epr, focus, cnf && !is_epr,
@@ -5335,15 +5383,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
 
   // Non-EPR FOF / CNF: the clausal phases, then resumable FMB, the UEQ lanes and a reload.
   {
-    TptpSlots slots = focus && count < 512 ? TPTP_SLOTS(TPTP_SMALL_SLOTS)
-                      : focus              ? TPTP_SLOTS(TPTP_LARGE_SLOTS)
-                      : !cnf               ? (TptpSlots){0}
-                      : count <= 64        ? TPTP_SLOTS(TPTP_CNF_SMALL_SLOTS)
-                      : count <= 512       ? TPTP_SLOTS(TPTP_CNF_SLOTS)
-                                           : TPTP_SLOTS(TPTP_CNF_LARGE_SLOTS);
-    int fitted = cnf || (focus && count < 512);
     r = tptp_run_slots(clauses, goals, count, slots, wall, deadline, options, heap_base);
-    if (r == 0 && slots.n == 0) {
+    if (r == 0 && phases) {
       r = tptp_herbrand(clauses, goals, count, cli_wall_now() + 0.01 * wall, deadline, heap_base);
     }
     if (r == 0 && !fitted) {
