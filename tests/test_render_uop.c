@@ -143,8 +143,9 @@ int main(void) {
   // `uint`, so `a0 - 1` at a0==0 wraps to ~UINT_MAX in unsigned space;
   // a guard `-1 < (a0-1)` then promotes -1 to UINT_MAX and is always
   // false -- masking every element that should be live.  The renderer
-  // must emit the integer expression signed.  Each UOP_I* operand is
-  // cast to `int`, so `-1 < (a0-1)` is a true signed comparison.
+  // must emit the integer expression signed: each UOP_I* operand is cast,
+  // here to `long`, as a descending index computes on Metal
+  // (rmu_index_descends), so `-1 < (a0-1)` is a true signed comparison.
   {
     Term r_s   = uop_range(0, 0 /*LOOP*/, 8);
     Term km1   = uop_const(DT_INT32, 1);
@@ -158,10 +159,9 @@ int main(void) {
     fp = fmemopen(bufs, sizeof(bufs), "w");
     cg_render_uop_kernel(st_s, "k_isub", out, NULL, 0, fp);
     fclose(fp);
-    // ISUB operands cast to int -> signed subtraction.
-    CHECK(contains(bufs, "(int)(a0) - (int)(1)"));
-    // The -1 literal compares in signed `int`, not promoted to UINT_MAX.
-    CHECK(contains(bufs, "(int)(-1) < "));
+    CHECK(contains(bufs, "(long)(a0) - (long)(1)"));
+    // The -1 literal compares signed, not promoted to UINT_MAX.
+    CHECK(contains(bufs, "(long)(-1) < "));
     // No bare unsigned `a0 - 1` (the wraparound-prone form).
     CHECK(!contains(bufs, "(a0 - 1)"));
   }
