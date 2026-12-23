@@ -109,6 +109,10 @@ if TPTP="$d/proof" runner 2>"$d/resume"; then exit 1; fi
 test ! -f "$d/valid/part.25"
 if runner; then exit 1; fi
 test -f "$d/valid/part.25"
+# One block for the whole plan leaves part 1 empty.
+if bash tools/casc/benchmark_casc.sh "$d/worker" "$d/all" "$d/valid" 1 1 9823; then exit 1; fi
+test -f "$d/valid/part.1"
+test ! -s "$d/valid/part.1"
 
 # Recover the table and independently read the prover and checker streams.
 out=$d/audit

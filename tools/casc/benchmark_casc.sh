@@ -1,4 +1,5 @@
 #!/bin/bash
+# benchmark_casc.sh WORKER MANIFEST DEST [PART [JOBS [BLOCK]]]: part PART of the plan in blocks of BLOCK.
 # Linux, per-pair CPU pinning. Reuse an output directory only for the same manifest and binaries.
 set -euo pipefail
 export LC_ALL=C
@@ -13,11 +14,12 @@ mkdir -p "$3"
 dest=$(realpath "$3")
 part=${4:-0}
 jobs=${5:-14}
+block=${6:-400}
 export TPTP DRIVER CHECKER VAMPIRE worker dest
 for f in "$DRIVER" "$CHECKER" "$VAMPIRE" "$worker"; do
   [[ $f = /* && -x "$f" ]]
 done
-[[ "$TPTP" = /* && "$jobs" -ge 1 && "$part" -ge 0 ]]
+[[ "$TPTP" = /* && "$jobs" -ge 1 && "$part" -ge 0 && "$block" -ge 1 ]]
 manifest() {
   sha256sum "$input" "$DRIVER" "$CHECKER" "$VAMPIRE" "$worker" "$dest/plan" "$0"
 }
@@ -38,7 +40,7 @@ elif ! manifest | cmp -s - "$dest/manifest" || ! printf '%s\n' "$TPTP" | cmp -s 
   echo "Benchmark paths or digests changed. Use a new output directory." >&2
   exit 1
 fi
-awk -v k="$part" 'int($1/400)==k' "$dest/plan" > "$dest/part.$part"
+awk -v k="$part" -v m="$block" 'int($1/m)==k' "$dest/plan" > "$dest/part.$part"
 test -s "$dest/part.$part"
 export part
 xargs -P "$jobs" -n4 --process-slot-var=CORE bash -c '
