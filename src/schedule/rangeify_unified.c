@@ -50,10 +50,6 @@ typedef struct {
   u8  n;
 } RuEndingRanges;
 
-#define RU_FUSE_ALL_REDUCE_AIDS_CAP 512
-static u32 RU_FUSE_ALL_REDUCE_AIDS[RU_FUSE_ALL_REDUCE_AIDS_CAP];
-static u32 RU_FUSE_ALL_REDUCE_AIDS_N;
-
 static RuRangeMap      RU_RANGE_MAP    [RU_MAX_NODES];
 static RuRealizeEntry  RU_REALIZE_MAP  [RU_MAX_NODES];
 static RuEndingRanges  RU_ENDING_RANGES[RU_MAX_NODES];
@@ -93,20 +89,6 @@ static u32             RU_TOPO_REMAINING[RU_MAX_NODES];  // unprocessed-consumer
 // Nodes the last pass walked; read by tests (tests/tu_probes.h).
 static u32 RU_LAST_NODES_WALKED;
 
-fn u32 rangeify_unified_out_ndim_at(u32 node_idx) {
-  if (node_idx >= BUFFERIZE_NODES_LEN) return 0;
-  return RU_RANGE_MAP[node_idx].out_ndim;
-}
-fn Term rangeify_unified_out_rng_at(u32 node_idx, u32 axis) {
-  if (node_idx >= BUFFERIZE_NODES_LEN || axis >= RU_MAX_AXES) return 0;
-  return RU_RANGE_MAP[node_idx].out_rngs[axis];
-}
-fn int rangeify_unified_is_realized(u32 node_idx) {
-  if (node_idx >= BUFFERIZE_NODES_LEN) return 0;
-  return RU_REALIZE_MAP[node_idx].realized_full
-      || RU_REALIZE_MAP[node_idx].realized_partial;
-}
-
 // THVM_FUSE_MATMUL_INPUT (default off): inline a single-consumer elementwise
 // producer into the matmul that reads it, as tinygrad inlines any
 // single-consumer op (indexing.py:242-244).  Otherwise rb_feeds_matmul_reduce
@@ -141,11 +123,9 @@ fn int ru_fuse_epilogue_on(void) {
 }
 
 // Only the Metal tiled matmul (rmu_emit_matmul_tc_tiled) can emit a fused A: it
-// rebuilds the producer's (m, k) from the tile origin.  Elsewhere the
-// producer's own M/K ranges, behind the matmul's reshape + expand, would leak
-// as extra output loops (ru_build_axis_subst binds positionally), and
-// rmu_emit_matmul_tc declines a fused A off Metal, so there the producer stays
-// a realized operand.
+// rebuilds the producer's (m, k) from the tile origin.  Elsewhere
+// rmu_emit_matmul_tc declines a fused A, so there the producer stays a realized
+// operand.
 fn int ru_fuse_matmul_input_target_ok(void) {
   return CURRENT_CTX != NULL && CURRENT_CTX->default_device == THVM_DEV_METAL;
 }
@@ -207,16 +187,6 @@ fn int ru_seed_boundary_holds(u32 reasons) {
   return 0;
 }
 
-// 1 iff `aid` is a REDUCE range, or a range of a realized node, in the last
-// pass (RU_FUSE_ALL_REDUCE_AIDS).  materialize.c's bufferize_strand_check_deep
-// asks it so a hash-cons-aliased axis from another scope is not stranded, as in
-// pm_apply_rangeify's strand check.
-fn int rangeify_unified_aid_is_fuse_bound(u32 aid) {
-  for (u32 g = 0; g < RU_FUSE_ALL_REDUCE_AIDS_N; g++)
-    if (RU_FUSE_ALL_REDUCE_AIDS[g] == aid) return 1;
-  return 0;
-}
-
 // tinygrad's resolve(s != 1) (uop/ops.py:64) is False only for an s that is 1:
 // a symbolic extent is never one.
 static int ru_extent_is_one(u32 extent) {
@@ -237,9 +207,9 @@ static Term ru_new_range(u32 extent, u32 axistype) {
   return uop_range(axis_id, axistype, extent);
 }
 
-// The UOP_RANGE leaf with axis_id `aid` under `t`, or 0 if none.  Does not
-// descend into UOP_BUFFER (its dim cells are TAG_NUM leaves), UOP_BUFFERIZE (an
-// opaque cross-realize boundary), or, with `stop_kernel`, UOP_KERNEL.
+// The UOP_RANGE leaf with axis_id `aid` under `t`, or 0 if none (a stride-0
+// broadcast may have collapsed it).  Does not descend into UOP_BUFFER (its dim
+// cells are TAG_NUM leaves) or UOP_BUFFERIZE (another kernel's buffer).
 // Iterative and exact, each node expanded once (stamped by heap loc): a false
 // "absent" would let ru_reduce_unparented turn a SUM into body * extent.
 static u32  *RU_AXIS_SEEN      = NULL;
@@ -262,7 +232,7 @@ static int ru_axis_stack_push(Term t, u64 *sp) {
   return 1;
 }
 
-static Term ru_find_axis_range(Term t, u32 aid, int stop_kernel) {
+static Term ru_find_axis_range(Term t, u32 aid) {
   u64 want = HEAP_NEXT;
   if (want > RU_AXIS_SEEN_CAP) {
     u32 *grown = (u32 *)realloc(RU_AXIS_SEEN, want * sizeof(u32));
@@ -306,11 +276,6 @@ static Term ru_find_axis_range(Term t, u32 aid, int stop_kernel) {
         continue;
       case UOP_BUFFER: case UOP_BUFFERIZE:
         continue;
-      case UOP_KERNEL:
-        if (stop_kernel) {
-          continue;
-        }
-        break;
       default:
         break;
     }
@@ -322,20 +287,6 @@ static Term ru_find_axis_range(Term t, u32 aid, int stop_kernel) {
     }
   }
   return 0;
-}
-
-// 1 iff `t` reads the range with axis_id `aid`: ru_reduce_unparented asks it of
-// a REDUCE body, where a stride-0 broadcast may have collapsed the range.
-static int ru_subtree_uses_axis(Term t, u32 aid) {
-  return ru_find_axis_range(t, aid, 0) != 0;
-}
-
-// The extent of the axis-`aid` RANGE leaf under `t`, or 0 if absent.  The
-// THVM_FUSE_MATMUL_INPUT remap matches a leaked producer range to the matmul
-// axis (M or K) of equal extent with it.
-static u32 ru_subtree_axis_extent(Term t, u32 aid) {
-  Term r = ru_find_axis_range(t, aid, 0);
-  return (r != 0) ? uop_range_extent(r) : 0;
 }
 
 static u32 ru_f32_bits(f32 v) {
@@ -368,7 +319,7 @@ static Term ru_reduce_unparented(Term red) {
   u32  n_par = 0, n_unpar = 0;
   for (u32 i = 0; i < uop_reduce_n_axes(red); i++) {
     Term rng = uop_reduce_range(red, i);
-    if (ru_subtree_uses_axis(body, uop_range_axis_id(rng))) {
+    if (ru_find_axis_range(body, uop_range_axis_id(rng)) != 0) {
       parented[n_par++] = rng;
     } else {
       unparented[n_unpar++] = rng;
@@ -557,34 +508,16 @@ static int ru_all_same_axis(RuConsumerRangs const *rs, u32 n, u8 axis) {
   return 1;
 }
 
-// The ranges a diverging EXPAND shares as a view; each consumer rebinds every
-// bare RANGE of them to its own (ru_build_axis_subst).  A broadcast axis reads
-// index 0, so consumer 0's range stays.  A passed-through axis whose consumer-0
-// range is compound (a PAD valid, a SHRINK offset) gets a fresh range instead,
-// or consumer 0's index would leak into the others.  tinygrad realizes the
-// EXPAND and remove_bufferize substitutes the consumer ranges back
-// (rangeify.py:50-102): the same reads.
-static void ru_expand_shared_rngs(u64 loc, RuConsumerRangs const *rs, u32 n,
+// The ranges a diverging EXPAND shares as a view: the agreeing axes keep the
+// consumers' range and every other gets a fresh one, which each consumer
+// replaces by its own (ru_read_node).  tinygrad realizes the EXPAND and
+// remove_bufferize substitutes the consumer ranges back (rangeify.py:50-102):
+// the same reads.
+static void ru_expand_shared_rngs(RuConsumerRangs const *rs, u32 n,
                                   Shape const *shape, u8 ndim, Term *out_rngs) {
-  Shape src;
-  int have_src = ru_node_src_shape(loc, &src);
-  u32 rank_diff = (have_src && ndim > src.ndim) ? ndim - src.ndim : 0;
   for (u8 a = 0; a < ndim; a++) {
-    out_rngs[a] = rs[0].rngs[a];
-    if (ru_all_same_axis(rs, n, a)) {
-      continue;
-    }
-    if (have_src) {
-      u32 in_dim = (a < rank_diff) ? 1 : src.dims[a - rank_diff];
-      if (in_dim != shape->dims[a]) {
-        continue;
-      }
-    }
-    Term r = out_rngs[a];
-    if (term_tag(r) == TAG_UOP && term_ext(r) == UOP_RANGE) {
-      continue;
-    }
-    out_rngs[a] = ru_new_range(shape->dims[a], KAX_LOOP);
+    out_rngs[a] = ru_all_same_axis(rs, n, a) ? rs[0].rngs[a]
+                                             : ru_new_range(shape->dims[a], KAX_LOOP);
   }
 }
 
@@ -895,13 +828,9 @@ static u8 rb_count_range_axes(Term const *rngs, u8 ndim) {
   return n;
 }
 
-// 1 if recomputing the node in its consumers is not exact.  The recompute
-// rebinds producer out_rngs[a] to consumer in_rngs[a] positionally
-// (ru_build_axis_subst), which holds only without a movement op between: an
-// EXPAND reads the value over axes it does not depend on, a RESHAPE or PERMUTE
-// re-indexes it.  tinygrad's src.substitute (rangeify.py:102) is exact.  BFS
-// the non-realized elementwise consumers: any movement consumer, or one
-// iterating more ranges than the producer, makes the region unsafe.
+// 1 if the node's consumers read it through a movement op or over more ranges
+// than it has: thvm keeps such a buffer where tinygrad recomputes the value
+// (rangeify.py:102).  BFS over the non-realized elementwise consumers.
 static int rb_unsafe_recompute_region(u32 node_idx) {
   u8 prod_rank = rb_count_range_axes(RU_RANGE_MAP[node_idx].out_rngs,
                                      RU_RANGE_MAP[node_idx].out_ndim);
@@ -1294,8 +1223,7 @@ fn void run_rangeify_unified(Term root) {
       // stride: it realizes, and each consumer indexes the buffer at its own
       // ranges.
       if (!all_all_same && info->op == UOP_EXPAND) {
-        ru_expand_shared_rngs(info->loc, consumer_rngs, n_crngs, &shape,
-                              my_ndim, out_rngs);
+        ru_expand_shared_rngs(consumer_rngs, n_crngs, &shape, my_ndim, out_rngs);
       } else if (all_all_same) {
         // The OR of the valids (indexing.py:258-261) is consumer 0's range:
         // all_all_same compared the valids too.
@@ -1476,12 +1404,10 @@ fn void run_rangeify_unified(Term root) {
   }
 
   // remove_bufferize (rangeify.py:50-102): un-realize a walk-realized
-  // elementwise boundary so each consumer recomputes it instead of reading a
-  // shared buffer; pm_apply_rangeify re-indexes it per consumer
-  // (ru_build_axis_subst and ru_subtree_rewrite_ranges, tinygrad's
-  // src.substitute at rangeify.py:102).  Besides tinygrad's gates (more than 3
-  // buffers, rangeify.py:85; a live reduce, rangeify.py:87-96), thvm keeps GEMM
-  // operands (rb_feeds_matmul_reduce) and movement regions
+  // elementwise boundary so each consumer recomputes it at its own ranges
+  // (ru_read_node) instead of reading a shared buffer.  Besides tinygrad's gates
+  // (more than 3 buffers, rangeify.py:85; a live reduce, rangeify.py:87-96),
+  // thvm keeps GEMM operands (rb_feeds_matmul_reduce) and movement regions
   // (rb_unsafe_recompute_region).
   for (u32 oi = 0; oi < RU_TOPO_ORDER_LEN; oi++) {
     u32 i = RU_TOPO_ORDER[oi];
@@ -1509,9 +1435,8 @@ fn void run_rangeify_unified(Term root) {
           || uop_is_ternary_elementwise(op);
     if (!ew) continue;                                  // only removable elementwise
     // THVM_FUSE_MATMUL_INPUT: a single-consumer elementwise producer of one
-    // matmul is un-realized and spliced into its A operand (pm_apply_rangeify's
-    // rank-grow remap binds its leaked ranges).  Any other GEMM operand stays
-    // realized.
+    // matmul is un-realized and spliced into its A operand.  Any other GEMM
+    // operand stays realized.
     int fuse_mm = (ru_fuse_matmul_input_on() && ru_fuse_matmul_input_target_ok()
                    && rb_feeds_matmul_reduce(i)
                    && rb_matmul_input_fusable(i));
@@ -1540,37 +1465,18 @@ fn void run_rangeify_unified(Term root) {
   pm_apply_rangeify(root);
 }
 
-// pm_apply_rangeify's tables, indexed by node.  RU_SUBST is what a consumer
-// splices in for the node: its rewritten value, or at a realize boundary the
-// UOP_BUFFERIZE (RU_BUFFERIZE_TERM) that the consumer indexes at its own
-// ranges.
-
+// pm_apply_rangeify's tables, indexed by node.  RU_SUBST is the node's rewritten
+// value over its out_rngs, or for a kernel the UOP_BUFFERIZE of it
+// (ru_read_node).
 #define RU_SUBST_CAP RU_MAX_NODES
 static Term RU_SUBST[RU_SUBST_CAP];
-// A realized node's UOP_BUFFERIZE (tinygrad's STAGE, indexing.py:92), or 0.
-static Term RU_BUFFERIZE_TERM[RU_SUBST_CAP];
-// The realized node's kernel root for kernel_lift.c
-// (rangeify_unified_store_root_at): UOP_STORE(buffer of the node's shape,
-// output address, store value), or a SCATTER's AFTER chain of stores.  0 when
-// there is no boundary or no dtype.
+// 1 for a realized node that gets a kernel and a buffer of its own; any other
+// realized node is computed in its consumers' kernels.
+static u8 RU_KERNEL[RU_SUBST_CAP];
+// The kernel root for kernel_lift.c (rangeify_unified_store_root_at):
+// UOP_STORE(buffer of the node's shape, output address, store value), or a
+// SCATTER's AFTER chain of stores.  0 when the node is no kernel or has no dtype.
 static Term RU_STORE_ROOT[RU_SUBST_CAP];
-
-// 1 iff the node is fully realized.
-fn int rangeify_unified_realized_full_at(u32 node_idx) {
-  if (node_idx >= RU_MAX_NODES) return 0;
-  return RU_REALIZE_MAP[node_idx].realized_full ? 1 : 0;
-}
-
-// The node whose RU_BUFFERIZE_TERM is `buf`, or 0xFFFFFFFFu.  materialize.c
-// uses it for a BUFFERIZE whose node did not become a boundary kernel (one not
-// in BOUNDARY_BUFFERIZE_TERM).
-fn u32 rangeify_unified_node_idx_for_bufferize(Term buf) {
-  if (buf == 0) return 0xFFFFFFFFu;
-  for (u32 i = 0; i < RU_SUBST_CAP; i++) {
-    if (RU_BUFFERIZE_TERM[i] == buf) return i;
-  }
-  return 0xFFFFFFFFu;
-}
 
 // Per tid: 1 when an address here composes the tensor's views itself
 // (ru_compose_view_chain, ru_ten_leaf_addr).  materialize.c's input_slot_dedup
@@ -1583,11 +1489,10 @@ fn int rangeify_unified_tid_chain_composed(u32 tid) {
   return RU_TID_CHAIN_COMPOSED[tid] != 0;
 }
 
-
-// The node's UOP_BUFFERIZE, 0 if it is not a boundary.
+// The kernel node's UOP_BUFFERIZE (tinygrad's STAGE, indexing.py:92), else 0.
 fn Term rangeify_unified_bufferize_at(u32 node_idx) {
-  if (node_idx >= BUFFERIZE_NODES_LEN) return 0;
-  return RU_BUFFERIZE_TERM[node_idx];
+  if (node_idx >= BUFFERIZE_NODES_LEN || !RU_KERNEL[node_idx]) return 0;
+  return RU_SUBST[node_idx];
 }
 
 // The node's RU_STORE_ROOT.
@@ -1786,329 +1691,137 @@ static u32 ru_collect_closed_ranges(u32 i, Term *out_ranges, u32 cap) {
   return n;
 }
 
-// A producer -> consumer range substitution for splicing a non-realized
-// producer's value into a consumer.  The producer's out_rngs need not be the
-// consumer's in_rngs (an un-realized boundary minted fresh ranges, a shared
-// EXPAND kept consumer 0's), and the consumer kernel iterates only its own.
-// Room for one pair per axis plus the leaves a compound entry binds.
-#define RU_AXIS_SUBST_CAP (RU_MAX_AXES * 2)
-typedef struct {
-  u32 from_aid[RU_AXIS_SUBST_CAP];   // producer-side axis_id to replace
-  Term to_term [RU_AXIS_SUBST_CAP];  // consumer-side replacement Term
-  u8  n;
-} RuAxisSubst;
-
-static int ru_axis_subst_lookup(RuAxisSubst const *m, u32 aid, Term *out) {
-  for (u8 i = 0; i < m->n; i++) {
-    if (m->from_aid[i] == aid) {
-      *out = m->to_term[i];
-      return 1;
+// 1 iff a consumer of the node at `loc` is a SHRINK with a nonzero begin.
+static int ru_has_offset_shrink_consumer(u64 loc) {
+  u64 cons[8];
+  u32 nc = bufferize_consumers_for_loc(loc, cons, 8);
+  for (u32 c = 0; c < nc && c < 8; c++) {
+    u32 ci = bufferize_info_find(cons[c]);
+    if (ci == 0xFFFFFFFFu || BUFFERIZE_NODES[ci].op != UOP_SHRINK) {
+      continue;
     }
-  }
-  return 0;
-}
-
-// The free RANGE leaves of a subtree: those no enclosing UOP_REDUCE binds, so
-// the caller's scope must iterate them.  Each set keeps at most
-// RU_AXIS_SUBST_CAP entries and drops the rest.
-typedef struct {
-  u32 bound_aids[RU_AXIS_SUBST_CAP];
-  u8  n_bound;
-  u32 free_aids[RU_AXIS_SUBST_CAP];
-  u8  free_types[RU_AXIS_SUBST_CAP];  // axis_type of each free leaf
-  u8  n_free;
-} RuFreeAxisSet;
-
-// 1 iff `t` contains the RANGE with axis_id `aid`, without entering BUFFER,
-// BUFFERIZE or KERNEL.  A leaf inside a compound out_rngs entry (a RESHAPE
-// swizzle such as aid_hi*k + aid_lo) counts: the consumer iterates it and
-// substitutes the whole entry on splice.
-static int ru_expr_references_aid(Term t, u32 aid) {
-  return ru_find_axis_range(t, aid, 1) != 0;
-}
-
-static int ru_free_axis_bound_has(RuFreeAxisSet const *s, u32 aid) {
-  for (u8 i = 0; i < s->n_bound; i++) if (s->bound_aids[i] == aid) return 1;
-  return 0;
-}
-
-static int ru_free_axis_free_has(RuFreeAxisSet const *s, u32 aid) {
-  for (u8 i = 0; i < s->n_free; i++) if (s->free_aids[i] == aid) return 1;
-  return 0;
-}
-
-static void ru_free_axis_add_free(RuFreeAxisSet *s, u32 aid, u8 atype) {
-  if (ru_free_axis_free_has(s, aid)) return;
-  if (s->n_free < RU_AXIS_SUBST_CAP) {
-    s->free_types[s->n_free] = atype;
-    s->free_aids[s->n_free++] = aid;
-  }
-}
-
-// The nodes one ru_collect_free_axes_rec call has entered, keyed by heap loc
-// and the REDUCE scope (its bound axes) they were entered under, with the
-// least depth: a node met again in the same scope no deeper adds nothing, and
-// walking every path of a DAG is exponential (a chain of pending writes, each
-// read twice).  Open addressing, a generation per outermost call, kept at most
-// half full.
-typedef struct { u64 loc; u32 scope; u32 depth; u32 gen; } RuFreeAxisSeen;
-static RuFreeAxisSeen *RU_FA_SEEN       = NULL;
-static u32             RU_FA_SEEN_CAP   = 0;
-static u32             RU_FA_SEEN_LEN   = 0;
-static u32             RU_FA_SEEN_GEN   = 0;
-static u32             RU_FA_SCOPE      = 0;   // the REDUCE scope being walked
-static u32             RU_FA_SCOPE_NEXT = 0;   // scopes handed out this call
-
-static RuFreeAxisSeen *ru_fa_seen_slot(u64 loc, u32 scope) {
-  u32 mask = RU_FA_SEEN_CAP - 1;
-  u64 h    = (loc * 0x9e3779b97f4a7c15ULL) ^ ((u64)scope * 0xc2b2ae3d27d4eb4fULL);
-  for (u32 i = (u32)(h >> 32) & mask;; i = (i + 1) & mask) {
-    RuFreeAxisSeen *e = &RU_FA_SEEN[i];
-    if (e->gen != RU_FA_SEEN_GEN || (e->loc == loc && e->scope == scope)) {
-      return e;
-    }
-  }
-}
-
-// 1 when loc was entered in the current scope at a depth no greater; records
-// this entry otherwise.
-static int ru_fa_seen(u64 loc, u32 depth) {
-  if (2 * (RU_FA_SEEN_LEN + 1) > RU_FA_SEEN_CAP) {
-    RuFreeAxisSeen *old  = RU_FA_SEEN;
-    u32             ocap = RU_FA_SEEN_CAP;
-    RU_FA_SEEN_CAP = ocap != 0 ? 2 * ocap : 1024;
-    RU_FA_SEEN     = (RuFreeAxisSeen *)calloc(RU_FA_SEEN_CAP, sizeof(RuFreeAxisSeen));
-    if (RU_FA_SEEN == NULL) {
-      thvm_fatal("ru_collect_free_axes_rec: out of memory");
-    }
-    for (u32 i = 0; i < ocap; i++) {
-      if (old[i].gen == RU_FA_SEEN_GEN) {
-        *ru_fa_seen_slot(old[i].loc, old[i].scope) = old[i];
+    u32 ndim = (u32)term_val(heap_read(cons[c] + 1));
+    for (u32 a = 0; a < ndim && a < MAX_DIM; a++) {
+      if ((u32)term_val(heap_read(cons[c] + 2 + 2 * a)) != 0) {
+        return 1;
       }
     }
-    free(old);
   }
-  RuFreeAxisSeen *e = ru_fa_seen_slot(loc, RU_FA_SCOPE);
-  if (e->gen == RU_FA_SEEN_GEN) {
-    if (e->depth <= depth) {
-      return 1;
+  return 0;
+}
+
+// The first REDUCE the consumers of the node at `loc` lead to, or 0.  Its body
+// reads the node's value, so computing the node there recomputes it per output
+// element; compare tinygrad's buffer_in_reduce (rangeify.py:87-96).
+static u64 ru_consuming_reduce(u64 loc, u32 depth) {
+  u64 cons[8];
+  u32 nc = depth > 32 ? 0 : bufferize_consumers_for_loc(loc, cons, 8);
+  for (u32 c = 0; c < nc && c < 8; c++) {
+    u32 ci = bufferize_info_find(cons[c]);
+    if (ci == 0xFFFFFFFFu || BUFFERIZE_NODES[ci].op == UOP_KERNEL) {
+      continue;
     }
-    e->depth = depth;
+    if (BUFFERIZE_NODES[ci].op == UOP_REDUCE) {
+      return cons[c];
+    }
+    u64 red = ru_consuming_reduce(cons[c], depth + 1);
+    if (red != 0) {
+      return red;
+    }
+  }
+  return 0;
+}
+
+// 1 iff the REDUCE is a 2-D convolution's weight gradient over an activation of
+// rank `ndim` with a size-1 batch: its body has 3 more axes (the _pool unfold's
+// C_in, kH, kW), one of size 1.  It reads overlapping windows, each of which
+// would recompute the activation.
+static int ru_is_conv_weight_grad(u64 reduce_loc, u32 ndim) {
+  Shape bs = {0};
+  Term  body = uop_reduce_src(term_new(0, TAG_UOP, UOP_REDUCE, reduce_loc));
+  if (!term_shape_in(body, 0, &bs) || bs.ndim < ndim + 3) {
     return 0;
   }
-  *e = (RuFreeAxisSeen){ .loc = loc, .scope = RU_FA_SCOPE, .depth = depth, .gen = RU_FA_SEEN_GEN };
-  RU_FA_SEEN_LEN++;
+  for (u32 d = 0; d < bs.ndim; d++) {
+    if (bs.dims[d] == 1) {
+      return 1;
+    }
+  }
   return 0;
 }
 
-// Add the free RANGE leaves of `t` to `s`, not entering BUFFER, BUFFERIZE or
-// KERNEL (their ranges are scoped separately).
-static void ru_collect_free_axes_rec(Term t, RuFreeAxisSet *s, u32 depth) {
-  if (depth > 128) return;
-  if (depth == 0) {
-    RU_FA_SEEN_LEN   = 0;
-    RU_FA_SCOPE      = 0;
-    RU_FA_SCOPE_NEXT = 0;
-    if (++RU_FA_SEEN_GEN == 0) {
-      RU_FA_SEEN_GEN = 1;
-      if (RU_FA_SEEN != NULL) {
-        memset(RU_FA_SEEN, 0, (size_t)RU_FA_SEEN_CAP * sizeof(RuFreeAxisSeen));
-      }
+// 1 iff the node gets a kernel: a node bufferize_classify realized for a reason
+// ru_seed_boundary_holds keeps, or one the walk realized over every axis.  A
+// size-1 axis closes no range (ru_new_range), so a node with one is a kernel
+// only where computing it in its consumers costs or loses something: a {1, K}
+// matmul operand (the matmul reads a buffer), a value a SHRINK reads at an
+// offset, the activation of a convolution's weight gradient.
+static int ru_node_is_kernel(u32 i) {
+  RuRangeMap const     *rm = &RU_RANGE_MAP[i];
+  RuRealizeEntry const *rl = &RU_REALIZE_MAP[i];
+  UOpInfo const        *info = &BUFFERIZE_NODES[i];
+  if (!rm->has_ranges || !(rl->realized_full || rl->realized_partial)) {
+    return 0;
+  }
+  if (info->realized && ru_seed_boundary_holds(info->reasons)) {
+    return 1;
+  }
+  Term closed[MAX_DIM];
+  u32  n    = ru_collect_closed_ranges(i, closed, MAX_DIM);
+  u32  ndim = rm->out_ndim;
+  if (ndim > 0 && n == ndim) {
+    return 1;
+  }
+  if (rl->realized_full && ru_has_offset_shrink_consumer(info->loc)) {
+    return 1;
+  }
+  int unit = 0, unit_past_first = 0;
+  for (u32 a = 0; a < ndim; a++) {
+    if (term_tag(rm->out_rngs[a]) != TAG_UOP || term_ext(rm->out_rngs[a]) != UOP_RANGE) {
+      unit = 1;
+      unit_past_first |= a > 0;
     }
   }
-  Term r = term_resolve(t);
-  if (term_tag(r) != TAG_UOP) return;
-  u8 op = term_ext(r);
-  if (op == UOP_RANGE) {
-    u32 aid = uop_range_axis_id(r);
-    if (!ru_free_axis_bound_has(s, aid))
-      ru_free_axis_add_free(s, aid, (u8)uop_range_axis_type(r));
-    return;
+  u64 red = n > 0 && unit ? ru_consuming_reduce(info->loc, 0) : 0;
+  return red != 0 && ((ndim >= 2 && !unit_past_first && bufferize_uop_is_matmul(red))
+                      || ru_is_conv_weight_grad(red, ndim));
+}
+
+// Node `n` read at the indices idx[0..ni), one per axis of its shape: a kernel's
+// buffer indexed by them (indexing.py:93), any other node's value with its
+// ranges replaced by them (tinygrad's substitute, rangeify.py:101-102).  Where
+// the two differ the walk gave the axis a fresh range, or the constant 0 at
+// extent 1, so the replacement is exact.  A consumer with fewer input ranges
+// reads index 0 of the others, as ru_gather_consumer_rngs compared it.
+static Term ru_read_node(u32 n, Term const *idx, u32 ni) {
+  if (RU_KERNEL[n]) {
+    return uop_index(RU_SUBST[n], ni, idx);
   }
-  if (op == UOP_BUFFER || op == UOP_BUFFERIZE || op == UOP_KERNEL) return;
-  u64 loc = term_val(r);
-  if (ru_fa_seen(loc, depth)) return;
-  if (op == UOP_REDUCE) {
-    // A REDUCE binds all its axes in its body, as tinygrad's ended_ranges is
-    // its whole src[1:] (uop/ops.py:58, 470-480).
-    u32 n_axes = uop_reduce_n_axes(r);
-    u32 pushed_count = 0;
-    for (u32 i = 0; i < n_axes; i++) {
-      u32 r_aid = uop_reduce_axis(r, i);
-      if (!ru_free_axis_bound_has(s, r_aid)
-          && s->n_bound < RU_AXIS_SUBST_CAP) {
-        s->bound_aids[s->n_bound++] = r_aid;
-        pushed_count++;
-      }
+  RuRangeMap const *p = &RU_RANGE_MAP[n];
+  Term from[RU_MAX_AXES], to[RU_MAX_AXES];
+  u32  k = 0;
+  for (u32 a = 0; a < p->out_ndim; a++) {
+    Term r = p->out_rngs[a];
+    Term i = a < ni ? idx[a] : uop_const(DT_INT32, 0);
+    if (r == i) {
+      continue;
     }
-    u32 scope   = RU_FA_SCOPE;
-    RU_FA_SCOPE = ++RU_FA_SCOPE_NEXT;
-    ru_collect_free_axes_rec(uop_reduce_src(r), s, depth + 1);
-    RU_FA_SCOPE  = scope;
-    s->n_bound -= pushed_count;
-    return;
-  }
-  u32 ns = uop_operand_count(r);
-  for (u32 i = 0; i < ns; i++) {
-    ru_collect_free_axes_rec(uop_src_at(r, i), s, depth + 1);
-  }
-}
-
-// Append the axis ids of node ci's reduce ranges to out_aids, deduplicated.
-// Returns the count of ci's reduce ranges.
-static u32 ru_collect_reduce_aids_into(u32 ci, u32 *out_aids, u8 *n_out, u8 cap) {
-  Term rngs[MAX_DIM];
-  u32  n = ru_reduce_ranges(ci, rngs);
-  for (u32 k = 0; k < n; k++) {
-    u32 aid = uop_range_axis_id(rngs[k]);
-    u8 dup = 0;
-    for (u8 j = 0; j < *n_out; j++) if (out_aids[j] == aid) { dup = 1; break; }
-    if (!dup && *n_out < cap) out_aids[(*n_out)++] = aid;
-  }
-  return n;
-}
-
-#define RU_CONSRED_AIDS_CAP 64
-// The reduce-range axis ids of every REDUCE reachable from `node_idx` through
-// movement and elementwise consumers.  The strand check counts a free axis they
-// bind as covered: the conv-backward contraction product fans out into several
-// scatter chains (the data-grad over cout, the weight-grad over b/h/w), each
-// ending in its own REDUCE that binds the product's window axes, so all of them
-// must be visited.  A realized REDUCE ends the walk; a fused one does not,
-// since bufferize_classify leaves a contraction that feeds a scatter reduce
-// unseeded and the combined kernel binds both scopes.
-static void ru_collect_consumer_reduce_aids(u32 node_idx, u32 *out_aids,
-                                            u8 *n_out, u8 cap, u32 hop_cap) {
-  u32 queue[RU_CONSRED_BFS_CAP];
-  u32 qhead = 0, qtail = 0;
-  u32 visited[RU_CONSRED_BFS_CAP];
-  u32 n_visited = 0;
-  queue[qtail++] = node_idx;
-  u32 budget = hop_cap;
-  while (qhead < qtail && budget-- > 0) {
-    u32 cur = queue[qhead++];
-    u32 cidxs[RU_MAX_CONSUMERS];
-    u32 nc = ru_consumers_for_node(cur, cidxs, RU_MAX_CONSUMERS);
-    for (u32 c = 0; c < nc; c++) {
-      u32 ci = cidxs[c];
-      u8 seen = 0;
-      for (u32 v = 0; v < n_visited; v++) if (visited[v] == ci) { seen = 1; break; }
-      if (seen) continue;
-      if (n_visited < RU_CONSRED_BFS_CAP) visited[n_visited++] = ci;
-      u8 cop = BUFFERIZE_NODES[ci].op;
-      if (ru_collect_reduce_aids_into(ci, out_aids, n_out, cap) > 0) {
-        int red_realized = RU_REALIZE_MAP[ci].realized_full
-                        || RU_REALIZE_MAP[ci].realized_partial;
-        if (!red_realized && qtail < RU_CONSRED_BFS_CAP) queue[qtail++] = ci;
-        continue;
-      }
-      int is_movement = (cop == UOP_RESHAPE || cop == UOP_PERMUTE
-                      || cop == UOP_EXPAND  || cop == UOP_SHRINK
-                      || cop == UOP_PAD     || cop == UOP_FLIP);
-      int is_ew = uop_is_unary_elementwise(cop)
-               || uop_is_binary_elementwise(cop)
-               || uop_is_ternary_elementwise(cop);
-      if ((is_movement || is_ew) && qtail < RU_CONSRED_BFS_CAP) queue[qtail++] = ci;
+    if (term_tag(r) == TAG_UOP && term_ext(r) == UOP_RANGE) {
+      from[k] = r;
+      to[k++] = i;
+      continue;
+    }
+    Shape s;
+    if (!ru_node_shape(BUFFERIZE_NODES[n].loc, BUFFERIZE_NODES[n].op, &s) || s.dims[a] != 1) {
+      thvm_fatal("rangeify: a producer is read at an index its own ranges do not name");
     }
   }
-}
-
-// Rebuild `t` with each RANGE leaf whose axis_id `m` maps replaced, not
-// entering BUFFERIZE, BUFFER or KERNEL: tinygrad's src.substitute in
-// remove_bufferize (rangeify.py:102).
-static Term ru_subtree_rewrite_ranges(Term t, RuAxisSubst const *m,
-                                       u32 depth) {
-  if (depth > 64 || m->n == 0) return t;
-  Term r = term_resolve(t);
-  if (term_tag(r) != TAG_UOP) return t;
-  u8 op = term_ext(r);
-  if (op == UOP_RANGE) {
-    Term repl;
-    if (ru_axis_subst_lookup(m, uop_range_axis_id(r), &repl)) return repl;
-    return t;
-  }
-  if (op == UOP_BUFFER || op == UOP_BUFFERIZE || op == UOP_KERNEL) return t;
-  u32 ns = uop_operand_count(r);
-  if (ns == 0) return t;
-  Term srcs[1 + MAX_DIM] = {0};
-  int changed = 0;
-  for (u32 i = 0; i < ns; i++) {
-    Term old_c = uop_src_at(r, i);
-    srcs[i] = ru_subtree_rewrite_ranges(old_c, m, depth + 1);
-    changed |= srcs[i] != old_c;
-  }
-  return changed ? uop_graph_rebuild_with_srcs(r, srcs) : t;
-}
-
-// Map from_aid to to_term unless it is already mapped (the first binding wins).
-static void ru_axis_subst_add(RuAxisSubst *m, u32 from_aid, Term to_term) {
-  for (u8 k = 0; k < m->n; k++) if (m->from_aid[k] == from_aid) return;
-  if (m->n < RU_AXIS_SUBST_CAP) {
-    m->from_aid[m->n] = from_aid;
-    m->to_term [m->n] = to_term;
-    m->n++;
-  }
-}
-
-// Walk producer out_rng `pr` and consumer in_rng `cr` in parallel and map each
-// producer RANGE leaf to the aligned consumer subterm.  A RESHAPE swizzle
-// builds the same affine tree (low + high*k) on both sides; where the ops
-// differ the walk stops, which only means no extra binding.
-static void ru_axis_subst_match_pair(RuAxisSubst *m, Term pr, Term cr,
-                                     u32 depth) {
-  if (depth > 32) return;
-  Term p = term_resolve(pr);
-  Term c = term_resolve(cr);
-  if (term_tag(p) != TAG_UOP) return;
-  u8 pop = term_ext(p);
-  if (pop == UOP_RANGE) {
-    u32 paid = uop_range_axis_id(p);
-    if (p != c) ru_axis_subst_add(m, paid, c);
-    return;
-  }
-  // Only descend through the affine index ops a RESHAPE swizzle builds.
-  if (pop != UOP_IADD && pop != UOP_IMUL && pop != UOP_IDIV
-      && pop != UOP_IMOD) return;
-  // Require the consumer to have the SAME top op so the operands align.
-  if (term_tag(c) != TAG_UOP || term_ext(c) != pop) return;
-  u64 ploc = term_val(p);
-  u64 cloc = term_val(c);
-  ru_axis_subst_match_pair(m, heap_read(ploc + 0), heap_read(cloc + 0), depth + 1);
-  ru_axis_subst_match_pair(m, heap_read(ploc + 1), heap_read(cloc + 1), depth + 1);
-}
-
-// The substitution for the edge where `consumer_rm` reads producer `pidx`: each
-// producer out_rngs[a] maps to the consumer's in_rngs[a], a bare RANGE directly
-// and a compound swizzle leaf by leaf (ru_axis_subst_match_pair).  A leaf left
-// unbound would leak into the consumer as a free loop range.
-static RuAxisSubst ru_build_axis_subst(u32 pidx,
-                                       RuRangeMap const *consumer_rm) {
-  RuAxisSubst m;
-  m.n = 0;
-  if (pidx >= BUFFERIZE_NODES_LEN) return m;
-  RuRangeMap const *prm = &RU_RANGE_MAP[pidx];
-  if (!prm->has_ranges) return m;
-  u8 nd = prm->out_ndim;
-  if (nd > consumer_rm->in_ndim) nd = consumer_rm->in_ndim;
-  for (u8 a = 0; a < nd && m.n < RU_AXIS_SUBST_CAP; a++) {
-    Term pr = prm->out_rngs[a];
-    Term cr = consumer_rm->in_rngs[a];
-    if (pr == cr) continue;
-    if (term_tag(pr) == TAG_UOP && term_ext(pr) == UOP_RANGE) {
-      ru_axis_subst_add(&m, uop_range_axis_id(pr), cr);
-    } else {
-      ru_axis_subst_match_pair(&m, pr, cr, 0);   // compound out_rng leaf-match
-    }
-  }
-  return m;
+  return uop_substitute(RU_SUBST[n], from, to, k);
 }
 
 // The child as consumer `rm` reads it (tinygrad's create_bufferize_and_index_srcs,
 // indexing.py:73-99):
-//   - a realized producer (RU_SUBST a BUFFERIZE): INDEX(BUFFERIZE, in_rngs), read
-//     at the consumer's ranges (indexing.py:93);
-//   - a non-realized producer: its rewritten value, its ranges rebound to the
-//     consumer's (ru_build_axis_subst);
+//   - a node of the walk: ru_read_node at the consumer's ranges;
 //   - a leaf tensor or var: INDEX_E(leaf, in_addr), in_addr the flat in_rngs;
 //   - anything else is kept.
 static Term ru_rewrite_child(Term old_child, Term in_addr, RuRangeMap const *rm) {
@@ -2119,12 +1832,7 @@ static Term ru_rewrite_child(Term old_child, Term in_addr, RuRangeMap const *rm)
     if (cidx == 0xFFFFFFFFu || RU_SUBST[cidx] == 0) {
       return old_child;
     }
-    Term sub = RU_SUBST[cidx];
-    if (term_tag(sub) == TAG_UOP && term_ext(sub) == UOP_BUFFERIZE) {
-      return uop_index(sub, rm->in_ndim, rm->in_rngs);
-    }
-    RuAxisSubst m = ru_build_axis_subst(cidx, rm);
-    return ru_subtree_rewrite_ranges(sub, &m, 0);
+    return ru_read_node(cidx, rm->in_rngs, rm->in_ndim);
   }
   if (tag == TAG_TEN) {
     // A tensor that already carries a view (an alias of a slice, a chained
@@ -2290,13 +1998,11 @@ static Term ru_index_leaf(Term t, Term const *coords, u32 ndim) {
     if (idx != 0xFFFFFFFFu
         && ((BUFFERIZE_NODES[idx].reasons & BUFFERIZE_REASON_INDEXED_SRC)
             || RU_REALIZE_MAP[idx].realized_full)) {
-      Term  b = RU_SUBST[idx];
       Shape ns;
-      if (b == 0 || term_tag(b) != TAG_UOP || term_ext(b) != UOP_BUFFERIZE
-          || !term_shape_in(r, 0, &ns) || ns.ndim != ndim) {
-        ru_index_leaf_fail(op, "was realized but has no buffer");
+      if (RU_SUBST[idx] == 0 || !term_shape_in(r, 0, &ns) || ns.ndim != ndim) {
+        ru_index_leaf_fail(op, "was realized but has no value");
       }
-      return uop_index(b, ndim, c);
+      return ru_read_node(idx, c, ndim);
     }
     Shape ss;
     if (!ru_node_src_shape(loc, &ss) || ss.ndim > RU_MAX_AXES) {
@@ -2422,8 +2128,7 @@ static void ru_lower_scatter(u32 i, RuRangeMap const *rm) {
   Term closed[MAX_DIM];
   u32  n_closed = ru_collect_closed_ranges(i, closed, MAX_DIM);
   Term b = uop_bufferize_new(self, UOP_SCOPE_GLOBAL, 0, n_closed, closed);
-  RU_BUFFERIZE_TERM[i] = b;
-  RU_SUBST[i]          = b;
+  RU_SUBST[i] = b;
   RU_LAST_BUFFERIZES_EMITTED++;
   u32   kind = uop_scatter_kind(self);
   u32   dim = uop_scatter_dim(self);
@@ -2519,62 +2224,63 @@ static Term ru_lower_movement(u8 op, u64 loc, Term in_addr, RuRangeMap const *rm
   return op == UOP_PAD ? ru_pad_wrap_where(loc, rm, src) : src;
 }
 
-// 1 iff `t` is a plain read of storage.
-static int ru_is_read(Term t) {
-  return term_tag(t) == TAG_UOP && (term_ext(t) == UOP_INDEX || term_ext(t) == UOP_INDEX_E);
+// Every range a store reads is an axis of its address or of a REDUCE in it.  Any
+// other has no loop and would read as 0, so it is fatal.
+static Term ru_check_store_ranges(Term store, void *ctx) {
+  (void)ctx;
+  UOpMap  loops = {0};
+  UOpWalk addr = {0}, value = {0};
+  Term    t, seen;
+  uop_walk_push(&addr, uop_store_addr(store));
+  while ((t = uop_walk_pop(&addr)) != 0) {
+    if (term_ext(t) == UOP_RANGE) {
+      (void)uop_map_put(&loops, t, 0);
+    }
+    for (u32 i = 0; i < uop_operand_count(t); i++) {
+      uop_walk_push(&addr, uop_src_at(t, i));
+    }
+  }
+  uop_walk_push(&value, uop_store_value(store));
+  while ((t = uop_walk_pop(&value)) != 0) {
+    u8 op = term_ext(t);
+    if (op == UOP_BUFFER || op == UOP_BUFFERIZE || op == UOP_KERNEL) {
+      continue;
+    }
+    for (u32 i = 0; op == UOP_REDUCE && i < uop_reduce_n_axes(t); i++) {
+      (void)uop_map_put(&loops, uop_reduce_range(t, i), 0);
+    }
+    for (u32 i = 0; i < uop_operand_count(t); i++) {
+      uop_walk_push(&value, uop_src_at(t, i));
+    }
+  }
+  for (u32 i = 0; i < value.seen.cap; i++) {
+    t = value.seen.keys[i];
+    if (t != 0 && term_ext(t) == UOP_RANGE && !uop_map_get(&loops, t, &seen)) {
+      thvm_fatal("rangeify: a kernel reads a range that none of its loops runs");
+    }
+  }
+  uop_walk_free(&addr);
+  uop_walk_free(&value);
+  uop_map_free(&loops);
+  return store;
 }
 
 // tinygrad's pm_apply_rangeify (indexing.py:136-147): a REDUCE gets explicit
 // RANGE srcs, a PAD becomes a WHERE, a realized src becomes an INDEX of its
 // STAGE, and a movement op drops, its ranges already swizzled.  Here a
-// producer-first walk fills RU_SUBST, RU_BUFFERIZE_TERM and RU_STORE_ROOT.
+// producer-first walk fills RU_SUBST and RU_STORE_ROOT.
 fn void pm_apply_rangeify(Term root) {
   (void)root;
   for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
-    RU_SUBST[i]           = 0;
-    RU_BUFFERIZE_TERM[i]  = 0;
-    RU_STORE_ROOT[i]      = 0;
+    RU_SUBST[i]      = 0;
+    RU_STORE_ROOT[i] = 0;
+    RU_KERNEL[i]     = (u8)ru_node_is_kernel(i);
   }
   // The live TENS window is [1, TENS_NEXT).
   for (u32 t = 1; t < TENS_NEXT && t < TENS_CAP; t++) {
     RU_TID_CHAIN_COMPOSED[t] = 0;
   }
   RU_LAST_BUFFERIZES_EMITTED = 0;
-
-  // RU_FUSE_ALL_REDUCE_AIDS: every REDUCE range of the pass and every range of
-  // a realized node.  A fusing conv-backward product's strided-unfold address
-  // can carry hash-consed RANGE leaves of such a scope that its consumer DAG
-  // does not reach (another layer's backward); they index correctly once the
-  // product splices into its contraction reduce, so the strand checks treat
-  // them as covered.  A genuine strand (a stripped closed range) is neither.
-  RU_FUSE_ALL_REDUCE_AIDS_N = 0;
-  for (u32 n = 0; n < BUFFERIZE_NODES_LEN; n++) {
-    Term rrng[MAX_DIM];
-    u32  n_rrng = ru_reduce_ranges(n, rrng);
-    for (u32 k = 0; k < n_rrng; k++) {
-      u32 aid = uop_range_axis_id(rrng[k]);
-      u8 dup = 0;
-      for (u32 j = 0; j < RU_FUSE_ALL_REDUCE_AIDS_N; j++)
-        if (RU_FUSE_ALL_REDUCE_AIDS[j] == aid) { dup = 1; break; }
-      if (!dup && RU_FUSE_ALL_REDUCE_AIDS_N < RU_FUSE_ALL_REDUCE_AIDS_CAP)
-        RU_FUSE_ALL_REDUCE_AIDS[RU_FUSE_ALL_REDUCE_AIDS_N++] = aid;
-    }
-    int rn_realized = RU_REALIZE_MAP[n].realized_full
-                   || RU_REALIZE_MAP[n].realized_partial;
-    if (rn_realized && RU_RANGE_MAP[n].has_ranges) {
-      for (u8 a = 0; a < RU_RANGE_MAP[n].out_ndim; a++) {
-        u32 ax[RU_MAX_AXES];
-        u32 na = ru_collect_range_axes(RU_RANGE_MAP[n].out_rngs[a], ax, RU_MAX_AXES);
-        for (u32 z = 0; z < na; z++) {
-          u8 dup = 0;
-          for (u32 j = 0; j < RU_FUSE_ALL_REDUCE_AIDS_N; j++)
-            if (RU_FUSE_ALL_REDUCE_AIDS[j] == ax[z]) { dup = 1; break; }
-          if (!dup && RU_FUSE_ALL_REDUCE_AIDS_N < RU_FUSE_ALL_REDUCE_AIDS_CAP)
-            RU_FUSE_ALL_REDUCE_AIDS[RU_FUSE_ALL_REDUCE_AIDS_N++] = ax[z];
-        }
-      }
-    }
-  }
 
   // Producers first (RU_TOPO_ORDER reversed), so each consumer sees its
   // producers' substitutes.
@@ -2589,206 +2295,29 @@ fn void pm_apply_rangeify(Term root) {
       continue;
     }
 
-    int realized = RU_REALIZE_MAP[i].realized_full
-                || RU_REALIZE_MAP[i].realized_partial;
-
     if (info->op == UOP_SCATTER) {
       ru_lower_scatter(i, rm);
+      (void)uop_root_map_stores(RU_STORE_ROOT[i], ru_check_store_ranges, NULL);
       continue;
     }
 
     Term self = term_new(0, TAG_UOP, info->op, info->loc);
 
-    // The rewritten node is the realized store value or the spliced substitute.
-    // A REDUCE then gets its range axes, and the strand checks run.
     Term in_addr   = ru_build_input_addr_for(rm, info->loc);
     Term rewritten = info->op == UOP_GATHER ? ru_lower_gather(self, info->loc, rm)
                    : info->op == UOP_REDUCE ? ru_lower_reduce(i, in_addr, rm)
                    : uop_is_movement(info->op) ? ru_lower_movement(info->op, info->loc, in_addr, rm)
                    : ru_rewrite_subtree(self, info->loc, info->op, in_addr, rm);
-    if (info->op == UOP_REDUCE
-        && term_tag(rewritten) == TAG_UOP
-        && term_ext(rewritten) == UOP_REDUCE) {
-      // THVM_FUSE_MATMUL_INPUT rank-grow remap.  A fused A producer splices in
-      // through the matmul lowering's RESHAPE({M,K,1}) + EXPAND({M,K,N}), and
-      // ru_build_axis_subst's positional map does not compose up that chain, so
-      // the producer's own {m,k} ranges stay in the body as free LOOP ranges
-      // (fatal below).  tinygrad's src.substitute matches ranges by identity
-      // (rangeify.py:102); here each leaked range binds by extent: to an output
-      // range of equal extent that the weight B does not read (so M, never N,
-      // even when N has the same extent), else to the reduce range when it has
-      // K's extent.  Only a 1-axis SUM over a 2-D output qualifies.
-      if (ru_fuse_matmul_input_on() && uop_reduce_kind(rewritten) == REDUCE_SUM
-          && uop_reduce_n_axes(rewritten) == 1 && rm->out_ndim == 2) {
-        Term rbody = uop_reduce_src(rewritten);
-        Term b_idx = 0;   // the weight operand (the plain read of the MUL)
-        Term a_side = 0;  // the other operand, which must be a fused producer
-        if (term_tag(rbody) == TAG_UOP && term_ext(rbody) == UOP_MUL) {
-          Term o0 = term_resolve(heap_read(term_val(rbody) + 0));
-          Term o1 = term_resolve(heap_read(term_val(rbody) + 1));
-          Term c0 = (term_tag(o0)==TAG_UOP && term_ext(o0)==UOP_CAST)
-                  ? term_resolve(heap_read(term_val(o0)+0)) : o0;
-          Term c1 = (term_tag(o1)==TAG_UOP && term_ext(o1)==UOP_CAST)
-                  ? term_resolve(heap_read(term_val(o1)+0)) : o1;
-          if (ru_is_read(c1)) { b_idx = c1; a_side = c0; }
-          else if (ru_is_read(c0)) { b_idx = c0; a_side = c1; }
-        }
-        // Only a fused elementwise A (an ALU tree over the input), not a bare
-        // read (a plain operand) or a movement view (a batched attention A,
-        // whose free batch axes the 2-D bind would mis-map).
-        if (a_side == 0) b_idx = 0;
-        else if (term_tag(a_side) != TAG_UOP) b_idx = 0;
-        else {
-          u8 aop = term_ext(a_side);
-          int a_is_ew = uop_is_unary_elementwise(aop)
-                     || uop_is_binary_elementwise(aop)
-                     || uop_is_ternary_elementwise(aop)
-                     || aop == UOP_CAST || aop == UOP_BITCAST;
-          if (!a_is_ew) b_idx = 0;   // a bare read or a movement view: not fused
-        }
-        Term k_rng = uop_reduce_range(rewritten, 0);
-        u32  k_ext = uop_range_extent(k_rng);
-        RuFreeAxisSet mg_fs;
-        mg_fs.n_bound = 0;
-        mg_fs.n_free  = 0;
-        ru_collect_free_axes_rec(rbody, &mg_fs, 0);
-        RuAxisSubst mg_map;
-        mg_map.n = 0;
-        for (u8 fi = 0; fi < mg_fs.n_free && b_idx != 0; fi++) {
-          if (mg_fs.free_types[fi] != KAX_LOOP) continue;
-          u32 faid = mg_fs.free_aids[fi];
-          if (faid == uop_range_axis_id(k_rng)) continue; // already the reduce axis
-          int is_out = 0;
-          for (u8 a = 0; a < rm->out_ndim && !is_out; a++)
-            if (ru_expr_references_aid(rm->out_rngs[a], faid)) is_out = 1;
-          if (is_out) continue;                           // a genuine output axis
-          u32 fext = ru_subtree_axis_extent(rbody, faid);
-          if (fext == 0) continue;
-          Term bind = 0;
-          // M first: an output range of equal extent the weight does not read.
-          for (u8 a = 0; a < rm->out_ndim && bind == 0; a++) {
-            Term orng = rm->out_rngs[a];
-            if (term_tag(orng)==TAG_UOP && term_ext(orng)==UOP_RANGE
-                && uop_range_extent(orng) == fext
-                && !ru_expr_references_aid(b_idx, uop_range_axis_id(orng)))
-              bind = orng;
-          }
-          // Else K: the reduce range, when the extents match.
-          if (bind == 0 && fext == k_ext) bind = k_rng;
-          if (bind != 0 && uop_range_axis_id(bind) != faid
-              && mg_map.n < RU_AXIS_SUBST_CAP)
-            ru_axis_subst_add(&mg_map, faid, bind);
-        }
-        if (mg_map.n > 0) {
-          Term nb = ru_subtree_rewrite_ranges(rbody, &mg_map, 0);
-          if (nb != rbody)
-            rewritten = uop_reduce_ranges(REDUCE_SUM, 1, &k_rng, nb);
-        }
-      }
-      // A free LOOP range in a reduce body that is neither an output nor a
-      // reduce axis would render as a loop around the store.
-      // bufferize_reduce_reads_realized_pool realizes the contraction that
-      // would produce one (a col2im window read of a realized buffer); meeting
-      // one here is fatal.
-      if (term_tag(rewritten) == TAG_UOP && term_ext(rewritten) == UOP_REDUCE) {
-        RuFreeAxisSet bs;
-        bs.n_bound = 0;
-        bs.n_free  = 0;
-        ru_collect_free_axes_rec(uop_reduce_src(rewritten), &bs, 0);
-        for (u8 fi = 0; fi < bs.n_free; fi++) {
-          if (bs.free_types[fi] != KAX_LOOP) continue;
-          u32 faid = bs.free_aids[fi];
-          int is_out = 0;
-          for (u8 a = 0; a < rm->out_ndim && !is_out; a++)
-            if (ru_expr_references_aid(rm->out_rngs[a], faid)) is_out = 1;
-          if (is_out) continue;
-          int is_red = 0;
-          u32 n_cur = uop_reduce_n_axes(rewritten);
-          for (u32 k = 0; k < n_cur && !is_red; k++)
-            if (uop_reduce_axis(rewritten, k) == faid) is_red = 1;
-          if (!is_red) {
-            thvm_fatal("rangeify: a reduce would absorb a stranded window LOOP axis");
-          }
-        }
-      }
-    }
-    // The strand check: a free RANGE in the rewritten subtree must be bound by
-    // the producer's out_rngs (consumers rebind those on splice) or by a REDUCE
-    // inside it.  Any other is a stranded producer-internal range (a
-    // partial-realize child's closed range, a reduce axis whose REDUCE was
-    // stripped), which a consumer would read at index 0.  Skipped for a scalar
-    // producer (no RANGE in out_rngs): its free ranges belong to a deeper
-    // producer that stays inlined, so the check would be a false positive.
-    int has_nontrivial_out_axis = 0;
-    for (u8 a = 0; a < rm->out_ndim; a++) {
-      Term pr = rm->out_rngs[a];
-      if (term_tag(pr) == TAG_UOP && term_ext(pr) == UOP_RANGE) {
-        has_nontrivial_out_axis = 1;
-        break;
-      }
-    }
-    // Also skipped for PAD and SHRINK, whose in_rngs shift against out_rngs:
-    // ranges leaked through them (the conv-im2col backward's
-    // EXPAND-of-broadcast input) are bound at an outer consumer REDUCE.
-    int is_shift_op_skip = (info->op == UOP_PAD || info->op == UOP_SHRINK);
-    if (!realized && has_nontrivial_out_axis && !is_shift_op_skip) {
-      RuFreeAxisSet fs;
-      fs.n_bound = 0;
-      fs.n_free  = 0;
-      ru_collect_free_axes_rec(rewritten, &fs, 0);
-      // A free axis a consumer REDUCE binds (the conv-backward contraction
-      // product feeding its scatter reduce) is covered.
-      u32 cons_red_aids[RU_CONSRED_AIDS_CAP];
-      u8  n_cons_red = 0;
-      if (fs.n_free > 0) {
-        ru_collect_consumer_reduce_aids(i, cons_red_aids, &n_cons_red,
-                                        RU_CONSRED_AIDS_CAP, RU_CONSRED_BFS_CAP);
-      }
-      int stranded = 0;
-      for (u8 fi = 0; fi < fs.n_free; fi++) {
-        u32 aid = fs.free_aids[fi];
-        int covered = 0;
-        for (u8 cr = 0; cr < n_cons_red && !covered; cr++) {
-          if (cons_red_aids[cr] == aid) covered = 1;
-        }
-        // A hash-cons-aliased REDUCE axis of a disjoint scope (another layer's
-        // backward) is covered, but only a KAX_REDUCE leaf: a LOOP leaf whose
-        // id collides with a reduce id is a real loop axis (a col2im window
-        // read of a realized buffer) and still strands.
-        if (!covered && fs.free_types[fi] == KAX_REDUCE) {
-          for (u32 g = 0; g < RU_FUSE_ALL_REDUCE_AIDS_N && !covered; g++)
-            if (RU_FUSE_ALL_REDUCE_AIDS[g] == aid) covered = 1;
-        }
-        // A leaf anywhere inside one of the producer's out_rngs (a RESHAPE
-        // swizzle, aid_hi*k + aid_lo) is covered: the consumer iterates it and
-        // substitutes the whole entry on splice.
-        for (u8 a = 0; a < rm->out_ndim && !covered; a++) {
-          if (ru_expr_references_aid(rm->out_rngs[a], aid)) covered = 1;
-        }
-        if (!covered) { stranded = 1; break; }
-      }
-      if (stranded) {
-        thvm_fatal("rangeify: a fused producer strands a free range");
-      }
-    }
-
-    if (realized) {
+    if (RU_KERNEL[i]) {
       // indexing.py:92: STAGE(value, closed_ranges).  The BUFFERIZE wraps the
       // rewritten subtree, so uop_bufferize_value returns the lowered value
-      // with INDEXes at its realized producers.
+      // with INDEXes at the kernels it reads.
       Term my_addr = ru_build_index_addr_for(rm, self);
       Term closed_ranges[MAX_DIM];
       u32 n_closed = ru_collect_closed_ranges(i, closed_ranges, MAX_DIM);
-      // A full realize is GLOBAL, a partial one LOCAL.  tinygrad has no partial
-      // realize: its STAGE is always GLOBAL (indexing.py:59, 91).
-      u32 addrspace = RU_REALIZE_MAP[i].realized_full
-                    ? UOP_SCOPE_GLOBAL
-                    : UOP_SCOPE_LOCAL;
       // tinygrad's removable (indexing.py:90) excludes ALWAYS_CONTIGUOUS srcs;
       // thvm has no such set, and remove_bufferize has already run.
-      u32 removable = 1;
-      Term b = uop_bufferize_new(rewritten, addrspace, removable, n_closed, closed_ranges);
-      RU_BUFFERIZE_TERM[i] = b;
+      Term b = uop_bufferize_new(rewritten, UOP_SCOPE_GLOBAL, 1, n_closed, closed_ranges);
       RU_LAST_BUFFERIZES_EMITTED++;
       // The kernel root: STORE(buffer of the node's shape and dtype, my_addr,
       // the value).  Without a dtype it stays 0 and kernel_lift_to_uop
@@ -2800,16 +2329,11 @@ fn void pm_apply_rangeify(Term root) {
         if (term_shape_in(self, 0, &out_shape) && out_shape.ndim <= MAX_DIM) {
           Term out_buf = uop_buffer_inst(UOP_SCOPE_GLOBAL, store_dtype,
                                          out_shape.ndim, out_shape.dims, 0);
-          RU_STORE_ROOT[i] = uop_store(out_buf, my_addr, rewritten);
+          RU_STORE_ROOT[i] = ru_check_store_ranges(uop_store(out_buf, my_addr, rewritten), NULL);
         }
       }
-      // RU_SUBST is the bare BUFFERIZE: each consumer indexes it at its own
-      // in_rngs (ru_rewrite_child; indexing.py:93), not at this node's fresh
-      // ranges, which no consumer iterates.
       RU_SUBST[i] = b;
     } else {
-      // A src not in the realize map stays inline (indexing.py:78): RU_SUBST is
-      // the rewritten value, which the consumer's ru_rewrite_child splices in.
       RU_SUBST[i] = rewritten;
     }
   }

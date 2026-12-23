@@ -53,8 +53,8 @@ Both compilers lower a tensor program to device kernels through structurally ide
 
 1. **UOP DAG construction** (`src/uop/*.c`) - immutable, heap-consed (`TAG_UOP`) so identical subtrees dedup. Opcodes: data (`UOP_LOAD`/`STORE`/`CONST`/`CAST`/`BITCAST`), compute (`ADD`/`MUL`/`NEG`/`DIV`/`REDUCE`), movement (`RESHAPE`/`PERMUTE`/`EXPAND`/`PAD`/`SHRINK`/`FLIP`), special (`RANGE`/`BUFFER`/`OPT`). The UOp constructors constant-fold and apply algebraic identities as they build.
 2. **Bufferize classify / realize-seed** (`src/schedule/bufferize_classify.c`) - marks boundary nodes that must materialize, builds `BUFFERIZE_NODES[]` (per-node UOpInfo: opcode, consumer count, reasons bitmask, realized flag) and `CMAP_LL[]` (linked-list consumer map). This is the seed-mode decision point.
-3. **Rangeify unified** (`src/schedule/rangeify_unified.c`) - the port of `run_rangeify`. Kahn-order reverse-topo walk (`rangeify_unified.c:591-647`) assigning `RU_RANGE_MAP` (per-node in/out range tuples), `RU_REALIZE_MAP` (full/partial realize flags), `RU_ENDING_RANGES` (axes closed by downstream EXPANDs), `RU_REDUCE_RANGES` (injected reduce axes). Emits `UOP_BUFFERIZE` + INDEX at boundaries.
-4. **Materialize** (`src/schedule/materialize.c` + `kernel_lift.c`) - one `KernelEntry` per boundary; `visit()` inlines non-realized upstream UOPs or binds cross-realize buffers; `kernel_lift_to_uop` packages a standalone `UOP_STORE` (`kernel_lift.c:52-88`); cross-realize dedup via `MATERIALIZED_LOC_CACHE`; strand-realize gate for conv-backward fusion.
+3. **Rangeify unified** (`src/schedule/rangeify_unified.c`) - the port of `run_rangeify`. Kahn-order reverse-topo walk assigning `RU_RANGE_MAP` (per-node in/out range tuples), `RU_REALIZE_MAP` (full/partial realize flags), `RU_ENDING_RANGES` (axes closed by downstream EXPANDs). `ru_node_is_kernel` decides which realized nodes get a kernel: those become `UOP_BUFFERIZE`, read through INDEX; every other node is computed in its consumers' kernels, its ranges replaced by each consumer's indices (`ru_read_node`, tinygrad's `substitute`).
+4. **Materialize** (`src/schedule/materialize.c` + `kernel_lift.c`) - one `KernelEntry` per boundary; `visit()` inlines non-realized upstream UOPs or binds cross-realize buffers; `kernel_lift_to_uop` packages a standalone `UOP_STORE` (`kernel_lift.c:52-88`); cross-realize dedup via `MATERIALIZED_LOC_CACHE`.
 5. **Render** (`src/codegen/render_uop.c` + `hand_opts.c` + `render_metal.c`) - hand-opts mutate the axis schedule, then a shared bottom-up walk emits MSL / CUDA C / C99.
 6. **Backend dispatch + JIT** (`src/backend/{cpu,cuda,metal}/*.c`, `src/jit/capture.c`) - record/replay with buffer pinning and cross-realize span dedup.
 
@@ -76,7 +76,7 @@ Both compilers lower a tensor program to device kernels through structurally ide
 | `pm_generate_realize_map` (structural seed) | `bufferize_classify.c` (default: heuristic seed) / `ru_seed_boundary_holds` faithful (`rangeify_unified.c:163`) | **Simplified by default; faithful matches structural seed** |
 | `run_rangeify` reverse-topo walk | `rangeify_unified.c:733-999` | Faithful walk; conservative on movement/validity merge |
 | `pm_apply_rangeify` rewrite | `rangeify_unified.c:1001+` (BUFFERIZE/INDEX emit) | Faithful |
-| `get_kernel_graph` / `pm_remove_bufferize` / `split_kernels` | `materialize.c` + `kernel_lift.c` | Faithful intent; thvm uses explicit strand checks where tinygrad uses symbolic coverage proofs |
+| `get_kernel_graph` / `pm_remove_bufferize` / `split_kernels` | `materialize.c` + `kernel_lift.c` | Faithful intent; the substitution is tinygrad's, the choice of what to remove is thvm's (3.5) |
 | `hand_coded_optimizations` | `hand_opts.c` | Near line-by-line port; 3 sections skipped |
 | BEAM `search.py` | `codegen/autotune.c` | **Engine present + wired** (`BEAM>0`/`AUTOTUNE=1`); proposer (`propose.c`) narrower than search.py's ~200 actions |
 | Expander / devectorizer (`late/*.py`) | none: `render_uop.c` applies UPCAST / UNROLL at source emission | **Not ported.** A port of the pre-365f87a8a design never rendered a production kernel and was deleted ([tinygrad_late_passes.md](tinygrad_late_passes.md)) |
@@ -129,13 +129,13 @@ The key code is `ru_seed_boundary_holds` (`rangeify_unified.c`): it holds only f
 
 ### 3.5 Recompute-vs-materialize decision
 
-- **tinygrad**: implicit in the walk; `pm_remove_bufferize` later inlines buffers whose recompute cost is acceptable, relying on symbolic coverage proofs.
-- **thvm**: an explicit strand check - `bufferize_value_would_strand` (`materialize.c`) detects a RANGE axis that would be left unbound (a reduce loop iterating 0 or wrong times) and forces a boundary. The conv-backward strand cap (`RU_STRAND_REALIZE_MAX_NUMEL`, ~4M elem / ~16 MB f32) lets large unfold products fuse as views while still catching genuinely stranded axes. These are correct but more conservative than tinygrad's symbolic proof, so they gate some legal fusions.
+- **tinygrad**: the walk realizes, then `remove_bufferize` (`schedule/rangeify.py:50-102`) substitutes a buffer's value into its reader where recomputing is cheap enough: at most 3 buffers read, no reduce that reads a buffer.
+- **thvm**: the same two gates, plus two of its own: a matmul operand and a value read through a movement op keep their buffer. A node realized over only some of its axes is computed in its consumers, with exceptions named at `ru_node_is_kernel`. The substitution is exact either way (`ru_read_node`), and a kernel that would read a range none of its loops runs is a fatal error (`ru_check_store_ranges`).
 
 ### 3.6 Multi-consumer validity union
 
-- **tinygrad** (`indexing.py:211-213`): merges per-axis validity masks as a boolean OR (`minimum_valid`) so divergent consumers with different boundary guards still fuse.
-- **thvm** (`rangeify_unified.c:838-862`): when axes don't all agree it falls back to `consumer[0]`'s ranges - no boolean-OR of valids (thvm's term algebra lacks the boolean-merge ops), losing those fusions.
+- **tinygrad** (`indexing.py:258-261`): merges per-axis validity masks as a boolean OR (`minimum_valid`) so divergent consumers with different boundary guards still fuse.
+- **thvm**: the guards take part in the comparison (`ru_all_same_axis`), so consumers with different guards diverge and the node realizes.
 
 ### 3.7 Worked examples
 
@@ -454,8 +454,7 @@ codegen quality and peak memory):
    tinygrad does not cross-param fuse Adam either.)
 
 **Cross-cutting clean track** (co-equal "clean" goal): retire/document the env-knob
-sprawl, sweep transient comments, and refactor the `render_uop.c` reduce-emission path
-once the symbolic-merge work retires the strand/cap hacks.
+sprawl, sweep transient comments, and refactor the `render_uop.c` reduce-emission path.
 
 ---
 

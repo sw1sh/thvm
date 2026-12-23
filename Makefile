@@ -130,6 +130,7 @@ TESTS := \
   $(BIN)/test_kernel_floor \
   $(BIN)/test_extern_pin \
   $(BIN)/test_bufferize_classify \
+  $(BIN)/test_rangeify_exact \
   $(BIN)/test_rangeify_unified \
   $(BIN)/test_rangeify_index \
   $(BIN)/test_expand_shared_view \

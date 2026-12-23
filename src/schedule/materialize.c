@@ -36,9 +36,9 @@ static u32  BOUNDARY_TID  [BOUNDARY_ORDER_CAP];   // emitted output TenDesc id
 static Term BOUNDARY_TERM [BOUNDARY_ORDER_CAP];   // emitted UOP_KERNEL term
 
 // Per boundary, the UOP_BUFFERIZE the rangeify pass emitted there
-// (RU_BUFFERIZE_TERM), or 0.  Set by topo_sort_boundaries;
-// emit_kernel_for_boundary copies it to ke->compute_bufferize.  tinygrad puts a
-// UOp(Ops.STAGE) at each realize (schedule/indexing.py:92).
+// (rangeify_unified_bufferize_at), tinygrad's STAGE (schedule/indexing.py:92).
+// Set by topo_sort_boundaries; emit_kernel_for_boundary copies it to
+// ke->compute_bufferize.
 static Term BOUNDARY_BUFFERIZE_TERM[BOUNDARY_ORDER_CAP];
 static u32  BOUNDARY_ORDER_LEN = 0;
 
@@ -81,14 +81,9 @@ static void boundary_hash_insert(u64 loc, u32 idx) {
   }
 }
 
-// Open-addressed BUFFERIZE Term -> BOUNDARY_ORDER index hashes for
-// boundary_tid_for_bufferize and unified_inline_stage, filled by
-// topo_sort_boundaries:
-//   BOUNDARY_BUF_TERM_HASH   keyed by the BUFFERIZE Term itself
-//   BOUNDARY_BUF_VALUE_HASH  keyed by its value subtree (two BUFFERIZEs of one
-//                            value are one buffer)
-static u32 BOUNDARY_BUF_TERM_HASH [BOUNDARY_HASH_CAP];
-static u32 BOUNDARY_BUF_VALUE_HASH[BOUNDARY_HASH_CAP];
+// Open-addressed BUFFERIZE Term -> BOUNDARY_ORDER index hash for
+// unified_rewrite_index, filled by topo_sort_boundaries.
+static u32 BOUNDARY_BUF_HASH[BOUNDARY_HASH_CAP];
 
 static inline u32 boundary_term_hash_of(Term t) {
   u64 v = (u64)t;
@@ -100,70 +95,38 @@ static inline u32 boundary_term_hash_of(Term t) {
 
 static void boundary_buf_hash_clear(void) {
   for (u32 i = 0; i < BOUNDARY_HASH_CAP; i++) {
-    BOUNDARY_BUF_TERM_HASH[i]  = BOUNDARY_HASH_EMPTY;
-    BOUNDARY_BUF_VALUE_HASH[i] = BOUNDARY_HASH_EMPTY;
+    BOUNDARY_BUF_HASH[i] = BOUNDARY_HASH_EMPTY;
   }
 }
 
-// Each key keeps the first idx inserted.  value_term 0 (no value subtree) skips
-// the value index.
-static void boundary_buf_hash_insert(Term buf_term, Term value_term, u32 idx) {
-  if (buf_term != 0) {
-    u32 h = boundary_term_hash_of(buf_term);
-    for (u32 probe = 0; probe < BOUNDARY_HASH_CAP; probe++) {
-      u32 i = (h + probe) & (BOUNDARY_HASH_CAP - 1);
-      if (BOUNDARY_BUF_TERM_HASH[i] == BOUNDARY_HASH_EMPTY) {
-        BOUNDARY_BUF_TERM_HASH[i] = idx; break;
-      }
-      // Already present: keep the first index.
-      if (BOUNDARY_BUFFERIZE_TERM[BOUNDARY_BUF_TERM_HASH[i]] == buf_term) break;
-    }
-  }
-  if (value_term != 0) {
-    u32 h = boundary_term_hash_of(value_term);
-    for (u32 probe = 0; probe < BOUNDARY_HASH_CAP; probe++) {
-      u32 i = (h + probe) & (BOUNDARY_HASH_CAP - 1);
-      if (BOUNDARY_BUF_VALUE_HASH[i] == BOUNDARY_HASH_EMPTY) {
-        BOUNDARY_BUF_VALUE_HASH[i] = idx; break;
-      }
-      // Another boundary of the same value is already mapped: keep the first.
-      Term existing = BOUNDARY_BUFFERIZE_TERM[BOUNDARY_BUF_VALUE_HASH[i]];
-      if (existing != 0 && uop_bufferize_value(existing) == value_term) break;
-    }
-  }
-}
-
-// The BOUNDARY_ORDER index whose BUFFERIZE Term is buf, or 0xFFFFFFFF.
-static u32 boundary_buf_term_index(Term buf) {
-  if (buf == 0) return 0xFFFFFFFFu;
+// Each BUFFERIZE keeps the first idx inserted.
+static void boundary_buf_hash_insert(Term buf, u32 idx) {
   u32 h = boundary_term_hash_of(buf);
   for (u32 probe = 0; probe < BOUNDARY_HASH_CAP; probe++) {
     u32 i = (h + probe) & (BOUNDARY_HASH_CAP - 1);
-    u32 idx = BOUNDARY_BUF_TERM_HASH[i];
-    if (idx == BOUNDARY_HASH_EMPTY) return 0xFFFFFFFFu;
-    if (idx < BOUNDARY_ORDER_LEN && BOUNDARY_BUFFERIZE_TERM[idx] == buf) return idx;
-  }
-  return 0xFFFFFFFFu;
-}
-
-// The BOUNDARY_ORDER index of a BUFFERIZE other than exclude whose value is
-// want_value, or 0xFFFFFFFF.
-static u32 boundary_buf_value_index(Term want_value, Term exclude) {
-  if (want_value == 0) return 0xFFFFFFFFu;
-  u32 h = boundary_term_hash_of(want_value);
-  for (u32 probe = 0; probe < BOUNDARY_HASH_CAP; probe++) {
-    u32 i = (h + probe) & (BOUNDARY_HASH_CAP - 1);
-    u32 idx = BOUNDARY_BUF_VALUE_HASH[i];
-    if (idx == BOUNDARY_HASH_EMPTY) return 0xFFFFFFFFu;
-    if (idx < BOUNDARY_ORDER_LEN) {
-      Term cand = BOUNDARY_BUFFERIZE_TERM[idx];
-      if (cand != 0 && cand != exclude
-          && term_tag(cand) == TAG_UOP && term_ext(cand) == UOP_BUFFERIZE
-          && uop_bufferize_value(cand) == want_value)
-        return idx;
+    if (BOUNDARY_BUF_HASH[i] == BOUNDARY_HASH_EMPTY) {
+      BOUNDARY_BUF_HASH[i] = idx;
+      return;
+    }
+    if (BOUNDARY_BUFFERIZE_TERM[BOUNDARY_BUF_HASH[i]] == buf) {
+      return;
     }
   }
-  return 0xFFFFFFFFu;
+}
+
+// The tensor of the boundary whose BUFFERIZE is buf, or 0.
+static u32 boundary_tid_for_bufferize(Term buf) {
+  u32 h = boundary_term_hash_of(buf);
+  for (u32 probe = 0; probe < BOUNDARY_HASH_CAP; probe++) {
+    u32 idx = BOUNDARY_BUF_HASH[(h + probe) & (BOUNDARY_HASH_CAP - 1)];
+    if (idx == BOUNDARY_HASH_EMPTY) {
+      return 0;
+    }
+    if (idx < BOUNDARY_ORDER_LEN && BOUNDARY_BUFFERIZE_TERM[idx] == buf) {
+      return BOUNDARY_TID[idx];
+    }
+  }
+  return 0;
 }
 
 // loc -> tid cache: once emit_kernel_for_boundary realizes the UOp at heap loc
@@ -2079,8 +2042,8 @@ static Term unified_rewrite_buffer_for_tid(KernelEntry const *ke, u32 tid) {
 
 // As unified_rewrite_buffer_for_tid, but a tid no slot holds gets a new input
 // slot, mirrored into cached_lift.in_bufs so cpu_uop_walk binds a buffer for
-// it: the unified pass can inline a producer BUFFERIZE whose value reads a
-// TAG_TEN the consumer's inputs lack.
+// it: the unified pass splices in producers whose values read tensors the
+// kernel's inputs lack.
 static Term unified_rewrite_buffer_for_tid_extend(KernelEntry *ke, u32 tid) {
   Term repl = unified_rewrite_buffer_for_tid(ke, tid);
   if (repl != 0) return repl;
@@ -2102,19 +2065,6 @@ static Term unified_rewrite_buffer_for_tid_extend(KernelEntry *ke, u32 tid) {
   return buf;
 }
 
-// The tensor of the boundary a UOP_BUFFERIZE stages, or 0.  With no identity
-// match (two BUFFERIZEs of one value can differ in addrspace or closed ranges)
-// the value decides, since they are one buffer.
-static u32 boundary_tid_for_bufferize(Term buf) {
-  u32 bi  = boundary_buf_term_index(buf);
-  u32 tid = bi != 0xFFFFFFFFu ? BOUNDARY_TID[bi] : 0;
-  if (tid == 0) {
-    bi  = boundary_buf_value_index(uop_bufferize_value(buf), buf);
-    tid = bi != 0xFFFFFFFFu ? BOUNDARY_TID[bi] : 0;
-  }
-  return tid;
-}
-
 // A TLam-bound TVAR that visit() registered as an input slot (input_tids[slot]
 // 0, input_terms[slot] the var, its shape from the lam_shape side table): build
 // its UOP_BUFFER (instance slot + 1), so cpu_uop_walk binds the buffer the var
@@ -2133,21 +2083,6 @@ static Term unified_rewrite_buffer_for_var(KernelEntry const *ke,
   return 0;
 }
 
-// A substitution map applied while rewriting (tinygrad's UOp.substitute over a
-// closed-range scope): a Term identical to from[i] becomes to[i], so an inlined
-// BUFFERIZE's closed ranges iterate in the consumer's ranges.  It accumulates
-// across a nested BUFFERIZE chain, so it holds more than MAX_DIM; the
-// inline of a removed stage fails rather than drop a binding when it is full.
-#define UNIFIED_SUBST_CAP 64
-typedef struct {
-  Term from[UNIFIED_SUBST_CAP];
-  Term to  [UNIFIED_SUBST_CAP];
-  u32  n;
-} UnifiedSubst;
-
-static Term unified_rewrite_rec_sub(UnifiedRewriteState *st,
-                                    UnifiedSubst const *sub,
-                                    Term t, u32 depth);
 static u64 uop_buffer_numel(Term t);
 static int slot_needs_chain_skip(u32 tid);
 
@@ -2186,94 +2121,33 @@ static Term unified_one_elem_addr(UnifiedRewriteState const *st, Term buf, Term 
   return uop_const(DT_INT32, 0);
 }
 
-static Term unified_rewrite_rec(UnifiedRewriteState *st, Term t, u32 depth) {
-  return unified_rewrite_rec_sub(st, NULL, t, depth);
-}
+static Term unified_rewrite_rec(UnifiedRewriteState *st, Term t, u32 depth);
 
-static int bufferize_holds_scatter(Term b) {
-  Term v = uop_bufferize_value(b);
-  return term_tag(v) == TAG_UOP && term_ext(v) == UOP_SCATTER;
-}
-
-// The value of a removed stage at the indices idx, one per axis of its node:
-// each closed range is the node's range on its axis, and takes that axis's
-// index (tinygrad's substitute, schedule/rangeify.py:101-102).  Out of line so
-// the UnifiedSubst (about 1 KB) sits only on this path's frames: inlined, a deep
-// elementwise chain overflows the stack.
+// INDEX(stage, idx ..): the kernel input holding the stage's buffer, read at the
+// row-major address of the indices over its shape.
 __attribute__((noinline))
-static Term unified_inline_stage(UnifiedRewriteState *st, UnifiedSubst const *sub,
-                                 Term stage, Term const *idx, u32 n, u32 depth) {
-  u32 bi   = boundary_buf_term_index(stage);
-  u32 node = bi != 0xFFFFFFFFu ? bufferize_info_find(BOUNDARY_ORDER[bi]) : 0xFFFFFFFFu;
-  if (node == 0xFFFFFFFFu) {
-    node = rangeify_unified_node_idx_for_bufferize(stage);   // no boundary kernel
-  }
-  UnifiedSubst ext;
-  ext.n = 0;
-  if (sub != NULL) {
-    ext = *sub;
-  }
-  u32 n_closed = uop_bufferize_n_ranges(stage);
-  u32 ndim     = rangeify_unified_out_ndim_at(node);
-  u32 bound    = 0;
-  for (u32 a = 0; a < ndim && a < n && bound < n_closed && ext.n < UNIFIED_SUBST_CAP; a++) {
-    if (rangeify_unified_out_rng_at(node, a) != uop_bufferize_range_at(stage, bound)) {
-      continue;
-    }
-    ext.from[ext.n] = uop_bufferize_range_at(stage, bound++);
-    ext.to  [ext.n] = idx[a];
-    ext.n++;
-  }
-  if (bound < n_closed) {
-    thvm_fatal("materialize: a closed range of an inlined stage has no index");
-  }
-  return unified_rewrite_rec_sub(st, &ext, uop_bufferize_value(stage), depth + 1);
-}
-
-// INDEX(stage, idx ..).  A stage that is a boundary is a kernel input, read at
-// the row-major address of the indices over the boundary's shape, even when an
-// inlined intermediate reaches it (a stacked conv's relu(conv1) drags conv1's
-// in).  Any other is an in-kernel intermediate, and its value is spliced in; a
-// SCATTER's never is, being a sequence of stores.
-__attribute__((noinline))
-static Term unified_rewrite_index(UnifiedRewriteState *st, UnifiedSubst const *sub,
-                                  Term t, u32 depth) {
-  Term stage = term_resolve(heap_read(term_val(t)));
-  u32  tid   = boundary_tid_for_bufferize(stage);
-  Term buf   = unified_rewrite_buffer_for_tid_extend(st->ke, tid);
-  int  keep  = buf != 0 || bufferize_holds_scatter(stage);
-  if (!keep && uop_bufferize_n_ranges(stage) == 0) {
-    // One element: every read of it is the value.
-    return unified_rewrite_rec_sub(st, sub, uop_bufferize_value(stage), depth + 1);
+static Term unified_rewrite_index(UnifiedRewriteState *st, Term t, u32 depth) {
+  u32  tid = boundary_tid_for_bufferize(term_resolve(heap_read(term_val(t))));
+  Term buf = unified_rewrite_buffer_for_tid_extend(st->ke, tid);
+  if (buf == 0) {
+    thvm_fatal("materialize: a kernel reads a stage that has no buffer");
   }
   Term idx[MAX_DIM];
   u32  n = uop_index_n(t);
   for (u32 i = 0; i < n; i++) {
-    idx[i] = unified_rewrite_rec_sub(st, sub, uop_index_at(t, i), depth + 1);
+    idx[i] = unified_rewrite_rec(st, uop_index_at(t, i), depth + 1);
   }
-  if (!keep) {
-    return unified_inline_stage(st, sub, stage, idx, n, depth);
-  }
-  Shape const *s    = tid != 0 && TENS[tid].view.shape.ndim == n ? &TENS[tid].view.shape : NULL;
+  Shape const *s    = TENS[tid].view.shape.ndim == n ? &TENS[tid].view.shape : NULL;
   Term         addr = ru_build_addr_with_dims(idx, (u8)n, s != NULL ? s->dims : NULL);
-  if (buf != 0 && uop_buffer_numel(buf) == 1) {
+  if (uop_buffer_numel(buf) == 1) {
     addr = unified_one_elem_addr(st, buf, addr);
   }
-  return uop_index_e(buf != 0 ? buf : stage, addr);
+  return uop_index_e(buf, addr);
 }
 
-static Term unified_rewrite_rec_sub(UnifiedRewriteState *st,
-                                    UnifiedSubst const *sub,
-                                    Term t, u32 depth) {
+static Term unified_rewrite_rec(UnifiedRewriteState *st, Term t, u32 depth) {
   if (depth > MAT_MAX_WALK_DEPTH) return t;
   Term resolved = term_resolve(t);
-  // The substitution first, so a RANGE leaf inside an inlined value is rebound
-  // before any other branch sees it.
-  if (sub != NULL) {
-    for (u32 i = 0; i < sub->n; i++) {
-      if (sub->from[i] == resolved) return sub->to[i];
-    }
-  }
   u8 tag = term_tag(resolved);
   if (tag == TAG_TEN) {
     Term repl = unified_rewrite_buffer_for_tid_extend(st->ke, (u32)term_val(resolved));
@@ -2288,17 +2162,12 @@ static Term unified_rewrite_rec_sub(UnifiedRewriteState *st,
 
   u8  op  = term_ext(resolved);
   u64 loc = term_val(resolved);
-
-  // The memo is keyed by the input Term, so it holds only without a subst: a
-  // substituted result would poison the unsubstituted key.
-  if (sub == NULL) {
-    Term hit = 0;
-    if (unified_rewrite_memo_lookup(st, resolved, &hit)) return hit;
-  }
+  Term hit = 0;
+  if (unified_rewrite_memo_lookup(st, resolved, &hit)) return hit;
 
   if (op == UOP_INDEX) {
-    Term read = unified_rewrite_index(st, sub, resolved, depth);
-    if (sub == NULL) unified_rewrite_memo_insert(st, resolved, read);
+    Term read = unified_rewrite_index(st, resolved, depth);
+    unified_rewrite_memo_insert(st, resolved, read);
     return read;
   }
 
@@ -2306,8 +2175,8 @@ static Term unified_rewrite_rec_sub(UnifiedRewriteState *st,
   // layer, and cpu_uop_walk has no LOAD case (a LOAD around an INDEX_E reads
   // 0): strip it.
   if (op == UOP_LOAD) {
-    Term inner = unified_rewrite_rec_sub(st, sub, heap_read(loc), depth + 1);
-    if (sub == NULL) unified_rewrite_memo_insert(st, resolved, inner);
+    Term inner = unified_rewrite_rec(st, heap_read(loc), depth + 1);
+    unified_rewrite_memo_insert(st, resolved, inner);
     return inner;
   }
 
@@ -2318,21 +2187,21 @@ static Term unified_rewrite_rec_sub(UnifiedRewriteState *st,
   if (op == UOP_RESHAPE || op == UOP_PERMUTE
       || op == UOP_EXPAND  || op == UOP_PAD
       || op == UOP_SHRINK  || op == UOP_FLIP) {
-    Term inner = unified_rewrite_rec_sub(st, sub, heap_read(loc), depth + 1);
-    if (sub == NULL) unified_rewrite_memo_insert(st, resolved, inner);
+    Term inner = unified_rewrite_rec(st, heap_read(loc), depth + 1);
+    unified_rewrite_memo_insert(st, resolved, inner);
     return inner;
   }
 
   u8 ar = uop_arity(op);
   if (ar == 0) {
-    if (sub == NULL) unified_rewrite_memo_insert(st, resolved, resolved);
+    unified_rewrite_memo_insert(st, resolved, resolved);
     return resolved;
   }
   Term srcs[MAX_UOP_SRC] = {0};
   int changed = 0;
   for (u8 i = 0; i < ar && i < MAX_UOP_SRC; i++) {
     Term old_child = heap_read(loc + i);
-    Term new_child = unified_rewrite_rec_sub(st, sub, old_child, depth + 1);
+    Term new_child = unified_rewrite_rec(st, old_child, depth + 1);
     srcs[i] = new_child;
     if (new_child != old_child) changed = 1;
   }
@@ -2343,7 +2212,7 @@ static Term unified_rewrite_rec_sub(UnifiedRewriteState *st,
     if (srcs[1] != elem) { srcs[1] = elem; changed = 1; }
   }
   Term out = changed ? uop_graph_rebuild_with_srcs(resolved, srcs) : resolved;
-  if (sub == NULL) unified_rewrite_memo_insert(st, resolved, out);
+  unified_rewrite_memo_insert(st, resolved, out);
   return out;
 }
 
@@ -2427,21 +2296,6 @@ static void bufferize_scan_close(BufferizeScanArena *a) {
   // The stamp buffer is shared: just detach the arena from it.
   a->stamp = NULL;
   a->cap = 0;
-}
-
-// A child context on the parent's arena with a new generation, invalidating its
-// marks in O(1).  It advances the global generation, not only the arena's copy,
-// so it cannot collide with a later bufferize_scan_open's.
-static void bufferize_scan_fresh(BufferizeScanVisited *child,
-                                 BufferizeScanVisited const *parent) {
-  child->a   = parent->a;
-  if (++BUFSCAN_GEN == 0) {
-    if (BUFSCAN_STAMP != NULL)
-      memset(BUFSCAN_STAMP, 0, BUFSCAN_STAMP_CAP * sizeof(u32));
-    BUFSCAN_GEN = 1;
-  }
-  parent->a->next_gen = BUFSCAN_GEN;
-  child->gen = BUFSCAN_GEN;
 }
 
 static int bufferize_scan_seen(BufferizeScanVisited *v, Term t) {
@@ -2589,198 +2443,6 @@ static void unified_fold_chain_commit_flags(KernelEntry *ke,
   marks->n_slots = 0;
 }
 
-// A "stranded" range is a UOP_RANGE whose axis_id cpu_uop_walk does not
-// iterate: it sets up loop slots only for the ranges in the STORE's addr
-// (uwalk_split_ranges) and the REDUCE axes (uwalk_run_reduce), so any
-// other range reads iter=0 and the kernel computes wrong results.
-// stranded_range_collect_addr gathers the addr axes into a RangeAxisSet.
-#define RANGE_AXIS_CAP 256
-typedef struct {
-  u32   axes[RANGE_AXIS_CAP];
-  u32   n;
-} RangeAxisSet;
-
-static int range_axis_has(RangeAxisSet const *s, u32 aid) {
-  for (u32 i = 0; i < s->n; i++) if (s->axes[i] == aid) return 1;
-  return 0;
-}
-
-static void range_axis_add(RangeAxisSet *s, u32 aid) {
-  if (range_axis_has(s, aid)) return;
-  if (s->n < RANGE_AXIS_CAP) s->axes[s->n++] = aid;
-}
-
-static void stranded_range_collect_addr(RangeAxisSet *iter_axes,
-                                        BufferizeScanVisited *v, Term t,
-                                        u32 depth) {
-  if (depth > MAT_MAX_WALK_DEPTH) return;
-  Term r = term_resolve(t);
-  if (term_tag(r) != TAG_UOP) return;
-  if (bufferize_scan_seen(v, r)) return;
-  u8  op  = term_ext(r);
-  u64 loc = term_val(r);
-  if (op == UOP_RANGE) {
-    u32 aid = (u32)term_val(heap_read(loc + 0));
-    range_axis_add(iter_axes, aid);
-    return;
-  }
-  // A BUFFERIZE is a closed unit with its own closed-range scope, never the
-  // consumer's; the walker reads it as a memory leaf (uwalk_resolve_buf).
-  if (op == UOP_KERNEL || op == UOP_BUFFER || op == UOP_BUFFERIZE) return;
-  u8 ar = uop_arity(op);
-  for (u8 i = 0; i < ar; i++) {
-    stranded_range_collect_addr(iter_axes, v, heap_read(loc + i), depth + 1);
-  }
-}
-
-// Deep strand check, for the inline of a partial realize (topo_sort_boundaries
-// makes a strand fatal).  It descends into nested BUFFERIZEs as if each were
-// inlined, their closed ranges bound, so a free range inside a realized one
-// counts too; a UOP_RANGE that is no such closed range and no enclosing REDUCE
-// axis would strand.  Carrying the bound set down each path is exponential on
-// shared subtrees; the per-node form is memoizable:
-//   RANGE(aid)      { aid }
-//   KERNEL, BUFFER  { }
-//   BUFFERIZE       free_aids(value) minus its closed ranges
-//   REDUCE          free_aids(src) minus its reduce axes
-//   other           the union over the children
-// A node strands iff some aid in free_aids(value) is neither in the consumer's
-// iter set nor fuse-bound.
-typedef struct {
-  UOpMap sets;    // loc -> the node's free-aid set (an owned RangeAxisSet *)
-} StrandFreeCache;
-
-static RangeAxisSet const *strand_free_aids(StrandFreeCache *c, Term t,
-                                            u32 depth, RangeAxisSet *out) {
-  // out is the caller's scratch: a cache hit returns the cached set; otherwise
-  // out is filled, cached as a copy, and the copy returned.
-  out->n = 0;
-  if (depth > MAT_MAX_WALK_DEPTH) return out;
-  Term r = term_resolve(t);
-  if (term_tag(r) != TAG_UOP) return out;
-  u8  op  = term_ext(r);
-  u64 loc = term_val(r);
-  Term hit;
-  if (uop_map_get(&c->sets, (Term)loc, &hit)) return (RangeAxisSet const *)(uintptr_t)hit;
-  if (op == UOP_RANGE) {
-    range_axis_add(out, (u32)term_val(heap_read(loc + 0)));
-  } else if (op == UOP_KERNEL || op == UOP_BUFFER) {
-    // empty
-  } else if (op == UOP_BUFFERIZE) {
-    Term val = uop_bufferize_value(r);
-    if (val != 0) {
-      RangeAxisSet sub;
-      RangeAxisSet const *cs = strand_free_aids(c, val, depth + 1, &sub);
-      // Subtract this BUFFERIZE's closed_ranges (locally bound on inline).
-      RangeAxisSet bound;
-      bound.n = 0;
-      u32 nr = uop_bufferize_n_ranges(r);
-      for (u32 i = 0; i < nr; i++) {
-        Term cr = uop_bufferize_range_at(r, i);
-        if (term_tag(cr) == TAG_UOP && term_ext(cr) == UOP_RANGE)
-          range_axis_add(&bound, (u32)term_val(heap_read(term_val(cr) + 0)));
-      }
-      for (u32 i = 0; i < cs->n; i++)
-        if (!range_axis_has(&bound, cs->axes[i])) range_axis_add(out, cs->axes[i]);
-    }
-  } else if (op == UOP_REDUCE) {
-    Term rt = term_new(0, TAG_UOP, op, loc);
-    Term src = uop_reduce_src(rt);
-    RangeAxisSet sub;
-    RangeAxisSet const *cs = strand_free_aids(c, src, depth + 1, &sub);
-    RangeAxisSet bound;
-    bound.n = 0;
-    u32 n_axes = uop_reduce_n_axes(rt);
-    for (u32 i = 0; i < n_axes; i++) range_axis_add(&bound, uop_reduce_axis(rt, i));
-    for (u32 i = 0; i < cs->n; i++)
-      if (!range_axis_has(&bound, cs->axes[i])) range_axis_add(out, cs->axes[i]);
-  } else {
-    u32 ns = uop_operand_count(r);
-    for (u32 i = 0; i < ns; i++) {
-      RangeAxisSet sub;
-      RangeAxisSet const *cs = strand_free_aids(c, uop_src_at(r, i),
-                                                depth + 1, &sub);
-      for (u32 j = 0; j < cs->n; j++) range_axis_add(out, cs->axes[j]);
-    }
-  }
-  RangeAxisSet *saved = (RangeAxisSet *)malloc(sizeof(RangeAxisSet));
-  if (saved != NULL) {
-    *saved = *out;
-    (void)uop_map_put(&c->sets, (Term)loc, (Term)(uintptr_t)saved);
-    return saved;
-  }
-  return out;
-}
-
-static int bufferize_strand_check_deep(RangeAxisSet const *iter,
-                                       StrandFreeCache *c, Term t) {
-  RangeAxisSet scratch;
-  RangeAxisSet const *free = strand_free_aids(c, t, 0, &scratch);
-  for (u32 i = 0; i < free->n; i++) {
-    u32 aid = free->axes[i];
-    if (range_axis_has(iter, aid)) continue;
-    // A hash-cons-aliased REDUCE or realized-scope axis from a disjoint scope
-    // is bound when the fusing conv-backward product splices into its
-    // contraction reduce: not stranded.
-    if (rangeify_unified_aid_is_fuse_bound(aid)) continue;
-    return 1;
-  }
-  return 0;
-}
-
-// The loc-keyed free-aid cache of bufferize_strand_check_deep, opened for
-// every kernel emission: a map, so it costs the nodes it caches, not the heap.
-static void strand_free_cache_open(StrandFreeCache *c) {
-  memset(c, 0, sizeof *c);
-}
-
-static void strand_free_cache_close(StrandFreeCache *c) {
-  for (u32 i = 0; i < c->sets.cap; i++) {
-    if (c->sets.keys[i] != 0) {
-      free((void *)(uintptr_t)c->sets.vals[i]);
-    }
-  }
-  uop_map_free(&c->sets);
-}
-
-// Would inlining this BUFFERIZE strand a range in its consumer?  A free
-// UOP_RANGE in its value that is no closed range and no enclosing REDUCE axis
-// stays free after the inline (the partial conv _pool reshapes).  c is the
-// caller's free-aid cache, shared across the boundary scan so each node is
-// computed once.
-static int bufferize_value_would_strand_c(Term buf, u32 node_idx,
-                                          StrandFreeCache *c) {
-  if (term_tag(buf) != TAG_UOP || term_ext(buf) != UOP_BUFFERIZE) return 0;
-  Term v = uop_bufferize_value(buf);
-  if (v == 0) return 0;
-  BufferizeScanArena arena;
-  BufferizeScanVisited av;
-  bufferize_scan_open(&av, &arena);
-  RangeAxisSet iter_axes;
-  iter_axes.n = 0;
-  // The bound set is the iteration the consumer threads in on inline: every
-  // RANGE across the node's out_rngs, not only its closed ranges.  A _pool
-  // reshape's value carries the consumer's output-position ranges free, and the
-  // consuming conv reduce iterates exactly those, so they are not stranded.
-  u32 ond = rangeify_unified_out_ndim_at(node_idx);
-  for (u32 a = 0; a < ond; a++) {
-    Term r = rangeify_unified_out_rng_at(node_idx, a);
-    if (r == 0) continue;
-    BufferizeScanVisited iv;
-    bufferize_scan_fresh(&iv, &av);
-    stranded_range_collect_addr(&iter_axes, &iv, r, 0);
-  }
-  u32 nr = uop_bufferize_n_ranges(buf);
-  for (u32 i = 0; i < nr; i++) {
-    Term cr = uop_bufferize_range_at(buf, i);
-    if (term_tag(cr) == TAG_UOP && term_ext(cr) == UOP_RANGE)
-      range_axis_add(&iter_axes, (u32)term_val(heap_read(term_val(cr) + 0)));
-  }
-  int rc = bufferize_strand_check_deep(&iter_axes, c, v);
-  bufferize_scan_close(&arena);
-  return rc;
-}
-
 // Compute the static numel of a UOP_BUFFER (product of dims).  Returns
 // 0 if t is not a UOP_BUFFER.
 static u64 uop_buffer_numel(Term t) {
@@ -2837,104 +2499,9 @@ static char const *bypass_dbg_op_name(u8 op) {
   }
 }
 
-// 1 iff a direct consumer of producer_loc is a UOP_SHRINK with a nonzero begin.
-// A realized_full view boundary with a collapsed unit axis fails the nr == ond
-// gate and would be inlined, and the inline drops the SHRINK's begin on the
-// collapsed axis (a head split `qkv[:,:,i]` reads slice 0 for every i).
-// Realized, the consumer indexes it at its own offset, as tinygrad indexes a
-// realized STAGE (schedule/indexing.py:82-93).
-static int boundary_has_offset_shrink_consumer(u64 producer_loc) {
-  u64 cons[8];
-  u32 nc = bufferize_consumers_for_loc(producer_loc, cons, 8);
-  if (nc > 8) nc = 8;
-  for (u32 c = 0; c < nc; c++) {
-    u32 cidx = bufferize_info_find(cons[c]);
-    if (cidx == 0xFFFFFFFFu || BUFFERIZE_NODES[cidx].op != UOP_SHRINK) continue;
-    u64 cloc = cons[c];
-    u32 ndim = (u32)term_val(heap_read(cloc + 1));
-    if (ndim > MAX_DIM) ndim = MAX_DIM;
-    for (u32 a = 0; a < ndim; a++) {
-      if ((u32)term_val(heap_read(cloc + 2 + 2 * a)) != 0) return 1;  // nonzero begin
-    }
-  }
-  return 0;
-}
-
-// 1 iff some out axis of node i is a collapsed unit axis: its out_rng is no
-// UOP_RANGE (ru_new_range makes a size-1 axis CONST(0)).  Such a node has fewer
-// closed ranges than out_ndim purely from the collapse, so the nr == ond
-// effectively-full gate fails although it is a full realize.
-static int boundary_has_collapsed_unit_axis(u32 node_idx) {
-  u32 ond = rangeify_unified_out_ndim_at(node_idx);
-  for (u32 a = 0; a < ond; a++) {
-    Term r = rangeify_unified_out_rng_at(node_idx, a);
-    if (term_tag(r) != TAG_UOP || term_ext(r) != UOP_RANGE) return 1;
-  }
-  return 0;
-}
-
-// 1 iff node i's only collapsed unit axis is its leading one: the M == 1 matmul
-// input `{1, K}` (a decode LM head's input).  A trailing keepdim unit axis
-// (`{..., 1}`, a softmax or layer-norm denominator) is excluded and keeps its
-// realize treatment; `{1, K}` is the only collapse shape whose store_root and
-// consumer read are exercised here.
-static int boundary_collapsed_unit_is_leading_only(u32 node_idx) {
-  u32 ond = rangeify_unified_out_ndim_at(node_idx);
-  if (ond < 2) return 0;
-  Term r0 = rangeify_unified_out_rng_at(node_idx, 0);
-  if (term_tag(r0) == TAG_UOP && term_ext(r0) == UOP_RANGE) return 0; // axis0 not collapsed
-  for (u32 a = 1; a < ond; a++) {
-    Term r = rangeify_unified_out_rng_at(node_idx, a);
-    if (term_tag(r) != TAG_UOP || term_ext(r) != UOP_RANGE) return 0;  // a trailing collapse
-  }
-  return 1;
-}
-
-// Walk the consumer chain forward from producer_loc and return 1 iff it reaches
-// a UOP_REDUCE (its loc in out_reduce_loc).  That reduce reads the producer's
-// value in its body, so inlining the producer recomputes it per output element.
-// Compare tinygrad's buffer_in_reduce (schedule/rangeify.py:87-96), which keeps
-// a STAGE whose value holds a reduce that reads a buffer.
-static int boundary_feeds_reduce_consumer(u64 producer_loc, u32 depth,
-                                          u64 *out_reduce_loc) {
-  if (depth > 32) return 0;
-  u64 cons[8];
-  u32 nc = bufferize_consumers_for_loc(producer_loc, cons, 8);
-  if (nc > 8) nc = 8;
-  for (u32 c = 0; c < nc; c++) {
-    u32 cidx = bufferize_info_find(cons[c]);
-    if (cidx == 0xFFFFFFFFu) continue;
-    u8 cop = BUFFERIZE_NODES[cidx].op;
-    if (cop == UOP_REDUCE) { if (out_reduce_loc) *out_reduce_loc = cons[c]; return 1; }
-    // Recurse through every other consumer but a KERNEL, which is its own
-    // realized boundary.
-    if (cop == UOP_KERNEL) continue;
-    if (boundary_feeds_reduce_consumer(cons[c], depth + 1, out_reduce_loc)) return 1;
-  }
-  return 0;
-}
-
-// 1 iff the consuming reduce is a 2-D conv weight gradient against a
-// collapsed-batch (B == 1) activation: its body rank exceeds the producer's by
-// 3 or more (the _pool unfold adds C_in, kH, kW) and still has a size-1 axis.
-// That reduce reads overlapping windows of the activation, so inlining
-// recomputes it at every window offset with the CONST(0) batch baked in and
-// mis-reduces.  Every other collapsed-axis reduce must inline: a matmul adds
-// one axis, attention at most two, a statistics reduce none, a 1x1 conv one.
-// tinygrad also collapses a size-1 range to CONST(0)
-// (schedule/indexing.py:18-21).
-static int reduce_is_conv_weight_grad(u64 reduce_loc, u32 node_ndim) {
-  if (reduce_loc == 0) return 0;
-  Term rterm = term_new(0, TAG_UOP, UOP_REDUCE, reduce_loc);
-  Term body = uop_reduce_src(rterm);
-  Shape bsh = {0};
-  if (!term_shape_in(body, 0, &bsh)) return 0;
-  if (bsh.ndim < node_ndim + 3) return 0;       // not a 2-D conv unfold (C_in,kH,kW)
-  for (u32 d = 0; d < bsh.ndim; d++)
-    if (bsh.dims[d] == 1) return 1;              // genuine size-1 (collapsed) axis threaded in
-  return 0;
-}
-
+// BOUNDARY_ORDER: the nodes the unified pass gave a kernel
+// (rangeify_unified_bufferize_at), in the fire sequence, which is the dispatch
+// order (see BOUNDARY_FIRE_SEQ).
 static void topo_sort_boundaries(Term root) {
   BOUNDARY_ORDER_LEN = 0;
   boundary_hash_clear();
@@ -2943,80 +2510,19 @@ static void topo_sort_boundaries(Term root) {
   for (u32 i = 0; i < BUFFERIZE_NODES_CAP; i++)
     BOUNDARY_DEPTH[i] = BOUNDARY_DEPTH_INVALID;
   boundary_depth_rec(term_val(root));
-  // BOUNDARY_ORDER follows the fire sequence, the dispatch order (see
-  // BOUNDARY_FIRE_SEQ).
   boundary_compute_fire_seq(root);
 
   struct { u64 loc; u32 depth; u32 seq; Term buf; } items[BOUNDARY_ORDER_CAP];
   u32 n = 0;
-  // One free-aid cache for the whole scan: free_aids does not depend on the
-  // consumer, so a node shared by many candidates is computed once.
-  StrandFreeCache strand_cache;
-  strand_free_cache_open(&strand_cache);
   for (u32 i = 0; i < BUFFERIZE_NODES_LEN && n < BOUNDARY_ORDER_CAP; i++) {
-    // Only a node the unified pass gave a UOP_BUFFERIZE can be a boundary; the
-    // rest were inlined by the consumer-divergence walk or are movement nodes
-    // forwarding to a producer's BUFFERIZE.
     Term buf = rangeify_unified_bufferize_at(i);
     if (buf == 0) continue;
-    // A boundary is a node classify realized for a reason
-    // ru_seed_boundary_holds keeps (agreeing with the rangeify realize-map
-    // seed), or a rangeify-realized node that is effectively full and must be
-    // read, since inlining it re-derives the producer (a conv backward's
-    // relu(conv1)).  Any other rangeify-realized node inlines into its
-    // consumer, and one that would strand a range is fatal.  Clean partial
-    // realizes (softmax denominator, layer-norm mean broadcasts) keep their
-    // fusion.
-    int classify_real = BUFFERIZE_NODES[i].realized
-                     && ru_seed_boundary_holds(BUFFERIZE_NODES[i].reasons);
-    if (!classify_real) {
-      u32 nr  = uop_bufferize_n_ranges(buf);
-      u32 ond = rangeify_unified_out_ndim_at(i);
-      // Effectively full: every axis closed (nr == ond), or a realize whose
-      // collapsed unit axis puts nr below ond and that must still be read:
-      //   0. an activation collapsed only on its leading axis (`{1, K}`)
-      //      feeding a matmul reduce: the matmul reads a clean `{1, K}` buffer
-      //      (BLAS) instead of recomputing the producer chain per output
-      //      column.  A trailing keepdim unit axis stays fused (realizing it
-      //      breaks attention's backward parity).
-      //   1. a full realize a SHRINK with a nonzero begin reads (a head-split
-      //      offset), which an inline would drop
-      //      (boundary_has_offset_shrink_consumer).
-      //   2. a collapsed-axis activation feeding a conv weight-gradient reduce
-      //      (reduce_is_conv_weight_grad).
-      // tinygrad keeps a STAGE whose value holds a reduce that reads a buffer
-      // (buffer_in_reduce, schedule/rangeify.py:87-96).
-      u64 rloc = 0, mmloc = 0;
-      int unitmm = (nr > 0 && nr < ond
-                    && boundary_collapsed_unit_is_leading_only(i)
-                    && boundary_feeds_reduce_consumer(
-                         BUFFERIZE_NODES[i].loc, 0, &mmloc)
-                    && bufferize_uop_is_matmul(mmloc));
-      int effectively_full = (ond > 0 && nr == ond)
-                          || unitmm
-                          || (rangeify_unified_realized_full_at(i)
-                              && boundary_has_offset_shrink_consumer(
-                                   BUFFERIZE_NODES[i].loc))
-                          || (nr > 0 && nr < ond
-                              && boundary_has_collapsed_unit_axis(i)
-                              && boundary_feeds_reduce_consumer(
-                                   BUFFERIZE_NODES[i].loc, 0, &rloc)
-                              && reduce_is_conv_weight_grad(rloc, ond));
-      if (!rangeify_unified_is_realized(i)) continue;
-      if (!effectively_full) {
-        if (bufferize_value_would_strand_c(buf, i, &strand_cache)) {
-          thvm_fatal("boundary scan: inlining a partial realize would strand a range");
-        }
-        continue;
-      }
-    }
     items[n].loc   = BUFFERIZE_NODES[i].loc;
     items[n].depth = BOUNDARY_DEPTH[i];
     items[n].seq   = BOUNDARY_FIRE_SEQ[i];
     items[n].buf   = buf;
     n++;
   }
-  strand_free_cache_close(&strand_cache);
   // Sort by fire sequence (execution order).  Boundaries the DFS did not reach
   // (orphan preserved tensors) keep 0xFFFFFFFF and sort last, by depth and loc.
   for (u32 i = 1; i < n; i++) {
@@ -3041,32 +2547,11 @@ static void topo_sort_boundaries(Term root) {
     BOUNDARY_ORDER[idx] = items[i].loc;
     BOUNDARY_BUFFERIZE_TERM[idx] = items[i].buf;
     boundary_hash_insert(items[i].loc, idx);
-    // Index the BUFFERIZE Term and its value for the per-kernel rewrite's
-    // lookups.
-    {
-      Term bt  = items[i].buf;
-      Term val = (bt != 0 && term_tag(bt) == TAG_UOP && term_ext(bt) == UOP_BUFFERIZE)
-               ? uop_bufferize_value(bt) : 0;
-      boundary_buf_hash_insert(bt, val, idx);
-    }
+    boundary_buf_hash_insert(items[i].buf, idx);
   }
   // Last-reader positions for the arena planner, once BOUNDARY_ORDER and the
   // loc hash are final.
   boundary_compute_last_use_pos();
-}
-
-// Sort the boundaries, then record each one's unified-pass UOP_BUFFERIZE
-// (RU_BUFFERIZE_TERM) in BOUNDARY_BUFFERIZE_TERM, the value
-// topo_sort_boundaries already stored, for emit_kernel_for_boundary.
-// BUFFERIZE_NODES.realized is left unchanged.
-static void topo_sort_buffers_unified(Term root) {
-  topo_sort_boundaries(root);
-  for (u32 i = 0; i < BOUNDARY_ORDER_LEN; i++) {
-    u32 idx = bufferize_info_find(BOUNDARY_ORDER[i]);
-    BOUNDARY_BUFFERIZE_TERM[i] = (idx != 0xFFFFFFFFu)
-                                    ? rangeify_unified_bufferize_at(idx)
-                                    : 0;
-  }
 }
 
 // The boundary order, for tests.
@@ -5585,7 +5070,7 @@ fn Term thvm_materialize(Term term) {
 
   split_reduceop(term);
   bufferize_classify(term);
-  topo_sort_buffers_unified(term);
+  topo_sort_boundaries(term);
   mem_plan_reset();
   // Arena offsets for the plannable boundaries (tinygrad runs
   // memory_plan_rewrite on the linear schedule before it executes,

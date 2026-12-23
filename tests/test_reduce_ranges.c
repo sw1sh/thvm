@@ -37,7 +37,7 @@ static int slots_match_leaves(Term root) {
   Term reds[2] = { sum_of(root), max_of(root) };
   for (u32 r = 0; r < 2; r++) {
     Term rng = uop_reduce_range(reds[r], 0);
-    if (ru_find_axis_range(uop_reduce_src(reds[r]), uop_range_axis_id(rng), 0) != rng) {
+    if (ru_find_axis_range(uop_reduce_src(reds[r]), uop_range_axis_id(rng)) != rng) {
       return 0;
     }
   }
@@ -71,7 +71,7 @@ static void test_rangeify_builds_the_ranges(void) {
     CHECK_EQ(uop_range_axis_type(r), KAX_REDUCE);
     CHECK_EQ(uop_range_extent(r), i == 0 ? 3 : 5);
     CHECK_EQ(uop_reduce_axis(red, i), uop_range_axis_id(r));
-    CHECK(ru_find_axis_range(uop_reduce_src(red), uop_range_axis_id(r), 0) == r);
+    CHECK(ru_find_axis_range(uop_reduce_src(red), uop_range_axis_id(r)) == r);
   }
 }
 
@@ -156,8 +156,8 @@ static void test_each_reduce_owns_its_axes(void) {
   for (u32 t = 0; t < 2; t++) {
     Term red = t == 0 ? a : b;
     Term rng = uop_reduce_range(red, 0);
-    CHECK(ru_find_axis_range(uop_reduce_src(red), uop_range_axis_id(rng), 0) == rng);
-    CHECK(ru_find_axis_range(uop_reduce_src(red), 5 - uop_range_axis_id(rng), 0) == 0);
+    CHECK(ru_find_axis_range(uop_reduce_src(red), uop_range_axis_id(rng)) == rng);
+    CHECK(ru_find_axis_range(uop_reduce_src(red), 5 - uop_range_axis_id(rng)) == 0);
   }
   // An AFTER root keeps its stores, each with axes of its own.
   Term after = uop_after(twin_root(), nested_root());

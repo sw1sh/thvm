@@ -12,7 +12,7 @@
 static Term kernel_reduce_multi(u32 kind, u32 n, u32 const *axes, Term src) {
   Term ranges[MAX_DIM];
   for (u32 i = 0; i < n; i++) {
-    ranges[i] = ru_find_axis_range(src, axes[i], 0);
+    ranges[i] = ru_find_axis_range(src, axes[i]);
     if (ranges[i] == 0) thvm_fatal("kernel_reduce: src does not read the axis");
   }
   return uop_reduce_ranges(kind, n, ranges, src);
@@ -56,6 +56,23 @@ static u32 rangeify_unified_range_idx_counter(void) { return RU_RANGE_IDX_COUNTE
 static int rangeify_unified_has_ranges_at(u32 node_idx) {
   if (node_idx >= BUFFERIZE_NODES_LEN) return 0;
   return RU_RANGE_MAP[node_idx].has_ranges ? 1 : 0;
+}
+
+static u32 rangeify_unified_out_ndim_at(u32 node_idx) {
+  return node_idx < BUFFERIZE_NODES_LEN ? RU_RANGE_MAP[node_idx].out_ndim : 0;
+}
+
+static Term rangeify_unified_out_rng_at(u32 node_idx, u32 axis) {
+  return node_idx < BUFFERIZE_NODES_LEN && axis < RU_MAX_AXES ? RU_RANGE_MAP[node_idx].out_rngs[axis] : 0;
+}
+
+static int rangeify_unified_realized_full_at(u32 node_idx) {
+  return node_idx < BUFFERIZE_NODES_LEN && RU_REALIZE_MAP[node_idx].realized_full;
+}
+
+static int rangeify_unified_is_realized(u32 node_idx) {
+  return node_idx < BUFFERIZE_NODES_LEN
+      && (RU_REALIZE_MAP[node_idx].realized_full || RU_REALIZE_MAP[node_idx].realized_partial);
 }
 
 static u32 rangeify_unified_reduce_n_ranges_at(u32 node_idx) {

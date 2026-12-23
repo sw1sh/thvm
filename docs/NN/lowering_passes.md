@@ -87,14 +87,15 @@ and REDUCE (output of a reduce that can't fuse into the consumer's
 loop) are seeds.  Named rewrite rules then promote or remove buffer
 boundaries.
 
-The unified rangeify walk then writes one `UOP_BUFFERIZE` term and
-one store root per boundary (`rangeify_unified_store_root_at`), which
-the lift reads.  A consumer reads a boundary through a `UOP_INDEX`, one
-index per axis (tinygrad's `STAGE.index(*src_rngs)`,
-`schedule/indexing.py:93`).  Emission turns it into an `INDEX_E` of a
-kernel input at the row-major address of those indices, or, when the
-boundary became no kernel, into its value with each closed range
-replaced by the index of its axis.
+The unified rangeify walk then decides which realized nodes get a kernel
+(`ru_node_is_kernel`), and writes one `UOP_BUFFERIZE` term and one store root for
+each (`rangeify_unified_store_root_at`), which the lift reads.  A consumer reads a
+kernel through a `UOP_INDEX`, one index per axis (tinygrad's
+`STAGE.index(*src_rngs)`, `schedule/indexing.py:93`), and emission turns that into
+an `INDEX_E` of a kernel input at the row-major address of the indices.  A
+consumer reads any other node as its value, the node's ranges replaced by the
+consumer's indices (`ru_read_node`, tinygrad's `substitute`,
+`schedule/rangeify.py:101-102`).
 
 A pending write, `ASSIGN(dst, src)`, is no boundary: wnf fires it
 (`interact_assign`) once its src is a tensor.  Before the classifier

@@ -1019,7 +1019,7 @@ typedef struct KernelEntry {
   // gc_evacuate_side_tables (heap/collect.c).
   //
   // The topo walker selects this kernel's boundary from
-  // RU_BUFFERIZE_TERM[] (the unified-pass main-heap UOP_BUFFERIZE node)
+  // rangeify_unified_bufferize_at (the unified-pass main-heap UOP_BUFFERIZE)
   // and stashes it here. Mirror source: tinygrad/schedule/indexing.py:77
   // (the BUFFERIZE node consumed by create_kernel via the lowered DAG).
   // Heap-resident; gc_evacuate_side_tables walks it.
