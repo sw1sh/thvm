@@ -195,8 +195,7 @@ TConv2DIm2ColBatchedPool[inputArg_TTerm, weights_TTerm, bias_TTerm] := Module[{i
 ]
 
 (* TMaxPool2d[x, k] - non-overlapping k x k max-pool over the last two
-   axes (tinygrad's max_pool2d, src/nn/max_pool2d.c): windows that tile the
-   input are a reshape the max reduces. *)
+   axes (tinygrad's max_pool2d, src/nn/max_pool2d.c). *)
 TMaxPool2d[x_TTerm] := TMaxPool2d[x, 2]
 TMaxPool2d[x_TTerm, k_Integer] := nnCall[TMaxPool2d, "max_pool2d", {x}, {k, k, k, k, 1, 1}]
 
