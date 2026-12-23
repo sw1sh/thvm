@@ -331,11 +331,10 @@ static void metal_submit_if_standalone(id<MTLCommandBuffer> cmd) {
 }
 
 // Forward decls for the JIT counters: definitions live inside the
-// METAL_JIT_CACHE block further down, but metal_init / metal_shutdown
+// METAL_JIT_PSOS block further down, but metal_init / metal_shutdown
 // (defined just below) need to read and reset them.
 static u64 METAL_JIT_BUILD_HITS;
 static u64 METAL_JIT_BUILD_MISSES;
-static u64 METAL_JIT_BUILD_BYPASS;
 static u64 METAL_JIT_BUILD_COMPILE_US;
 // Persistent on-disk PSO cache counters.  Disk-hit = MTLBinaryArchive
 // load + pipeline-state-from-archive succeeded (avoided AIR->GPU
@@ -1756,10 +1755,9 @@ static void metal_shutdown(void) {
   // metal_init below.
   if (getenv("THVM_METAL_JIT_STATS")) {
     fprintf(stderr,
-            "thvm: metal_jit stats -- hits=%llu misses=%llu bypass=%llu compile_us=%llu\n",
+            "thvm: metal_jit stats -- hits=%llu misses=%llu compile_us=%llu\n",
             (unsigned long long)METAL_JIT_BUILD_HITS,
             (unsigned long long)METAL_JIT_BUILD_MISSES,
-            (unsigned long long)METAL_JIT_BUILD_BYPASS,
             (unsigned long long)METAL_JIT_BUILD_COMPILE_US);
   }
   // Persistent PSO cache stats: separate env-var so bench scripts can
@@ -1780,10 +1778,9 @@ static void metal_shutdown(void) {
             (unsigned long long)METAL_LIB_CACHE_BYTES_R,
             (unsigned long long)METAL_LIB_CACHE_BYTES_W);
     fprintf(stderr,
-            "thvm: metal_jit_build stats -- hits=%llu misses=%llu bypass=%llu compile_ms=%llu\n",
+            "thvm: metal_jit_build stats -- hits=%llu misses=%llu compile_ms=%llu\n",
             (unsigned long long)METAL_JIT_BUILD_HITS,
             (unsigned long long)METAL_JIT_BUILD_MISSES,
-            (unsigned long long)METAL_JIT_BUILD_BYPASS,
             (unsigned long long)(METAL_JIT_BUILD_COMPILE_US / 1000));
     fprintf(stderr,
             "thvm: metal_zerocopy stats -- wraps=%llu fault_MB=%llu fault_ms=%llu\n",
@@ -1858,25 +1855,20 @@ static void metal_shutdown(void) {
 // PSO cache shared by metal_tile_jit_build (UOp-DAG renderer path).
 // Compiles render_uop output to an MTLLibrary at first dispatch and
 // caches the resulting MTLComputePipelineState by program hash.
-// Open-addressing cache layout matches src/backend/cpu/jit.c.
 //
 // Cache miss: cg_emit_tile_metal -> [MTLDevice newLibraryWithSource:
 //   options:error:] -> [lib newFunctionWithName:@"k"] ->
-//   [device newComputePipelineStateWithFunction:].  The PSO lives in
-//   METAL_JIT_PSOS (ARC strong) so it survives the cache slot's
-//   weak-style id<MTLComputePipelineState> reference.
+//   [device newComputePipelineStateWithFunction:].  METAL_JIT_PSOS holds
+//   every PSO until shutdown, as tinygrad's compiled programs do: an
+//   indirect command buffer (metal_graph_build) does not retain the PSOs of
+//   its commands, and a later PSO takes the place of a freed one.
 //
 // Buffer-binding convention (matches render_uop's prologue):
 //   buffer(0)              : output (device float *)
 //   buffer(1..1+n_in-1)    : inputs (device const float *)
 // Dispatch shape comes from cg_tile_metal_dispatch_shape.
 
-#define METAL_JIT_CACHE_CAP 256
-typedef struct {
-  u64 key;   // 0 = empty
-} MetalJitSlot;
-static MetalJitSlot                METAL_JIT_CACHE[METAL_JIT_CACHE_CAP];
-static id<MTLComputePipelineState> METAL_JIT_PSOS [METAL_JIT_CACHE_CAP];
+static NSMutableDictionary<NSNumber *, id<MTLComputePipelineState>> *METAL_JIT_PSOS;
 
 // Per-process counters for the JIT pipeline.  Storage forward-declared
 // near metal_init; metal_tile_jit_build (UOp-DAG renderer path) bumps
@@ -1884,7 +1876,6 @@ static id<MTLComputePipelineState> METAL_JIT_PSOS [METAL_JIT_CACHE_CAP];
 fn void thvm_metal_jit_counters_reset(void) {
   METAL_JIT_BUILD_HITS        = 0;
   METAL_JIT_BUILD_MISSES      = 0;
-  METAL_JIT_BUILD_BYPASS      = 0;
   METAL_JIT_BUILD_COMPILE_US  = 0;
   METAL_JIT_BUILD_DISK_HITS   = 0;
   METAL_JIT_BUILD_DISK_MISSES = 0;
@@ -1899,10 +1890,14 @@ fn void thvm_metal_jit_counters_reset(void) {
 // Forward-declared as metal_jit_cache_reset_impl above; called from
 // metal_shutdown so the next metal_init starts with a clean slate.
 static void metal_jit_cache_reset_impl(void) {
-  for (u32 i = 0; i < METAL_JIT_CACHE_CAP; i++) {
-    METAL_JIT_CACHE[i].key = 0;
-    METAL_JIT_PSOS [i]     = nil;
+  METAL_JIT_PSOS = nil;
+}
+
+static void metal_jit_cache_put(u64 key, id<MTLComputePipelineState> pso) {
+  if (METAL_JIT_PSOS == nil) {
+    METAL_JIT_PSOS = [NSMutableDictionary dictionary];
   }
+  METAL_JIT_PSOS[@(key)] = pso;
 }
 
 // === Persistent on-disk PSO cache =====================================
@@ -2181,23 +2176,10 @@ u64 thvm_metal_jit_compile_us(void)         { return METAL_JIT_BUILD_COMPILE_US;
 // Drop just the in-memory PSO cache (simulating a fresh process for
 // the test); leaves on-disk files intact.  Public so test code can
 // drive a synthetic warm-restart without metal_shutdown nilling the
-// device.
+// device.  The graphs go too: their commands name those PSOs.
 void thvm_metal_jit_drop_in_memory_psos(void) {
+  metal_graph_cache_reset_impl();
   metal_jit_cache_reset_impl();
-}
-
-// Open-addressing probe: returns the slot the key lives in, or the
-// first empty slot the key could be installed into.  NULL only on
-// table-full (which we treat as cache-bypass below).
-static u32 metal_jit_lookup_idx(u64 key) {
-  u32 h = (u32)(key ^ (key >> 32));
-  h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
-  for (u32 probe = 0; probe < METAL_JIT_CACHE_CAP; probe++) {
-    u32 i = (h + probe) & (METAL_JIT_CACHE_CAP - 1);
-    if (METAL_JIT_CACHE[i].key == key) return i;
-    if (METAL_JIT_CACHE[i].key == 0)   return i;
-  }
-  return (u32)-1;
 }
 
 static u32 metal_tendesc_strided_index(TenDesc const *t, u32 flat_idx);
@@ -2879,14 +2861,8 @@ static id<MTLComputePipelineState> metal_tile_jit_build(KernelEntry const *ke,
   }
   (void)from_disk;
   METAL_JIT_BUILD_COMPILE_US += cg_now_us() - t0;
-  u32 idx = metal_jit_lookup_idx(key);
-  if (idx != (u32)-1) {
-    METAL_JIT_CACHE[idx].key = key;
-    METAL_JIT_PSOS [idx]     = pso;
-    METAL_JIT_BUILD_MISSES++;
-  } else {
-    METAL_JIT_BUILD_BYPASS++;
-  }
+  metal_jit_cache_put(key, pso);
+  METAL_JIT_BUILD_MISSES++;
   return pso;
 }
 
@@ -3014,10 +2990,10 @@ static int metal_tile_jit_encode(KernelEntry *ke,
 
 static id<MTLComputePipelineState> metal_tile_jit_pipeline(KernelEntry *ke) {
   u64 key = metal_tile_jit_hash(ke);
-  u32 idx = metal_jit_lookup_idx(key);
-  if (idx != (u32)-1 && METAL_JIT_CACHE[idx].key == key) {
+  id<MTLComputePipelineState> pso = METAL_JIT_PSOS[@(key)];
+  if (pso != nil) {
     METAL_JIT_BUILD_HITS++;
-    return METAL_JIT_PSOS[idx];
+    return pso;
   }
   return metal_tile_jit_build(ke, key);
 }
@@ -3041,8 +3017,7 @@ static id<MTLComputePipelineState> metal_tile_jit_pipeline(KernelEntry *ke) {
 // dispatch_apply.  newLibraryWithSource: / MTLCodeGenService / newComputePipe-
 // lineStateWithFunction: are all thread-safe and run off the GPU command
 // stream, so N shaders compile in one ncores-wide pass.  The PSOs are then
-// installed serially into METAL_JIT_CACHE (open-addressing table; single
-// writer), so the subsequent serial dispatch loop is all cache hits.
+// installed serially into METAL_JIT_PSOS (single writer), so the subsequent serial dispatch loop is all cache hits.
 //
 // Idempotent + hash-keyed: re-calling with the growing kernel range each
 // realize iteration only ever compiles not-yet-cached shaders, and the
@@ -3059,8 +3034,8 @@ typedef struct {
 
 // Build the MTLLibrary + MTLComputePipelineState for one job's already-
 // rendered MSL.  This is metal_tile_jit_build's compile half, factored out so
-// it can run on a worker thread WITHOUT touching the shared METAL_JIT_CACHE
-// table (the caller installs serially).  Thread-safe: each Metal compile API
+// it can run on a worker thread WITHOUT touching the shared METAL_JIT_PSOS
+// (the caller installs serially).  Thread-safe: each Metal compile API
 // is independent + the disk caches are per-key files (atomic tmp+rename).
 static id<MTLComputePipelineState>
 metal_precompile_build_one(u64 key, char const *src) {
@@ -3141,8 +3116,7 @@ void thvm_metal_precompile_range(u32 kid_lo, u32 kid_hi) {
 
     u64 key = metal_tile_jit_hash(ke);
     // Already resolved in the in-memory PSO cache?  Skip.
-    u32 idx = metal_jit_lookup_idx(key);
-    if (idx != (u32)-1 && METAL_JIT_CACHE[idx].key == key) continue;
+    if (METAL_JIT_PSOS[@(key)] != nil) continue;
 
     // De-dup the batch by hash (two structurally-identical kernels share a
     // PSO; compile once).
@@ -3188,11 +3162,7 @@ void thvm_metal_precompile_range(u32 kid_lo, u32 kid_hi) {
     free(jobs[i].src);
     jobs[i].src = NULL;
     if (jobs[i].pso == nil) continue;
-    u32 idx = metal_jit_lookup_idx(jobs[i].key);
-    if (idx == (u32)-1) continue;     // table full; lazy path handles it
-    if (METAL_JIT_CACHE[idx].key == jobs[i].key) continue;  // raced -> already in
-    METAL_JIT_CACHE[idx].key = jobs[i].key;
-    METAL_JIT_PSOS [idx]     = jobs[i].pso;
+    metal_jit_cache_put(jobs[i].key, jobs[i].pso);
     installed++;
   }
 
@@ -4495,9 +4465,9 @@ static u64 metal_custom_key(KernelEntry const *ke) {
   return h | (1ULL << 63);
 }
 
-// Open-addressing probe (matches metal_jit_lookup_idx): the slot the key
-// lives in, or the first empty slot it could install into.  (u32)-1 only on
-// table-full (treated as cache-bypass; rebuild every dispatch, still sound).
+// Open-addressing probe: the slot the key lives in, or the first empty slot it
+// could install into.  (u32)-1 only on table-full (treated as cache-bypass;
+// rebuild every dispatch, still sound: the encoder retains the pipeline).
 static u32 metal_custom_lookup_idx(u64 key) {
   u32 h = (u32)(key ^ (key >> 32));
   h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
@@ -5229,8 +5199,7 @@ extern char *thvm_aot_metal_emit(uint32_t def_id, const char *name);
 
 #define AOT_METAL_PSO_CAP 32
 // Parallel arrays so ARC retains the PSO via the strong array slot
-// (file-static id arrays are __strong by default).  Mirrors the
-// METAL_JIT_CACHE / METAL_JIT_PSOS pattern above.
+// (file-static id arrays are __strong by default).
 static uint64_t                    AOT_METAL_PSO_HASHES[AOT_METAL_PSO_CAP];
 static id<MTLComputePipelineState> AOT_METAL_PSO_OBJS  [AOT_METAL_PSO_CAP];
 static uint32_t                    AOT_METAL_PSO_N = 0;

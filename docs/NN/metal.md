@@ -159,8 +159,11 @@ files.
 - **Single device.** One default `MTLDevice` selected at init.
 - **Shader specialisation constants.** All shapes pack into the arg
   buffer; no recompilation per call.
-- **Standard command encoders.** Indirect command buffers are not
-  used.
+- **Command encoders.** A realize encodes each kernel on a compute command
+  encoder. A TinyJit replay of up to 256 kernels runs one indirect command
+  buffer recorded at its first replay (`metal_graph_build`). Such a buffer does
+  not retain the pipelines its commands name, so the backend keeps every
+  pipeline it built until it shuts down (`METAL_JIT_PSOS`).
 - **Dtypes.** The generated MSL of the tile path takes the dtypes
   `rmu_msl_type_name` maps (f32, f16, bf16, fp8 bytes, i8 / u8 / i32 /
   i64); the shader-library DAG encoder takes f32 and i32 only
