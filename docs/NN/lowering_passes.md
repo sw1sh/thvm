@@ -95,9 +95,20 @@ and REDUCE (output of a reduce that can't fuse into the consumer's
 loop) are seeds.  Named rewrite rules then promote or remove buffer
 boundaries.
 
-The unified rangeify walk then decides which realized nodes get a kernel
-(`ru_node_is_kernel`), and writes one `UOP_BUFFERIZE` term and one store root for
-each (`rangeify_unified_store_root_at`), which emission reads.  A consumer reads a
+The unified rangeify walk then gives each node its ranges and realizes more nodes,
+as tinygrad does (`schedule/indexing.py:189-320`): one whose readers index it
+differently, and an elementwise op or a REDUCE with ranges that an EXPAND above it
+ended (an elementwise op right below the EXPAND hands them on to its sources).  A
+realized node keeps its buffer only if recomputing it costs something
+(`ru_keeps_buffer`, tinygrad's `remove_bufferize`, `schedule/rangeify.py:46-102`):
+it reads more than three buffers, or holds a REDUCE of one.  A seed keeps its buffer
+too, and so does a computed operand of a matmul or a convolution
+(`rb_is_contraction`), which BLAS and the GPU tile kernels read.  Where the device
+limits a kernel's buffers (Metal, 31), a wider kernel's sources are then stored as
+well and the walk runs again (`ru_limit_bufs`).
+
+Each kernel gets one `UOP_BUFFERIZE` term and one store root
+(`rangeify_unified_store_root_at`), which emission reads.  A consumer reads a
 kernel through a `UOP_INDEX`, one index per axis (tinygrad's
 `STAGE.index(*src_rngs)`, `schedule/indexing.py:93`), and emission turns that into
 an `INDEX_E` of a kernel input at the row-major address of the indices.  A

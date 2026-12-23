@@ -396,13 +396,14 @@ static void test_idx_forms(void) {
   CHECK_EQ(KERNELS_NEXT - k0, 1u);
   check_dispatch(k0);
   check_gather_kernel(tid, k0, EN * ED);
-  // idx + 1 before the expand: an elementwise op whose ranges the expand
-  // ended realizes on its own (tinygrad indexing.py:223-232), so two kernels.
+  // idx + 1 before the expand: the expand ends the elementwise op's ranges, so it
+  // realizes, but it reads one buffer and no reduce, so the gather computes it
+  // (tinygrad schedule/rangeify.py:85-102).
   Term plus = uop_binary(UOP_ADD, it, iconst(1, nd, 1));
   k0 = KERNELS_NEXT;
   tid = realize_into(uop_gather(ten(wt), rows(plus, EN, ED), 0), got, EN * ED);
   check_bytes(got, want, EN * ED, "idx + 1 then expand");
-  CHECK_EQ(KERNELS_NEXT - k0, 2u);
+  CHECK_EQ(KERNELS_NEXT - k0, 1u);
   check_dispatch(k0);
   check_gather_kernel(tid, k0, EN * ED);
   // A cast from float (truncates toward zero).

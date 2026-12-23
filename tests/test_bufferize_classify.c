@@ -100,11 +100,12 @@ int main(void) {
   CHECK(bufferize_reasons(reduced) & BUFFERIZE_REASON_REDUCE);
 
   TEST_BEGIN("realize-classify/reduce-mid-graph-realizes");
-  // ((a + b) reduced) * c -- the REDUCE is in the middle,
-  // not the root.  REDUCE rule should still fire.
+  // ((a + b) reduced) * one: the REDUCE is in the middle, not the root.  The
+  // REDUCE rule should still fire.
+  Term one      = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor(1));
   Term tmp2     = uop_binary(UOP_ADD, a, b);
   Term reduced2 = uop_reduce(REDUCE_SUM, 0, tmp2);
-  Term out      = uop_binary(UOP_MUL, reduced2, c);
+  Term out      = uop_binary(UOP_MUL, reduced2, one);
   bufferize_classify(out);
   CHECK_EQ(bufferize_is_realized(tmp2), 0);
   CHECK_EQ(bufferize_is_realized(reduced2), 1);   // mid-graph REDUCE

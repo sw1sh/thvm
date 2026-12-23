@@ -192,7 +192,7 @@ fn int uop_classify_matmul(Term root, u32 *out_k_extent, u32 *out_unit_axis) {
   return 1;
 }
 
-// THVM_FUSE_MATMUL_EPILOGUE: remove_bufferize (rangeify_unified.c) inlines a
+// THVM_FUSE_MATMUL_EPILOGUE: ru_keeps_buffer (rangeify_unified.c) inlines a
 // matmul REDUCE into its elementwise consumer; the helpers below wrap it there.
 
 // Index arithmetic over RANGEs is epilogue-safe (rmu_epilogue_is_index_int_op):

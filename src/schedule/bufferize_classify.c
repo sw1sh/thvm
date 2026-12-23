@@ -1133,13 +1133,11 @@ fn int bufferize_reads_no_buffer(u64 loc, u8 op) {
   return bufferize_reads_no_buffer_rec(term_new(0, TAG_UOP, op, loc), &budget);
 }
 
-// tinygrad keeps a bufferize only while a reduce under it reads a buffer
-// (remove_bufferize, schedule/rangeify.py:281-288), so a reduce over constants,
-// such as an arange's running sum, fuses into each consumer, where
-// pm_reduce_simplify folds it to index math.  A node seeded only as a REDUCE or
-// a multi-consumer one that reads no buffer stays unrealized for the
-// per-kernel fold (uop_reduce_arange_collapse); run_rangeify_unified skips
-// its ending-range realize too.
+// A reduce over constants, such as an arange's running sum, fuses into each
+// consumer, where pm_reduce_simplify folds it to index math: tinygrad keeps no
+// buffer whose value reads none (remove_bufferize, schedule/rangeify.py:46-102).
+// So a node seeded only as a REDUCE or a multi-consumer one that reads no buffer is
+// no seed, and ru_keeps_buffer drops a buffer the walk gives it.
 static void bufferize_rule_bufferless(Term root) {
   for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
     UOpInfo *info = &BUFFERIZE_NODES[i];

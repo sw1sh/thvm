@@ -53,11 +53,12 @@ int main(void) {
   CHECK_EQ(materialize_boundary_count(), 1u);
   CHECK_EQ(materialize_boundary_at(0), term_val(sink));
 
-  // Divergent shared subexpression: the right parent reads s2 flipped,
-  // so the two parents index it differently and s2 realizes.
-  // Expected: BOUNDARY_ORDER = [s2, sink_flip].
+  // Divergent shared subexpression: the right parent reads s2 flipped, so the two
+  // parents index it differently and s2 realizes.  It reads four buffers, too many
+  // to read again in each parent (tinygrad schedule/rangeify.py:85), so it keeps
+  // its own.  Expected: BOUNDARY_ORDER = [s2, sink_flip].
   TEST_BEGIN("materialize-v2/divergent-shared-subexpr-yields-two-boundaries");
-  Term s2         = uop_binary(UOP_ADD, a, c);
+  Term s2         = uop_binary(UOP_ADD, uop_binary(UOP_ADD, a, c), uop_binary(UOP_ADD, b, d));
   Term left_flip  = uop_binary(UOP_MUL, s2, b);
   Term right_flip = uop_binary(UOP_MUL, uop_flip(s2, 1), d);
   Term sink_flip  = uop_binary(UOP_ADD, left_flip, right_flip);

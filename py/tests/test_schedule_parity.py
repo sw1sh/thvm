@@ -5,8 +5,7 @@ Each case builds one graph with either Tensor class from the same numpy
 inputs, realized first so uploads never count.  tinygrad's count is
 GlobalCounters.kernel_count after a reset (engine/realize.py:64-68); thvm's is
 the delta of kernel_count().  A case whose counts change in either direction
-fails, so the batch that closes a gap updates KNOWN.  The levers L2-L4
-(~/.cache/thvm/plans/lever_L2_L4_rangeify_2026-10-19.md) remove the gaps.
+fails, so the change that closes a gap updates KNOWN.
 
 Run as a script to print the table:
   PYTHONPATH=py:/root/tinygrad DEV=cpu python3 py/tests/test_schedule_parity.py
@@ -18,22 +17,17 @@ import numpy as np
 
 import helpers
 
-# (thvm kernels, tinygrad kernels, the deviation) for every case that differs,
-# measured on the pod 2026-10-19 (conv2d_bwd and matmul_bwd 2026-10-25: a reshape to its
-# source's shape adds no node).  "Fused row reduce": a reduce whose keepdim
-# result is broadcast back over its row stays in the consumer's kernel, where
-# tinygrad keeps the stage (buffer_in_reduce, schedule/rangeify.py:87-96).
+# (thvm kernels, tinygrad kernels, the deviation) for every case that differs.
+# "Seed": thvm gives every REDUCE a buffer up front (ru_seed_boundary_holds,
+# src/schedule/rangeify_unified.c), where tinygrad realizes one only if its ranges
+# end or its readers diverge.
 KNOWN = {
-    "sum_keepdim":       (2, 1, "one extra realize; L2e/L4 seeds"),
-    "var":               (1, 2, "one kernel fewer: a fused row reduce"),
-    "reduce_chain_diff": (2, 1, "one extra realize; L2e/L4 seeds"),
-    "softmax":           (2, 3, "one kernel fewer: a fused row reduce"),
-    "log_softmax":       (2, 3, "one kernel fewer: a fused row reduce"),
-    "layernorm":         (2, 3, "one kernel fewer: fused row reduces, x - mean realized"),
+    "sum_keepdim":       (2, 1, "one extra realize: a seed"),
+    "reduce_chain_diff": (2, 1, "one extra realize: a seed"),
     "matmul_bias_relu":  (2, 1, "one extra realize; the CPU BLAS operand rule is the suspect"),
-    "attention":         (6, 4, "two extra realizes; L2e/L4 seeds"),
-    "maxpool_bwd":       (5, 3, "two extra realizes; L2e/L4 seeds"),
-    "matmul_bwd":        (4, 3, "one extra realize; L2e/L4 seeds"),
+    "attention":         (6, 4, "two extra realizes: seeds"),
+    "maxpool_bwd":       (5, 3, "two extra realizes: seeds"),
+    "matmul_bwd":        (4, 3, "one extra realize: a seed"),
 }
 
 
@@ -94,6 +88,7 @@ CASES = [
     ("reduce_chain_same", _reduce_chain_same, [_f(3, 4, 5)]),
     ("reduce_chain_diff", _reduce_chain_diff, [_f(3, 4, 5)]),
     ("softmax", _softmax, [_f(4, 10)]),
+    ("softmax_vector", _softmax, [_f(10)]),
     ("log_softmax", _log_softmax, [_f(4, 10)]),
     ("layernorm", _layernorm, [_f(4, 16)]),
     ("matmul", _matmul, [_f(8, 16), _f(16, 4)]),

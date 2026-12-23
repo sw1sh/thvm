@@ -66,13 +66,10 @@ static Term rangeify_unified_out_rng_at(u32 node_idx, u32 axis) {
   return node_idx < BUFFERIZE_NODES_LEN && axis < RU_MAX_AXES ? RU_RANGE_MAP[node_idx].out_rngs[axis] : 0;
 }
 
-static int rangeify_unified_realized_full_at(u32 node_idx) {
-  return node_idx < BUFFERIZE_NODES_LEN && RU_REALIZE_MAP[node_idx].realized_full;
-}
-
+// The walk's decision, which ru_keeps_buffer may undo; a node with a buffer has a
+// rangeify_unified_bufferize_at.
 static int rangeify_unified_is_realized(u32 node_idx) {
-  return node_idx < BUFFERIZE_NODES_LEN
-      && (RU_REALIZE_MAP[node_idx].realized_full || RU_REALIZE_MAP[node_idx].realized_partial);
+  return node_idx < BUFFERIZE_NODES_LEN && RU_REALIZE_MAP[node_idx].realized;
 }
 
 static u32 rangeify_unified_reduce_n_ranges_at(u32 node_idx) {
@@ -89,12 +86,6 @@ static Term rangeify_unified_reduce_range_at(u32 node_idx, u32 i) {
 static Term rangeify_unified_subst_at(u32 node_idx) {
   if (node_idx >= BUFFERIZE_NODES_LEN) return 0;
   return RU_SUBST[node_idx];
-}
-
-// Bit i: axis i is closed in the node's BUFFERIZE.
-static u32 rangeify_unified_axes_mask_at(u32 node_idx) {
-  if (node_idx >= RU_MAX_NODES) return 0;
-  return RU_REALIZE_MAP[node_idx].axes_mask;
 }
 
 static u32 rangeify_unified_last_bufferizes_emitted(void) {

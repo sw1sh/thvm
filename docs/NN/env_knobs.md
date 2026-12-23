@@ -28,7 +28,7 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 | `THVM_JIT_REPLAY_PACK` | on | Pack replay dispatch records. `0` disables. |
 | `THVM_PRECISE_FIRE_MEMO` | on | Skip a kernel re-fire when none of its buffers was written since its last dispatch this pass. `0` disables. |
 | `THVM_DISPATCH_TRACE` | off | Trace dispatch memoization. |
-| `THVM_MAX_KERNEL_BUFFERS` | Metal 31, else no cap | tinygrad's `MAX_KERNEL_BUFFERS`: a positive value caps the distinct buffers (output included) one kernel may bind on every device, splitting wider elementwise fusions (`ru_limit_bufs_node`). `0` turns the cap off everywhere, Metal included. |
+| `THVM_MAX_KERNEL_BUFFERS` | Metal 31, else no cap | tinygrad's `MAX_KERNEL_BUFFERS`: a positive value caps the distinct buffers (output included) one kernel may bind on every device, splitting wider elementwise fusions (`ru_limit_bufs`). `0` turns the cap off everywhere, Metal included. |
 
 ## Codegen tuning
 
