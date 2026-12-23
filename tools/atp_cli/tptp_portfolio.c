@@ -3105,9 +3105,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
   return 0;
 }
 
-static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
-  *c = (FofPpCfg){.name = "cfg", .sup = 1, .goal_tier = -1, .sine = -1, .share = 1.0};
-  *sine = (AtpSineOptions){0};
+static int tptp_cfg_edit(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
   const char *p = spec;
   while (*p != '\0') {
     char   item[96];
@@ -3147,12 +3145,31 @@ static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
          !(c->lrs_weight_only && (c->lrs != 1u || !c->lrs_joint));
 }
 
-// THVM_TPTP_LANE: an in-process clausal lane by name, run alone over the whole wall.
+static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
+  *c = (FofPpCfg){.name = "cfg", .sup = 1, .goal_tier = -1, .sine = -1, .share = 1.0};
+  *sine = (AtpSineOptions){0};
+  return tptp_cfg_edit(spec, c, sine);
+}
+
+// An in-process clausal lane by name, with changed fields as vamp-n10,tha=1.
+// THVM_TPTP_LANE runs it alone over the whole wall.
 static const FofPpCfg *tptp_lane_by_name(const char *name) {
   static FofPpCfg       spec_cfg;
   static AtpSineOptions spec_sine;
   if (strncmp(name, "cfg:", 4) == 0) {
     return tptp_cfg_parse(name + 4, &spec_cfg, &spec_sine) ? &spec_cfg : NULL;
+  }
+  size_t base = strcspn(name, ",");
+  if (name[base] != '\0') {
+    char plain[48];
+    snprintf(plain, sizeof plain, "%.*s", (int)base, name);
+    const FofPpCfg *lane = tptp_lane_by_name(plain);
+    if (lane == NULL) {
+      return NULL;
+    }
+    spec_cfg  = *lane;
+    spec_sine = (AtpSineOptions){0};
+    return tptp_cfg_edit(name + base + 1u, &spec_cfg, &spec_sine) ? &spec_cfg : NULL;
   }
   static const struct {
     const FofPpCfg *list;
