@@ -3794,6 +3794,7 @@ static int pc_fof_reads(const char *text, size_t len) {
   return count > PC_ORIGINAL_INCLUDES && !strncmp(p, "fof", 3) ? count : PC_ORIGINAL_INCLUDES;
 }
 
+static char *pc_arity_text(char *text);
 static void pc_load_problem_text(char *text, const char *path, TpIncludeBudget *budget);
 
 // An include() directive of the problem file at `path`: its expansion
@@ -3818,8 +3819,13 @@ static void pc_load_include(const char *rec, const char *path, TpIncludeBudget *
       pc_prob_unparsed++;
     } else {
       tp_blank_comments(text);
+      text = pc_arity_text(text);
       int first = pc_tff_inputs.n;
-      pc_load_problem_text(text, NULL, budget);
+      if (text != NULL) {
+        pc_load_problem_text(text, NULL, budget);
+      } else {
+        pc_prob_unparsed++;
+      }
       for (int i = first; i < pc_tff_inputs.n; i++) {
         PcTffRecord *record = pc_tff_inputs.v[i];
         record->include_group = first + 1;
@@ -3839,6 +3845,11 @@ static void pc_load_include(const char *rec, const char *path, TpIncludeBudget *
     return;
   }
   tp_blank_comments(text);
+  text = pc_arity_text(text);
+  if (text == NULL) {
+    pc_prob_unparsed++;
+    return;
+  }
   pc_load_problem_text(text, NULL, budget);
   free(text);
 }
@@ -3888,6 +3899,57 @@ static void pc_load_problem_text(char *text, const char *path, TpIncludeBudget *
   }
 }
 
+// text (malloc'd) with the names of g_tff_arity set apart, or NULL.
+static char *pc_arity_text(char *text) {
+  if (g_tff_narity == 0 || text == NULL) {
+    return text;
+  }
+  char *out = tff_arity_apply(text);
+  free(text);
+  return out;
+}
+
+typedef char PcPath[sizeof pc_proof_dir + PC_NAME + 16];
+
+// The places to look for the problem file dpath: how many.
+static int pc_problem_paths(const char *dpath, PcPath cand[4]) {
+  const char *base = strrchr(dpath, '/');
+  base = (base != NULL) ? base + 1 : dpath;
+  int nc = 0;
+  if (pc_proof_dir[0] != '\0') {
+    snprintf(cand[nc++], sizeof cand[0], "%s/%s", pc_proof_dir, dpath);
+    snprintf(cand[nc++], sizeof cand[0], "%s/Problems/%s", pc_proof_dir, base);
+    snprintf(cand[nc++], sizeof cand[0], "%s/../Problems/%s", pc_proof_dir, base);
+  }
+  snprintf(cand[nc++], sizeof cand[0], "%s", dpath);
+  return nc;
+}
+
+// Fill g_tff_arity from the first problem file that the proof text cites.
+static void pc_arity_find(const char *proof) {
+  g_tff_narity = 0;
+  const char *p = pc_strict() ? strstr(proof, "file('") : NULL;
+  const char *e = p != NULL ? strchr(p + 6, '\'') : NULL;
+  if (e == NULL || e - (p + 6) >= PC_NAME) {
+    return;
+  }
+  char path[PC_NAME];
+  memcpy(path, p + 6, (size_t)(e - (p + 6)));
+  path[e - (p + 6)] = '\0';
+  PcPath cand[4];
+  int    nc   = pc_problem_paths(path, cand);
+  char  *text = NULL;
+  size_t len  = 0;
+  for (int i = 0; i < nc && text == NULL; i++) {
+    text = tp_read_file_limited(cand[i], &len, 1u << 24);
+  }
+  if (text != NULL && memchr(text, '\0', len) == NULL) {
+    tp_blank_comments(text);
+    tff_arity_scan(text);
+  }
+  free(text);
+}
+
 // Load the problem file named by a file() directive, its include()
 // directives expanded exactly as FindProof expands them.  Returns 0 when
 // loaded (possibly with pc_prob_unparsed records), -1 when unavailable.
@@ -3903,19 +3965,11 @@ static int pc_load_problem(const char *dpath) {
   pc_unread_named = 0;
   memset(pc_unread_leaf, 0, sizeof pc_unread_leaf);
   snprintf(pc_prob_directive, PC_NAME, "%s", dpath);
-  const char *base = strrchr(dpath, '/');
-  base = (base != NULL) ? base + 1 : dpath;
   if (strlen(dpath) >= PC_NAME) {
     return -1;
   }
-  char cand[4][sizeof pc_proof_dir + PC_NAME + 16];
-  int nc = 0;
-  if (pc_proof_dir[0] != '\0') {
-    snprintf(cand[nc++], sizeof cand[0], "%s/%s", pc_proof_dir, dpath);
-    snprintf(cand[nc++], sizeof cand[0], "%s/Problems/%s", pc_proof_dir, base);
-    snprintf(cand[nc++], sizeof cand[0], "%s/../Problems/%s", pc_proof_dir, base);
-  }
-  snprintf(cand[nc++], sizeof cand[0], "%s", dpath);
+  PcPath cand[4];
+  int nc = pc_problem_paths(dpath, cand);
   char *text = NULL;
   size_t len = 0;
   int found = -1;
@@ -3969,6 +4023,11 @@ static int pc_load_problem(const char *dpath) {
   }
 #endif
   tp_blank_comments(text);
+  text = pc_arity_text(text);
+  if (text == NULL) {
+    return -1;
+  }
+  len = strlen(text);
   TpOversizedFile file = {0};
   const char *local_fof = pc_stream_local(text, len);
   int reads = pc_fof_reads(text, len);
@@ -7538,6 +7597,12 @@ static int proof_check_worker(const char *file, int szs) {
       pc_proof_dir[0] = '\0';
     }
   }
+  if (memchr(text, '\0', text_len) == NULL) {
+    pc_arity_find(text);
+    text     = pc_arity_text(text);
+    text     = text != NULL ? text : strdup("");
+    text_len = strlen(text);
+  }
 
 #ifndef THVM_ATP_CLI_NO_MAIN
   pc_thf_reset_avatar();
@@ -7839,6 +7904,7 @@ report:
     pc_tff_end();
   }
 #endif
+  g_tff_narity = 0;
   alarm(0);
   if (szs) printf("%% SZS status %s for %s\n", verdict, base);
   else     printf("%s\t%s\n", verdict, base);

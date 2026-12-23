@@ -87,6 +87,7 @@ static int embedded_abort_requested(void) {
 #include "atp_cli/embedded_alloc_on.h"
 #endif
 #include "atp_cli/tptp_include.c"
+#include "atp_cli/tff_arity.c"
 
 #ifndef THVM_ATP_CLI_NO_MAIN
 #include "atp_cli/ifeq10.c"

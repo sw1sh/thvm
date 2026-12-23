@@ -3663,6 +3663,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   int huge_in  = (rlen >= 262144u) ? 1 : 0;
   int is_thf   = ueq == NULL && thf_has_record(raw_pre);
   int is_tff   = ueq == NULL && !is_thf && tff_has_record(raw_pre);
+  if (is_tff) {
+    raw_pre = tff_arity_split(raw_pre);
+  }
   int is_tfa   = is_tff && (tp_raw_marker(raw_pre, "$int") ||
                             tp_raw_marker(raw_pre, "$rat") ||
                             tp_raw_marker(raw_pre, "$real"));

@@ -31,6 +31,13 @@ reads the typed declarations, binders, numerals, and FOOL term forms.
 comments dropped) when the problem holds a `tff(` or `tcf(` record, before the
 quoted-name and number renames.
 
+TPTP tells `color/1` from `color/2`, while the reader knows a symbol by its
+name. `tools/atp_cli/tff_arity.c` therefore renames the text first: each arity
+of a name that is declared with several, but the smallest, gets a name of its
+own (`color_a2`), and the output restores it. The checker finds the problem
+that a proof cites and renames both alike. When the text already holds one of
+the new names, it is left as it is and refused.
+
 ## In-process TPTP proof search
 
 `TFindProof["TPTP" -> text, specs, TimeConstraint -> seconds]` calls
@@ -2514,8 +2521,8 @@ standard error for unsupported input.
 | `cnf` records next to `tff` records | the reader numbers their variables differently |
 
 An ill-typed problem (an argument of the wrong sort, an equation between two
-sorts, an undeclared sort, one symbol declared with two types, a term of
-another sort used as a formula) gives up too, as does an arithmetic symbol
+sorts, an undeclared sort, one symbol declared with two types of the same
+arity, a term of another sort used as a formula) gives up too, as does an arithmetic symbol
 with the wrong number of arguments or on a sort it is not defined on
 (`$quotient` on `$int`), a numeral past 64 bits, and a `$let` that defines a
 symbol it does not type, types one it does not define, or applies one to the

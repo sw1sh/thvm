@@ -19,6 +19,7 @@ static int embedded_abort_requested(void) {
 
 #include "../../../tools/atp_cli/embedded_alloc_on.h"
 #include "../../../tools/atp_cli/tptp_include.c"
+#include "../../../tools/atp_cli/tff_arity.c"
 #include "../../../tools/atp_cli/tptp_ueq.c"
 #include "../../../tools/atp_cli/equals_encode.c"
 #include "../../../tools/atp_cli/def_unfold.c"
