@@ -134,6 +134,30 @@ lane undecided.
   (`SEQ_REST` in `tools/atp_cli/main.c`) runs it third, for 8 s per 120 s
   of wall.
 
+## Clauses with functions
+
+A clause set with functions has no finite grounding, but a refutation often
+needs few instances over few terms. The `herbrand` lane
+(`tools/atp_cli/herbrand.c`) grounds the clauses over the n cheapest ground
+terms, for n from 8 up by half each time, until the instances are
+unsatisfiable, the grounding passes its budget or the terms run out. A term
+costs one for each symbol of the negated conjecture in it and two for every
+other symbol.
+
+The engine takes the chosen terms in `FolIgOpts.terms`, closed under
+subterms, and makes each a constant (`src/fol/instgen_terms.c`). A function
+term with variables is a derived variable. It takes the chosen terms with its
+head in turn, each of which binds the variables below it, before the guards
+and the other variables are bound. Under equality, a model that takes `f(s)` and `f(t)` apart although
+`s` and `t` are equal gets that instance of congruence. Every instance is one
+of the input, so a refutation holds and prints as above, while a model says
+nothing about the problem.
+
+In the default schedule the lane has 0.15 s of a 15 s wall after the opening
+lanes. It proves 890 of 4,700 first-order and clausal training problems
+alone in 3 s, 647 of them within 0.05 s, and among them 35 Ramsey problems of
+the GRA domain that neither the other lanes nor Vampire 5.1.2 prove in 15 s.
+
 ## What it does not decide
 
 * Satisfiable problems whose grounding exceeds the budget (the SYN8xx

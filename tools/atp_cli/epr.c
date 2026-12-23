@@ -79,9 +79,65 @@ static Term epr_bot_term(const FolIg *g) {
   }
 }
 
+// t with the variable names[v] at val[v].
+static Term epr_subst(EprPrint *p, Term t, const u32 *names, const u32 *val, u32 nv) {
+  if (term_tag(t) == TAG_FVR) {
+    for (u32 v = 0; v < nv; v++) {
+      if (names[v] == term_ext(t)) {
+        return epr_const_term(p, val[v]);
+      }
+    }
+    return p->bot;
+  }
+  u32  ar = term_ctr_n(t);
+  Term kids[64];
+  if (ar == 0u || ar > 64u) {
+    return t;
+  }
+  for (u32 i = 0; i < ar; i++) {
+    kids[i] = epr_subst(p, term_ctr_at(t, i), names, val, nv);
+  }
+  return term_new_ctr(term_ext(t), kids, ar);
+}
+
+// The text of an instance over ground terms: the clause with the values that
+// the instance's argument words give its variables.
+static char *epr_terms_text(EprPrint *p, u32 c) {
+  const FolIg     *g  = p->g;
+  const IgTmpl    *tm = &g->tm[g->cl[c].t];
+  const FolClause *fc = tm->fc;
+  const u32       *a  = g->arg + g->cl[c].arg;
+  FolLit *lits = (FolLit *)malloc(((size_t)fc->n_lits + 1u) * sizeof(FolLit));
+  u32    *val  = (u32 *)malloc(((size_t)tm->nvars + 1u) * sizeof(u32));
+  char   *txt  = NULL;
+  if (lits != NULL && val != NULL) {
+    for (u32 v = 0; v < tm->nvars; v++) {
+      val[v] = g->bot;
+    }
+    for (u32 k = 0; k < tm->nargs; k++) {
+      u32 x = g->ta[tm->arg + k];
+      if (x & IG_VAR) {
+        val[x & ~IG_VAR] = a[k] & IG_VAR ? g->bot : a[k];
+      }
+    }
+    for (u32 i = 0; i < fc->n_lits; i++) {
+      lits[i].sign = fc->lits[i].sign;
+      lits[i].atom = epr_subst(p, fc->lits[i].atom, g->terms->name + tm->name, val, tm->nvars);
+    }
+    FolClause tmp = { lits, fc->n_lits };
+    txt = prov_clause_text(&tmp);
+  }
+  free(lits);
+  free(val);
+  return txt;
+}
+
 // The text of clause c of S, its variables at bot, literal by literal as
 // its template's clause reads.
 static char *epr_inst_text(EprPrint *p, u32 c) {
+  if (p->g->terms != NULL) {
+    return epr_terms_text(p, c);
+  }
   const FolIg     *g  = p->g;
   const IgCl      *cl = &g->cl[c];
   const IgTmpl    *tm = &g->tm[cl->t];
@@ -138,6 +194,9 @@ static int epr_emit(FolIg *g, FILE *out) {
   if (ok) {
     p.bot = epr_bot_term(g);
     ok = p.bot != 0;
+    for (u32 i = 0; i < g->o.nterms; i++) {
+      p.cterm[1u + i] = g->o.terms[i];
+    }
   }
   for (u32 k = 0; ok && k < g->ncore; k++) {
     u32 c = g->core[k];
@@ -617,11 +676,9 @@ static int epr_run(FolClause **cls, int ncl, const char *text, int mode) {
   return r;
 }
 
-// The lane in the in-process portfolio (tools/atp_cli/
-// tptp_portfolio.c): epr_run by the procedures of mode until slice_end,
-// its term heap released.  Without text no model is claimed.
-static int epr_slice(FolClause **cls, int ncl, const char *text, int mode, double slice_end,
-                     double deadline, u64 heap_base) {
+// run(arg) until slice_end, its term heap released: its result, or 0 when it
+// was cut short.
+static int epr_trapped(int (*run)(void *), void *arg, double slice_end, double deadline, u64 heap_base) {
   if (slice_end > deadline) {
     slice_end = deadline;
   }
@@ -637,7 +694,7 @@ static int epr_slice(FolClause **cls, int ncl, const char *text, int mode, doubl
   thvm_heap_exhausted = 0;
   int r = 0;
   if (setjmp(jb) == 0) {
-    r = epr_run(cls, ncl, text, mode);
+    r = run(arg);
   } else {
     g_cli_prepass_proof = NULL;
     prov_reset_emitted();
@@ -649,6 +706,26 @@ static int epr_slice(FolClause **cls, int ncl, const char *text, int mode, doubl
   g_cli_fe_deadline = saved_fe;
   HEAP_NEXT = heap_base;
   return r;
+}
+
+typedef struct {
+  FolClause **cls;
+  int         ncl;
+  const char *text;
+  int         mode;
+} EprCall;
+
+static int epr_call(void *arg) {
+  const EprCall *c = (const EprCall *)arg;
+  return epr_run(c->cls, c->ncl, c->text, c->mode);
+}
+
+// The lane in the in-process portfolio (tools/atp_cli/tptp_portfolio.c):
+// epr_run by the procedures of mode. Without text no model is claimed.
+static int epr_slice(FolClause **cls, int ncl, const char *text, int mode, double slice_end,
+                     double deadline, u64 heap_base) {
+  EprCall c = { cls, ncl, text, mode };
+  return epr_trapped(epr_call, &c, slice_end, deadline, heap_base);
 }
 
 #ifndef THVM_TPTP_EMBEDDED

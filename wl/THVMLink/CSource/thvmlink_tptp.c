@@ -46,6 +46,7 @@ static int embedded_abort_requested(void) {
 #include "../../../tools/atp_cli/thf_encode.c"
 #include "../../../tools/atp_cli/fmb.c"
 #include "../../../tools/atp_cli/epr.c"
+#include "../../../tools/atp_cli/herbrand.c"
 #include "../../../tools/atp_cli/embedded_alloc_off.h"
 
 #include "../../../tools/atp_cli/tptp_portfolio.c"

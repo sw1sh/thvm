@@ -2069,7 +2069,7 @@ static const TptpSlot TPTP_SMALL_SLOTS[] = {
   {"vs-dis+10_3:10", 0.04f}, {"vs-lrs+10_16:1", 0.08f}, {"vs-lrs+2_64", 0.04f},
   {"vs-dis-1010_1", 0.08f}, {"vs-lrs+1011_8:1", 0.04f}, {"vs-lrs-1002_1", 0.05f},
   {"vamp-s-n10w", 0.18f}, {"vs-lrs+1002_1", 0.08f}, {"vs-dis+1010_1024", 0.04f},
-  {"vs-dis-1011_1", 0.35f}, {"vs-dis+1011_93", 0.25f}, {"vamp-n10w", 0.04f},
+  {"herbrand", 0.15f}, {"vs-dis-1011_1", 0.35f}, {"vs-dis+1011_93", 0.25f}, {"vamp-n10w", 0.04f},
   {"vs-lrs-1011_1", 0.04f}, {"vs-dis-1011_10", 0.04f}, {"vs-lrs+34_16:1", 0.05f},
   {"vamp-x-urrs2a", 0.08f}, {"vs-lrs+1010_1", 0.12f}, {"vs-ott+1002_10", 1.00f},
   {"vs-lrs+1011_3:1", 0.04f}, {"vs-dis+1011_32", 0.04f}, {"vs-dis-1011_128", 0.04f},
@@ -2104,6 +2104,7 @@ static const TptpSlot TPTP_CNF_SMALL_SLOTS[] = {
   {"vamp-lrg", 0.12f}, {"vs-lrs+0_1", 0.05f}, {"vs-ott+10_1b", 0.12f}, {"vs-dis+21_1024", 0.05f},
   {"vc-dis+1010_3", 0.12f}, {"vs-lrs+1010_4", 0.05f}, {"vs-ott+1002_1", 0.08f},
   {"vs-dis+11_5", 0.08f}, {"vc-ott+10_1", 0.05f}, {"cnf-support", 0.04f}, {"vs-lrs-34_4", 0.04f},
+  {"herbrand", 0.15f},
   {"vamp-x-urrs2a", 0.04f}, {"vs-lrs+10_4", 0.25f}, {"cnf-reverse", 0.70f},
   {"vs-dis+10_2:3", 0.05f}, {"vs-dis+3_3", 0.05f}, {"cnf-ground", 0.12f}, {"cnf-target", 0.70f},
   {"vs-dis+1011_2:3", 0.35f}, {"vamp-lpo-n10", 0.18f}, {"vs-lrs-1011_3", 0.25f}, {"cnf-age", 0.70f},
@@ -2120,7 +2121,8 @@ static const TptpSlot TPTP_CNF_SLOTS[] = {
   {"vc-dis+1010_3", 0.12f}, {"vs-dis+1011_4", 0.35f}, {"vc-dis-1010_1", 0.04f},
   {"sup-sine-rev", 0.12f}, {"vs-dis+1010_1", 0.04f}, {"vc-lrs+1010_4", 0.05f},
   {"vs-lrs-1011_128", 0.05f}, {"vamp-s-n10w", 0.12f}, {"vs-lrs-34_4", 0.05f}, {"vs-dis+3_3", 0.25f},
-  {"vc-ott+10_1", 0.05f}, {"cnf-ext", 0.70f}, {"vamp-lpo-sac", 0.04f}, {"vs-dis+1010_2", 0.04f},
+  {"vc-ott+10_1", 0.05f}, {"herbrand", 0.15f}, {"cnf-ext", 0.70f}, {"vamp-lpo-sac", 0.04f},
+  {"vs-dis+1010_2", 0.04f},
   {"vs-lrs+10_128", 0.04f}, {"cnf-ground", 0.05f}, {"vs-lrs+1011_1", 0.05f},
   {"vs-dis+1011_93b", 0.70f}, {"vs-lrs-1011_7:8", 0.70f}, {"cnf-reverse", 0.25f},
   {"vs-lrs+21_16:1", 0.25f}, {"cnf-queue", 0.70f}, {"vamp-s-urr", 0.18f}, {"vs-ott+10_1b", 0.18f},
@@ -3314,11 +3316,36 @@ static u32 tptp_cnf_restart(TptpCnfInfo info, int count, const Fmb *saved) {
   return 0u;
 }
 
+static int tptp_herbrand(FolClause **clauses, const u8 *goals, int count, double end,
+                         double deadline, u64 heap_base) {
+  // A lane before this one may have loaded the problem again.
+  if (g_tptp_load.on) {
+    clauses   = *g_tptp_load.clauses;
+    goals     = *g_tptp_load.goals;
+    count     = *g_tptp_load.count;
+    heap_base = *g_tptp_load.heap_base;
+  }
+  double t0 = cli_wall_now();
+  int    r  = herbrand_slice(clauses, goals, count, end, deadline, heap_base);
+  if (r != 0) {
+    strcpy(g_tptp_winner, "herbrand");
+  }
+  if (g_tptp_trace) {
+    fprintf(stderr, "tptp lane herbrand               %.3f.. %.3f r=%d%s%s\n", t0 - g_tptp_t0,
+            cli_wall_now() - g_tptp_t0, r, r == 0 && g_epr_why != NULL ? " " : "",
+            r == 0 && g_epr_why != NULL ? g_epr_why : "");
+  }
+  return r;
+}
+
 static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, TptpSlots slots,
                           double wall, double deadline, TptpSolveOptions options, u64 heap_base) {
   for (size_t i = 0; i < slots.n; i++) {
-    int r = tptp_run_cfg(clauses, goals, count, tptp_lane_by_name(slots.v[i].lane),
-                         cli_wall_now() + slots.v[i].sec * wall / 15.0, deadline, options, heap_base);
+    const char *lane = slots.v[i].lane;
+    double      end  = cli_wall_now() + slots.v[i].sec * wall / 15.0;
+    int r = strcmp(lane, "herbrand") == 0
+              ? tptp_herbrand(clauses, goals, count, end, deadline, heap_base)
+              : tptp_run_cfg(clauses, goals, count, tptp_lane_by_name(lane), end, deadline, options, heap_base);
     if (r != 0) {
       return r;
     }
@@ -4027,6 +4054,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       return claimed ? (g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable") : "Timeout";
     }
     embedded_free(pre);
+    if (strcmp(only, "herbrand") == 0) {
+      r = tptp_herbrand(clauses, goals, count, deadline, deadline, heap_base);
+      return r == 1 ? tptp_status_from_r(r) : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
     if (only_lane == NULL) {
       return "Error";
     }
@@ -5253,6 +5284,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
                                            : TPTP_SLOTS(TPTP_CNF_LARGE_SLOTS);
     int fitted = cnf || (focus && count < 512);
     r = tptp_run_slots(clauses, goals, count, slots, wall, deadline, options, heap_base);
+    if (r == 0 && slots.n == 0) {
+      r = tptp_herbrand(clauses, goals, count, cli_wall_now() + 0.01 * wall, deadline, heap_base);
+    }
     if (r == 0 && !fitted) {
       r = tptp_clausal_phases(clauses, goals, count, is_fof, focus, large_in, huge_in, has_inc,
                               info, wall, deadline, options, heap_base);

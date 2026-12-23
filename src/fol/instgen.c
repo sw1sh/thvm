@@ -38,6 +38,9 @@
 // (tools/atp_cli/epr.c evaluates the problem's formulas over the
 // constants, quotiented by the model's equations).
 
+// With FolIgOpts.terms the clauses may hold function terms, grounded over
+// those terms alone (src/fol/instgen_terms.c).
+
 #define IG_VAR   0x80000000u
 #define IG_NONE  0xFFFFFFFFu
 #define IG_PEQ   0u            // the equality predicate
@@ -53,6 +56,8 @@ typedef struct {
   double lit_budget;           // literals of S before giving up
   u8     no_instgen;           // full grounding or nothing
   u8     no_ground;            // Inst-Gen or nothing
+  const Term *terms;           // the ground terms to instantiate with, or NULL
+  u32    nterms;
 } FolIgOpts;
 
 typedef struct {
@@ -67,6 +72,8 @@ typedef struct {
   u64              arg;        // offset in ta: the arguments in order
   u64              lo;         // offset in tlo: each literal's first argument
   u32              src;        // input index, or IG_NONE for an axiom
+  u32              def, ndef;  // derived variables (src/fol/instgen_terms.c)
+  u32              name;       // offset of the variables' names there
 } IgTmpl;
 
 typedef struct {
@@ -88,6 +95,7 @@ typedef struct {
 
 typedef struct FolIg {
   FolIgOpts  o;
+  struct IgTerms_ *terms;
   IgPred    *pred;
   u32        npred, pred_cap;
   u32       *ph;               // (label, arity) -> pred + 1
@@ -561,6 +569,25 @@ static u32 ig_add(FolIg *g, u32 t, const u32 *args, u32 nv, int *err, int chk) {
   return c;
 }
 
+// The instances of one template, built literal by literal.
+typedef struct {
+  u32  t;
+  u32 *gl;                     // its guard literals
+  u32  ng;
+  u32  fix_lit, fix_atom;      // guard literal fix_lit takes fix_atom alone
+  int  chk;
+  u32 *asg;                    // variable -> constant, IG_NONE unbound
+  u32 *bound;                  // the bindings to undo
+  u32  nb;
+  u32 *fv, *fx;                // the variables no guard binds
+  u32 *args;
+  u32  tick;
+  u32  added;
+  int  err;
+} IgJoin;
+
+#include "instgen_terms.c"
+
 // --- templates -----------------------------------------------------------
 
 static u32 ig_tmpl_new(FolIg *g, const FolClause *fc, u32 src) {
@@ -574,6 +601,8 @@ static u32 ig_tmpl_new(FolIg *g, const FolClause *fc, u32 src) {
   t->lit = g->tl_n;
   t->arg = g->ta_n;
   t->lo  = g->tlo_n;
+  t->def  = g->terms != NULL ? g->terms->ndef : 0u;
+  t->name = g->terms != NULL ? g->terms->nname : 0u;
   return g->ntm++;
 }
 
@@ -610,7 +639,12 @@ static int ig_tmpl_read(FolIg *g, u32 t, const FolClause *fc, u32 *vext, u32 *nv
     for (u32 j = 0; j < ar; j++) {
       Term x = term_ctr_at(a, j);
       u32  v;
-      if (term_tag(x) == TAG_FVR) {
+      if (g->terms != NULL) {
+        v = ig_term_word(g, t, x, vext, nvext);
+        if (v == IG_NONE) {
+          return ig_fail(g, "a term outside the fragment");
+        }
+      } else if (term_tag(x) == TAG_FVR) {
         u32 e = term_ext(x);
         v = IG_NONE;
         for (u32 k = 0; k < *nvext; k++) {
@@ -641,7 +675,19 @@ static int ig_tmpl_read(FolIg *g, u32 t, const FolClause *fc, u32 *vext, u32 *nv
   }
   g->tm[t].nlits = fc->n_lits;
   g->tm[t].nvars = *nvext;
-  return 1;
+  return g->terms == NULL || ig_terms_close(g, t, vext);
+}
+
+// The template read back out: its clause has no instance over the terms.
+static void ig_tmpl_drop(FolIg *g) {
+  const IgTmpl *tm = &g->tm[--g->ntm];
+  g->tl_n  = tm->lit;
+  g->ta_n  = tm->arg;
+  g->tlo_n = tm->lo;
+  g->why   = NULL;
+  g->terms->ndef    = tm->def;
+  g->terms->nname   = tm->name;
+  g->terms->outside = 0u;
 }
 
 static Term ig_var(u32 i) {
@@ -727,7 +773,7 @@ static int ig_axioms(FolIg *g, u32 eq_lab) {
     }
   }
   free(args);
-  return 1;
+  return g->terms == NULL || ig_fun_axioms(g, eq_lab);
 }
 
 // --- selection -----------------------------------------------------------
@@ -1270,19 +1316,23 @@ static double ig_tmpl_ground_size(const FolIg *g, u32 t, u8 *cov) {
   }
   const u32 *hd = g->tl + tm->lit;
   const u32 *ta = g->ta + tm->arg;
-  double prod = 1.0;
   memset(cov, 0, (size_t)tm->nvars + 1u);
+  double prod = tm->ndef != 0u ? ig_terms_size(g, tm, cov) : 1.0;
   for (u32 i = 0; i < tm->nlits; i++) {
     if (!ig_is_guard(g, hd[i])) {
       continue;
     }
     u32 off = ig_lit_off(g, t, i);
     u32 ar  = g->pred[hd[i] >> 1].arity;
-    int vars = 0;
+    int vars = 0, open = 0;
     for (u32 j = 0; j < ar; j++) {
       if (ta[off + j] & IG_VAR) {
         vars = 1;
+        open |= !cov[ta[off + j] & ~IG_VAR];
       }
+    }
+    if (vars && !open) {
+      continue;
     }
     if (!vars) {
       if (g->pnfact[hd[i] >> 1] == 0.0) {
@@ -1326,22 +1376,6 @@ static double ig_ground_size(const FolIg *g) {
   free(cov);
   return s;
 }
-
-typedef struct {
-  u32  t;
-  u32 *gl;                     // its guard literals
-  u32  ng;
-  u32  fix_lit, fix_atom;      // guard literal fix_lit takes fix_atom alone
-  int  chk;
-  u32 *asg;                    // variable -> constant, IG_NONE unbound
-  u32 *bound;                  // the bindings to undo
-  u32  nb;
-  u32 *fv, *fx;                // the variables no guard binds
-  u32 *args;
-  u32  tick;
-  u32  added;
-  int  err;
-} IgJoin;
 
 // Every instance of j->t under its bindings, the unbound variables over
 // the domain.
@@ -1401,10 +1435,34 @@ static void ig_join(FolIg *g, IgJoin *j, u32 d) {
   u32 p  = g->tl[tm->lit + i] >> 1;
   u32 ar = g->pred[p].arity;
   const u32 *la = g->ta + tm->arg + ig_lit_off(g, j->t, i);
+  if (i != j->fix_lit) {
+    u32 q = 0;
+    if (!ig_grow32((void **)&g->kb, &g->kb_cap, (u64)ar + 1u, sizeof(u32))) {
+      j->err = 1;
+      return;
+    }
+    g->kb[0] = p;
+    while (q < ar && (!(la[q] & IG_VAR) || j->asg[la[q] & ~IG_VAR] != IG_NONE)) {
+      g->kb[1u + q] = (la[q] & IG_VAR) ? j->asg[la[q] & ~IG_VAR] : la[q];
+      q++;
+    }
+    if (q == ar) {
+      u32 a = ig_atom(g, g->kb, 0);
+      if (a != IG_NONE && ig_fact(g, a)) {
+        ig_join(g, j, d + 1u);
+      }
+      return;
+    }
+  }
   u32 one = j->fix_atom;
   const u32 *cand = (i == j->fix_lit) ? &one : g->pfacts[p].d;
   u32 nc = (i == j->fix_lit) ? 1u : g->pfacts[p].n;
   for (u32 e = 0; e < nc && !j->err; e++) {
+    if ((++j->tick & 1023u) == 0u && ig_late(g)) {
+      ig_fail(g, "the wall");
+      j->err = 1;
+      break;
+    }
     const u32 *k  = g->ak + g->aoff[cand[e]] + 1u;
     u32        b0 = j->nb;
     int        ok = 1;
@@ -1460,7 +1518,9 @@ static u32 ig_ground_tmpl(FolIg *g, u32 t, int chk, u32 fix_lit, u32 fix_atom, i
   for (u32 v = 0; !j.err && v < nv; v++) {
     j.asg[v] = IG_NONE;
   }
-  if (!j.err) {
+  if (!j.err && tm->ndef != 0u) {
+    ig_terms_join(g, &j, 0u);
+  } else if (!j.err) {
     ig_join(g, &j, 0u);
   }
   free(j.gl);
@@ -1771,6 +1831,9 @@ static u32 ig_congruence(FolIg *g, int *err) {
     memcpy(ks + ar + 1u, g->ak + g->aoff[to], ((size_t)ar + 1u) * sizeof(u32));
     ig_repair_sub(g, ks, ks + ar + 1u, &added, err);
     free(ks);
+  }
+  if (!*err && g->terms != NULL) {
+    ig_repair_fun(g, rep, &added, err);
   }
   free(ct.slot);
   free(rep);
@@ -2121,9 +2184,13 @@ static void fol_ig_free(FolIg *g) {
   free(g->pfact);
   free(g->pnfact);
   free(g->pfacts);
-  free(g->pguard);
   free(g->afact);
+  free(g->pguard);
   free(g->dom);
+  if (g->terms != NULL) {
+    ig_terms_free(g->terms);
+    free(g->terms);
+  }
   free(g);
 }
 
@@ -2158,7 +2225,7 @@ static FolIg *fol_instgen(FolClause **cls, u32 ncl, const FolIgOpts *o) {
     maxv += 2u * nl;
     for (u32 j = 0; j < nl; j++) {
       Term a = cls[i]->lits[j].atom;
-      maxv += (term_tag(a) == TAG_CTR) ? term_ctr_n(a) : 0u;
+      maxv += (term_tag(a) != TAG_CTR) ? 0u : g->o.terms != NULL ? ig_term_size(a) : term_ctr_n(a);
       if (term_tag(a) == TAG_CTR && term_ctr_n(a) == 2u && fol_atom_is_eq(a)) {
         eq_lab = term_ext(a);
       }
@@ -2170,6 +2237,10 @@ static FolIg *fol_instgen(FolClause **cls, u32 ncl, const FolIgOpts *o) {
     return NULL;
   }
   int ok = 1;
+  if (g->o.terms != NULL) {
+    g->terms = (IgTerms *)calloc(1, sizeof(IgTerms));
+    ok = g->terms != NULL && ig_terms_new(g, g->terms);
+  }
   for (u32 i = 0; i < ncl && ok; i++) {
     if (cls[i] == NULL) {
       continue;
@@ -2177,6 +2248,10 @@ static FolIg *fol_instgen(FolClause **cls, u32 ncl, const FolIgOpts *o) {
     u32 nv = 0u;
     u32 t  = ig_tmpl_new(g, cls[i], i);
     ok = t != IG_NONE && ig_tmpl_read(g, t, cls[i], vext, &nv);
+    if (!ok && g->terms != NULL && g->terms->outside) {
+      ig_tmpl_drop(g);
+      ok = 1;
+    }
   }
   free(vext);
   g->ntm_in = g->ntm;

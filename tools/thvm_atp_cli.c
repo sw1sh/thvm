@@ -113,6 +113,7 @@ static int embedded_abort_requested(void) {
 #include "atp_cli/tptp_pr.c"
 #include "atp_cli/fmb.c"
 #include "atp_cli/epr.c"
+#include "atp_cli/herbrand.c"
 #include "atp_cli/szs.c"
 // tests/atp/test_atp_cli_deep.c includes this unit without the entry point and
 // without the units that read main.c's SCHEDULE[].
