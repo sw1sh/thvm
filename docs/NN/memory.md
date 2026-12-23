@@ -50,7 +50,11 @@ The schedule planner also recycles whole buffers within a realize, on every
 backend (`mem_plan_*` in
 [src/schedule/materialize.c](../../src/schedule/materialize.c)): before it
 allocates a kernel's output, each planned output whose last reader fires
-earlier goes onto the freelist.  What no later output took is pulled back
+earlier goes onto the freelist.  On the CPU and CUDA, and on Metal with
+`THVM_METAL_ARENA=1`, the outputs that one node reads share one arena instead,
+each at an offset it holds until its last reader has fired (`arena_compute`).
+Outputs and readers are the kernels the pass emits
+(`rangeify_unified_bufferize_at`), whichever rule gave a value its buffer.  What no later output took is pulled back
 before anything runs: a pass's own outputs when the pass ends, and the
 buffers that several results share once every result is planned.  A launch
 allocates from the same freelist, and would hand out storage that a planned

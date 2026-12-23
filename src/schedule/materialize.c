@@ -1230,12 +1230,12 @@ static u32 BOUNDARY_DEPTH    [BUFFERIZE_NODES_CAP];
 // dispatch.  tinygrad plans over the linear schedule (schedule/memory.py:28).
 // 0xFFFFFFFF = unvisited (an orphan preserved tensor, ordered by depth).
 static u32 BOUNDARY_FIRE_SEQ [BUFFERIZE_NODES_CAP];
-// Per boundary, the latest BOUNDARY_ORDER position among its realized
-// consumers, so the arena and the freelist recycle a buffer only after its last
+// Per boundary, the latest BOUNDARY_ORDER position among the kernels that read
+// it, so the arena and the freelist recycle a buffer only after its last
 // reader fires (a shallower consumer can fire after the deepest one, so a depth
 // cannot say).  tinygrad's last_appearance (schedule/memory.py:32).  0 = no
-// realized-boundary consumer (the first position reads no boundary): the
-// realize root, which the caller reads, or a preserved orphan, never recycled.
+// kernel reads it (the first position reads no boundary): the realize root,
+// which the caller reads, or a preserved orphan, never recycled.
 static u32 BOUNDARY_LAST_USE_POS [BUFFERIZE_NODES_CAP];
 
 // Per-pass freelist planner, the freelist analogue of tinygrad's
@@ -1763,14 +1763,14 @@ static u32 boundary_depth_rec(u64 loc) {
     u32 cd = boundary_depth_rec(cloc);
     if (cd > max_up) max_up = cd;
   }
-  u32 d = BUFFERIZE_NODES[idx].realized ? max_up + 1 : max_up;
+  u32 d = rangeify_unified_bufferize_at(idx) != 0 ? max_up + 1 : max_up;
   BOUNDARY_DEPTH[idx] = d;
   return d;
 }
 
 // Raise BOUNDARY_LAST_USE_POS of each buffer read below from_loc to
 // visiting_pos, the consuming parent's BOUNDARY_ORDER index, descending through
-// non-realized intermediates: the consuming kernel computes those itself.
+// the nodes without a kernel: the consuming kernel computes those itself.
 // visited holds per-loc epoch stamps; the caller bumps epoch per parent instead
 // of clearing it.
 static u32 boundary_index_for_loc(u64 loc);
@@ -1781,14 +1781,7 @@ static void boundary_last_use_pos_descend(u64 from_loc, u32 visiting_pos,
   visited[from_loc] = epoch;
   u32 idx = bufferize_info_find(from_loc);
   if (idx == 0xFFFFFFFFu) return;
-  // Stop only at a node that exists as a buffer: a boundary of this pass
-  // (boundary_index_for_loc) or a cross-pass shared buffer (xpass_is_shared).
-  // A node classify realized but the rangeify walk fused away is neither, so
-  // the walk goes past it to the boundary behind it, whose slot the arena would
-  // otherwise recycle while it is still read.
-  if (BUFFERIZE_NODES[idx].realized
-      && (boundary_index_for_loc(from_loc) != 0xFFFFFFFFu
-          || xpass_is_shared(from_loc))) {
+  if (boundary_index_for_loc(from_loc) != 0xFFFFFFFFu) {
     if (visiting_pos > BOUNDARY_LAST_USE_POS[idx]) {
       BOUNDARY_LAST_USE_POS[idx] = visiting_pos;
     }
@@ -1810,9 +1803,9 @@ static void boundary_last_use_pos_descend(u64 from_loc, u32 visiting_pos,
   }
 }
 
-// Fill BOUNDARY_LAST_USE_POS: for each realized parent at BOUNDARY_ORDER
-// position P, raise every realized boundary it reads to P, so each boundary
-// ends at its latest-firing reader, where the planners close its lifetime.  Runs
+// Fill BOUNDARY_LAST_USE_POS: for the kernel at each BOUNDARY_ORDER position P,
+// raise every boundary it reads to P, so each boundary ends at its
+// latest-firing reader, where the planners close its lifetime.  Runs
 // after topo_sort_boundaries has built BOUNDARY_ORDER and the loc hash.
 static void boundary_compute_last_use_pos(void) {
   for (u32 i = 0; i < BUFFERIZE_NODES_CAP; i++) BOUNDARY_LAST_USE_POS[i] = 0;
@@ -1827,7 +1820,6 @@ static void boundary_compute_last_use_pos(void) {
     u32 i = bufferize_info_find(ploc);
     if (i == 0xFFFFFFFFu)                          continue;
     UOpInfo *p = &BUFFERIZE_NODES[i];
-    if (!p->realized)                              continue;
     u8 ar = uop_arity(p->op);
     u64 seen[MAX_UOP_SRC] = {0};
     u8  n_seen = 0;

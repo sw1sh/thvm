@@ -157,6 +157,7 @@ TESTS := \
   $(BIN)/test_apply_opt_dag \
   $(BIN)/test_simplify_ranges \
   $(BIN)/test_realize_decisions \
+  $(BIN)/test_mem_plan_boundary \
   $(BIN)/test_reduce_ranges \
   $(BIN)/test_reduce_held_values \
   $(BIN)/test_nested_reduce_unroll \
