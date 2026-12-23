@@ -1,5 +1,5 @@
 // A learned clause priority for a clausal lane (FofPpCfg.net), included by sat.c:
-// a small net over 50 numbers about the clause, its symbols and the problem, trained
+// a small net over 122 numbers about the clause, its symbols and the problem, trained
 // to tell the clauses of a proof from the others the search selected
 // (docs/ATP/clause_net.md).  Its value orders the weight queue; the lane's age queue
 // and the rest of the search stay.
@@ -11,6 +11,26 @@
 
 enum { CNF_PF_OWN = 21, CNF_PF_NFEAT = CNF_PF_OWN + 6, CNF_PF_TOKS = 2048, CNF_PF_FAR = 99, CNF_PF_ROUNDS = 12 };
 enum { PNET_M = 50, PNET_LITS = 64 };
+enum { PNET_RAW = 122, PNET_V1 = 96, PNET_FAR = 30, PNET_LAYERS = 4, PNET_WIDE = 512, PNET_GLITS = 48, PNET_GTOKS = 2048 };
+
+// The net: layers of n[l] to n[l + 1] units, relu between them; input j is number idx[j] of
+// cnf_px_all.  A row of w is one input's.
+typedef struct {
+  u32    m, layers, n[PNET_LAYERS + 1];
+  u32    idx[PNET_RAW];
+  float *mean, *istd, *w[PNET_LAYERS], *b[PNET_LAYERS];
+  float *mem;                     // all of the above
+} CnfPfNet;
+
+// What the later clauses ask about clause id, kept when it is gone.
+typedef struct {
+  float anc;                      // clauses its derivation has, counted with repetition
+  float ganc, eqs, peak;          // of these the goal inputs, the equality steps, the largest weight
+  u16   gdist, depth, nlits, kids; // steps from a goal input; steps from the inputs
+  u8    known, put;                // put: counted among the stored
+} CnfPxId;
+
+enum { PX_IN = 1u, PX_GOAL = 2u, PX_IN_POS = 4u, PX_IN_NEG = 8u, PX_GOAL_POS = 16u, PX_GOAL_NEG = 32u };
 
 // The clause symbol by symbol, the literals in order and each term before its arguments.
 struct CnfPfTok {
@@ -31,6 +51,7 @@ typedef struct {
 
 struct CnfPf {
   u8        ready;
+  CnfPfNet  net;
   CnfPfSym *sym;                    // by label, nsym of them
   u32       nsym;
   // Symbols (label + 1) and variables (id | 1 << 31) by open addressing: the clause
@@ -42,6 +63,15 @@ struct CnfPf {
   u32      *own;                    // until ready, the lane's keys by clause id
   u32       nown;
   struct CnfPfTok tok[CNF_PF_TOKS];
+  // For the numbers after the first 50.
+  CnfPxId  *px;
+  u32       npx, sel, stored;
+  u32      *hkey, *hval, hcap, hused;   // hashes of terms and symbol pairs, of shapes: flags, counts
+  struct CnfPfTok *gtok;                // the goal's literals, symbol by symbol
+  u32       gn, glits, gat[PNET_GLITS + 1];
+  u32      *pcount, npcount;            // by predicate label, twice: positive and negative input literals
+  float     pglob[6];
+  float     sel_w, put_w;               // the mean weight of the clauses selected, stored
 };
 
 typedef struct {
@@ -436,24 +466,43 @@ static void cnf_pn_features(const float *f, const struct CnfPfTok *t, u32 n, flo
   }
 }
 
-static float cnf_pf_net(const float *f, const struct CnfPfTok *t, u32 n) {
-  float x[PNET_M], h[PNET_H];
-  cnf_pn_features(f, t, n, x);
-  for (int j = 0; j < PNET_H; j++) {
-    h[j] = PNET_B1[j];
+#include "pri_net_more.c"
+
+// The net of pri_net.h: its arrays, one after the other in PNET_Q, as floats in mem.
+static u8 cnf_pf_open(struct CnfPf *p) {
+  CnfPfNet *q  = &p->net;
+  float   **at[2u + 2u * PNET_LAYERS] = {&q->mean, &q->istd};
+  size_t    n[2u + 2u * PNET_LAYERS], all = 0u;
+  u32       k = 2u;
+  q->m      = PNET_DIMS[0];
+  q->layers = PNET_DIMS[1];
+  n[0] = n[1] = q->m;
+  memcpy(q->n, PNET_DIMS + 2, sizeof PNET_DIMS - 2u * sizeof *PNET_DIMS);
+  for (u32 i = 0u; i < q->m; i++) {
+    q->idx[i] = PNET_IDX[i];
   }
-  for (int i = 0; i < PNET_M; i++) {
-    float z = (x[i] - PNET_MEAN[i]) * PNET_ISTD[i];
-    for (int j = 0; j < PNET_H; j++) {
-      h[j] += z * PNET_W1[i][j];
+  for (u32 l = 0u; l < q->layers; l++, k += 2u) {
+    at[k]      = &q->w[l];
+    n[k]       = (size_t)q->n[l] * q->n[l + 1u];
+    at[k + 1u] = &q->b[l];
+    n[k + 1u]  = q->n[l + 1u];
+  }
+  for (u32 i = 0u; i < k; i++) {
+    all += n[i];
+  }
+  _Static_assert(sizeof PNET_DIMS / sizeof *PNET_DIMS <= 3u + PNET_LAYERS, "the net has too many layers");
+  if (all != sizeof PNET_Q / sizeof *PNET_Q || (q->mem = (float *)malloc(all * sizeof *q->mem)) == NULL) {
+    return 0u;
+  }
+  float       *to   = q->mem;
+  const short *from = PNET_Q;
+  for (u32 i = 0u; i < k; i++) {
+    *at[i] = to;
+    for (size_t j = 0u; j < n[i]; j++) {
+      *to++ = PNET_SCALE[i] * (float)*from++;
     }
   }
-  float s = PNET_B2;
-  for (int j = 0; j < PNET_H; j++) {
-    s += (h[j] > 0 ? h[j] : 0) * PNET_W2[j];
-  }
-  float v = 100000.0f - 1000.0f * s;
-  return v > 0 ? v : 0;
+  return 1u;
 }
 
 static u32 cnf_pf_key(float v) {
@@ -485,7 +534,11 @@ static void cnf_pf_set(CnfState *s, u32 id) {
   memcpy(f + CNF_PF_OWN, s->pf->glob, sizeof s->pf->glob);
   f[CNF_PF_OWN + 4] = t->parent_a != FOL_NO_PARENT ? (float)s->cweight[t->parent_a] : 0.0f;
   f[CNF_PF_OWN + 5] = t->parent_b != FOL_NO_PARENT ? (float)s->cweight[t->parent_b] : 0.0f;
-  s->cpri[id] = cnf_pf_key(cnf_pf_net(f, s->pf->tok, cnf_pf_toks(s->pf, cnf_clause_at(s, id))));
+  u32 n = cnf_pf_toks(s->pf, cnf_clause_at(s, id));
+  float x[PNET_RAW], v;
+  cnf_px_all(s, id, f, n, x);
+  v = cnf_pf_net(s->pf, x);
+  s->cpri[id] = cnf_pf_key(100000.0f - 1000.0f * v);
 }
 
 // Before the first selection: the problem's own numbers, then every key and
@@ -522,6 +575,8 @@ static void cnf_pf_start(CnfState *s) {
   p->glob[2] = n != 0u ? (float)eq / (float)n : 0.0f;
   p->glob[3] = (float)goal;
   cnf_pf_syms(s);
+  cnf_px_inputs(s);
+  cnf_px_problem(s);
   for (u32 id = 0u; id < s->n; id++) {
     if (cnf_clause_at(s, id) != NULL && id < p->nown) {
       s->cpri[id] = p->own[id];
@@ -552,7 +607,7 @@ fn u8 cnf_set_pri_net(CnfState *s) {
     return 0u;
   }
   s->pf = (struct CnfPf *)calloc(1u, sizeof *s->pf);
-  if (s->pf == NULL || !cnf_pf_grow(s->pf)) {
+  if (s->pf == NULL || !cnf_pf_grow(s->pf) || !cnf_pf_open(s->pf)) {
     return 0u;
   }
   return 1u;
@@ -561,6 +616,12 @@ fn u8 cnf_set_pri_net(CnfState *s) {
 static void cnf_pf_free(CnfState *s) {
   if (s->pf != NULL) {
     free(s->pf->own);
+    free(s->pf->px);
+    free(s->pf->hkey);
+    free(s->pf->hval);
+    free(s->pf->net.mem);
+    free(s->pf->gtok);
+    free(s->pf->pcount);
     free(s->pf->sym);
     free(s->pf->key);
     free(s->pf->stamp);

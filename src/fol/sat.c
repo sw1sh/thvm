@@ -217,6 +217,7 @@ static void cnf_sq_store(CnfState *s, u32 id, u32 main);
 static void cnf_pf_set(CnfState *s, u32 id);
 static void cnf_pf_start(CnfState *s);
 static void cnf_pf_free(CnfState *s);
+static void cnf_px_pop(CnfState *s, u32 id);
 static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference rule,
                           u32 parent_a, u32 parent_b, u32 stored_id);
 // Unit equation id of s rewrote a clause: a portfolio lane counts the uses of its lemmas.
@@ -14323,6 +14324,9 @@ fn AtpStatus cnf_step(CnfState *s) {
     }
   }
   u32 given_id = cnf_pop_passive(s);
+  if (s->pf != NULL && given_id != ~0u) {
+    cnf_px_pop(s, given_id);
+  }
   if (given_id == ~0u) {
     // LRS discarded passive clauses: a drained queue is then a
     // resource artifact, NOT a saturation of the input -- report the

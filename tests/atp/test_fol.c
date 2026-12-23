@@ -14426,6 +14426,18 @@ int main(void) {
     CHECK(f[11] == 2.0f && f[12] == 1.0f);
     CHECK(f[13] == 1.0f && f[14] == (float)FOL_INF_RESOLVE && f[15] == 2.0f && f[16] == 1.0f);
     CHECK(!cnf_pf_features(s, 3u, f));
+    // Atoms that could unify share symbols: P(X) and P(f(a)) the head, P(a) and P(f(a)) none.
+    FolClause *u = fol_clause_new(3u);
+    u->lits[0] = (FolLit){.atom = pred1(P_P, v(0)), .sign = 0u};
+    u->lits[1] = (FolLit){.atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 1u};
+    u->lits[2] = (FolLit){.atom = pred1(P_P, k(L_a)), .sign = 1u};
+    u32 nt = cnf_pf_toks(s->pf, u);
+    CHECK_EQ(nt, 7u);
+    CHECK_EQ(cnf_px_skip(s->pf->tok, 0u, nt), 2u);
+    CHECK_EQ(cnf_px_skip(s->pf->tok, 2u, nt), 5u);
+    CHECK_EQ(cnf_px_fit(s->pf->tok, 0u, nt, s->pf->tok, 2u, nt), 2u);
+    CHECK_EQ(cnf_px_fit(s->pf->tok, 5u, nt, s->pf->tok, 2u, nt), 0u);
+    fol_clause_free(u);
     cnf_free(s);
     // P(a), P(X) => P(f(X)), ~P(f(f(a))): armed, the waiting clauses are scored at the
     // first selection and the search ends as without the net; split queues are refused.

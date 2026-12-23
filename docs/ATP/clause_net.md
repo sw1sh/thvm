@@ -16,16 +16,26 @@ after the model search below 12 clauses (`TPTP_NET_SLOTS`).
 
 ## The net
 
-A clause is described by 50 numbers that do not name its symbols: literals,
-equalities, weight, depth, variables; how often the problem uses its symbols, how
-many of them the goal has, and how many input clauses lie between them and the
-goal; the inference, the parents' weights; and the size and shape of the problem.
-Each goes through log(1 + x), then through one hidden layer of 32 units to one
-value (`cnf_pf_net`).
+A clause is described by 122 numbers that do not name its symbols:
 
-The net was trained on finished proofs to rank the clauses of a proof above the
-others the search selected. A clause is scored once, when it is stored. The input
-clauses are scored again at the first selection, when all of them are in and the
+- its literals, equalities, weight, depth and variables;
+- how often the problem uses its symbols, how many of them the goal has, and how many
+  input clauses lie between them and the goal;
+- the inference, the parents, and the derivation: its length, its depth, its distance
+  from a goal clause;
+- how many of its terms, symbol pairs and literals the inputs and the goal have too, and
+  how many literals of the goal it could unify with;
+- how many clauses of its shape came before, and how far the search is;
+- the size and shape of the problem.
+
+Each goes through log2(1 + x), then through hidden layers of 128 and 64 units to one
+value (`cnf_px_all` and `cnf_pf_net`, `src/fol/pri_net_more.c`).
+
+The net was trained on finished searches to rank the clauses of a proof above the others
+that waited beside them. The searches came from a loop: search with the net so far, train
+on the proofs found, keep the new net if it proves more. A problem that no other lane of
+the portfolio proves counts five times. A clause is scored once, when it is stored. The
+input clauses are scored again at the first selection, when all of them are in and the
 goal's symbols are known.
 
 A lane under the net cannot have split queues, which order clauses in several ways
@@ -34,34 +44,31 @@ replaces.
 
 ## What it gains
 
-Against the same portfolio without the lane, at a 15 s wall on one core, both on the
-same machine, with the lane for 3 s before everything else. No version of any of the first-order theorems was used in training:
+Proved in 15 s on one core by the same portfolio without the lane, with the lane under the
+first net (50 numbers, one layer of 32 units), and with it under this one, all three on the
+same machine (TPTP v10.0.1, 56 runs side by side on 64 cores):
 
-| Problems | Without | With the lane |
-| --- | --- | --- |
-| 987 first-order theorems of TPTP, proved | 668 | 690 (23 gained, 1 lost) |
-| of these, the 343 that no earlier test had used | 217 | 229 (12 gained, 0 lost) |
-| 743 satisfiable first-order problems, answered, mean of three runs | 545 | 546 |
-| 130 clausal problems, answered | 96 | 96 |
+| Theorems | Without | First net | This net | This against the first |
+| --- | --- | --- | --- | --- |
+| 980 first-order theorems of TPTP | 666 | 681 | 694 | 18 gained, 5 lost |
+| 1,000 theorems from the Mizar library | 538 | 564 | 587 | 25 gained, 2 lost |
+| Both | 1,204 | 1,245 | 1,281 | 43 gained, 7 lost |
 
-The strict checker accepts 689 of the 690 proofs and leaves SWX040+1 undecided. The
-price is time: 46 of the 667 problems that both prove take over 2 s longer. That is
-why the lane now opens for 0.25 s only; what the split changes is measured in
-[casc_strategy.md](casc_strategy.md#first-order-inputs-fitted-slots).
+No problem of either set was used in training, nor any other version of one of the 980 or
+another theorem from an article of the 1,000. Training did use other problems of the same
+TPTP domains and other Mizar articles. In a trial with whole TPTP domains left out of
+training most of the gain over the first net was lost, so on a subject new to the net
+expect less than the table shows.
 
-The gain comes from the net and not from one more lane. On the same 987 theorems, in an
-earlier build, the lane for 3 s proves:
+The strict checker accepts 1,279 of the 1,281 proofs and leaves two undecided. On 726
+satisfiable first-order problems, three runs each, the portfolio gives 1,611 answers with
+this net and 1,610 with the first.
 
-| Order of the weight queue | Proved |
-| --- | --- |
-| No such lane | 667 |
-| The lane as `vamp-x-tgt` ships | 669 |
-| By weight, at the net's ratio of ten to one | 674 |
-| By the net | 690 |
+It also finds proofs earlier: 1,046 of the 1,980 within 0.25 s, against 964 with the
+first net and 918 without the lane.
 
-It was also tried on clausal (CNF) input, among other lanes under the net, chosen
-for each problem at hand. On 1,046 problems that gained 5 proofs and lost 4, so
-CNF input does not use it.
+Clausal (CNF) input does not use the lane: with the first net, 1,046 such problems gained
+5 proofs and lost 4.
 
 ## Debugging
 
