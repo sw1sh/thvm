@@ -31,6 +31,14 @@ THVM_FOL_INDEX=0 run scan ',fsd=1'
 cmp "$tmp/enabled.proof" "$tmp/scan.proof"
 run discount ',discount=1,fsd=1'
 grep -q 'inference(subsumption_demodulation,' "$tmp/discount.proof"
+# A term of 17 arguments is rebuilt in allocated scratch.
+wide=$(printf ',a%.0s' {1..16})
+sed "s/h(f(\([aX]\)))/h(f(\1)$wide)/g; s/h(\([aX]\))/h(\1$wide)/g" "$tmp/input" > "$tmp/wide"
+mv "$tmp/input" "$tmp/narrow"
+mv "$tmp/wide" "$tmp/input"
+run wide ',fsd=1'
+grep -q 'inference(subsumption_demodulation,' "$tmp/wide.proof"
+mv "$tmp/narrow" "$tmp/input"
 mkdir "$tmp/changed"
 sed 's/f(X)=X/f(X)=b/' "$tmp/input" > "$tmp/changed/input"
 cp "$tmp/enabled.proof" "$tmp/changed/proof"

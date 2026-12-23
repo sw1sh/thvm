@@ -52,11 +52,8 @@ static Term cnf_replace_exact(Term t, Term what, Term by, u32 depth) {
     return 0;
   }
   u32 n = term_ctr_n(t);
-  Term buf[16];
-  Term *args = n <= 16u ? buf : malloc(sizeof(Term) * (size_t)n);
-  if (args == NULL) {
-    return 0;
-  }
+  Term buf[REWRITE_MAX_ARITY];
+  Term *args = term_kids_buf(buf, n);
   u8 changed = 0u;
   for (u32 i = 0; i < n; i++) {
     Term old = term_ctr_at(t, i);
