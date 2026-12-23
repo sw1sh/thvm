@@ -661,6 +661,9 @@ static void fof_lane_close(FofLane *L, int refuted) {
       free(g_prov_rec[i].role);
       free(g_prov_rec[i].text);
     }
+    for (int i = 0; g_prov_rec != L->rec0 && i < g_prov_nrec; i++) {
+      free(g_prov_rec[i].ts);
+    }
     if (g_prov_rec != L->rec0) {
       free(g_prov_rec);
     }

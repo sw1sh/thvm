@@ -665,6 +665,11 @@ static void (*g_fol_rect_note)(u32 var_id, u32 renamed) = NULL;
 // symbol, so the clausification must be abandoned, never wrapped.
 static u8  g_fol_sk_out = 0u;
 static u8  g_fol_ts_out = 0u;
+// The definitions of the names a definitional clausification makes, kept
+// for the proof, by the names' numbers.
+static u8    g_fol_ts_keep    = 0u;
+static Term *g_fol_ts_def     = NULL;
+static u32   g_fol_ts_def_cap = 0u;
 
 fn void fol_reset_skolem(void) { g_fol_skolem_next = 0u; g_fol_sk_out = 0u; }
 fn u8   fol_labels_exhausted(void) { return (u8)(g_fol_sk_out | g_fol_ts_out); }
@@ -1449,6 +1454,9 @@ static void fol_push_lits(FolClause ***out, u32 *n, u32 *cap,
 }
 
 static Term fol_fresh_aux(const Term *vars, u32 n_vars);   // Tseitin, below
+static void fol_ts_define(Term name, Term body);
+static Term fol_ts_close(Term body, Term name);
+static Term fol_lits_formula(const FolLit *lits, u32 n);
 
 // Distinct variables of a subformula (or of a chunked clause's shared
 // part), first-occurrence order, in one shared growable list.
@@ -1514,6 +1522,9 @@ static void fol_append_pieces(FolClause ***out, u32 *n, u32 *cap,
     u32 nv = 0u;
     for (u32 j = 0; j < i; j++) fol_collect_shared(lits[j].atom, &nv);
     Term aux = fol_fresh_aux(g_fol_ts_vars, nv);
+    if (g_fol_ts_keep) {
+      fol_ts_define(aux, fol_lits_formula(lits + i, nl - i));
+    }
     buf[k++] = (FolLit){ .atom = aux, .sign = 0u };
     fol_push_lits(out, n, cap, buf, k);
     prev = (FolLit){ .atom = aux, .sign = 1u };
@@ -1628,6 +1639,10 @@ static void fol_append_wide(FolClause ***out, u32 *n, u32 *cap,
         if (lits[order[q]].sign == 0u) all_neg = 0u;
       }
       Term aux = fol_fresh_aux(NULL, 0u);
+      if (g_fol_ts_keep) {
+        Term all = fol_ts_close(fol_lits_formula(comp, k), aux);
+        fol_ts_define(aux, all_neg ? fol_mk_not(all) : all);
+      }
       comp[k++] = (FolLit){ .atom = aux, .sign = all_neg ? 0u : 1u };
       top[nt++] = (FolLit){ .atom = aux, .sign = all_neg ? 1u : 0u };
       fol_append_pieces(out, n, cap, comp, k);
@@ -1782,6 +1797,40 @@ static Term fol_fresh_aux(const Term *vars, u32 n_vars) {
   u32 label = FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next;
   g_fol_tseitin_next++;
   return term_new_ctr(label, n_vars ? vars : NULL, n_vars);
+}
+
+static Term fol_lits_formula(const FolLit *lits, u32 n) {
+  Term f = 0;
+  for (u32 i = n; i-- > 0u;) {
+    Term l = lits[i].sign ? fol_mk_not(lits[i].atom) : lits[i].atom;
+    f = f == 0 ? l : fol_mk_or(l, f);
+  }
+  return f;
+}
+
+// ! [Y..] : body, for the variables Y.. of body that name lacks.
+static Term fol_ts_close(Term body, Term name) {
+  u32 n = fol_collect_vars(body);
+  for (u32 i = n; i-- > 0u;) {
+    u8 given = 0u;
+    for (u32 j = 0u; j < term_ctr_n(name) && !given; j++) {
+      given = term_ext(term_ctr_at(name, j)) == term_ext(g_fol_ts_vars[i]);
+    }
+    if (!given) {
+      body = fol_mk_all(g_fol_ts_vars[i], body);
+    }
+  }
+  return body;
+}
+
+// Keeps name(X..) <=> ! [Y..] : body for the proof.
+static void fol_ts_define(Term name, Term body) {
+  if (g_fol_ts_out) {
+    return;
+  }
+  u32 k = term_ext(name) - FOL_LAB_TSEITIN_BASE;
+  FOL_RESERVE(g_fol_ts_def, g_fol_ts_def_cap, k);
+  g_fol_ts_def[k] = fol_mk_iff(name, fol_ts_close(body, name));
 }
 
 // === naming nested equivalences ======================================
@@ -3096,6 +3145,9 @@ static FolLit fol_tseitin_name(Term f, FolLit name_b, FolLit name_c,
   u32 lab = term_ext(f);
   u32 n_vars = fol_collect_vars(f);
   Term aux = fol_fresh_aux(g_fol_ts_vars, n_vars);
+  if (g_fol_ts_keep) {
+    fol_ts_define(aux, f);
+  }
 
   FolLit neg_aux = { .atom = aux, .sign = 1u };
   FolLit pos_aux = { .atom = aux, .sign = 0u };
@@ -3281,6 +3333,9 @@ fn FolClause **fol_pg_extract_clauses(Term nnf_skolemized, u32 nm, u32 *n_out) {
       Term aux = fol_fresh_aux(g_fol_ts_vars, nv);
       if (g_fol_ts_out) {
         break;
+      }
+      if (g_fol_ts_keep) {
+        fol_ts_define(aux, sub);
       }
       Term neg_aux = fol_mk_not(aux);
       u32 n_and = 0u, n_c = 0u;

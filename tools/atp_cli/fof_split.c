@@ -206,6 +206,10 @@ static void prov_rec_stage(int rec, int is_conj, Term orig_f, Term nnf, Term sk,
   r->sk0 = sk0; r->skn = skn;
   r->ts0 = ts0; r->tsn = tsn;
   r->tseitin = tseitin;
+  r->ts = g_fol_ts_keep && tsn > ts0 ? (ProvName *)calloc(tsn - ts0, sizeof *r->ts) : NULL;
+  for (u32 s = ts0; r->ts != NULL && s < tsn; s++) {
+    r->ts[s - ts0].t = g_fol_ts_def[s];
+  }
 }
 
 // The names of the record's variable ids 0 .. nv-1 (the parse's pc_vname,
@@ -286,6 +290,12 @@ static void prov_serialize_rec(ProvRec *pr, u8 own_text) {
   }
   if (pr->t_sk != 0 && pr->t_sk != pr->t_nnf) {
     pr->sk = prov_formula_text(pr->t_sk, pr);
+  }
+  for (u32 i = 0u; pr->ts != NULL && i < pr->tsn - pr->ts0; i++) {
+    if (pr->ts[i].t != 0) {
+      pr->ts[i].text = prov_formula_text(pr->ts[i].t, pr);
+      pr->ts[i].t = 0;
+    }
   }
   pr->t_orig = pr->t_nnf = pr->t_sk = pr->t_named = pr->t_pd = pr->t_ennf = 0;
 }
@@ -545,6 +555,30 @@ static int prov_def_mentions(const char *text, u32 idx) {
   return 0;
 }
 
+// A typed proof defines the names of a clausification in steps of their own
+// and cites those a clause has.  1 asks for them, 2 says some were printed.
+static int g_prov_defs = 0;
+
+// The definitions of rec's names in text, and of the names in those.
+static int prov_emit_names(FILE *fp, int rec, const char *text) {
+  ProvRec *r = &g_prov_rec[rec];
+  for (u32 s = r->ts0; s < r->tsn; s++) {
+    ProvName *d = &r->ts[s - r->ts0];
+    if (d->emitted || !prov_def_mentions(text, s)) {
+      continue;
+    }
+    d->emitted = 1;
+    if (d->text == NULL || !prov_emit_names(fp, rec, d->text)) {
+      return 0;
+    }
+    fprintf(fp, "fof(f%d_n%u, plain, %s, introduced(definition, "
+                "[new_symbols(naming, [%s%u])])).\n",
+            rec, s, d->text, g_fof_def_prefix, s);
+    g_prov_defs = 2;
+  }
+  return 1;
+}
+
 static int prov_emit_cnf(FILE *fp, int k) {
   if (g_prov_cnf == NULL || k < 0 || k >= g_prov_ncnf) return 0;
   fof_lane_fill_cnf(k);
@@ -559,9 +593,13 @@ static int prov_emit_cnf(FILE *fp, int k) {
   // A clause equality resolution with deletion changed is the cnf
   // record c<k>_pre and the resolution step c<k> after it.
   const char *ctext = (c->pre != NULL) ? c->pre : c->text;
+  u8 defs = g_prov_defs != 0 && r->ts != NULL;
+  if (defs && !prov_emit_names(fp, c->rec, ctext)) {
+    return 0;
+  }
   fprintf(fp, "cnf(c%d%s, plain, %s, inference(cnf_transformation, "
-              "[status(esa)", k, (c->pre != NULL) ? "_pre" : "", ctext);
-  if (r->tseitin && r->tsn > r->ts0) {
+              "[status(%s)", k, (c->pre != NULL) ? "_pre" : "", ctext, defs ? "thm" : "esa");
+  if (!defs && r->tseitin && r->tsn > r->ts0) {
     // Declare only the definitions THIS clause introduces: mentioned here,
     // and not already declared by an earlier-emitted clause.
     u32 first = 1u;
@@ -574,7 +612,13 @@ static int prov_emit_cnf(FILE *fp, int k) {
     }
     if (!first) fprintf(fp, "])");
   }
-  fprintf(fp, "], [%s])).\n", last);
+  fprintf(fp, "], [%s", last);
+  for (u32 s = r->ts0; defs && s < r->tsn; s++) {
+    if (prov_def_mentions(ctext, s)) {
+      fprintf(fp, ", f%d_n%u", c->rec, s);
+    }
+  }
+  fprintf(fp, "])).\n");
   if (c->pre != NULL) {
     fprintf(fp, "cnf(c%d, plain, %s, inference(equality_resolution_with_deletion, "
                 "[status(thm)], [c%d_pre])).\n", k, c->text, k);
@@ -930,7 +974,12 @@ static const ProvLeaf *prov_leaf_find(const char *l, const char *r, int neg) {
 // discarded stream; clear the dedup flags so a later (real) emission
 // re-prints every record it cites.
 static void prov_reset_emitted(void) {
-  for (int i = 0; i < g_prov_nrec; i++) g_prov_rec[i].emitted = 0;
+  for (int i = 0; i < g_prov_nrec; i++) {
+    g_prov_rec[i].emitted = 0;
+    for (u32 s = 0u; g_prov_rec[i].ts != NULL && s < g_prov_rec[i].tsn - g_prov_rec[i].ts0; s++) {
+      g_prov_rec[i].ts[s].emitted = 0;
+    }
+  }
   for (int i = 0; i < g_prov_ncnf; i++) g_prov_cnf[i].emitted = 0;
   for (int i = 0; i < g_prov_nunf; i++) g_prov_unf[i].emitted = 0;
   for (int i = 0; i < g_prov_ndef; i++) g_prov_def[i].emitted = 0;
@@ -2045,11 +2094,12 @@ finish:
   return ok;
 }
 
-static void prepass_save_proof(char *text, int ok, int lift) {
+// 1 when the proof is typed.
+static int prepass_save_proof(char *text, int ok, int lift) {
   if (!ok || text == NULL) {
     embedded_free_stream_buffer(text);
     prov_reset_emitted();
-    return;
+    return 0;
   }
   g_cli_prepass_proof = embedded_copy_proof(text);
   if (lift && g_prov_lift != NULL && g_cli_prepass_proof != NULL) {
@@ -2057,11 +2107,13 @@ static void prepass_save_proof(char *text, int ok, int lift) {
     if (typed != NULL) {
       free(g_cli_prepass_proof);
       g_cli_prepass_proof = typed;
+      return 1;
     }
   }
+  return 0;
 }
 
-static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
+static int prepass_print_proof(CnfState *s, const int *id2cnf, int map_cap) {
   // The outright root: an empty clause with EMPTY assumptions.  When
   // only conditional empties exist, the refutation is the AVATAR SAT
   // closure over the recorded guard theory.
@@ -2077,11 +2129,11 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
   // branch refutation.
   u8 avatar = (root == ~0u && (s->n_refut > 0u || s->n_split > 0u) &&
                s->status == ATP_PROVED) ? 1u : 0u;
-  if ((root == ~0u && !avatar) || g_ep_lost) return;
+  if ((root == ~0u && !avatar) || g_ep_lost) return 0;
   char *bufp = NULL;
   size_t plen = 0;
   FILE *ms = open_memstream(&bufp, &plen);
-  if (ms == NULL) return;
+  if (ms == NULL) return 0;
   u8 *done = (u8 *)calloc(s->n, 1u);
   u8 *def_done = (u8 *)calloc((size_t)s->n_guards + 1u, 1u);
   int ok = (done != NULL && def_done != NULL);
@@ -2110,7 +2162,20 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
   free(done);
   free(def_done);
   // Keep the explicit component premises of nested congruence resolutions.
-  prepass_save_proof(bufp, ok, !s->smt_nested_used);
+  return prepass_save_proof(bufp, ok, !s->smt_nested_used);
+}
+
+static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
+  g_prov_defs = g_prov_lift != NULL && !s->smt_nested_used;
+  if (!prepass_print_proof(s, id2cnf, map_cap) && g_prov_defs == 2) {
+    // An erased proof names what it needs in its clauses.
+    free(g_cli_prepass_proof);
+    g_cli_prepass_proof = NULL;
+    g_prov_defs = 0;
+    prov_reset_emitted();
+    prepass_print_proof(s, id2cnf, map_cap);
+  }
+  g_prov_defs = 0;
 }
 
 // --- distribution blow-up guard ------------------------------------------
@@ -2243,6 +2308,7 @@ static FolClause **fof_clausify_one(Term f, Term *nnf, Term *sk, u32 *nc, int *t
   u32 nm = fof_naming_threshold();
   FolClause **recc;
   *ts = 0;
+  g_fol_ts_keep = g_prov_on && g_prov_lift != NULL;
   if (nm > 0u && (mode == FOF_CNF_PG || mode == FOF_CNF_NAMING)) {
     recc = fol_pg_extract_clauses(*sk, nm, nc);
     if (g_fol_tseitin_next > ts0) {

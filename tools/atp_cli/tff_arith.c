@@ -140,13 +140,32 @@ static int ta_parse(const char *t, TaNum *r) {
     }
   } else {
     if (*t == '.') {
+      // The value may be small enough where a power of ten is not.
       s = TA_REAL;
-      for (t++; isdigit((unsigned char)*t); t++, digits++) {
-        if (digits > 33) {
+      int twos = 0, fives = 0;
+      for (t++; isdigit((unsigned char)*t); t++, twos++, fives++) {
+        if (n > ((ta_i128)1 << 126) / 10) {
           return 0;
         }
         n = n * 10 + (*t - '0');
-        d *= 10;
+      }
+      if (n == 0) {
+        twos = fives = 0;
+      }
+      for (; twos > 0 && n % 2 == 0; twos--) {
+        n /= 2;
+      }
+      for (; fives > 0 && n % 5 == 0; fives--) {
+        n /= 5;
+      }
+      for (; twos > 0 && d <= TA_I128_LIM; twos--) {
+        d *= 2;
+      }
+      for (; fives > 0 && d <= TA_I128_LIM; fives--) {
+        d *= 5;
+      }
+      if (n > TA_I128_LIM || d > TA_I128_LIM) {
+        return 0;
       }
     }
     if (*t == 'e' || *t == 'E') {

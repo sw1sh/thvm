@@ -131,6 +131,26 @@ tff(end, plain, $false, inference(resolution, [status(thm)], [s1, n3])).
 P
 verdict reals Unknown
 
+# --- a decimal of more places than a power of ten has room for ----------------
+
+problem decimals <<'P'
+tff(p_type, type, p: $real > $o).
+tff(half, axiom, ! [X: $real] : (p(X) => p($product(0.5,X)))).
+tff(start, axiom, p(0.000000000000001332267629550187848508358001708984375)).
+tff(goal, conjecture, p(0.0000000000000006661338147750939242541790008544921875)).
+P
+right <<'P'
+tff(f0, axiom, ! [X: $real] : (p(X) => p($product(0.5,X))), file('input', half)).
+tff(c0, plain, ! [X0: $real] : (~ p(X0) | p($product(0.5,X0))), inference(cnf_transformation, [status(thm)], [f0])).
+tff(f1, axiom, p(0.000000000000001332267629550187848508358001708984375), file('input', start)).
+tff(s0, plain, p($product(0.5,0.000000000000001332267629550187848508358001708984375)), inference(resolution, [status(thm)], [c0, f1])).
+tff(s1, plain, p(0.0000000000000006661338147750939242541790008544921875), inference(evaluation, [status(thm)], [s0])).
+tff(f2, conjecture, p(0.0000000000000006661338147750939242541790008544921875), file('input', goal)).
+tff(f2_neg, negated_conjecture, ~ p(0.0000000000000006661338147750939242541790008544921875), inference(negated_conjecture, [status(cth)], [f2])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [s1, f2_neg])).
+P
+wrong value '921875), inference(evaluation' '921876), inference(evaluation'
+
 # --- the problem's formulas ---------------------------------------------------
 
 # Two formulas have one name, and a binder has a variable it does not use.
@@ -159,6 +179,30 @@ wrong name       "(~ \$less(2,f(X)) | p(X)), file('input', ax)" "(~ \$less(2,f(X
 wrong half       '(~ $less(2,f(X)) | p(X))' '(p(X))'
 wrong goal       '^tff(f3, conjecture, ? \[X: $int\]' 'tff(f3, conjecture, ! [X: $int]'
 wrong negation   '^tff(c3, plain, ! \[X: $int\]' 'tff(c3, plain, ? [X: $int]'
+
+# --- a normal form does not depend on how many variables came before ----------
+
+long() {
+  local k
+  for k in {1..60}; do
+    printf '%s ! [I: $int] : f(N,I,%d) = %s' "$([ "$k" = 1 ] || echo ' &')" "$k" "$1"
+  done
+}
+problem sums <<P
+tff(f_type, type, f: (\$int * \$int * \$int) > \$int).
+tff(all, axiom, ! [N: \$int] : ($(long '$difference(N,$sum(I,1))'))).
+tff(goal, conjecture, f(5,1,1) = 3).
+P
+right <<P
+tff(f0, axiom, ! [N: \$int] : ($(long '$sum(N,$sum($uminus(I),-1))')), file('input', all)).
+tff(c0, plain, ! [X0: \$int, X1: \$int] : f(X0,X1,1) = \$sum(X0,\$sum(\$uminus(X1),-1)), inference(cnf_transformation, [status(thm)], [f0])).
+tff(s0, plain, f(5,1,1) = \$sum(5,\$sum(\$uminus(1),-1)), inference(instantiate, [status(thm)], [c0])).
+tff(s1, plain, f(5,1,1) = 3, inference(evaluation, [status(thm)], [s0])).
+tff(f1, conjecture, f(5,1,1) = 3, file('input', goal)).
+tff(f1_neg, negated_conjecture, f(5,1,1) != 3, inference(negated_conjecture, [status(cth)], [f1])).
+tff(end, plain, \$false, inference(resolution, [status(thm)], [s1, f1_neg])).
+P
+wrong shift 'f(N,I,60) = $sum(N,$sum($uminus(I),-1))' 'f(N,I,60) = $sum(N,$sum($uminus(I),1))'
 
 # --- instances of clauses with arithmetic -------------------------------------
 
@@ -360,6 +404,76 @@ wrong sign '((q | ! \[Z' '((~ q | ! [Z'
 wrong lost '(r(X) | (~ q \& ? \[Y: $int\] : p(X,Y)))' '(r(X) | ? [Y: $int] : p(X,Y))'
 wrong half '(sP0(X) => ! ' '(~ sP0(X) => ! '
 wrong name 'definition_half, \[status(thm)\], \[d0\]' 'definition_half, [status(thm)], [c0]'
+
+# --- an equivalence and a denied one in one conjunction ----------------------
+
+problem signs <<'P'
+tff(p_type, type, p: $int > $o).
+tff(q_type, type, q: $int > $o).
+tff(r_type, type, r: $int > $o).
+tff(same, axiom, ! [X: $int] : (q(X) <=> r(X))).
+tff(goal, conjecture, ! [X: $int] : ((p(X) <=> q(X)) => (p(X) <=> r(X)))).
+P
+right <<'P'
+tff(w0_type, type, sK0: $int).
+tff(f0, axiom, ! [X: $int] : (q(X) <=> r(X)), file('input', same)).
+tff(c0, plain, ! [X0: $int] : (~ q(X0) | r(X0)), inference(cnf_transformation, [status(thm)], [f0])).
+tff(c1, plain, ! [X0: $int] : (q(X0) | ~ r(X0)), inference(cnf_transformation, [status(thm)], [f0])).
+tff(f1, conjecture, ! [X: $int] : ((p(X) <=> q(X)) => (p(X) <=> r(X))), file('input', goal)).
+tff(f1_neg, negated_conjecture, ~ ! [X: $int] : ((p(X) <=> q(X)) => (p(X) <=> r(X))), inference(negated_conjecture, [status(cth)], [f1])).
+tff(f1_nnf, plain, ? [X: $int] : (((~ p(X) | q(X)) & (p(X) | ~ q(X))) & ((p(X) & ~ r(X)) | (~ p(X) & r(X)))), inference(nnf_transformation, [status(thm)], [f1_neg])).
+tff(f1_sk, plain, (((~ p(sK0) | q(sK0)) & (p(sK0) | ~ q(sK0))) & ((p(sK0) & ~ r(sK0)) | (~ p(sK0) & r(sK0)))), inference(skolemisation, [status(esa), new_symbols(skolem, [sK0])], [f1_nnf])).
+tff(c2, plain, (~ p(sK0) | q(sK0)), inference(cnf_transformation, [status(thm)], [f1_sk])).
+tff(c3, plain, (p(sK0) | ~ q(sK0)), inference(cnf_transformation, [status(thm)], [f1_sk])).
+tff(c4, plain, (p(sK0) | r(sK0)), inference(cnf_transformation, [status(thm)], [f1_sk])).
+tff(c5, plain, (~ p(sK0) | ~ r(sK0)), inference(cnf_transformation, [status(thm)], [f1_sk])).
+tff(s0, plain, (p(sK0) | q(sK0)), inference(resolution, [status(thm)], [c4, c1])).
+tff(s1, plain, p(sK0), inference(resolution, [status(thm)], [s0, c3])).
+tff(s2, plain, q(sK0), inference(resolution, [status(thm)], [c2, s1])).
+tff(s3, plain, r(sK0), inference(resolution, [status(thm)], [c0, s2])).
+tff(s4, plain, ~ p(sK0), inference(resolution, [status(thm)], [c5, s3])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [s4, s1])).
+P
+wrong clauses '((p(X) \& ~ r(X)) | (~ p(X) \& r(X)))), inf' '((p(X) \& ~ r(X)) \& (~ p(X) \& r(X)))), inf'
+wrong cases '((p(X) \& ~ r(X)) | (~ p(X) \& r(X)))), inf' '((p(X) \& r(X)) | (~ p(X) \& ~ r(X)))), inf'
+
+# --- names of a definitional clausification, one inside another --------------
+
+problem named <<'P'
+tff(p_type, type, p: ($int * $int) > $o).
+tff(q_type, type, q: $int > $o).
+tff(r_type, type, r: $int > $o).
+tff(all, axiom, ! [X: $int, Y: $int] : (q(X) | (p(X,Y) & (r(Y) | (p(Y,X) & q(Y)))))).
+tff(zero, axiom, ~ q(0)).
+tff(one, axiom, ~ r(1)).
+tff(goal, conjecture, p(1,0)).
+P
+right <<'P'
+tff(d0_type, type, def0: $int > $o).
+tff(d1_type, type, def1: ($int * $int) > $o).
+tff(f0, axiom, ! [X: $int, Y: $int] : (q(X) | (p(X,Y) & (r(Y) | (p(Y,X) & q(Y))))), file('input', all)).
+tff(n0, plain, ! [X: $int] : (def0(X) <=> ! [Y: $int] : (p(X,Y) & (r(Y) | (p(Y,X) & q(Y))))), introduced(definition, [new_symbols(naming, [def0])])).
+tff(n1, plain, ! [X: $int, Y: $int] : (def1(X,Y) <=> (p(Y,X) & q(Y))), introduced(definition, [new_symbols(naming, [def1])])).
+tff(c0, plain, ! [X0: $int] : (q(X0) | def0(X0)), inference(cnf_transformation, [status(thm)], [f0, n0])).
+tff(c1, plain, ! [X0: $int, X1: $int] : (~ def0(X0) | r(X1) | def1(X0,X1)), inference(cnf_transformation, [status(thm)], [f0, n0, n1])).
+tff(c2, plain, ! [X0: $int, X1: $int] : (~ def1(X0,X1) | p(X1,X0)), inference(cnf_transformation, [status(thm)], [f0, n1])).
+tff(c3, plain, ! [X0: $int] : $true, inference(cnf_transformation, [status(thm)], [f0, n0])).
+tff(f1, axiom, ~ q(0), file('input', zero)).
+tff(f2, axiom, ~ r(1), file('input', one)).
+tff(f3, conjecture, p(1,0), file('input', goal)).
+tff(f3_neg, negated_conjecture, ~ p(1,0), inference(negated_conjecture, [status(cth)], [f3])).
+tff(s0, plain, def0(0), inference(resolution, [status(thm)], [c0, f1])).
+tff(s1, plain, ! [X0: $int] : (~ def0(X0) | def1(X0,1)), inference(resolution, [status(thm)], [c1, f2])).
+tff(s2, plain, def1(0,1), inference(resolution, [status(thm)], [s0, s1])).
+tff(s3, plain, p(1,0), inference(resolution, [status(thm)], [c2, s2])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [s3, f3_neg])).
+P
+wrong turned '| def1(X0,X1)' '| def1(X1,X0)'
+wrong lost '(q(X0) | def0(X0))' 'def0(X0)'
+wrong uncited '\[f0, n0, n1\]' '[f0, n0]'
+wrong inner '(def1(X,Y) <=> (p(Y,X) \& q(Y)))' '(def1(X,Y) <=> (p(X,Y) \& q(Y)))'
+wrong some '<=> ! \[Y: ' '<=> ? [Y: '
+wrong bound '! \[X0: $int\] : (q(X0) | def0(X0))' '! [X0: $int] : (q(X0) | ! [X0: $int] : def0(X0))'
 
 # --- a clause written with names for its terms, one inside another ------------
 

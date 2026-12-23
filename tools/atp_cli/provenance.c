@@ -117,6 +117,13 @@ static const char *prov_intro_source_n(const char *name, size_t len) {
   return NULL;
 }
 
+// The definition of a name that a definitional clausification makes.
+typedef struct {
+  Term  t;
+  char *text;
+  int   emitted;
+} ProvName;
+
 typedef struct {
   char *name, *role, *text;   // record name / role / formula text
   u32   input;                // ordinal in the text, before generated records
@@ -125,6 +132,7 @@ typedef struct {
   int   tseitin;              // clausified definitionally
   u32   sk0, skn;             // Skolem counter range introduced here
   u32   ts0, tsn;             // Tseitin aux counter range
+  ProvName *ts;               // their definitions, or NULL
   Term  t_orig, t_nnf, t_sk;  // pass-A stage terms (dead after load)
   char **vnames;              // scope names, nv entries
   int   nv;

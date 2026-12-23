@@ -183,7 +183,7 @@ escapes remain outside this replay path. See
 
 The original problem can be larger than the proof. The checker allows
 49152 original records including declarations and 2097152 formula and
-term nodes for erased replay. Direct typed lifting retains limits of
+term nodes for erased replay, and any number of records step by step. Direct typed lifting retains limits of
 2048 original records and 32768 nodes. Depth must stay below 256
 for direct input and 640 for erased input and its proof signature.
 The signature traversal processes up to 4096 leading universal binders
@@ -510,6 +510,11 @@ not apply, `tools/atp_cli/pc_tf0_ground.c` checks each record on its own:
   literal by literal. A witness for an existential variable must be a new
   symbol applied to the variables in scope, and only a step of status `esa`
   may introduce one.
+- A clause that holds names of the clausification also cites their
+  definitions. With the other names written out, the formula or one of the
+  definitions must imply it, where a part of the clause that is no literal
+  stands for a name. A part with a quantifier inside is left out, so the
+  others must do.
 - A definition may only name a formula or a term with a new symbol, whose
   arguments include every free variable of what it names.
 - A step that folds or unfolds definitions is checked with the definitions
@@ -542,7 +547,12 @@ The search works on erased clauses, and `tff_proof_lift`
 checker reads. The names that preprocessing gives to formulas and terms
 get a type declaration (`tff(proof_definition_N,type,...)`) with the sorts
 of what they stand for, and a rational without a finite decimal prints as
-`$quotient(1.0,3.0)` in the reals. Where the lift gives up,
+`$quotient(1.0,3.0)` in the reals. Each name the clausifier gives a
+subformula (`defN`) gets a step of its own before the first clause that
+holds it, `introduced(definition,[new_symbols(naming,[defN])])`, and the
+clause cites it beside its formula. An untyped proof keeps the short form,
+`status(esa)` with `new_symbols(definition,[defN])` on the clause. Where the
+lift gives up,
 `THVM_ATP_VERBOSE=1` names the line that refused, and the erased proof is
 printed instead.
 

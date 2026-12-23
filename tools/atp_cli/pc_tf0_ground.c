@@ -39,9 +39,10 @@ typedef struct {
   int          trail[PC_GROUND_VARS];
   int          ntrail;
   int          mode;
-  int          iff;       // how x <=> y is printed as two clauses, or -1
+  int          iff;       // how x <=> y is printed (pc_ground_halves), or -1
   int          work;
   I10Vec       lits;      // literals of the clause to derive
+  I10Vec       named;     // its other parts, which stood for names
 } PcGround;
 
 typedef struct {
@@ -362,7 +363,8 @@ static int pc_ground_part(const I10Form *f, int i) {
 
 // x <=> y under a sign as a conjunction of two clauses, or as a disjunction
 // of two cases, with binders of their own. The bits of order pick the side
-// printed first and the clause printed first.
+// printed first and the clause printed first. Its bit 2 is for the modes: a
+// denied x <=> y prints as cases and only the others as clauses.
 static void pc_ground_halves(const I10Form *f, int neg, int cases, int order, I10Form **side) {
   for (int i = 0; i < 2; i++) {
     I10Form *x = pc_ground_copy(f->k[0], NULL), *y = pc_ground_copy(f->k[1], NULL);
@@ -521,7 +523,7 @@ static int pc_ground_open(PcGround *s, const I10Form *f, int neg, int kind, int 
     }
     return pc_ground_open(s, f->k[0], neg, kind, bind, out);
   }
-  if (head == I10F_EQUIV && s->iff >= 0) {
+  if (head == I10F_EQUIV && s->iff >= 0 && (s->iff < 4 || (kind == I10F_OR) == neg)) {
     I10Form *side[2];
     pc_ground_halves(f, neg, kind == I10F_OR, s->iff, side);
     return pc_ground_open(s, side[0], 0, kind, bind, out) &&
@@ -687,7 +689,7 @@ static void pc_ground_reset(PcGround *s, int mode) {
 }
 
 static int pc_ground_equal(PcGround *s, const I10Form *a, int na, const I10Form *b) {
-  for (int iff = -1; iff < 4; iff++) {
+  for (int iff = -1; iff < 8; iff++) {
     pc_ground_reset(s, PC_GROUND_EXACT);
     s->iff = iff;
     if (pc_ground_same(s, a, na, b, 0, 0)) {
@@ -751,7 +753,8 @@ static int pc_ground_witnessed(const PcGround *s) {
 }
 
 // One instance of the goals, a disjunction, implies the clause: a
-// conjunction needs one part that does, a disjunction needs all of them.
+// conjunction needs one part that does, a disjunction needs all of them. A
+// part of the clause that is no literal stands for a name.
 static int pc_ground_implies(PcGround *s, const PcGroundGoal *goal, int depth) {
   if (!goal) {
     return 1;
@@ -761,6 +764,15 @@ static int pc_ground_implies(PcGround *s, const PcGroundGoal *goal, int depth) {
   }
   const I10Form *f = goal->f;
   int neg = goal->neg;
+  for (int i = 0; i < s->named.n && !goal->at; i++) {
+    const PcGroundPart *part = s->named.v[i];
+    int mark = s->ntrail;
+    if (pc_ground_same(s, f, neg, part->f, part->neg, depth + 1) &&
+        pc_ground_implies(s, goal->next, depth + 1)) {
+      return 1;
+    }
+    pc_ground_undo(s, mark);
+  }
   switch (pc_ground_head(&f, &neg)) {
     case I10F_LIT: {
       int sign = f->lit->neg ^ neg, mark = s->ntrail;
@@ -894,6 +906,50 @@ static int pc_ground_instances(PcGround *s, const I10Form *a, const I10Form *b) 
     }
   }
   return n > 0;
+}
+
+// The parts of a disjunction whose bound variables all differ. One with a
+// quantifier inside is left out: the others must do.
+static void pc_ground_disjuncts(PcGround *s, const I10Form *f, int neg) {
+  int head = pc_ground_head(&f, &neg);
+  if (head == I10F_ALL) {
+    pc_ground_disjuncts(s, f->k[0], neg);
+    return;
+  }
+  if (head == I10F_OR) {
+    for (int i = 0; i < f->n; i++) {
+      pc_ground_disjuncts(s, f->k[i], pc_ground_sign(f, neg, i));
+    }
+    return;
+  }
+  if (tff_proof_has_quant(f)) {
+    return;
+  }
+  PcGroundPart *part = i10_alloc(sizeof *part);
+  *part = (PcGroundPart){f, neg};
+  i10_push(head == I10F_LIT ? &s->lits : &s->named, part);
+}
+
+// A clause with names of the clausification: one of the parents implies it
+// with the names the others define written out.
+static int pc_ground_named(PcGround *s, const I10Vec *parents, const I10Form *f) {
+  int ok = 0;
+  for (int i = 0; i < parents->n && !ok; i++) {
+    I10Vec defs = {0};
+    i10_push(&defs, parents->v[i]);
+    for (int j = 0; j < parents->n; j++) {
+      if (j != i) {
+        i10_push(&defs, parents->v[j]);
+      }
+    }
+    s->lits = s->named = (I10Vec){0};
+    pc_ground_reset(s, PC_GROUND_INSTANCE);
+    pc_ground_disjuncts(s, pc_ground_copy(pc_ground_unfold(f, &defs, 0), NULL), 0);
+    PcGroundGoal goal = {pc_ground_unfold(parents->v[i], &defs, 0), 0, 0, NULL};
+    ok = pc_ground_implies(s, &goal, 0);
+  }
+  s->named = (I10Vec){0};
+  return ok;
 }
 
 // One implication of a universally quantified equivalence, its two sides in
@@ -1118,8 +1174,10 @@ done:
   return closed;
 }
 
+// The arithmetic normal form of f. It orders a sum by the names of the
+// variables, so they are named anew, in the order of their binders.
 static I10Form *pc_ground_normal(I10Form *f, int by_sign) {
-  I10Input in = {.f = ta_rw(f)};
+  I10Input in = {.f = ta_rw(pc_ground_copy(f, NULL))};
   g_tn_numeral_by_sign = by_sign;
   tn_normalize(&in);
   g_tn_numeral_by_sign = 0;
@@ -1369,8 +1427,12 @@ static int pc_ground_infer(PcGround *s, const PcTffRecord *r) {
            (pc_tff_status(info, "esa") || (pc_tff_status(info, "thm") && !pc_ground_witnessed(s)));
   }
   if (!strcmp(rule, "cnf_transformation")) {
-    return parents.n == 1 && (pc_tff_status(info, "thm") || pc_tff_status(info, "esa")) &&
-           (pc_ground_instances(s, from, r->formula) || pc_st_follows(&parents, r->formula));
+    if (!pc_tff_status(info, "thm") && (parents.n > 1 || !pc_tff_status(info, "esa"))) {
+      return 0;
+    }
+    return (parents.n > 1 ? pc_ground_named(s, &parents, r->formula)
+                          : pc_ground_instances(s, from, r->formula)) ||
+           pc_st_follows(&parents, r->formula);
   }
   if (!pc_tff_status(info, "thm")) {
     return 0;
@@ -1477,7 +1539,7 @@ static int pc_ground_read(const I10Form *f) {
 
 // Declares the symbols of the problem and checks every original formula.
 static int pc_ground_originals(void) {
-  if (!pc_tff_inputs.n || pc_tff_inputs.n > PC_ERASED_ORIGINALS) {
+  if (!pc_tff_inputs.n) {
     return 0;
   }
   pc_tff_fof_reset_erasure();
