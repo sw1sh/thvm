@@ -5772,6 +5772,10 @@ static char *tptp_solve_text(const char *path, const char *text, double seconds,
         fprintf(stderr, "TPTP: %s\n", g_tp_giveup_trap_why);
       }
     }
+    char *found = g_cli_prepass_proof;
+    if (found != NULL && (setjmp(recovery) != 0 || !hol_reprove(status, deadline))) {
+      g_cli_prepass_proof = found;
+    }
     tptp_completion_reset();
     hol_problem_free();
     thvm_atp_abort_hook = saved_abort;

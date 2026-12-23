@@ -98,6 +98,16 @@ tables are `HOL_SLOTS` and `HOL_LARGE_SLOTS` in `tools/atp_cli/hol_lane.c`.
 The problem is read once, for at most a tenth of the wall, and each lane
 starts from a copy (`hol_copy`).
 
+A refutation of the first-order encoding is a proof about the encoding's
+symbols, which strict replay knows only in the shapes of
+[higher_order.md](higher_order.md#strict-certificate-replay). It names the
+formulas it needed, though, and the lanes often refute those alone at once: in
+the in-process solver `hol_reprove` runs the opening's slots on the cited
+formulas, the definitions and the conjecture, and prints that proof in place
+of the first. It takes 0.02 s when it succeeds and at most 0.33 s. When the
+first proof needed every formula, the lanes have failed on the same problem
+already and it stays. `tests/atp/atp_inproc_thf_reproof.sh` checks both.
+
 ## Proofs
 
 Each step follows from finitely many ground instances of its parents, and

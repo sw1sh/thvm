@@ -387,6 +387,85 @@ static const char *hol_run_round(HolRound round, const char *text, double wall, 
   return status;
 }
 
+// The names in the file() annotations of a proof as the problem spells them,
+// or 0 when there are more than max.
+typedef struct {
+  const char *s;
+  size_t      n;
+} HolCite;
+
+static u32 hol_cited(const char *proof, HolCite *cite, u32 max) {
+  u32 n = 0;
+  for (const char *p = strstr(proof, "file('"); p != NULL; p = strstr(p, "file('")) {
+    for (p += 6; *p && *p != '\''; p++) {
+      p += *p == '\\' && p[1];
+    }
+    p += *p == '\'';
+    p += strspn(p, ", ");
+    int         quoted = *p == '\'';
+    const char *s      = p + quoted;
+    for (p = s; *p && (quoted ? *p != '\'' : *p != ')' && *p != ','); p++) {
+      p += quoted && *p == '\\' && p[1];
+    }
+    if (n == max) {
+      return 0;
+    }
+    HolCite c    = {s, (size_t)(p - s)};
+    int     slot = g_tp_nren != 0 && !quoted ? tp_ren_slot(s, c.n) : -1;
+    if (slot >= 0 && g_tp_ren[slot].from != NULL) {
+      c = (HolCite){g_tp_ren[slot].to, strlen(g_tp_ren[slot].to)};
+      if (c.n > 1 && c.s[0] == '\'') {
+        c = (HolCite){c.s + 1, c.n - 2};
+      }
+    }
+    cite[n++] = c;
+  }
+  return n;
+}
+
+// A refutation of the first-order encoding names the formulas it needed. The
+// lanes often refute those alone at once, and that proof is about the terms of
+// the problem: 1 when it took the place of g_cli_prepass_proof. A proof that
+// needed every formula is left alone, since the lanes have failed on those.
+static int hol_reprove(const char *status, double deadline) {
+  enum { CITES = 1024 };
+  static HolCite cite[CITES];
+  const Hol     *problem = g_hol_problem.h;
+  const char    *proof   = g_cli_prepass_proof;
+  if (problem == NULL || proof == NULL || strncmp(tp_skip_blank(proof), "thf(", 4) == 0 ||
+      (strcmp(status, "Theorem") != 0 && strcmp(status, "Unsatisfiable") != 0)) {
+    return 0;
+  }
+  double t0 = cli_wall_now();
+  u32    n  = hol_cited(proof, cite, CITES);
+  Hol   *h  = hol_copy(problem);
+  u32    k  = 0;
+  for (u32 i = 0; i < h->ninput; i++) {
+    const HolInput *p    = &h->input[i];
+    int             keep = p->conjecture || p->definition;
+    for (u32 j = 0; j < n && !keep; j++) {
+      keep = strncmp(p->name, cite[j].s, cite[j].n) == 0 && p->name[cite[j].n] == 0;
+    }
+    if (keep) {
+      h->input[k++] = *p;
+    }
+  }
+  h->ninput = k;
+  const char *again = NULL;
+  int         fewer = n != 0 && k < problem->ninput;
+  for (const HolSlot *s = HOL_SLOTS[HOL_OPENING]; fewer && s->lane != NULL && again == NULL && !hol_stop(deadline); s++) {
+    again = hol_run_cfg(h, hol_lane_by_name(s->lane), fmin(deadline, cli_wall_now() + s->sec));
+  }
+  hol_free(h);
+  int done = again != NULL && strcmp(again, status) == 0 && g_cli_prepass_proof != proof &&
+             g_cli_prepass_proof != NULL;
+  if (g_tptp_trace) {
+    fprintf(stderr, "hol: %s from %u of %u formula(s) in %.3f s\n", done ? "proved again" : "not proved again",
+            k, problem->ninput, cli_wall_now() - t0);
+  }
+  return done;
+}
+
 // Seconds of a wall of 15 s that the rounds after the opening take.
 static double hol_later_sec(void) {
   double sum = 0;
