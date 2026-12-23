@@ -5256,7 +5256,6 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
     axis_extents[ai] = uop_range_extent(axis_ranges[ai]);
     axis_ids    [ai] = uop_range_axis_id(axis_ranges[ai]);
   }
-  u32  reduce_extent     = axis_extents[0];
   // Inner split halves of this reduce's axes (UNROLL/UPCAST RANGEs that are
   // neither named axes nor in store_addr) fold into this accumulator inside the
   // K loop; r_ranges spans nested bodies, so only owned halves fold.
@@ -5290,14 +5289,24 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
   }
   RmuHeld held = rmu_held_of(n_decomp > 0 ? decomp_ranges[n_decomp - 1] : axis_ranges[r_n_axes - 1],
                              r_src, r_kind, r_dt, r_axis, n_lanes);
-  // On GPU a short outermost reduce axis unrolls fully.
-  if (RMU_TARGET != CG_TARGET_C && reduce_extent > 0
-      && reduce_extent <= RMU_REDUCE_UNROLL_MAX) {
-    for (u32 d = 0; d < emit_depth; d++) fputs("  ", fp);
-    fprintf(fp, "#pragma unroll(%u)\n", reduce_extent);
+  // On GPU the short axes unroll fully, as in rmu_emit_store_reduce.
+  Term nest        [MAX_DIM + RMU_MAX_RANGES];
+  u32  nest_kinds  [MAX_DIM + RMU_MAX_RANGES];
+  u32  nest_factors[MAX_DIM + RMU_MAX_RANGES] = {0};
+  u8   nest_full   [MAX_DIM + RMU_MAX_RANGES];
+  for (u32 i = 0; i < r_n_axes + n_decomp; i++) {
+    int split       = i >= r_n_axes;
+    nest[i]         = split ? decomp_ranges[i - r_n_axes] : axis_ranges[i];
+    nest_kinds[i]   = split ? UOP_OPT_UNROLL : RMU_NO_OPT;
+    nest_factors[i] = split ? decomp_factors[i - r_n_axes] : 0;
   }
+  rmu_reduce_full_unroll(nest, nest_kinds, nest_factors, r_n_axes + n_decomp, nest_full);
   for (u32 ai = 0; ai < r_n_axes; ai++) {
     rmu_emit_held_arrays(&held, axis_ranges[ai], fp, emit_depth + ai);
+    if (RMU_TARGET != CG_TARGET_C && nest_full[ai]) {
+      for (u32 d = 0; d < emit_depth + ai; d++) fputs("  ", fp);
+      fprintf(fp, "#pragma unroll(%u)\n", axis_extents[ai]);
+    }
     rmu_emit_range_open(axis_ranges[ai], fp, emit_depth + ai, 0);
   }
   u32 inner_depth = rmu_emit_inner_reduce_decomp_loops(

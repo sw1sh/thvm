@@ -326,6 +326,30 @@ int main(void) {
   CHECK(contains(bufrs, "_acc1 = _acc1 + in0"));
   CHECK(contains(bufrs, "] = _acc1;"));
 
+  TEST_BEGIN("render-uop/fused-reduce-unrolls-as-a-bare-one");
+  // Sum over 32 x 5 x 5: the innermost axis unrolls (5 <= 16, 5 * 5 is not),
+  // stored as it is or with a bias added.
+  Term r_ch   = uop_range(5, 1 /*REDUCE*/, 32);
+  Term r_ky   = uop_range(6, 1 /*REDUCE*/, 5);
+  Term r_kx   = uop_range(7, 1 /*REDUCE*/, 5);
+  Term k5     = uop_const(DT_INT32, 5);
+  Term a_win  = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL,
+                  uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, r_ch, k5), r_ky), k5), r_kx);
+  Term win    = uop_reduce_ranges(REDUCE_SUM, 3, (Term[]){r_ch, r_ky, r_kx},
+                                  uop_index_e(in0, a_win));
+  Term forms[] = { win, uop_binary(UOP_ADD, win, uop_index_e(in1, r_out)) };
+  for (u32 i = 0; i < 2; i++) {
+    char bufw[4096];
+    fp = fmemopen(bufw, sizeof(bufw), "w");
+    cg_render_uop_kernel(uop_store(out, r_out, forms[i]), "k_win", out, in_bufs, 2, fp);
+    fclose(fp);
+    char *first = strstr(bufw, "#pragma unroll");
+    CHECK(first != NULL && strncmp(first, "#pragma unroll(5)\n", 18) == 0);
+    CHECK(first != NULL && strstr(first + 1, "#pragma unroll") == NULL);
+    CHECK(first != NULL && strstr(first, "for (uint a7 = 0; a7 < 5") != NULL);
+    CHECK(first != NULL && strstr(first, "for (uint a6 = 0; a6 < 5") == NULL);
+  }
+
   TEST_BEGIN("render-uop/upcast-composes-with-promoted-output-axes");
   // matmul-shaped reduce STORE(C, m*N+n, REDUCE(MUL(A,B), SUM, k))
   // with KOP_UPCAST applied to the N output axis (factor 4).  After
