@@ -142,7 +142,11 @@ jitCaptureOnce[a_Association, args_List] := Module[{slot, fnRes, inTids = jitArg
            a declared input every dispatch would count as independent of the
            inputs, so a closure called with no tensor argument is left whole. *)
         If[TrueQ[a["prune"]] && inTids =!= {}, $jitCapturePruneFn[slot]];
-        <|"slot" -> slot, "result" -> fnRes|>
+        (* A capture whose kernels did not all run holds no result to replay. *)
+        If[ $realizeErrorFn[] === "",
+            <|"slot" -> slot, "result" -> fnRes|>,
+            $jitCaptureDropFn[slot];
+            realizeFailure[]]
     ]
 ]
 
@@ -162,7 +166,7 @@ TJitClosure[a_Association][args___] := Module[{key = Hash[a], rec, inTids, st, r
            re-dispatch (the slot-feeding usage). *)
         inTids = jitArgTids[realized];
         If[inTids === {}, $jitReplayFn[rec["slot"]], $jitReplayWithInputsFn[rec["slot"], inTids]];
-        rec["result"]
+        If[$realizeErrorFn[] === "", rec["result"], realizeFailure[]]
         ,
         (* (b) capture, on the realized arguments. *)
         st = jitCaptureOnce[a, realized];

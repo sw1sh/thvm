@@ -61,7 +61,7 @@ static void bench_seq_traced(u32 kid, KernelEntry *ke, KOptSeq const *seq,
     close(fds[1]);
     setenv("THVM_AUTOTUNE_TRACE", "1", 1);
     u64 us = 0;
-    _exit(kautotune_bench_seq(kid, ke, seq, 1, base, 0, &us));
+    _exit(kautotune_bench_seq(kid, ke, seq, 1, base, 0xFF, 0, &us));
   }
   close(fds[1]);
   char   sink[256];
@@ -240,7 +240,7 @@ int main(void) {
   {
     KOptSeq noop = {0};  // n == 0 -> baseline sequence
     u64 us = 0;
-    int ok = kautotune_bench_seq(kadd, Kadd, &noop, 1, &base, 0, &us);
+    int ok = kautotune_bench_seq(kadd, Kadd, &noop, 1, &base, 0xFF, 0, &us);
     CHECK_EQ(ok, 1);
   }
 
@@ -250,7 +250,7 @@ int main(void) {
                                .sum_abs = base.sum_abs * 0.5 };
     KOptSeq noop = {0};
     u64 us = 0;
-    int ok = kautotune_bench_seq(kadd, Kadd, &noop, 1, &wrong, 0, &us);
+    int ok = kautotune_bench_seq(kadd, Kadd, &noop, 1, &wrong, 0xFF, 0, &us);
     CHECK_EQ(ok, 0);
   }
 

@@ -310,6 +310,22 @@ fn u32 kernel_stale_fire_take(void) {
   return kid;
 }
 
+// The first kernel since the last take whose dispatch failed, so its output holds no
+// result: the realize or replay that ran it fails.
+static u32 KERNEL_FAILED_KID = 0;
+
+fn void kernel_failed_note(u32 kid) {
+  if (KERNEL_FAILED_KID == 0) {
+    KERNEL_FAILED_KID = kid;
+  }
+}
+
+fn u32 kernel_failed_take(void) {
+  u32 kid = KERNEL_FAILED_KID;
+  KERNEL_FAILED_KID = 0;
+  return kid;
+}
+
 fn Term interact_assign_with(Term dst, Term src);
 
 // The write materialize forwarded to this kernel (KernelEntry.post_write):
@@ -484,9 +500,11 @@ fn void kernel_fire_by_id(u32 kid) {
       }
     }
     int rc = b->dispatch_kernel(ke, in_buf_ids, out_buf_id);
-    // A CPU dispatch that ran no rung wrote nothing: leave the memo unstamped
-    // so a later fire tries again.
-    if (!(rc < 0 && b == &CPU_BACKEND)) {
+    // A failed dispatch wrote nothing: leave the memo unstamped so a later fire
+    // tries again.
+    if (rc < 0) {
+      kernel_failed_note(kid);
+    } else {
       cg_count_dispatch(kid);
       // Log the output write so a reader re-fires exactly when this kernel did;
       // logged before stamping, so the kernel's own write never dirties it.

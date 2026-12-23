@@ -218,6 +218,7 @@ class _TinyJit:
                 # Every result is a root, whose buffer the replay's packing never reuses.
                 _TH.jit_end([t.term for t in _ret_tensors(ret)])
             captured = CapturedJit(ret, slot, names, info, inputs)
+            _TH.jit_check()
             if _TH.jit_op_count(slot) == 0:
                 raise JitError("didn't JIT anything!")
             _check_no_non_tensor_return(ret)

@@ -28,6 +28,11 @@ fn char const *thvm_realize_error(void) {
   return REALIZE_ERROR;
 }
 
+fn void realize_error_clear(void) {
+  REALIZE_ERROR[0] = '\0';
+  (void)kernel_failed_take();
+}
+
 // The device a realize had to run on and could not (materialize records it), or -1.
 static i32 REALIZE_DEAD_DEVICE = -1;
 
@@ -63,6 +68,19 @@ static int realize_stale_fire_failed(void) {
   }
   snprintf(REALIZE_ERROR, sizeof REALIZE_ERROR,
            "realize fired kernel kid=%u, which the kernel GC stripped", kid);
+  return 1;
+}
+
+// Fails the realize or replay when one of its kernels did not run.
+fn int realize_kernel_failed(void) {
+  u32 kid = kernel_failed_take();
+  if (kid == 0) {
+    return 0;
+  }
+  Backend const *b = TENS[KERNELS[kid].output_tid].backend;
+  snprintf(REALIZE_ERROR, sizeof REALIZE_ERROR,
+           "kernel kid=%u did not run on %s, so its output holds no result", kid,
+           b != NULL ? thvm_dev_label(b->id) : "no device");
   return 1;
 }
 
@@ -517,7 +535,7 @@ static Term realize_end(RealizeMarks m, Term res) {
   uop_mov_cache_reset();
 
   CURRENT_CTX->default_device = m.device;
-  if (realize_stale_fire_failed() || realize_dead_device_failed()) {
+  if (realize_stale_fire_failed() || realize_dead_device_failed() || realize_kernel_failed()) {
     return 0;
   }
   return res;
@@ -527,7 +545,7 @@ static Term realize_roots(Term const *roots, u32 n, u32 label);
 
 fn Term thvm_realize(Term expr) {
   HOT_REALIZE_CALLS++;
-  REALIZE_ERROR[0] = '\0';
+  realize_error_clear();
   (void)kernel_stale_fire_take();
   REALIZE_DEAD_DEVICE = -1;
   expr = thvm_realize_low_space(expr);
@@ -847,7 +865,7 @@ static Term realize_roots(Term const *roots, u32 n, u32 label) {
 
 fn Term thvm_realize_many(Term ctr_term) {
   HOT_REALIZE_CALLS++;
-  REALIZE_ERROR[0] = '\0';
+  realize_error_clear();
   (void)kernel_stale_fire_take();
   REALIZE_DEAD_DEVICE = -1;
   ctr_term = thvm_realize_low_space(ctr_term);

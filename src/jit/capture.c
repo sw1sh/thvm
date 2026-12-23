@@ -650,6 +650,7 @@ fn void jit_capture_resume(void) {
 // Claim a free slot: its id (>= 1), or 0 when all are in use.  The WL TJit
 // closure holds it until jit_capture_drop.
 fn u32 jit_capture_begin(void) {
+  realize_error_clear();
   for (u32 i = 1; i <= JIT_CAPTURE_NSLOTS - 1; i++) {
     if (!JIT_CAPTURES[i].in_use) {
       if (JIT_CAPTURES[i].ops == NULL) {
@@ -2442,8 +2443,6 @@ static u32 jit_replay_try_metal_graph_run(u32 slot, JitCapture *c, u32 start) {
 }
 #endif
 
-fn u32 jit_replay(u32 slot);
-
 // The buffer ids the JIT-input tensors had at capture, in argument order, set
 // by the wrapper after jit_capture_end; jit_replay_with_inputs substitutes
 // them away (tinygrad input_replace, engine/jit.py:124).
@@ -2867,9 +2866,13 @@ fn u32 jit_replay_with_inputs(u32 slot, u32 const *new_ids, u32 n) {
   return jit_replay(slot);
 }
 
+static void jit_replay_ops(JitCapture *c);
+
 // Re-run the captured ops against their recorded buffers; the caller writes
-// fresh input bytes beforehand.  Returns the op count, 0 for an unused slot.
+// fresh input bytes beforehand.  Returns the op count, 0 for an unused slot or
+// when a kernel did not run (thvm_realize_error() says which).
 fn u32 jit_replay(u32 slot) {
+  realize_error_clear();
   if (slot == 0 || slot >= JIT_CAPTURE_NSLOTS) return 0;
   JitCapture *c = &JIT_CAPTURES[slot];
   if (!c->in_use)    return 0;
@@ -2925,6 +2928,20 @@ fn u32 jit_replay(u32 slot) {
   }
 #endif
 
+  jit_replay_ops(c);
+#ifdef THVM_HAS_CUDA
+  // A capture runs nothing, so one that did not become a graph leaves the ops to
+  // run one by one.
+  if (cuda_capturing && cuda_jit_graph_capture_end_and_launch(slot) != 0) {
+    (void)kernel_failed_take();
+    jit_replay_ops(c);
+  }
+#endif
+  backend_dispatch_end_all();
+  return realize_kernel_failed() ? 0 : c->n_ops;
+}
+
+static void jit_replay_ops(JitCapture *c) {
   for (u32 i = 0; i < c->n_ops;) {
 #ifdef THVM_HAS_METAL
     u32 serial_run = jit_replay_try_metal_serial_run(c, i);
@@ -2932,7 +2949,7 @@ fn u32 jit_replay(u32 slot) {
       i += serial_run;
       continue;
     }
-    u32 metal_run = jit_replay_try_metal_graph_run(slot, c, i);
+    u32 metal_run = jit_replay_try_metal_graph_run((u32)(c - JIT_CAPTURES), c, i);
     if (metal_run != 0) {
       i += metal_run;
       continue;
@@ -2971,6 +2988,8 @@ fn u32 jit_replay(u32 slot) {
           HOT_KERNEL_FIRES++;
           HOT_JIT_REPLAY_DISPATCHES++;
           ITRS++;
+        } else {
+          kernel_failed_note(op->kid);
         }
         break;
       }
@@ -3056,16 +3075,6 @@ fn u32 jit_replay(u32 slot) {
     }
     i++;
   }
-#ifdef THVM_HAS_CUDA
-  if (cuda_capturing) {
-    if (cuda_jit_graph_capture_end_and_launch(slot) != 0) {
-      fprintf(stderr, "thvm: CUDA graph capture failed for JIT slot %u; the "
-                      "replayed results may be missing\n", slot);
-    }
-  }
-#endif
-  backend_dispatch_end_all();
-  return c->n_ops;
 }
 
 // Called on (re)initialization to drop a prior session's captures.

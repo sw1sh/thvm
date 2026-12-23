@@ -1777,6 +1777,7 @@ u64  uop_dag_content_hash(Term root);
 // Time `n_runs` back-to-back fires of `kid`; return min wallclock
 // us.  Used by autotune internally + exposed via LibraryLink for
 // the WL TKernelVariants surface.
+#define KERNEL_DID_NOT_RUN ((u64)-1)   // kernel_bench_us of a kernel that did not run
 fn u64 kernel_bench_us(u32 kid, u32 n_runs, u64 early_stop);
 
 // === tensor/ ===
@@ -2417,9 +2418,14 @@ fn Term thvm_materialize(Term term);
 // result buffer back.  thvm_realize_many bundles a TAG_CTR of
 // independent roots into one pass, ordering roots that read a buffer
 // before roots that overwrite it; it returns 0 when those orderings form
-// a cycle, and thvm_realize_error() then says why ("" otherwise).
+// a cycle.  Both return 0 when a kernel did not run (kernel_failed_note).
+// thvm_realize_error() then says why ("" otherwise).
 fn Term thvm_realize(Term expr);
 fn Term thvm_realize_many(Term ctr_term);
+fn void realize_error_clear(void);
+fn int  realize_kernel_failed(void);
+fn void kernel_failed_note(u32 kid);
+fn u32  kernel_failed_take(void);
 
 // === codegen/ + profile/ ===
 // UOp-DAG source emitter (render_uop.c) + per-kid dispatch profiling.

@@ -594,6 +594,34 @@ static void check_iso_scratch(Case const *k, u32 kid, Term x) {
     free(in);
   }
 
+  // A variant that writes nothing, or only a part, leaves the mark, not the last
+  // variant's values.
+  snprintf(label, sizeof(label), "autotune-iso/%s/unwritten-output-fails-the-gate",
+           k->name);
+  TEST_BEGIN(label);
+  if (covered) {
+    axes_reset_to_default(ke);
+    CHECK(kernel_bench_fire(kid));
+    KautotuneOutStat full = kautotune_output_stat(ke);
+    double           tol  = kautotune_stat_tol(ke->output_dtype);
+    kautotune_iso_mark_output(ke, 0xFF);
+    KautotuneOutStat none = kautotune_output_stat(ke);
+    CHECK(full.valid && none.valid);
+    CHECK_EQ(kautotune_stat_accept(&full, &full, tol), 1);
+    CHECK_EQ(kautotune_stat_accept(&full, &none, tol), 0);
+    kautotune_iso_mark_output(ke, 0x3F);
+    none = kautotune_output_stat(ke);
+    CHECK(none.all_finite);
+    CHECK_EQ(kautotune_stat_accept(&full, &none, tol), 0);
+    // A kernel no route takes does not run, and has no time.
+    Term root = ke->cached_lift.store_root;
+    ke->cached_lift.store_root = 0;
+    CHECK_EQ(kernel_bench_fire(kid), 0);
+    CHECK_EQ(kernel_bench_us(kid, 3, 0), KERNEL_DID_NOT_RUN);
+    ke->cached_lift.store_root = root;
+    CHECK(kernel_bench_fire(kid));
+  }
+
   snprintf(label, sizeof(label), "autotune-iso/%s/gate-accepts-candidates",
            k->name);
   TEST_BEGIN(label);
@@ -616,7 +644,7 @@ static void check_iso_scratch(Case const *k, u32 kid, Term x) {
       }
       applied++;
       u64 us = 0;
-      accepted += (u32)kautotune_bench_seq(kid, ke, &seq, 1, &base, 0, &us);
+      accepted += (u32)kautotune_bench_seq(kid, ke, &seq, 1, &base, 0xFF, 0, &us);
     }
     axes_reset_to_default(ke);
     CHECK(base.valid && base.all_finite);
