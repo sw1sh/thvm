@@ -39,6 +39,7 @@ _ROUTE_CHILD = r"""
 import importlib, sys, traceback
 t = importlib.import_module(sys.argv[1])
 for name, fn in t.ROUTE_CASES:
+    print(f"CASE {name}", file=sys.stderr, flush=True)
     try:
         fn()
         print(f"CASE {name} ok=True", flush=True)
@@ -69,6 +70,8 @@ class BothRoutes:
     def test_uop_walker_route(self):
         # THVM_CPU_JIT_WARMUP set: every kernel runs on the UOp walker.
         out = self._run_routes("1000000000")
-        walked = re.findall(r"^uop_walk: n_inputs=\d+ root_op=\d+ rc=(\d)$", out.stderr, re.M)
-        self.assertGreater(len(walked), len(self.ROUTE_CASES), "the walker did not execute the kernels")
-        self.assertEqual(set(walked), {"1"})
+        cases = re.split(r"^CASE (.*)$", out.stderr, flags=re.M)[1:]
+        walked = {name: re.findall(r"^uop_walk: n_inputs=\d+ root_op=\d+ rc=(\d)$", log, re.M)
+                  for name, log in zip(cases[::2], cases[1::2])}
+        self.assertEqual({name: set(rcs) for name, rcs in walked.items()},
+                         {name: {"1"} for name, _ in self.ROUTE_CASES}, "the walker did not execute the kernels")
