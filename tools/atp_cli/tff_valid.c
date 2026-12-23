@@ -1618,7 +1618,7 @@ static int tv_elim(I10Lit **ls, int n, I10Lit ***out) {
     r[i] = tv_canon_lit(ls[i], NULL, NULL);
     used[i] = 0;
   }
-  for (int round = 0; round < TV_ELIM; round++) {
+  for (int round = 0; round < TV_ELIM && (cert || !tv_spent()); round++) {
     int best = -1;
     I10Term *a = NULL, *v = NULL;
     for (int i = 0; i < n && best < 0; i++) {

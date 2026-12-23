@@ -3825,7 +3825,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
                                   (only_lane->erd_off || only_lane->vpp.erd));
   g_fof_updr_off = fmb.updr_off || (only_lane != NULL && only_lane->updr_off);
 #ifdef THVM_TPTP_EMBEDDED
-  tv_emb_memo_reset(fmin(2.0, fmax(0.2, 0.16 * (deadline - cli_wall_now()))));
+  // The default schedule on arithmetic tries the decision (tff_valid.c) for a
+  // moment and with its full time at the first reload: what it proves mostly
+  // takes under 0.5 s, and where it fails it uses all it gets.
+  double decide_sec = fmin(2.0, fmax(0.2, 0.16 * (deadline - cli_wall_now())));
+  tv_emb_memo_reset(is_tfa && use_portfolio ? 0.25 * decide_sec : decide_sec);
 #endif
   if (is_thf) {
     g_tp_has_inc = 0;
@@ -4796,6 +4800,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
       const char *early = NULL;
       FofRelevance no_rel = {0};
+#ifdef THVM_TPTP_EMBEDDED
+      tv_emb_memo_reset(decide_sec);
+#endif
       if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 1, 2, 0, no_rel, deadline,
                           &pre, &clauses, &goals, &count, &early)) {
         heap_base = HEAP_NEXT;
