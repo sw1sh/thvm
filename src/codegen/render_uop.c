@@ -1706,20 +1706,29 @@ static u32 rmu_dtype_of(Term t) {
   return dt;
 }
 
-// `<acc> = combine(acc, src);` for the REDUCE kind.  A MAX in C compares, as
+static void rmu_emit_held_or_term(Term src, char const *held, FILE *fp) {
+  if (held != NULL) {
+    fputs(held, fp);
+  } else {
+    rmu_emit_term(src, fp);
+  }
+}
+
+// `<acc> = combine(acc, src);` for the REDUCE kind, src read from `held` when
+// that names its value.  A MAX in C compares, as
 // tinygrad lowers MAX without a native op (codegen/decomp/op.py:84); a bool
 // SUM or MAX is an OR (uop/symbolic.py:163-166), a bool PROD an AND.
 static void rmu_emit_reduce_combine(const char *acc_name, u32 kind, u32 dt,
-                                    Term src, FILE *fp) {
+                                    Term src, char const *held, FILE *fp) {
   if (rmu_holds_int(dt) && dtype_is_bool(dt)) {
     fprintf(fp, "%s = %s %c ((", acc_name, acc_name, (kind == REDUCE_PROD) ? '&' : '|');
-    rmu_emit_term(src, fp);
+    rmu_emit_held_or_term(src, held, fp);
     fputs(") != 0);\n", fp);
   } else if (kind == REDUCE_MAX && RMU_TARGET == CG_TARGET_C) {
     // A float too: one maxss, where fmaxf's NaN and signed-zero rules take a
     // call without -ffinite-math-only, and the walker's compare besides.
     fprintf(fp, "{ %s _v = ", rmu_hold_type(dt));
-    rmu_emit_term(src, fp);
+    rmu_emit_held_or_term(src, held, fp);
     fprintf(fp, "; %s = (%s < _v) ? _v : %s; }\n", acc_name, acc_name, acc_name);
   } else {
     // The accumulator is float: on Metal a bf16 body widens by the bit pattern
@@ -1731,7 +1740,7 @@ static void rmu_emit_reduce_combine(const char *acc_name, u32 kind, u32 dt,
       fprintf(fp, "%s = %s %c ", acc_name, acc_name, (kind == REDUCE_PROD) ? '*' : '+');
     }
     if (bf) fputs("thvm_bf2f(", fp);
-    rmu_emit_term(src, fp);
+    rmu_emit_held_or_term(src, held, fp);
     if (bf) fputc(')', fp);
     fputs(kind == REDUCE_MAX ? ");\n" : ";\n", fp);
   }
@@ -3328,12 +3337,117 @@ static int rmu_reduce_folds_split_axis(Term red, u32 aid) {
   return 1;
 }
 
+// 1 if clang can vectorize `t` along axis `aid` and gains by it: `t` reads
+// consecutive elements there and holds an f32 EXP2 of them, which C renders
+// inline (xexp2f.c).  A LOG2, a SIN and an f64 EXP2 are calls, which stay scalar.
+static int rmu_vectorizes_exp2(Term t, u32 aid, int *has_exp2, u32 depth) {
+  if (depth > RMU_MAX_WALK_DEPTH) return 0;
+  if (term_tag(t) != TAG_UOP) return 1;
+  u32 op = term_ext(t);
+  u64 loc = term_val(t);
+  if (op == UOP_LOG2 || op == UOP_SIN) return 0;
+  // A reduce apart from the axis is an accumulator folded before this loop.
+  if (op == UOP_REDUCE) return !rmu_term_uses_axis(t, aid);
+  if (op == UOP_INDEX_E) {
+    i64 s;
+    return rmu_axis_affine_coeff(heap_read(loc + 1), aid, &s) && (s == 0 || s == 1);
+  }
+  if (op == UOP_EXP2) {
+    if (rmu_dtype_of(t) != DT_FP32) return 0;
+    *has_exp2 |= rmu_term_uses_axis(t, aid);
+  }
+  for (u32 i = 0, n = rmu_walk_arity(op); i < n; i++) {
+    if (!rmu_vectorizes_exp2(heap_read(loc + i), aid, has_exp2, depth + 1)) return 0;
+  }
+  return 1;
+}
+
+// 1 if a C reduce over axis `aid` of `src` holds its values (RmuHeld).
+static int rmu_reduce_holds(Term src, u32 aid) {
+  int has_exp2 = 0;
+  return rmu_dtype_of(src) == DT_FP32
+         && rmu_vectorizes_exp2(src, aid, &has_exp2, 0) && has_exp2;
+}
+
+// A float sum folds in element order, which clang does not vectorize, and the
+// exponentials it folds then stay scalar too.  So in C the innermost loop of
+// such a reduce computes its values into one array per lane, and a second loop
+// over the same range folds them, in the same order.
+typedef struct {
+  Term range;     // the innermost loop's RANGE, 0 when values fold where computed
+  u32  axis;      // the accumulators' axis: `_vals<axis>_<lane>[]`
+  u32  n_lanes;
+} RmuHeld;
+
+#define RMU_HELD_MIN 4u
+#define RMU_HELD_MAX 32u    // the heuristic's longest full UNROLL
+
+static RmuHeld rmu_held_of(Term innermost, Term src, u32 axis, u32 n_lanes) {
+  RmuHeld h = { 0, axis, n_lanes };
+  u32 ext = uop_range_extent(innermost);
+  if (RMU_TARGET == CG_TARGET_C && ext >= RMU_HELD_MIN && ext <= RMU_HELD_MAX
+      && rmu_reduce_holds(src, uop_range_axis_id(innermost))) {
+    h.range = innermost;
+  }
+  return h;
+}
+
+// Declares the arrays ahead of the loop over `r`, when that is the held one.
+// Neither that loop nor those around it take an unroll pragma: clang unrolls
+// before it vectorizes, and an attention row's 16 runs copied out took 2.4 ms,
+// as a loop 1.4.
+static int rmu_emit_held_arrays(RmuHeld const *h, Term r, FILE *fp, u32 depth) {
+  if (h->range == 0 || h->range != r) return 0;
+  for (u32 d = 0; d < depth; d++) fputs("  ", fp);
+  for (u32 k = 0; k < h->n_lanes; k++) {
+    fprintf(fp, "%s _vals%u_%u[%u]", k == 0 ? "float" : ",", h->axis, k, uop_range_extent(r));
+  }
+  fputs(";\n", fp);
+  return 1;
+}
+
+// Lane k's value inside the reduce loops: into its array, or into `acc_name`.
+static void rmu_emit_reduce_value(RmuHeld const *h, u32 k, char const *acc_name,
+                                  u32 kind, u32 dt, Term src, FILE *fp, u32 depth) {
+  for (u32 d = 0; d < depth; d++) fputs("  ", fp);
+  if (h->range == 0) {
+    rmu_emit_reduce_combine(acc_name, kind, dt, src, NULL, fp);
+    return;
+  }
+  fprintf(fp, "_vals%u_%u[a%u] = ", h->axis, k, uop_range_axis_id(h->range));
+  rmu_emit_term(src, fp);
+  fputs(";\n", fp);
+}
+
+// After the lanes' values: ends the held loop and opens the one that folds the
+// arrays into `<acc_name>_<k>` (one lane's is `acc_name`), left open for the
+// caller to close in its place.
+static void rmu_emit_held_fold(RmuHeld const *h, char const *acc_name, u32 kind,
+                               u32 dt, Term src, FILE *fp, u32 depth) {
+  if (h->range == 0) return;
+  for (u32 d = 0; d + 1 < depth; d++) fputs("  ", fp);
+  fputs("}\n", fp);
+  rmu_emit_range_open(h->range, fp, depth - 1, RMU_NO_OPT);
+  for (u32 k = 0; k < h->n_lanes; k++) {
+    char acc[48], held[48];
+    if (h->n_lanes > 1) {
+      snprintf(acc, sizeof acc, "%s_%u", acc_name, k);
+    } else {
+      snprintf(acc, sizeof acc, "%s", acc_name);
+    }
+    snprintf(held, sizeof held, "_vals%u_%u[a%u]", h->axis, k, uop_range_axis_id(h->range));
+    for (u32 d = 0; d < depth; d++) fputs("  ", fp);
+    rmu_emit_reduce_combine(acc, kind, dt, src, held, fp);
+  }
+}
+
 // Open the inner split ranges as unrolled loops; returns the new depth, and the
 // caller closes them after the combine.
 static u32 rmu_emit_inner_reduce_decomp_loops(Term const *ranges,
                                               u32 const *kinds,
                                               u32 const *factors,
-                                              u32 n, FILE *fp, u32 depth) {
+                                              u32 n, RmuHeld const *held,
+                                              FILE *fp, u32 depth) {
   (void)kinds;  // axis_type carries everything we need; kinds is for symmetry
   for (u32 i = 0; i < n; i++) {
     Term r = ranges[i];
@@ -3341,7 +3455,7 @@ static u32 rmu_emit_inner_reduce_decomp_loops(Term const *ranges,
     u32 ext = (u32)term_val(heap_read(term_val(r) + 2));
     // An explicit UNROLL factor gets its pragma on every target; the default
     // small-K unroll is GPU-only, as clang -O3 unrolls short loops itself.
-    if (factors[i]) {
+    if (!rmu_emit_held_arrays(held, r, fp, depth) && factors[i]) {
       for (u32 d = 0; d < depth; d++) fputs("  ", fp);
       rmu_emit_unroll_pragma(fp, factors[i]);
     } else if (RMU_TARGET != CG_TARGET_C && ext <= RMU_REDUCE_UNROLL_MAX) {
@@ -3843,11 +3957,14 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
     u32 pa_red_depth = pa_body_depth;
     u8  pa_full[MAX_DIM];
     rmu_reduce_full_unroll(red_ranges, red_kind_opts, red_factor_opts, red_n_axes, pa_full);
+    RmuHeld pa_held = rmu_held_of(n_inner > 0 ? out_ranges[n_out - 1] : red_ranges[red_n_axes - 1],
+                                  red_src, red_axis, pa_total);
     for (u32 ai = 0; ai < red_n_axes; ai++) {
-      if (red_kind_opts[ai] == UOP_OPT_UNROLL) {
+      int arrays = rmu_emit_held_arrays(&pa_held, red_ranges[ai], fp, pa_red_depth);
+      if (!arrays && red_kind_opts[ai] == UOP_OPT_UNROLL) {
         for (u32 d = 0; d < pa_red_depth; d++) fputs("  ", fp);
         rmu_emit_unroll_pragma(fp, red_factor_opts[ai]);
-      } else if (pa_full[ai]) {
+      } else if (pa_held.range == 0 && pa_full[ai]) {
         for (u32 d = 0; d < pa_red_depth; d++) fputs("  ", fp);
         fprintf(fp, "#pragma unroll(%u)\n", uop_range_extent(red_ranges[ai]));
       }
@@ -3856,7 +3973,7 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
     }
     u32 pa_inner_depth = rmu_emit_inner_reduce_decomp_loops(
         out_ranges + n_out_true, out_kinds + n_out_true,
-        out_factors + n_out_true, n_inner, fp, pa_red_depth);
+        out_factors + n_out_true, n_inner, &pa_held, fp, pa_red_depth);
     // Shared loads (path #2) hoist once per K iteration, before the F MADs.
     rmu_hoist_clear();
     char hoist_name_pool[RMU_HOIST_MAX * 32] = {0};
@@ -3881,9 +3998,9 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
       Term rk = uop_graph_rewrite(red_src, pa_rules, 1, &pa_up);
       char lane_acc[48];
       snprintf(lane_acc, sizeof(lane_acc), "%s_%u", pa_acc_name, k);
-      for (u32 d = 0; d < pa_inner_depth; d++) fputs("  ", fp);
-      rmu_emit_reduce_combine(lane_acc, red_kind, red_dt, rk, fp);
+      rmu_emit_reduce_value(&pa_held, k, lane_acc, red_kind, red_dt, rk, fp, pa_inner_depth);
     }
+    rmu_emit_held_fold(&pa_held, pa_acc_name, red_kind, red_dt, red_src, fp, pa_inner_depth);
     rmu_hoist_clear();
     for (u32 i = 0; i < n_inner; i++) {
       pa_inner_depth--;
@@ -3982,8 +4099,11 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   u32 red_depth = body_depth;
   u8  red_full[MAX_DIM];
   rmu_reduce_full_unroll(red_ranges, red_kind_opts, red_factor_opts, red_n_axes, red_full);
+  RmuHeld held = rmu_held_of(n_inner > 0 ? out_ranges[n_out - 1] : red_ranges[red_n_axes - 1],
+                             red_src, red_axis, 1);
   for (u32 ai = 0; ai < red_n_axes; ai++) {
-    if (red_kind_opts[ai] == UOP_OPT_UNROLL) {
+    if (!rmu_emit_held_arrays(&held, red_ranges[ai], fp, red_depth)
+        && red_kind_opts[ai] == UOP_OPT_UNROLL) {
       for (u32 d = 0; d < red_depth; d++) fputs("  ", fp);
       rmu_emit_unroll_pragma(fp, red_factor_opts[ai]);
     } else if (red_full[ai] && RMU_TARGET != CG_TARGET_C) {
@@ -3997,10 +4117,10 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   // one accumulator (tinygrad expand_reduce, codegen/__init__.py:49-63).
   u32 reduce_body_depth = rmu_emit_inner_reduce_decomp_loops(
       out_ranges + n_out_true, out_kinds + n_out_true,
-      out_factors + n_out_true, n_inner, fp, red_depth);
+      out_factors + n_out_true, n_inner, &held, fp, red_depth);
   // Combine inside the (innermost) reduce loop.
-  for (u32 d = 0; d < reduce_body_depth; d++) fputs("  ", fp);
-  rmu_emit_reduce_combine(acc_name, red_kind, red_dt, red_src, fp);
+  rmu_emit_reduce_value(&held, 0, acc_name, red_kind, red_dt, red_src, fp, reduce_body_depth);
+  rmu_emit_held_fold(&held, acc_name, red_kind, red_dt, red_src, fp, reduce_body_depth);
   for (u32 i = 0; i < n_inner; i++) {
     reduce_body_depth--;
     for (u32 d = 0; d < reduce_body_depth; d++) fputs("  ", fp);
@@ -4111,16 +4231,6 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
     axis_ids    [ai] = uop_range_axis_id(axis_ranges[ai]);
   }
   u32  reduce_extent     = axis_extents[0];
-  // On GPU a short outermost reduce axis unrolls fully.
-  if (RMU_TARGET != CG_TARGET_C && reduce_extent > 0
-      && reduce_extent <= RMU_REDUCE_UNROLL_MAX) {
-    for (u32 d = 0; d < emit_depth; d++) fputs("  ", fp);
-    fprintf(fp, "#pragma unroll(%u)\n", reduce_extent);
-  }
-  for (u32 ai = 0; ai < r_n_axes; ai++) {
-    rmu_emit_range_open(axis_ranges[ai], fp, emit_depth + ai, 0);
-  }
-  u32 inner_depth = emit_depth + r_n_axes;
   // Inner split halves of this reduce's axes (UNROLL/UPCAST RANGEs that are
   // neither named axes nor in store_addr) fold into this accumulator inside the
   // K loop; r_ranges spans nested bodies, so only owned halves fold.
@@ -4144,8 +4254,20 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
     decomp_factors[n_decomp]   = r_factors[j];
     n_decomp++;
   }
-  inner_depth = rmu_emit_inner_reduce_decomp_loops(
-      decomp_ranges, NULL, decomp_factors, n_decomp, fp, inner_depth);
+  RmuHeld held = rmu_held_of(n_decomp > 0 ? decomp_ranges[n_decomp - 1] : axis_ranges[r_n_axes - 1],
+                             r_src, r_axis, n_lanes);
+  // On GPU a short outermost reduce axis unrolls fully.
+  if (RMU_TARGET != CG_TARGET_C && reduce_extent > 0
+      && reduce_extent <= RMU_REDUCE_UNROLL_MAX) {
+    for (u32 d = 0; d < emit_depth; d++) fputs("  ", fp);
+    fprintf(fp, "#pragma unroll(%u)\n", reduce_extent);
+  }
+  for (u32 ai = 0; ai < r_n_axes; ai++) {
+    rmu_emit_held_arrays(&held, axis_ranges[ai], fp, emit_depth + ai);
+    rmu_emit_range_open(axis_ranges[ai], fp, emit_depth + ai, 0);
+  }
+  u32 inner_depth = rmu_emit_inner_reduce_decomp_loops(
+      decomp_ranges, NULL, decomp_factors, n_decomp, &held, fp, emit_depth + r_n_axes);
   // Nested reduces that use this reduce's axes emit inside the innermost loop,
   // before the combine that reads their `_acc`; reduces[] is post-order.
   for (u32 k = 0; k < n_reduces; k++) {
@@ -4197,8 +4319,7 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
       // Nested-acc references inside r_src_k must pick up the same lane
       // suffix (the inner reduce was lane-blocked above).
       snprintf(RMU_ACC_LANE_SUFFIX, sizeof(RMU_ACC_LANE_SUFFIX), "_%u", k);
-      for (u32 d = 0; d < inner_depth; d++) fputs("  ", fp);
-      rmu_emit_reduce_combine(lane_acc, r_kind, r_dt, r_src_k, fp);
+      rmu_emit_reduce_value(&held, k, lane_acc, r_kind, r_dt, r_src_k, fp, inner_depth);
       RMU_ACC_LANE_SUFFIX[0] = '\0';
     }
     // Drop this reduce's hoists: their `_sh` locals end with its loop.
@@ -4208,9 +4329,9 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
       RMU_HOIST_MAP[RMU_HOIST_N].name = NULL;
     }
   } else {
-    for (u32 d = 0; d < inner_depth; d++) fputs("  ", fp);
-    rmu_emit_reduce_combine(acc_name, r_kind, r_dt, r_src, fp);
+    rmu_emit_reduce_value(&held, 0, acc_name, r_kind, r_dt, r_src, fp, inner_depth);
   }
+  rmu_emit_held_fold(&held, acc_name, r_kind, r_dt, r_src, fp, inner_depth);
   // Close inner-reduce-decomp loops (innermost first).
   for (u32 i = 0; i < n_decomp; i++) {
     inner_depth--;

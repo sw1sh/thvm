@@ -140,6 +140,11 @@ renderer.
   (via `cg_render_uop_kernel_c_root`, consumed by the CPU JIT) or
   Metal Shading Language (via `cg_render_uop_kernel_root`, consumed
   by the Metal tile JIT).
+  In C, a reduce of f32 exponentials read along its axis (the sum of a
+  softmax) computes a run of 4 to 32 values into an array per output
+  lane and folds the arrays in a second loop (`RmuHeld`). A float sum
+  folds in element order, which clang does not vectorize; apart from
+  it, the exponentials vectorize, and the result keeps its bits.
 - [render_metal.c](../../src/codegen/render_metal.c): `cg_emit_metal`
   and `cg_emit_tile_metal`. Lifts every accepted kernel shape
   (matmul, conv2d_flat, elementwise, reduce, movement-fused) to a

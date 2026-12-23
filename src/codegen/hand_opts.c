@@ -82,6 +82,21 @@ static u32 hand_opt_unrollable_dims(HandOptAxes const *ax, Term root, u32 *out) 
   return n;
 }
 
+// 1 if the C renderer holds the values of the reduce over `aid`.
+static int hand_opt_reduce_holds(Term root, u32 aid) {
+  Term reduces[MAX_DIM];
+  u32  n = 0;
+  rmu_collect_reduces(heap_read(term_val(root) + 2), reduces, &n);
+  for (u32 i = 0; i < n; i++) {
+    for (u32 j = 0; j < uop_reduce_n_axes(reduces[i]); j++) {
+      if (uop_reduce_axis(reduces[i], j) == aid) {
+        return rmu_reduce_holds(uop_reduce_src(reduces[i]), aid);
+      }
+    }
+  }
+  return 0;
+}
+
 // len(k.axes_of(*types)) (postrange.py:90).
 static u32 hand_opt_axes_of_n(HandOptAxes const *ax, u8 const *types, u32 n_types) {
   u32 n = 0;
@@ -658,8 +673,14 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
             }
           }
         } else {
-          if (ext % 4 == 0) {
-            KOpt opt = { KOP_UNROLL, ax.axis_id[last], 4 };
+          // Not in tinygrad: values the C renderer holds in an array (RmuHeld)
+          // unroll past one vector, 16 where that divides the axis.
+          u32 amt = 4;
+          if (on_cpu && hand_opt_reduce_holds(ke->cached_lift.store_root, ax.axis_id[last])) {
+            amt = ext % 16 == 0 ? 16 : ext % 8 == 0 ? 8 : 4;
+          }
+          if (ext % amt == 0) {
+            KOpt opt = { KOP_UNROLL, ax.axis_id[last], amt };
             if (kernel_apply_opt(ke, opt)) n_applied++;
           }
         }

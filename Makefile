@@ -158,6 +158,7 @@ TESTS := \
   $(BIN)/test_simplify_ranges \
   $(BIN)/test_realize_decisions \
   $(BIN)/test_reduce_ranges \
+  $(BIN)/test_reduce_held_values \
   $(BIN)/test_nested_reduce_unroll \
   $(BIN)/test_full_unroll_repro \
   $(BIN)/test_render_c_slot_hole \
