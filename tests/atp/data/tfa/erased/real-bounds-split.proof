@@ -1,0 +1,27 @@
+% SZS output start Proof for input
+fof(f1, axiom, ~ (p), file('input', side)).
+fof(f1_nnf, plain, ~(p), inference(nnf_transformation, [status(thm)], [f1])).
+fof(f1_sk, plain, ~(p), inference(skolemisation, [status(esa)], [f1_nnf])).
+cnf(c1, plain, ~p, inference(cnf_transformation, [status(esa)], [f1_sk])).
+fof(sdef1, definition, (spl1 <=> (p)), introduced(definition, [new_symbols(naming, [spl1])], [avatar_definition])).
+cnf(p2, plain, (p | ~spl1), inference(avatar_component_clause, [status(thm)], [sdef1])).
+cnf(p8, plain, ($false | ~spl1), inference(resolution, [status(thm)], [c1, p2])).
+cnf(sct0, plain, (~spl1), inference(avatar_contradiction_clause, [status(thm)], [p8])).
+cnf(p10, plain, real_less(real_0,real_product(real_47_93,c)) | ~real_less(real_0,c), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef0, definition, (spl0 <=> (! [X0] : (~real_less(real_0,X0) | real_less(real_product(real_47_93,c),X0)))), introduced(definition, [new_symbols(naming, [spl0])], [avatar_definition])).
+cnf(p1, plain, (~real_less(real_0,X0) | real_less(real_product(real_47_93,c),X0) | ~spl0), inference(avatar_component_clause, [status(thm)], [sdef0])).
+cnf(p9, plain, (~real_less(real_0,real_product(real_47_93,c)) | ~spl0), inference(theory_instantiation, [status(thm)], [p1, theory(arithmetic)])).
+cnf(p11, plain, (~real_less(real_0,c) | ~spl0), inference(resolution, [status(thm)], [p10, p9])).
+fof(f2, conjecture, ~ (real_less(real_0,c)), file('input', ordered)).
+fof(f2_neg, negated_conjecture, ~(~ (real_less(real_0,c))), inference(negated_conjecture, [status(cth)], [f2])).
+fof(f2_nnf, plain, real_less(real_0,c), inference(nnf_transformation, [status(thm)], [f2_neg])).
+cnf(c2, plain, real_less(real_0,c), inference(cnf_transformation, [status(esa)], [f2_nnf])).
+cnf(p12, plain, ($false | ~spl0), inference(resolution, [status(thm)], [p11, c2])).
+cnf(sct1, plain, (~spl0), inference(avatar_contradiction_clause, [status(thm)], [p12])).
+fof(f0, axiom, (! [X] : (~ (real_less(real_0,X)) | (real_less(real_product(real_47_93,c),X) | p))), inference(theory_normalization, [status(thm)], [file('input', threshold)])).
+fof(f0_nnf, plain, ! [X] : ((~(real_less(real_0,X)) | (real_less(real_product(real_47_93,c),X) | p))), inference(nnf_transformation, [status(thm)], [f0])).
+fof(f0_sk, plain, ! [X] : ((~(real_less(real_0,X)) | (real_less(real_product(real_47_93,c),X) | p))), inference(skolemisation, [status(esa)], [f0_nnf])).
+cnf(c0, plain, ~real_less(real_0,X0) | real_less(real_product(real_47_93,c),X0) | p, inference(cnf_transformation, [status(esa)], [f0_sk])).
+cnf(ssp0, plain, (spl0 | spl1), inference(avatar_split_clause, [status(thm)], [c0, sdef0, sdef1])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp0, sct0, sct1])).
+% SZS output end Proof for input

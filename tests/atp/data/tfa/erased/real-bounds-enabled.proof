@@ -1,0 +1,14 @@
+% SZS output start Proof for input
+cnf(p6, plain, real_less(real_0,real_product(real_47_93,c)) | ~real_less(real_0,c), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(f0, axiom, (! [X] : (~ (real_less(real_0,X)) | real_less(real_product(real_47_93,c),X))), inference(theory_normalization, [status(thm)], [file('input', threshold)])).
+fof(f0_nnf, plain, ! [X] : ((~(real_less(real_0,X)) | real_less(real_product(real_47_93,c),X))), inference(nnf_transformation, [status(thm)], [f0])).
+fof(f0_sk, plain, ! [X] : ((~(real_less(real_0,X)) | real_less(real_product(real_47_93,c),X))), inference(skolemisation, [status(esa)], [f0_nnf])).
+cnf(c0, plain, ~real_less(real_0,X0) | real_less(real_product(real_47_93,c),X0), inference(cnf_transformation, [status(esa)], [f0_sk])).
+cnf(p5, plain, ~real_less(real_0,real_product(real_47_93,c)), inference(theory_instantiation, [status(thm)], [c0, theory(arithmetic)])).
+cnf(p7, plain, ~real_less(real_0,c), inference(resolution, [status(thm)], [p6, p5])).
+fof(f1, conjecture, ~ (real_less(real_0,c)), file('input', nonpositive)).
+fof(f1_neg, negated_conjecture, ~(~ (real_less(real_0,c))), inference(negated_conjecture, [status(cth)], [f1])).
+fof(f1_nnf, plain, real_less(real_0,c), inference(nnf_transformation, [status(thm)], [f1_neg])).
+cnf(c1, plain, real_less(real_0,c), inference(cnf_transformation, [status(esa)], [f1_nnf])).
+cnf(p8, plain, $false, inference(resolution, [status(thm)], [p7, c1])).
+% SZS output end Proof for input

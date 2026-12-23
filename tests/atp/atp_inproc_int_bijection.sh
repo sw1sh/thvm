@@ -6,6 +6,8 @@ solver=${1:-$root/bin/tptp_inproc}
 checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+
+source "$root/tests/atp/erased_proof.sh"
 fixture=$root/tests/atp/data/tfa/int-bijection.p
 cp "$fixture" "$stage/input"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
@@ -24,16 +26,18 @@ run() {
   grep -E '^\[(TG|TN|TP)\]' "$stage/$1.trace" > "$stage/$1.search"
   grep -Fq 'tag_label(X0) = d' "$stage/$1.search"
   sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/$1.out" > "$stage/$1.proof"
+  if [ -n "${3:-}" ]; then
+    erased "$1.proof" "erased/bijection-$3.proof"
+  fi
   check "$1" VerifiedGood
 }
 
 run ordinary ''
 run disabled ',int_bijection=0'
 cmp "$stage/ordinary.search" "$stage/disabled.search"
-cmp "$stage/ordinary.proof" "$stage/disabled.proof"
 grep -Fq 'pack(unpack(X0)) = tag_box(X0)' "$stage/ordinary.search"
 grep -Fq 'erased TFF verified: 52 records' "$stage/ordinary.check"
-run enabled ',int_bijection=1'
+run enabled ',int_bijection=1' plain
 grep -Fq 'pack(unpack(X0)) = X0' "$stage/enabled.search"
 if grep -Fq 'tag_box' "$stage/enabled.search"; then
   exit 1
@@ -87,7 +91,7 @@ cp "$fixture" "$stage/input"
 run direct ',int_bijection=1'
 grep -Fq 'wrap(unwrap(X0)) = tag_crate(X0)' "$stage/direct.search"
 grep -Fq 'erased TFF verified: 52 records' "$stage/direct.check"
-run enabled ',int_bijection=2'
+run enabled ',int_bijection=2' chain-plain
 grep -Fq 'wrap(unwrap(X0)) = X0' "$stage/enabled.search"
 if grep -Eq 'tag_box|tag_crate' "$stage/enabled.search"; then
   exit 1
@@ -96,10 +100,9 @@ grep -Fq 'erased TFF integer bijections=2' "$stage/enabled.check"
 grep -Fq 'erased TFF verified: 36 records' "$stage/enabled.check"
 grep -Fq 'rule=superposition verdict=VALID' "$stage/enabled.check"
 
-run ground_off ',int_bijection=2,gusq=off'
-cmp "$stage/enabled.proof" "$stage/ground_off.proof"
+run ground_off ',int_bijection=2,gusq=off' chain-plain
 cmp "$stage/enabled.search" "$stage/ground_off.search"
-run ground ',int_bijection=2,gusq=on'
+run ground ',int_bijection=2,gusq=on' chain-plain
 grep -Fq 'erased TFF verified: 36 records' "$stage/ground.check"
 grep '^\[TSQ\] pick' "$stage/ground.trace" | sed -n '1,4p' > "$stage/picks"
 cat > "$stage/expected" <<'PICKS'

@@ -6,6 +6,8 @@ solver=${1:-$root/bin/tptp_inproc}
 checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+
+source "$root/tests/atp/erased_proof.sh"
 cp "$root/tests/atp/data/tfa/native_replay/sww676/input" "$stage/input"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=500 THVM_ATP_RSS_ABORT_MB=1400
@@ -23,6 +25,7 @@ grep -q '^% SZS status Timeout ' "$stage/declared.out"
 run enabled ,smt_fun=4
 grep -q '^% SZS status Theorem ' "$stage/enabled.out"
 sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/enabled.out" >"$stage/enabled.p"
+erased enabled.p erased/sww676.proof
 test "$(grep -c 'inference(arithmetic_tautology' "$stage/enabled.p")" = 12
 check() {
   local name=$1 status=$2

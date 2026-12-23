@@ -6,6 +6,8 @@ solver=${1:-$root/bin/tptp_inproc}
 checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+
+source "$root/tests/atp/erased_proof.sh"
 fixture=$root/tests/atp/data/tfa/int-growth.p
 cp "$fixture" "$stage/input"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
@@ -24,6 +26,9 @@ run() {
   grep -E '^\[(TG|TN|TP)\]' "$stage/$1.trace" > "$stage/$1.search"
   grep -Fq 'tag_label(X0) = d' "$stage/$1.search"
   sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/$1.out" > "$stage/$1.proof"
+  if [ "$1" = enabled ]; then
+    erased enabled.proof erased/growth-enabled.proof
+  fi
   check "$1" VerifiedGood
 }
 

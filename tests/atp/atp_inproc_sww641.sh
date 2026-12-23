@@ -6,6 +6,8 @@ solver=${1:-$root/bin/tptp_inproc}
 checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+
+source "$root/tests/atp/erased_proof.sh"
 cp "$root/tests/atp/data/tfa/native_replay/sww641/input" "$stage/input"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=1800 THVM_ATP_RSS_ABORT_MB=1400
@@ -16,7 +18,7 @@ grep -q '^% SZS status Theorem ' "$stage/target.out"
 grep -Fq 'sF6 = app2(sF38,sF21) <- (41) [resolve 850,1]' "$stage/target.trace"
 grep -Fq 'sF40 = app2(sF38,sF20) <- (49) [paramod 214,528]' "$stage/target.trace"
 sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/target.out" > "$stage/target.proof"
-cmp "$root/tests/atp/data/tfa/native_replay/sww641/proof" "$stage/target.proof"
+erased target.proof native_replay/sww641/proof
 timeout 14 "$checker" --check --szs "$stage/target.proof" > "$stage/target.check" 2>&1
 grep -Fq 'step=p343 rule=evaluation verdict=VALID' "$stage/target.check"
 grep -Fq 'step=p66 rule=function_definition_unfolding verdict=VALID' "$stage/target.check"
@@ -26,7 +28,7 @@ grep -Fxq '% SZS status VerifiedGood for target.proof' "$stage/target.check"
 THVM_TPTP_LANE="${cfg/ev=3/ev=2}" timeout 18 "$solver" --proof --wall=12 "$stage/input" > "$stage/sorted.out" 2> "$stage/sorted.trace"
 grep -q '^% SZS status Theorem ' "$stage/sorted.out"
 sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/sorted.out" > "$stage/sorted.proof"
-cmp "$root/tests/atp/data/tfa/native_replay/sww641/sorted" "$stage/sorted.proof"
+erased sorted.proof native_replay/sww641/sorted
 timeout 14 "$checker" --check --szs "$stage/sorted.proof" > "$stage/sorted.check" 2>&1
 grep -Fq 'erased TFF verified: 216 records' "$stage/sorted.check"
 grep -Fxq '% SZS status VerifiedGood for sorted.proof' "$stage/sorted.check"

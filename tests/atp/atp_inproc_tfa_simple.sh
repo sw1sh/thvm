@@ -6,6 +6,8 @@ solver=${1:-$root/bin/tptp_inproc}
 checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+
+source "$root/tests/atp/erased_proof.sh"
 fixture=$root/tests/atp/data/tfa/nested-difference.p
 cp "$fixture" "$stage/input"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
@@ -52,6 +54,7 @@ reject typed swapped '/^tff(ssp0,/s/sdef0/sdef2/'
 reject typed unrelated '/^tff(ssp0,/s/c0,/c1,/'
 reject typed unproved '/^tff(sat_ref,/s/ssp0, //'
 run erased ',vpp.tgt=1,tfa_simple=1' Theorem
+erased erased.proof erased/nested-difference.proof
 check erased VerifiedGood
 grep -Fq 'erased TFF simple evaluation' "$stage/erased.check"
 grep -Fq 'erased TFF verified: 37 records' "$stage/erased.check"

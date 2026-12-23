@@ -1,0 +1,38 @@
+% SZS output start Proof for input
+cnf(p32, plain, int_less(unpack(unwrap(sF0)),int_0) | ~int_less(unpack(unwrap(sF0)),int_0), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(f2, axiom, (! [C] : wrap(unwrap(C)) = C), file('input', outer_right)).
+fof(f2_nnf, plain, ! [C] : (wrap(unwrap(C)) = C), inference(nnf_transformation, [status(thm)], [f2])).
+fof(f2_sk, plain, ! [C] : (wrap(unwrap(C)) = C), inference(skolemisation, [status(esa)], [f2_nnf])).
+cnf(c2, plain, wrap(unwrap(X0)) = X0, inference(cnf_transformation, [status(esa)], [f2_sk])).
+fof(f6, axiom, (! [B] : (int_less(unpack(B),int_0) => marked(wrap(B)))), file('input', rule)).
+fof(f6_nnf, plain, ! [B] : ((~(int_less(unpack(B),int_0)) | marked(wrap(B)))), inference(nnf_transformation, [status(thm)], [f6])).
+fof(f6_sk, plain, ! [B] : ((~(int_less(unpack(B),int_0)) | marked(wrap(B)))), inference(skolemisation, [status(esa)], [f6_nnf])).
+cnf(c6, plain, ~int_less(unpack(X0),int_0) | marked(wrap(X0)), inference(cnf_transformation, [status(esa)], [f6_sk])).
+cnf(p27, plain, ~int_less(unpack(unwrap(X0)),int_0) | marked(X0), inference(superposition, [status(thm)], [c2, c6])).
+fof(sdef8, definition, (spl8 <=> (~marked(sF0))), introduced(definition, [new_symbols(naming, [spl8])], [avatar_definition])).
+cnf(p24, plain, (~marked(sF0) | ~spl8), inference(avatar_component_clause, [status(thm)], [sdef8])).
+cnf(p28, plain, (~int_less(unpack(unwrap(sF0)),int_0) | ~spl8), inference(resolution, [status(thm)], [p27, p24])).
+cnf(p33, plain, (~int_less(unpack(unwrap(sF0)),int_0) | ~spl8), inference(resolution, [status(thm)], [p32, p28])).
+fof(sdef6, definition, (spl6 <=> (c(d) = sF0)), introduced(definition, [new_symbols(naming, [spl6])], [avatar_definition])).
+cnf(p20, plain, (c(d) = sF0 | ~spl6), inference(avatar_component_clause, [status(thm)], [sdef6])).
+fof(sdef0, definition, (spl0 <=> (int_less(unpack(unwrap(c(d))),int_0))), introduced(definition, [new_symbols(naming, [spl0])], [avatar_definition])).
+cnf(p7, plain, (int_less(unpack(unwrap(c(d))),int_0) | ~spl0), inference(avatar_component_clause, [status(thm)], [sdef0])).
+cnf(p26, plain, (int_less(unpack(unwrap(sF0)),int_0) | ~spl0 | ~spl6), inference(demodulation, [status(thm)], [p20, p7])).
+cnf(p34, plain, ($false | ~spl0 | ~spl6 | ~spl8), inference(resolution, [status(thm)], [p33, p26])).
+cnf(sct6, plain, (~spl0 | ~spl6 | ~spl8), inference(avatar_contradiction_clause, [status(thm)], [p34])).
+fof(f5, axiom, int_less(unpack(unwrap(c(d))),int_0), file('input', negative)).
+fof(f5_nnf, plain, int_less(unpack(unwrap(c(d))),int_0), inference(nnf_transformation, [status(thm)], [f5])).
+cnf(c5, plain, int_less(unpack(unwrap(c(d))),int_0), inference(cnf_transformation, [status(esa)], [f5_nnf])).
+cnf(ssp0, plain, (spl0), inference(avatar_split_clause, [status(thm)], [c5, sdef0])).
+cnf(vppi0, plain, c(d) = sF0, introduced(definition, [new_symbols(definition, [sF0])])).
+cnf(p18, plain, c(d) = sF0, inference(function_definition, [status(thm)], [vppi0])).
+cnf(ssp6, plain, (spl6), inference(avatar_split_clause, [status(thm)], [p18, sdef6])).
+fof(f7, conjecture, marked(c(d)), file('input', goal)).
+fof(f7_neg, negated_conjecture, ~(marked(c(d))), inference(negated_conjecture, [status(cth)], [f7])).
+fof(f7_nnf, plain, ~(marked(c(d))), inference(nnf_transformation, [status(thm)], [f7_neg])).
+fof(f7_sk, plain, ~(marked(c(d))), inference(skolemisation, [status(esa)], [f7_nnf])).
+cnf(c7, plain, ~marked(c(d)), inference(cnf_transformation, [status(esa)], [f7_sk])).
+cnf(p22, plain, ~marked(sF0), inference(definition_folding, [status(thm)], [c7, vppi0])).
+cnf(ssp8, plain, (spl8), inference(avatar_split_clause, [status(thm)], [p22, sdef8])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp0, ssp6, ssp8, sct6])).
+% SZS output end Proof for input

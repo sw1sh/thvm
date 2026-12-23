@@ -7,6 +7,8 @@ checker=${2:-$root/bin/FindProof}
 fixture=$root/tests/atp/data/tfa/native_replay/real-bounds
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+
+source "$root/tests/atp/erased_proof.sh"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
 export THVM_TPTP_TRACE=1 THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=80
@@ -40,6 +42,7 @@ grep -q '^% SZS status Timeout ' "$stage/default.out"
 run enabled ,bound_res=2
 grep -q '^% SZS status Theorem ' "$stage/enabled.out"
 grep -Fq 'inference(theory_instantiation, [status(thm)], [c0, theory(arithmetic)])' "$stage/enabled.proof"
+erased enabled.proof erased/real-bounds-enabled.proof
 check enabled VerifiedGood
 grep -Fq 'rule=theory_instantiation verdict=VALID' "$stage/enabled.check"
 reject wrong_term '/inference(theory_instantiation,/s/real_product(real_47_93,c)/c/'
@@ -101,6 +104,7 @@ tff(side,axiom, ~p).
 tff(ordered,conjecture,~ $less(0.0,c)).
 PROBLEM
 run split ,bound_res=2
+erased split.proof erased/real-bounds-split.proof
 grep -Fq '~spl0), inference(theory_instantiation,' "$stage/split.proof"
 check split VerifiedGood
 reject missing_guard '/inference(theory_instantiation,/s/ | ~spl0//' split

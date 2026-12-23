@@ -7,6 +7,8 @@ checker=${2:-$root/bin/FindProof}
 fixture=$root/tests/atp/data/tfa/ANA136_1.p
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+
+source "$root/tests/atp/erased_proof.sh"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
 export THVM_TPTP_TRACE=1 THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=160
@@ -29,6 +31,7 @@ cmp "$stage/default.search" "$stage/off.search"
 grep -q '^% SZS status Timeout ' "$stage/default.out"
 run target ,bound_res=3
 grep -q '^% SZS status Theorem ' "$stage/target.out"
+erased target.proof erased/real-scale-target.proof
 grep -Fq 'real_47_93' "$stage/target.proof"
 check target VerifiedGood
 reject() {
@@ -64,6 +67,9 @@ for name in reduced decimal unit; do
   esac
   run "$name" ,bound_res=3
   grep -q '^% SZS status Theorem ' "$stage/$name.out"
+  if [ "$name" != unit ]; then
+    erased "$name.proof" "erased/real-scale-$name.proof"
+  fi
   check "$name" VerifiedGood
 done
 grep -Fq 'real_3_5' "$stage/reduced.proof"

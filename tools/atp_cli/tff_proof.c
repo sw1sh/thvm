@@ -21,6 +21,7 @@ typedef struct {
   const char *skolem_parent;
   const char *guard;
   const char *ins;
+  const char *def;
   int         tag_axiom;
   int         omit;
 } TffProofRecord;
@@ -33,9 +34,19 @@ typedef struct {
   u8       bound;
 } TffProofSkolem;
 
+// A function or predicate a definition of the proof introduces.
 typedef struct {
-  TeSym       sym;
-  const char *tfa;
+  const char *name;
+  u32         res;
+  u32         args;
+  int         arity;
+  u8          pred;
+} TffProofDef;
+
+typedef struct {
+  TeSym        sym;
+  const char  *tfa;
+  const TaNum *num;
 } TffProofArith;
 
 typedef struct {
@@ -46,6 +57,8 @@ typedef struct {
   u32             cap;
   u32             sk_base;
   I10StrMap       tags;
+  I10StrMap       def;
+  I10Vec          defs;
   I10StrMap       arith;
   I10Vec          arith_syms;
   I10StrSet       symbols;
@@ -114,17 +127,30 @@ static void tff_proof_same(TffProof *proof, TffProofValue a, TffProofValue b) {
   }
 }
 
-static u32 tff_proof_skolem(const char *name) {
+static int tff_proof_is_skolem(const char *name) {
   size_t n = strlen(g_fof_sk_prefix);
-  if (strncmp(name, g_fof_sk_prefix, n) != 0 || !isdigit((unsigned char)name[n])) {
+  return strncmp(name, g_fof_sk_prefix, n) == 0 && isdigit((unsigned char)name[n]);
+}
+
+static u32 tff_proof_skolem(const char *name) {
+  if (!tff_proof_is_skolem(name)) {
     tff_proof_fail();
   }
   char *end;
-  unsigned long id = strtoul(name + n, &end, 10);
+  unsigned long id = strtoul(name + strlen(g_fof_sk_prefix), &end, 10);
   if (*end != '\0' || id >= g_fol_skolem_next) {
     tff_proof_fail();
   }
   return (u32)id;
+}
+
+// A real numeral without a finite decimal, such as 1/3, as a quotient.
+static I10Term *tff_proof_fraction(const TaNum *num) {
+  char buf[48];
+  I10Term *part[2];
+  part[0] = i10_app(i10_symbol(i10_fmt("\x03%s.0", ta_i128_str(num->n, buf)), 0, 0), NULL, 0);
+  part[1] = i10_app(i10_symbol(i10_fmt("\x03%s.0", ta_i128_str(num->d, buf)), 0, 0), NULL, 0);
+  return i10_app(i10_symbol("\x03$quotient", 2, 0), part, 2);
 }
 
 static TffProofValue tff_proof_term(TffProof *proof, I10Term *term, int depth) {
@@ -152,6 +178,10 @@ static TffProofValue tff_proof_term(TffProof *proof, I10Term *term, int depth) {
   int aix = *i10_sm_slot(&proof->arith, name);
   if (aix != 0) {
     const TffProofArith *a = proof->arith_syms.v[aix - 1];
+    if (a->tfa == NULL && a->num != NULL && a->num->s == TA_REAL && term->nargs == 0) {
+      *term = *tff_proof_fraction(a->num);
+      return (TffProofValue){0, a->sym.res};
+    }
     if (a->tfa == NULL || a->sym.nargs != term->nargs ||
         term->fun->pred != (strcmp(a->sym.res, "$o") == 0)) {
       tff_proof_fail();
@@ -175,6 +205,18 @@ static TffProofValue tff_proof_term(TffProof *proof, I10Term *term, int depth) {
       tff_proof_same(proof, tff_proof_term(proof, term->args[0], depth + 1),
                      (TffProofValue){0, "$int"});
       return (TffProofValue){0, "$o"};
+    }
+    int dix = *i10_sm_slot(&proof->def, name);
+    if (dix != 0) {
+      const TffProofDef *d = proof->defs.v[dix - 1];
+      if (d->arity != term->nargs || d->pred != (term->fun->pred != 0)) {
+        tff_proof_fail();
+      }
+      for (int i = 0; i < d->arity; i++) {
+        tff_proof_same(proof, tff_proof_term(proof, term->args[i], depth + 1),
+                       (TffProofValue){d->args + (u32)i, NULL});
+      }
+      return d->pred ? (TffProofValue){0, "$o"} : (TffProofValue){d->res, NULL};
     }
     if (term->fun->pred) {
       tff_proof_fail();
@@ -402,6 +444,70 @@ static const char *tff_proof_guard(TffProofRecord *rec) {
   return name;
 }
 
+// t is a symbol applied to distinct variables, all of those in free.
+static int tff_proof_head(const I10Term *t, I10VSet free) {
+  if (t->fun == NULL) {
+    return 0;
+  }
+  for (int i = 0; i < t->nargs; i++) {
+    if (t->args[i]->var == NULL) {
+      return 0;
+    }
+    for (int j = 0; j < i; j++) {
+      if (t->args[i]->var == t->args[j]->var) {
+        return 0;
+      }
+    }
+  }
+  I10Vec vars = {0};
+  i10_term_vars((I10Term *)t, &vars);
+  return i10_vs_diff(free, i10_vs_of((I10Name **)vars.v, vars.n)).n == 0;
+}
+
+// The definition P(X,...) <=> F or f(X,...) = t of a symbol of the proof.
+static const I10Term *tff_proof_def(const TffProofRecord *rec) {
+  const I10Form *f = rec->form;
+  while (f->kind == I10F_ALL) {
+    f = f->k[0];
+  }
+  const I10Term *head[2] = {NULL, NULL};
+  const char *kind = "naming";
+  if (f->kind == I10F_EQUIV && f->n == 2 && f->k[0]->kind == I10F_LIT && !f->k[0]->lit->neg &&
+      !f->k[0]->lit->a->eq) {
+    head[0] = tff_proof_head(f->k[0]->lit->a->l, i10_free(f->k[1])) ? f->k[0]->lit->a->l : NULL;
+  } else if (f->kind == I10F_LIT && !f->lit->neg && f->lit->a->eq) {
+    kind = "definition";
+    for (int side = 0; side < 2; side++) {
+      I10Term *t = side ? f->lit->a->l : f->lit->a->r;
+      I10Vec vars = {0};
+      i10_term_vars(side ? f->lit->a->r : f->lit->a->l, &vars);
+      head[side] = tff_proof_head(t, i10_vs_of((I10Name **)vars.v, vars.n)) ? t : NULL;
+    }
+  }
+  for (int i = 0; i < 2; i++) {
+    if (head[i] == NULL || te_sym_find(head[i]->fun->name->base) != NULL) {
+      continue;
+    }
+    const char *source = i10_fmt(", introduced(definition, [new_symbols(%s, [%s])]))", kind,
+                                 head[i]->fun->name->base);
+    if (strlen(source) == rec->source_len && memcmp(source, rec->source, rec->source_len) == 0) {
+      return head[i];
+    }
+  }
+  return NULL;
+}
+
+static void tff_proof_define(TffProof *proof, const I10Term *head) {
+  TffProofDef *d = i10_alloc(sizeof *d);
+  d->name = head->fun->name->base;
+  d->arity = head->nargs;
+  d->pred = head->fun->pred != 0;
+  d->res = tff_proof_type_slots(proof, (u32)head->nargs + 1u);
+  d->args = d->res + 1u;
+  i10_push(&proof->defs, d);
+  *i10_sm_slot(&proof->def, d->name) = proof->defs.n;
+}
+
 // Inequality splitting defines P(X) <=> X != t for one closed integer term.
 static const char *tff_proof_ins(const TffProofRecord *rec) {
   I10Form *f = rec->form;
@@ -478,6 +584,9 @@ static int tff_proof_tgt_def(const TffProofRecord *rec) {
     return 0;
   }
   const char *nm = rec->form->lit->a->r->fun->name->base;
+  if (!tff_proof_is_skolem(nm)) {
+    return 0;
+  }
   const char *src = i10_fmt(", introduced(definition, [new_symbols(definition, [%s])]))", nm);
   return strlen(src) == rec->source_len && memcmp(src, rec->source, rec->source_len) == 0;
 }
@@ -572,6 +681,7 @@ static void tff_proof_load_arith(TffProof *proof) {
     a->sym.name = fof_name;
     if (internal[0] == '\x01') {
       const TaNum *num = g_ta_numv.v[*i10_sm_slot(&g_ta_numix, internal) - 1];
+      a->num = num;
       a->sym.nargs = 0;
       a->sym.res = k_ta_sort[num->s];
       char nb[48], db[48];
@@ -645,7 +755,10 @@ static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
     if (introduced) {
       rec->tag_axiom = tff_proof_tag_axiom(rec);
       if (!rec->tag_axiom && !tff_proof_theory_axiom(rec) && !tff_proof_tgt_def(rec)) {
-        if (rec->form->kind == I10F_ALL) {
+        const I10Term *head = tff_proof_def(rec);
+        if (head != NULL) {
+          rec->def = head->fun->name->base;
+        } else if (rec->form->kind == I10F_ALL) {
           rec->ins = tff_proof_ins(rec);
           rec->role = "definition";
         } else {
@@ -1336,6 +1449,28 @@ static I10Form *tff_proof_before_factor(const TffProofRecord *r, const I10Vec *r
   return NULL;
 }
 
+// The type of a symbol of the proof, from its argument sorts args on.
+static void tff_proof_type(TpBuf *out, TffProof *proof, u32 args, int arity, const char *res) {
+  if (arity > 1) {
+    tff_proof_text(out, "(");
+  }
+  for (int i = 0; i < arity; i++) {
+    const char *arg = tff_proof_root(proof, args + (u32)i)->sort;
+    if (arg == NULL || strcmp(arg, "$o") == 0) {
+      tff_proof_fail();
+    }
+    if (i != 0) {
+      tff_proof_text(out, "*");
+    }
+    te_put_type(out, arg);
+  }
+  if (arity != 0) {
+    tff_proof_text(out, arity == 1 ? ">" : ")>");
+  }
+  te_put_type(out, res);
+  tff_proof_text(out, ").\n");
+}
+
 static void tff_proof_signature(TpBuf *out, TffProof *proof) {
 #ifndef THVM_TPTP_EMBEDDED
   for (int i = 0; i < g_te_used.n; i++) {
@@ -1384,24 +1519,18 @@ static void tff_proof_signature(TpBuf *out, TffProof *proof) {
       tff_proof_fail();
     }
     tff_proof_text(out, i10_fmt("tff(proof_witness_%u,type,%s%u:", i, g_fof_sk_prefix, i));
-    if (sk->arity > 1) {
-      tff_proof_text(out, "(");
+    tff_proof_type(out, proof, sk->args, sk->arity, sort);
+  }
+  for (int i = 0; i < proof->defs.n; i++) {
+    const TffProofDef *d = proof->defs.v[i];
+    const char *sort = d->pred ? "$o" : tff_proof_root(proof, d->res)->sort;
+    if (sort == NULL || (!d->pred && strcmp(sort, "$o") == 0)) {
+      tff_proof_fail();
     }
-    for (int j = 0; j < sk->arity; j++) {
-      const char *arg = tff_proof_root(proof, sk->args + (u32)j)->sort;
-      if (arg == NULL || strcmp(arg, "$o") == 0) {
-        tff_proof_fail();
-      }
-      if (j != 0) {
-        tff_proof_text(out, "*");
-      }
-      te_put_type(out, arg);
-    }
-    if (sk->arity != 0) {
-      tff_proof_text(out, sk->arity == 1 ? ">" : ")>");
-    }
-    te_put_type(out, sort);
-    tff_proof_text(out, ").\n");
+    tff_proof_text(out, i10_fmt("tff(proof_definition_%d,type,", i));
+    te_put_name(out, d->name, 0);
+    tff_proof_text(out, ":");
+    tff_proof_type(out, proof, d->args, d->arity, sort);
   }
 }
 
@@ -1590,13 +1719,17 @@ static char *tff_proof_lift(const char *text) {
   // Predicate congruence can precede the definition in the proof traversal.
   for (int i = 0; i < records.n; i++) {
     const TffProofRecord *r = records.v[i];
-    const char *name = r->ins != NULL ? r->ins : r->guard;
+    const char *name = r->ins != NULL ? r->ins : r->def != NULL ? r->def : r->guard;
     if (name != NULL) {
-      if (i10_ss_has(&proof.guards, name) || i10_ss_has(&proof.ins, name) ||
+      if (i10_ss_has(&proof.guards, name) || *i10_sm_slot(&proof.def, name) != 0 || i10_ss_has(&proof.ins, name) ||
           *i10_sm_slot(&proof.tags, name) != 0 || *i10_sm_slot(&proof.arith, name) != 0) {
         tff_proof_fail();
       }
-      i10_ss_add(r->ins != NULL ? &proof.ins : &proof.guards, name);
+      if (r->def != NULL) {
+        tff_proof_define(&proof, tff_proof_def(r));
+      } else {
+        i10_ss_add(r->ins != NULL ? &proof.ins : &proof.guards, name);
+      }
     }
   }
   for (int i = 0; i < records.n; i++) {

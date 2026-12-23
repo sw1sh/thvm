@@ -537,6 +537,15 @@ small proofs and copies with one line altered, and `bin/test_atp_tff
 --arithmetic-facts [FIRST COUNT]` draws random literals that hold in a
 structure, which the arithmetic must never refute.
 
+The search works on erased clauses, and `tff_proof_lift`
+(`tools/atp_cli/tff_proof.c`) prints its proof as typed records, which this
+checker reads. The names that preprocessing gives to formulas and terms
+get a type declaration (`tff(proof_definition_N,type,...)`) with the sorts
+of what they stand for, and a rational without a finite decimal prints as
+`$quotient(1.0,3.0)` in the reals. Where the lift gives up,
+`THVM_ATP_VERBOSE=1` names the line that refused, and the erased proof is
+printed instead.
+
 The profiles also compare the form of a step (rule names, bindings, weights)
 and refuse some correct derivations that are written in another way. Their
 tests set `THVM_PROOFCHECK_STEPS=0`, since the general checker accepts

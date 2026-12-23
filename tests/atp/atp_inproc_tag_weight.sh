@@ -7,6 +7,8 @@ checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
+source "$root/tests/atp/erased_proof.sh"
+
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=1800 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_TPTP_TRACE=1 THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1
@@ -76,7 +78,7 @@ run freq 6
 run tagged 9
 grep -Eq 'tag_sort[0-9]+/1:([2-9]|[1-9][0-9]+)( |$)' "$stage/freq.weights"
 sed -E 's,(tag_sort[0-9]+/1:)[0-9]+,\11,g' "$stage/freq.weights" | cmp - "$stage/tagged.weights"
-cmp "$fixture/frequency" "$stage/freq.proof"
 cmp "$stage/freq.proof" "$stage/tagged.proof"
+erased tagged.proof native_replay/itp347/frequency
 check tagged VerifiedGood
 grep -Fq 'erased TFF verified: 196 records' "$stage/tagged.check"

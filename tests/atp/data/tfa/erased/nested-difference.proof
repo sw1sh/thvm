@@ -1,0 +1,39 @@
+% SZS output start Proof for input
+fof(sdef8, definition, (spl8 <=> (int_sum(a,sF0) = sF1)), introduced(definition, [new_symbols(naming, [spl8])], [avatar_definition])).
+cnf(p18, plain, (int_sum(a,sF0) = sF1 | ~spl8), inference(avatar_component_clause, [status(thm)], [sdef8])).
+fof(sdef6, definition, (spl6 <=> (int_neg(k) = sF0)), introduced(definition, [new_symbols(naming, [spl6])], [avatar_definition])).
+cnf(p14, plain, (int_neg(k) = sF0 | ~spl6), inference(avatar_component_clause, [status(thm)], [sdef6])).
+fof(sdef0, definition, (spl0 <=> (int_sum(b,int_neg(a)) = k)), introduced(definition, [new_symbols(naming, [spl0])], [avatar_definition])).
+cnf(p2, plain, (int_sum(b,int_neg(a)) = k | ~spl0), inference(avatar_component_clause, [status(thm)], [sdef0])).
+fof(sdef2, definition, (spl2 <=> (marked(int_sum(a,int_neg(int_sum(b,int_neg(a))))))), introduced(definition, [new_symbols(naming, [spl2])], [avatar_definition])).
+cnf(p6, plain, (marked(int_sum(a,int_neg(int_sum(b,int_neg(a))))) | ~spl2), inference(avatar_component_clause, [status(thm)], [sdef2])).
+cnf(p24, plain, (marked(int_sum(a,int_neg(k))) | ~spl0 | ~spl2), inference(demodulation, [status(thm)], [p2, p6])).
+cnf(p25, plain, (marked(int_sum(a,sF0)) | ~spl0 | ~spl2 | ~spl6), inference(demodulation, [status(thm)], [p14, p24])).
+cnf(p26, plain, (marked(sF1) | ~spl0 | ~spl2 | ~spl6 | ~spl8), inference(demodulation, [status(thm)], [p18, p25])).
+fof(sdef10, definition, (spl10 <=> (~marked(sF1))), introduced(definition, [new_symbols(naming, [spl10])], [avatar_definition])).
+cnf(p22, plain, (~marked(sF1) | ~spl10), inference(avatar_component_clause, [status(thm)], [sdef10])).
+cnf(p27, plain, ($false | ~spl0 | ~spl2 | ~spl6 | ~spl8 | ~spl10), inference(resolution, [status(thm)], [p26, p22])).
+cnf(sct6, plain, (~spl0 | ~spl2 | ~spl6 | ~spl8 | ~spl10), inference(avatar_contradiction_clause, [status(thm)], [p27])).
+fof(f0, axiom, int_sum(b,int_neg(a)) = k, file('input', binding)).
+fof(f0_nnf, plain, int_sum(b,int_neg(a)) = k, inference(nnf_transformation, [status(thm)], [f0])).
+cnf(c0, plain, int_sum(b,int_neg(a)) = k, inference(cnf_transformation, [status(esa)], [f0_nnf])).
+cnf(ssp0, plain, (spl0), inference(avatar_split_clause, [status(thm)], [c0, sdef0])).
+fof(f1, axiom, marked(int_sum(a,int_neg(int_sum(b,int_neg(a))))), file('input', seed)).
+fof(f1_nnf, plain, marked(int_sum(a,int_neg(int_sum(b,int_neg(a))))), inference(nnf_transformation, [status(thm)], [f1])).
+cnf(c1, plain, marked(int_sum(a,int_neg(int_sum(b,int_neg(a))))), inference(cnf_transformation, [status(esa)], [f1_nnf])).
+cnf(ssp2, plain, (spl2), inference(avatar_split_clause, [status(thm)], [c1, sdef2])).
+cnf(vppi0, plain, int_neg(k) = sF0, introduced(definition, [new_symbols(definition, [sF0])])).
+cnf(p12, plain, int_neg(k) = sF0, inference(function_definition, [status(thm)], [vppi0])).
+cnf(ssp6, plain, (spl6), inference(avatar_split_clause, [status(thm)], [p12, sdef6])).
+cnf(vppi1, plain, int_sum(a,sF0) = sF1, introduced(definition, [new_symbols(definition, [sF1])])).
+cnf(p16, plain, int_sum(a,sF0) = sF1, inference(function_definition, [status(thm)], [vppi1])).
+cnf(ssp8, plain, (spl8), inference(avatar_split_clause, [status(thm)], [p16, sdef8])).
+fof(f2, conjecture, marked(int_sum(a,int_neg(k))), file('input', goal)).
+fof(f2_neg, negated_conjecture, ~(marked(int_sum(a,int_neg(k)))), inference(negated_conjecture, [status(cth)], [f2])).
+fof(f2_nnf, plain, ~(marked(int_sum(a,int_neg(k)))), inference(nnf_transformation, [status(thm)], [f2_neg])).
+fof(f2_sk, plain, ~(marked(int_sum(a,int_neg(k)))), inference(skolemisation, [status(esa)], [f2_nnf])).
+cnf(c2, plain, ~marked(int_sum(a,int_neg(k))), inference(cnf_transformation, [status(esa)], [f2_sk])).
+cnf(p20, plain, ~marked(sF1), inference(definition_folding, [status(thm)], [c2, vppi0, vppi1])).
+cnf(ssp10, plain, (spl10), inference(avatar_split_clause, [status(thm)], [p20, sdef10])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp0, ssp2, ssp6, ssp8, ssp10, sct6])).
+% SZS output end Proof for input
