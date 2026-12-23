@@ -34,6 +34,9 @@ cat > "$d/input" <<'END'
 thf(g,conjecture,~ ? [F:$i>$i>$o] : ! [S:$i>$o] : ? [X:$i] : ((F @ X) = S)).
 END
 solve cantor theorem
+# hol-deep runs out of clauses on it and starts over with more rules.
+THVM_TPTP_LANE=hol-deep "$prover" --proof --wall=8 "$d/input" >"$d/out" 2>/dev/null || true
+[[ $(verdict "$d/out") == VerifiedGood ]] || { echo "cantor: hol-deep: $(grep -m1 SZS "$d/out")"; exit 1; }
 cat > "$d/input" <<'END'
 thf(r,type,r:$i>$i>$o).
 thf(a,axiom,! [X:$i] : ? [Y:$i] : (r @ X @ Y)).

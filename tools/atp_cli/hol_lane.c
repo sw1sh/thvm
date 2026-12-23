@@ -251,11 +251,45 @@ static const Hol *hol_problem(const char *text, double end) {
   return g_hol_problem.h;
 }
 
+// The lane that starts over when c ran out of clauses: with atoms that have a
+// variable at the head eligible beside larger ones, then with every rule.
+static int hol_wider(HolCfg *c) {
+  if (c->ground) {
+    return 0;
+  }
+  if (!c->grow) {
+    c->flex = c->grow = 1;
+    return 1;
+  }
+  if (c->prim == 3 && c->prim_max > 1 && c->open && c->ext && c->apply) {
+    return 0;
+  }
+  c->open = c->ext = c->fluid = c->apply = c->inverse = 1;
+  c->prim     = 3;
+  c->prim_max = 2;
+  c->depth    = (u8)(c->depth + 2);
+  c->unifiers = (u8)(c->unifiers < 85u ? 3u * c->unifiers : 255u);
+  return 1;
+}
+
+static const char *hol_run_once(const Hol *problem, const HolCfg *cfg, double end, int *ended);
+
 // One configuration on the problem: its status when refuted, or NULL.
 static const char *hol_run_cfg(const Hol *problem, const HolCfg *cfg, double end) {
   if (problem == NULL) {
     return NULL;
   }
+  HolCfg      c      = *cfg;
+  int         ended  = 0;
+  const char *status = hol_run_once(problem, &c, end, &ended);
+  while (status == NULL && ended && !hol_stop(end) && hol_wider(&c)) {
+    status = hol_run_once(problem, &c, end, &ended);
+  }
+  return status;
+}
+
+// The search of cfg; *ended when it ran out of clauses.
+static const char *hol_run_once(const Hol *problem, const HolCfg *cfg, double end, int *ended) {
   double t0 = cli_wall_now();
   Hol   *h  = hol_copy(problem);
   h->stop   = hol_stop;
@@ -270,6 +304,7 @@ static const char *hol_run_cfg(const Hol *problem, const HolCfg *cfg, double end
   }
   h->over = h->full;
   int r   = hol_search(h, cfg);
+  *ended  = r == 0;
   if (g_tptp_trace) {
     fprintf(stderr,
             "tptp lane %-22s %6.3f.. %6.3f given %u clauses %u put %u unify %u rewrite %u dropped %u (%u) "

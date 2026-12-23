@@ -10,8 +10,10 @@ refutation and `tools/atp_cli/pc_hol.c` checks it.
 The input is TH0: simple types, `$o` inside terms, choice (`@+`) and no
 arithmetic. Polymorphic problems and definite descriptions (`@-`) are
 refused, and so is anything else the reader does not know. A search that
-runs out of clauses gives up: the calculus is incomplete as run, so it never
-claims a model.
+runs out of clauses starts over with more rules (`hol_wider`): first with atoms
+that have a variable at the head eligible beside larger ones, then with every
+inference and larger bounds on unification. A lane whose last search ends too
+gives up: the calculus is incomplete as run, so it never claims a model.
 
 Run one lane alone with `THVM_TPTP_LANE=hol-base` (or `hol-deep`, `hol-abs`,
 `hol-lazy`, `hol-ground`), with changed fields as `hol-base,depth=3,prim=2`.
