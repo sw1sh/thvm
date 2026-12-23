@@ -3682,7 +3682,7 @@ static int rmu_term_axes_in_set(Term t, u32 const *allowed, u32 n_allowed) {
 
 // Hoist each maximal lane-invariant subterm worth a local, as tinygrad's
 // expander leaves invariant UOps unexpanded (codegen/__init__.py:78-84): index
-// math as `int`, a value as `__auto_type`, which keeps its C type (C only).
+// math as `int`, a value under whatever type its expression has.
 static u32 rmu_hoist_lane_invariant(Term t,
                                     u32 const *up_axes, u32 n_up,
                                     u32 red_axis,
@@ -3701,9 +3701,9 @@ static u32 rmu_hoist_lane_invariant(Term t,
       && rmu_term_axes_in_set(t, scope_axes, n_scope)) {
     // Maximal lane-invariant subtree: hoist it whole.
     if (*n_hoist >= RMU_HOIST_MAX) return 0;
-    const char *ty = !rmu_term_is_index(t) ? "__auto_type"
-                   : rmu_index_wide(t)     ? rmu_index_wide_type()
-                                           : "int";
+    const char *ty = rmu_term_is_index(t)
+                   ? (rmu_index_wide(t) ? rmu_index_wide_type() : "int")
+                   : (RMU_TARGET == CG_TARGET_C ? "__auto_type" : "auto");
     char tmp[40];
     int tn = snprintf(tmp, sizeof(tmp), "_sh%u_%u", red_axis, *n_hoist);
     if (tn <= 0 || (u32)tn + 1 > name_pool_cap - *pool_used) return 0;
@@ -4172,9 +4172,9 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
 // parent_idx[] of a reduce emitted at the top level.
 #define RMU_REDUCE_NO_PARENT 0xFFFFFFFFu
 
-// Register blocking in the generic store path (C only): each reduce keeps
-// n_lanes accumulators `_acc<axis>_<k>` over one shared loop, independent
-// chains clang vectorizes without -ffast-math.
+// Register blocking in the generic store path: each reduce keeps n_lanes
+// accumulators `_acc<axis>_<k>` over one shared loop, independent chains clang
+// vectorizes without -ffast-math and a GPU thread reads each shared load once for.
 typedef struct {
   u32 n;                          // count of register-blocked axes
   u32 up_axes[RMU_CONV_UPCAST_MAX];
@@ -4196,6 +4196,40 @@ static Term rmu_lane_subst(Term t, const RmuLaneBlock *lb, u32 k,
   return uop_graph_rewrite(t, rules, 1, cx);
 }
 
+// 1 if `t` reads `red` other than in the taken branch of `where`.
+static int rmu_reads_outside(Term t, Term red, Term where) {
+  UOpWalk w = {0};
+  uop_walk_push(&w, t);
+  int found = 0;
+  while (!found && (t = uop_walk_pop(&w)) != 0) {
+    found = t == red;
+    for (u32 i = 0; i < uop_src_count(t); i++) {
+      if (t != where || i != 1) uop_walk_push(&w, uop_src_at(t, i));
+    }
+  }
+  uop_walk_free(&w);
+  return found;
+}
+
+// The condition of a WHERE of `body` whose taken branch holds every read of
+// `red`, 0 when there is none; it is tested outside any nested REDUCE, so it
+// may hold no REDUCE itself.
+static Term rmu_reduce_gate(Term body, Term red) {
+  UOpWalk w    = {0};
+  Term    gate = 0, t;
+  uop_walk_push(&w, body);
+  while (gate == 0 && (t = uop_walk_pop(&w)) != 0) {
+    if (term_ext(t) == UOP_REDUCE) continue;
+    if (term_ext(t) == UOP_IWHERE && !rmu_term_has_reduce(uop_src_at(t, 0), 0)
+        && !rmu_reads_outside(body, red, t)) {
+      gate = uop_src_at(t, 0);
+    }
+    for (u32 i = 0; i < uop_src_count(t); i++) uop_walk_push(&w, uop_src_at(t, i));
+  }
+  uop_walk_free(&w);
+  return gate;
+}
+
 // Emit reduce `red` at emit_depth; each reduce whose parent_idx is self_idx
 // (its body uses this reduce's axes) nests inside its loops, as tinygrad nests
 // ranges (uop/ops.py:470-499, codegen/late/linearizer.py:53-85).
@@ -4212,8 +4246,6 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
   u32  r_axis = uop_reduce_axis(red, 0);     // accumulator name axis
   Term r_src  = uop_reduce_src(red);
   u32  n_lanes = (lb != NULL && lb->n_lanes > 1) ? lb->n_lanes : 1;
-  // GPU targets register-block in rmu_emit_store_reduce instead.
-  if (n_lanes > 1 && RMU_TARGET != CG_TARGET_C) n_lanes = 1;
   char acc_name[32];
   snprintf(acc_name, sizeof(acc_name), "_acc%u", r_axis);
   if (n_lanes > 1) {
@@ -4230,6 +4262,23 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
     fprintf(fp, "%s %s = ", rmu_hold_type(r_dt), acc_name);
     rmu_emit_reduce_init(r_kind, r_dt, fp);
     fputs(";\n", fp);
+  }
+  // A nested reduce its parent reads under a condition loops only where that
+  // holds: half of a convolution's data gradient lies outside a window.
+  // tinygrad guards each load instead (codegen/late/gater.py:18-20); around
+  // the loop the test runs once.  The lanes are the only axes of the parent's
+  // body not in scope here.
+  Term gate = parent_idx[self_idx] == RMU_REDUCE_NO_PARENT
+            ? 0 : rmu_reduce_gate(uop_reduce_src(reduces[parent_idx[self_idx]]), red);
+  if (gate != 0 && n_lanes > 1 && rmu_term_depends_on_upcast(gate, lb->up_axes, lb->n)) {
+    gate = 0;
+  }
+  if (gate != 0) {
+    for (u32 d = 0; d < emit_depth; d++) fputs("  ", fp);
+    fputs("if (", fp);
+    rmu_emit_term(gate, fp);
+    fputs(") {\n", fp);
+    emit_depth++;
   }
   // RMU_MAX_RANGES: a fused conv-backward body has more than MAX_DIM RANGEs
   // once UPCAST/LOCAL splits add axes, and a missed axis would skip its loop.
@@ -4301,8 +4350,8 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
     char lane_hoist_pool[RMU_HOIST_MAX * 40] = {0};
     u32 lane_pool_used = 0;
     u32 lane_n_hoist = 0;
-    // Axes in scope here: the output axes, this reduce's axes and its inner
-    // split halves; a hoisted local may use only these.
+    // Axes in scope here: the output axes, and the axes and inner split halves
+    // of this reduce and of those it nests in; a hoisted local may use only these.
     u32 scope_axes[RMU_MAX_RANGES];
     u32 n_scope = 0;
     {
@@ -4322,6 +4371,14 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
             && term_ext(decomp_ranges[i]) == UOP_RANGE)
           scope_axes[n_scope++] =
               (u32)term_val(heap_read(term_val(decomp_ranges[i]) + 0));
+      for (u32 p = parent_idx[self_idx]; p != RMU_REDUCE_NO_PARENT; p = parent_idx[p]) {
+        for (u32 ai = 0; ai < uop_reduce_n_axes(reduces[p]) && n_scope < RMU_MAX_RANGES; ai++) {
+          scope_axes[n_scope++] = uop_reduce_axis(reduces[p], ai);
+        }
+        for (u32 i = 0; i < RMU_SPLIT_N && n_scope < RMU_MAX_RANGES; i++) {
+          if (RMU_SPLIT_OWNER[i] == reduces[p]) scope_axes[n_scope++] = RMU_SPLIT_AID[i];
+        }
+      }
     }
     rmu_hoist_lane_invariant(r_src, lb->up_axes, lb->n, r_axis,
                              scope_axes, n_scope,
@@ -4359,6 +4416,10 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
   for (u32 ai = 0; ai < r_n_axes; ai++) {
     u32 close_depth = emit_depth + r_n_axes - 1 - ai;
     for (u32 d = 0; d < close_depth; d++) fputs("  ", fp);
+    fputs("}\n", fp);
+  }
+  if (gate != 0) {
+    for (u32 d = 0; d + 1 < emit_depth; d++) fputs("  ", fp);
     fputs("}\n", fp);
   }
 }
@@ -4421,12 +4482,12 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
         rmu_range_is_inner_reduce_decomp(ranges[i], opt_kinds[i], addr);
   }
 
-  // Register blocking (C only): UPCAST output axes become lanes sharing every
-  // reduce's loops (RmuLaneBlock), not output loops; the store fans out.
+  // Register blocking: UPCAST output axes become lanes sharing every reduce's
+  // loops (RmuLaneBlock), not output loops; the store fans out.
   RmuLaneBlock lb = {0};
   lb.n_lanes = 1;
   int lane_is_axis[RMU_MAX_RANGES] = {0};
-  if (RMU_TARGET == CG_TARGET_C) {
+  if (RMU_TARGET == CG_TARGET_C || rmu_term_has_reduce(value, 0)) {
     u32 total = 1;
     for (u32 i = 0; i < n_ranges && lb.n < RMU_CONV_UPCAST_MAX; i++) {
       Term r = ranges[i];

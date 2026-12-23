@@ -192,6 +192,9 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "codegen/xexp2f.c"
 #include "codegen/ipow.c"
 #include "codegen/threefry.c"
+// The UOp walks, which the renderer uses.
+#include "uop/map.c"
+#include "uop/walk.c"
 #include "codegen/render_uop.c"
 // CPU dispatch: interpreter + BLAS pattern dispatch + clang-JIT.
 // cpu_dispatch_kernel composes the three (BLAS first, then JIT, then
@@ -272,8 +275,6 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "uop/flip.c"
 #include "uop/grad.c"
 #include "uop/leaf_tids.c"
-#include "uop/map.c"
-#include "uop/walk.c"
 #include "uop/load.c"
 #include "uop/copy.c"
 #include "uop/detach.c"

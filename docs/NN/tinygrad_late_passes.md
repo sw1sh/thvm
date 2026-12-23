@@ -43,14 +43,20 @@ thvm runs none of these passes on the UOp graph. The renderer's emit
 walk reads the post-heuristic graph directly and produces the same
 effects in the source it writes:
 
-- **Path #1, parallel accumulators** (`rmu_emit_store_reduce`): when an
+- **Path #1, parallel accumulators** (`rmu_emit_store_reduce`, and
+  `RmuLaneBlock` in `rmu_emit_store` for nested reduces): when an
   UPCAST output axis encloses a reduce, the kernel declares one
-  accumulator per lane and the lanes share one reduce loop, which is
+  accumulator per lane and the lanes share the reduce loops, which is
   what `reduce_ranges_to_acc` over an expanded REDUCE produces.
 - **Path #2, shared-load hoist** (`rmu_hoist_shared_loads`,
   `rmu_hoist_lane_invariant`): a load or a subexpression that no UPCAST
   axis reaches is emitted once per reduce iteration into a local and
   reused by every lane.
+- **Guarded inner loop** (`rmu_reduce_gate`): when a reduce reads a
+  nested reduce only under a WHERE's condition, the nested loops run
+  inside `if (condition)`.  tinygrad guards the loads themselves
+  (`codegen/late/gater.py:18-20`).  A convolution's data gradient reads about half
+  of its windows, so the guard halves that kernel's time.
 - **Full-extent UNROLL**: an unrolled reduce axis renders as
   straight-line accumulation under `#pragma unroll(extent)`.
 - **GROUP reduce** (`rmu_emit_group_reduce`): a cooperative reduce

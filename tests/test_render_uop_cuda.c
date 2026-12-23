@@ -21,6 +21,14 @@ static int contains(const char *haystack, const char *needle) {
   return strstr(haystack, needle) != NULL;
 }
 
+static int occurrences(const char *haystack, const char *needle) {
+  int n = 0;
+  for (const char *p = strstr(haystack, needle); p != NULL; p = strstr(p + 1, needle)) {
+    n++;
+  }
+  return n;
+}
+
 // 1 iff the signature declares `const float *in<k>` as a whole parameter
 // (not as the prefix of in<k>0..in<k>9).
 static int declares_input(const char *src, u32 k) {
@@ -356,6 +364,52 @@ int main(void) {
     CHECK(p_inner_body != NULL && strstr(p_inner_body, "a1") != NULL
           && strstr(p_inner_body, "a1") < strstr(p_inner_body, ";"));
     free(cu);
+
+    // UPCAST 4 on i: the lanes share the loops of both reduces, four
+    // accumulators each, and a value no lane changes is read once.
+    Term st_u = uop_dag_apply_kopt(st_n, (KOpt){ KOP_UPCAST, 0, 4 });
+    CHECK(st_u != st_n);
+    cu = render_cuda(st_u, "k_nested_red_lanes");
+    CHECK(cu != NULL);
+    CHECK_EQ(occurrences(cu, "for (uint "), 2);
+    CHECK_EQ(occurrences(cu, "float _acc"), 8);
+    CHECK_EQ(occurrences(cu, "in1["), 1);
+    CHECK_EQ(occurrences(cu, "out["), 4);
+    CHECK(contains(cu, "auto _sh"));
+    CHECK(!contains(cu, "__auto_type"));
+    free(cu);
+
+    // sum_j (j < 2 ? in[i] * sum_k m[j,k] : 0): the inner loop runs only for
+    // the j that read it.  A read outside the taken branch keeps it bare, and
+    // so does a condition that differs between the lanes.
+    Term zero   = uop_const(DT_FP32, 0);
+    Term two    = uop_const(DT_INT32, 2);
+    Term cond_j = uop_int_binary(UOP_ILT, rj_n, two);
+    Term cond_i = uop_int_binary(UOP_ILT, uop_int_binary(UOP_IADD, ri_n, rj_n), two);
+    Term gated  = uop_iwhere(cond_j, body_n, zero);
+    struct { Term body; int lanes, ifs; } gates[] = {
+      { gated,                                 0, 1 },
+      { gated,                                 1, 1 },
+      { uop_binary(UOP_ADD, gated, inner_n),   0, 0 },
+      { uop_iwhere(cond_i, body_n, zero),      0, 1 },
+      { uop_iwhere(cond_i, body_n, zero),      1, 0 },
+    };
+    for (u32 g = 0; g < sizeof(gates) / sizeof(gates[0]); g++) {
+      Term st = uop_store(out_n, ri_n, kernel_reduce(REDUCE_SUM, 1, gates[g].body));
+      if (gates[g].lanes) {
+        st = uop_dag_apply_kopt(st, (KOpt){ KOP_UPCAST, 0, 4 });
+      }
+      cu = render_cuda(st, "k_gated_red");
+      CHECK(cu != NULL);
+      CHECK_EQ(occurrences(cu, "    if ("), gates[g].ifs);
+      if (gates[g].ifs) {
+        char *p_if    = strstr(cu, "    if (");
+        char *p_outer = strstr(cu, "for (uint ");
+        CHECK(p_outer < p_if && p_if < strstr(p_outer + 1, "for (uint "));
+        CHECK_EQ(occurrences(cu, "{"), occurrences(cu, "}"));
+      }
+      free(cu);
+    }
   }
 
   // === OPT_TC -> WMMA fragments (conforming 16x16x16 matmul) =========
