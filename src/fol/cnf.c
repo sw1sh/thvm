@@ -2547,7 +2547,7 @@ static u32 fol_nc_hash_of(Term t) {
 
 static void fol_nc_hash_grow(void) {
   u32 cap = g_nc_hash_cap == 0u ? 1024u : 2u * g_nc_hash_cap;
-  u32 *h = (u32 *)malloc((size_t)cap * sizeof(u32));
+  u32 *h = (u32 *)fol_scratch_realloc(g_nc_hash, (size_t)cap * sizeof(u32));
   if (h == NULL) {
     thvm_fatal("thvm: out of memory in clausification");
   }
@@ -2560,7 +2560,6 @@ static void fol_nc_hash_grow(void) {
     h[j] = i;
     g_nc_slot[i].hpos = j;
   }
-  free(g_nc_hash);
   g_nc_hash = h;
   g_nc_hash_cap = cap;
 }
