@@ -565,6 +565,11 @@ static inline void *fol_scratch_realloc(void *ptr, size_t size) {
 #include "../tools/atp_cli/embedded_alloc_off.h"
 #endif
 
+// === hol/ ===
+// Superposition on simply typed lambda terms with higher-order unification
+// (THF problems).
+#include "hol/_.c"
+
 // === wald/ ===
 // Waldmeister .pr spec parser (stage 6.3).  Data model only at
 // 6.3a; lexer / section drivers / term parser / equations land

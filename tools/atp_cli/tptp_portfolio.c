@@ -2508,6 +2508,7 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
 #include "fixed_point.c"
 #include "equation_diagram.c"
 #include "relation_order.c"
+#include "hol_lane.c"
 
 typedef enum { UEQ_GUESS_NONE, UEQ_GUESS_LPO, UEQ_GUESS_BEFORE, UEQ_GUESS_AFTER } UeqGuess;
 
@@ -3756,11 +3757,25 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     load_nm = fmb.nm >= 0 ? fmb.nm : 8;
   }
   double remaining = deadline - cli_wall_now();
+  const HolCfg *hol_only = is_thf && only != NULL ? hol_lane_by_name(only) : NULL;
+  if (hol_only != NULL) {
+    const char *status = hol_run_cfg(hol_problem(pre, deadline), hol_only, deadline);
+    embedded_free(pre);
+    return status != NULL ? status : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+  }
   int thf_auto = is_thf && use_portfolio && g_tptp_raw_pre && (!only || !*only) &&
       !options.thf_comp && !options.fsr && !options.sos && !options.order &&
       load_nm < 0 && remaining >= 1.0 && !getenv("THVM_ATP_THF_PARTIAL") &&
       !getenv("THVM_ATP_THF_COMP") && !getenv("THVM_ATP_THF_COMPREHENSION") &&
       !getenv("THVM_ATP_THF_ABSTRACTIONS");
+  int hol_auto = thf_auto && hol_wanted();
+  if (hol_auto) {
+    const char *status = hol_run_round(HOL_OPENING, pre, remaining, deadline);
+    if (status != NULL) {
+      embedded_free(pre);
+      return status;
+    }
+  }
   if (thf_auto && rlen <= THW_BYTES && !g_tp_text_pruned && thw_path(g_cli_probpath) &&
       strlen(text) <= THW_BYTES) {
     double previous = g_cli_fe_deadline;
@@ -4852,6 +4867,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   // --- 4. THF portfolio (plain TH0/TH1 encoding + SInE extra, then comprehension constants) ---
   if (is_thf && use_portfolio) {
     embedded_free(pre);
+    // The first-order phases share what the higher-order slots leave.
+    double hol_wall = wall;
+    if (hol_auto) {
+      wall -= hol_later_sec() * wall / 15.0;
+    }
     // A proof found in the right encoding usually takes under 0.05 s, but
     // the later encodings start after seconds of search in the plain one.
     // Try a few lanes briefly in each encoding that applies, then go back.
@@ -4913,6 +4933,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         embedded_free(pre);
       }
     }
+    if (hol_auto) {
+      const char *status = hol_run_round(HOL_SECOND, g_tptp_raw_pre, hol_wall, deadline);
+      if (status != NULL) {
+        return status;
+      }
+    }
     if (count >= 4000) {
       r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
                             sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
@@ -4952,6 +4978,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
                      cli_wall_now() + 0.06 * wall, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
+    }
+    if (hol_auto) {
+      const char *status = hol_run_round(HOL_THIRD, g_tptp_raw_pre, hol_wall, deadline);
+      if (status != NULL) {
+        return status;
+      }
     }
     // A variable of function type and abstractions of the conjecture's
     // formulas: the superposition lanes run on that encoding below instead.
@@ -5424,6 +5456,7 @@ static char *tptp_solve_text(const char *path, const char *text, double seconds,
       }
     }
     tptp_completion_reset();
+    hol_problem_free();
     thvm_atp_abort_hook = saved_abort;
 
     const char *proof = g_cli_prepass_proof != NULL ? g_cli_prepass_proof : "";

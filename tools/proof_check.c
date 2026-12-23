@@ -3701,6 +3701,7 @@ static int pc_thf_original_seen;
 static int pc_thf_projected;
 static int pc_thf_native_replay(void);
 static int pc_thf_direct(const char *proof, int model);
+static int pc_hol_proof(const char *proof);
 static int pc_tff_fof_replay(void);
 static int pc_tff_lift_replay(void);
 #endif
@@ -7558,6 +7559,10 @@ static int proof_check_worker(const char *file, int szs) {
   if (thm || !strncmp(thw, "thf(thw", 7u)) {
     verdict = !memchr(text, '\0', text_len) && pc_thf_direct(thw, thm)
             ? "VerifiedGood" : "Unknown";
+    goto report;
+  }
+  if (!strncmp(thw, "thf(", 4u) && strstr(thw, ",inference(ho_")) {
+    verdict = !memchr(text, '\0', text_len) && pc_hol_proof(thw) ? "VerifiedGood" : "Unknown";
     goto report;
   }
 #endif

@@ -95,6 +95,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   builder, finite lattice search and independent checks of exported tables.
 - [ATP/epr.md](ATP/epr.md): effectively propositional problems decided by
   Inst-Gen and grounding to SAT, with core proofs and checked models.
+- [ATP/higher_order_search.md](ATP/higher_order_search.md): the search on
+  lambda terms, its lanes, its proofs and their checker.
 - [ATP/higher_order.md](ATP/higher_order.md): how `bin/FindProof` reads
   higher-order TPTP (TH0) through an applicative first-order encoding, and
   why a proof of the encoding is a proof of the problem.

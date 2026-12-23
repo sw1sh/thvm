@@ -2085,6 +2085,18 @@ int main(int argc, char **argv) {
       if (thf_has_record(pre)) {
         g_fmb_typed = 1;
         g_tp_has_inc = 0;
+        // The search on the terms themselves (hol_lane.c), then the encoding.
+        const char *status = hol_run_default(pre, g_cli_wall_sec, g_cli_fe_deadline);
+        if (status != NULL) {
+          if (szs) {
+            printf("%% SZS status %s for %s\n", status, file);
+          }
+          if (g_cli_want_proof && g_cli_prepass_proof != NULL) {
+            cli_proof_write(stdout, g_cli_prepass_proof, strlen(g_cli_prepass_proof));
+          }
+          fflush(stdout);
+          exit(0);
+        }
         pre = thf_encode(pre);
         if (g_cli_thf_trivial_sat) {
           if (szs) {

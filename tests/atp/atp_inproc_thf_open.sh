@@ -8,7 +8,7 @@ checker=${2:-bin/FindProof}
 data=$(cd "$(dirname "$0")" && pwd)/data/thf
 stage=$(mktemp -d)
 trap 'rm -r -- "$stage"' EXIT
-export THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400 THVM_PROOFCHECK_WALL=10
+export THVM_TPTP_HOL=0 THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400 THVM_PROOFCHECK_WALL=10
 
 solve() {
   cp "$data/$1.p" "$stage/input"

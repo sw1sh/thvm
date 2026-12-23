@@ -482,6 +482,7 @@ static void run_status(const char *path, int wall, int proof, const char *comp,
       unsetenv("THVM_ATP_THF_COMPREHENSION");
     }
     unsetenv("THVM_ATP_THF_PARTIAL");
+    setenv("THVM_TPTP_HOL", "0", 1);  // the encoding alone
     char wallarg[32];
     snprintf(wallarg, sizeof wallarg, "--wall=%d", wall);
     char flagbuf[256];

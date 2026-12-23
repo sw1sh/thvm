@@ -129,6 +129,7 @@ static int embedded_abort_requested(void) {
 #include "atp_cli/thf_read.c"
 #include "atp_cli/thf_encode.c"
 #include "atp_cli/pc_thf_read.c"
+#include "atp_cli/pc_hol.c"
 #include "atp_cli/pc_tff_fof_prepare.c"
 #include "atp_cli/pc_tf0_ground.c"
 #include "atp_cli/pc_tf0_theory.c"

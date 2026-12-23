@@ -6,7 +6,7 @@ solver=${1:-bin/tptp_inproc}
 checker=${2:-bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-export TPTP="$stage" THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400
+export THVM_TPTP_HOL=0 TPTP="$stage" THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10
 cat > "$stage/base.ax" <<'PROBLEM'
 thf(one_t,type,one:($i>$i)>$i>$i).

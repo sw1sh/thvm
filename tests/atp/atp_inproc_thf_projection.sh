@@ -6,7 +6,7 @@ solver=${1:-bin/tptp_inproc}
 checker=${2:-bin/FindProof}
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
-export THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400
+export THVM_TPTP_HOL=0 THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=12
 cat > "$d/base" <<'END'
 thf(p_type,type,p:$i>$o).

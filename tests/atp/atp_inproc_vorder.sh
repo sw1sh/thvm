@@ -46,7 +46,7 @@ if [ "$status" != Theorem ] || [ "$verdict" != VerifiedGood ]; then
 fi
 echo "  ok: vamp-lrg proves SWV404+1 under Vampire's order (proof VerifiedGood)"
 
-THVM_TPTP_THF_CLASSIC=1 THVM_TPTP_TRACE=1 "$BIN" --wall=15 \
+THVM_TPTP_HOL=0 THVM_TPTP_THF_CLASSIC=1 THVM_TPTP_TRACE=1 "$BIN" --wall=15 \
   "$ROOT/tests/atp/data/inproc_lanes/NUM636^1.p" > "$TMP/out" 2>&1
 status=$(szs "$TMP/out")
 winner=$(sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' "$TMP/out" | head -1)

@@ -157,6 +157,8 @@ In the default schedule the lane has 0.15 s of a 15 s wall after the opening
 lanes. It proves 890 of 4,700 first-order and clausal training problems
 alone in 3 s, 647 of them within 0.05 s, and among them 35 Ramsey problems of
 the GRA domain that neither the other lanes nor Vampire 5.1.2 prove in 15 s.
+[higher_order_search.md](higher_order_search.md#ground-instances) runs it on
+typed clauses.
 
 ## What it does not decide
 

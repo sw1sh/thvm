@@ -151,7 +151,7 @@ layout in `src/thvm.h`):
 | `atp/` | the equational prover (completion loop, indexing, selection, proofs) |
 | `kbo/`, `lpo/`, `rpo/`, `wpo/` | reduction orderings |
 | `unify/`, `cp/`, `rewrite/` | unification, critical pairs, rewriting |
-| `fol/`, `cc/`, `ffmep/`, `wmfpa/`, `wald/` | clausal resolution, congruence closure, finite-model enumeration, the Waldmeister normalization port, the `.pr` parser |
+| `fol/`, `hol/`, `cc/`, `ffmep/`, `wmfpa/`, `wald/` | clausal resolution, higher-order superposition on lambda terms, congruence closure, finite-model enumeration, the Waldmeister normalization port, the `.pr` parser |
 | `util/` | concurrency primitives of the parallel reducer |
 
 Elsewhere:

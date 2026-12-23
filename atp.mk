@@ -227,6 +227,7 @@ ATP_TESTS := \
   $(BIN)/test_atp_ifeq10 \
   $(BIN)/test_atp_tff \
   $(BIN)/test_atp_thf \
+  $(BIN)/test_atp_hol \
   $(BIN)/test_atp_proof_leaves \
   $(BIN)/test_atp_proof_structure \
   $(BIN)/test_atp_fmb \
@@ -604,6 +605,13 @@ $(BIN)/test_atp_fmb: tests/atp/test_atp_fmb.c tools/thvm_atp_cli.c tools/proof_c
 # the engine, and FindProof's epr lane on tests/atp/data/epr/ with its
 # proofs checked, over the FindProof TU like test_atp_fmb.
 $(BIN)/test_atp_epr: tests/atp/test_atp_epr.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
+	  -DTHVM_ATP_AC -DATP_MNF \
+	  -o $@ $< $(TEST_LDFLAGS)
+
+# The higher-order proof checker (tools/atp_cli/pc_hol.c) against the standard
+# model over a domain of two, over the same translation unit.
+$(BIN)/test_atp_hol: tests/atp/test_atp_hol.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
