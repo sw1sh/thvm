@@ -2020,7 +2020,10 @@ AVATAR hands to an SMT solver, a decision procedure):
    problem the argument below builds: the domains, all countably infinite,
    merge by identifying them, so every element is an integer, a rational
    and a real at once and each operation applies to all of them, as the
-   theory axioms already assume. A proof cites the step's parent and
+   theory axioms already assume. Which integer a real numeral is stays
+   unknown there: evaluation takes a numeral operand only from the
+   operation's own sort (`fol_ar_num_in`), and leaves an equation between
+   numerals of two sorts open. A proof cites the step's parent and
    `theory(arithmetic)`, and the proof checker abstains on such a step
    rather than refute it in a pure first-order countermodel.
 
