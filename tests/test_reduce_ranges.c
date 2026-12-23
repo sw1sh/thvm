@@ -132,6 +132,40 @@ static void test_swap_and_renumber_move_the_ids(void) {
   CHECK(uop_dag_renumber_axes(sparse) == nested_root());
 }
 
+// out[i] = sum_j (max_k y[i,j,k] * max_k y[NI-1-i,j,k]): one MAX inlined at two
+// indices, both copies over k's range.
+static Term twin_root(void) {
+  Term i = uop_range(0, KAX_LOOP, NI), j = uop_range(1, KAX_REDUCE, NJ), k = uop_range(2, KAX_REDUCE, NK);
+  Term mirror = uop_int_binary(UOP_ISUB, kc(NI - 1), i);
+  Term maxs[2];
+  for (u32 t = 0; t < 2; t++) {
+    Term ij = scaled_sum(t == 0 ? i : mirror, NJ, j);
+    maxs[t] = uop_reduce_ranges(REDUCE_MAX, 1, &k, uop_index_e(buffer(1, NI * NJ * NK), scaled_sum(ij, NK, k)));
+  }
+  Term sum = uop_reduce_ranges(REDUCE_SUM, 1, &j, uop_binary(UOP_MUL, maxs[0], maxs[1]));
+  return uop_store(buffer(0, NI), i, sum);
+}
+
+static void test_each_reduce_owns_its_axes(void) {
+  CHECK(uop_dag_own_reduce_axes(nested_root()) == nested_root());
+  Term own  = uop_dag_renumber_axes(uop_dag_own_reduce_axes(twin_root()));
+  Term body = uop_reduce_src(sum_of(own));
+  Term a = heap_read(term_val(body) + 0), b = heap_read(term_val(body) + 1);
+  CHECK_EQ(uop_reduce_axis(sum_of(own), 0), 1);
+  CHECK_EQ(uop_reduce_axis(a, 0) + uop_reduce_axis(b, 0), 2 + 3);
+  for (u32 t = 0; t < 2; t++) {
+    Term red = t == 0 ? a : b;
+    Term rng = uop_reduce_range(red, 0);
+    CHECK(ru_find_axis_range(uop_reduce_src(red), uop_range_axis_id(rng), 0) == rng);
+    CHECK(ru_find_axis_range(uop_reduce_src(red), 5 - uop_range_axis_id(rng), 0) == 0);
+  }
+  // An AFTER root keeps its stores, each with axes of its own.
+  Term after = uop_after(twin_root(), nested_root());
+  Term split = uop_dag_own_reduce_axes(after);
+  CHECK(uop_after_after_node(split) == nested_root());
+  CHECK(uop_after_node(split) == uop_dag_own_reduce_axes(twin_root()));
+}
+
 // The slots are no shape positions: a SUM of a SUM keeps its two REDUCEs, and
 // each keeps its id.
 static void test_same_kind_nest_is_not_merged(void) {
@@ -158,6 +192,8 @@ int main(void) {
   test_group_and_global_stamp_the_slot();
   TEST_BEGIN("reduce-ranges/swap-and-renumber-move-the-ids");
   test_swap_and_renumber_move_the_ids();
+  TEST_BEGIN("reduce-ranges/each-reduce-owns-its-axes");
+  test_each_reduce_owns_its_axes();
   TEST_BEGIN("reduce-ranges/same-kind-nest-is-not-merged");
   test_same_kind_nest_is_not_merged();
   thvm_free();

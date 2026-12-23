@@ -394,6 +394,85 @@ fn Term uop_dag_apply_swap(Term root, u32 axis_a, u32 axis_b) {
   return uop_substitute(root, m.from, m.to, m.n);
 }
 
+// The distinct ranged REDUCEs under `root` into *out (malloc'd), and the
+// highest RANGE id in *top; returns the count.
+static u32 apply_opt_dag_collect_reduces(Term root, Term **out, u32 *top) {
+  UOpWalk w = {0};
+  uop_walk_push(&w, root);
+  u32 n = 0, cap = 0;
+  *out = NULL;
+  *top = 0;
+  for (Term t = uop_walk_pop(&w); t != 0; t = uop_walk_pop(&w)) {
+    if (term_ext(t) == UOP_RANGE) {
+      u32 a = uop_range_axis_id(t);
+      *top = a > *top ? a : *top;
+      continue;
+    }
+    if (term_ext(t) == UOP_REDUCE && uop_reduce_is_ranged(t)) {
+      if (n == cap) {
+        cap  = cap ? 2 * cap : 16;
+        *out = (Term *)realloc(*out, cap * sizeof(Term));
+        if (*out == NULL) {
+          thvm_fatal("uop_dag_own_reduce_axes: out of memory");
+        }
+      }
+      (*out)[n++] = t;
+    }
+    aod_walk_children(&w, t, 0);
+  }
+  uop_walk_free(&w);
+  return n;
+}
+
+static int apply_opt_dag_reduces_share_axis(Term a, Term b) {
+  for (u32 i = 0; i < uop_reduce_n_axes(a); i++) {
+    if (apply_opt_dag_reduce_names(b, uop_reduce_axis(a, i))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// `red` over fresh ranges, their ids from `id` up.
+static Term apply_opt_dag_fresh_reduce(Term red, u32 id) {
+  ApplyOptDagMap m = {0};
+  for (u32 i = 0; i < uop_reduce_n_axes(red); i++) {
+    Term r = uop_reduce_range(red, i);
+    apply_opt_dag_map(&m, r, uop_range(id + i, uop_range_axis_type(r), uop_range_extent(r)));
+  }
+  return uop_substitute(red, m.from, m.to, m.n);
+}
+
+static Term apply_opt_dag_own_axes_store(Term store, void *ctx) {
+  (void)ctx;
+  for (;;) {
+    Term *reds;
+    u32   top;
+    u32   n      = apply_opt_dag_collect_reduces(store, &reds, &top);
+    Term  shared = 0;
+    for (u32 i = 1; i < n && shared == 0; i++) {
+      for (u32 j = 0; j < i && shared == 0; j++) {
+        shared = apply_opt_dag_reduces_share_axis(reds[i], reds[j]) ? reds[i] : 0;
+      }
+    }
+    free(reds);
+    if (shared == 0) {
+      return store;
+    }
+    Term fresh = apply_opt_dag_fresh_reduce(shared, top + 1);
+    store = uop_substitute(store, &shared, &fresh, 1);
+  }
+}
+
+// Every REDUCE of a store loops ranges of its own.  A value inlined at two
+// readers' indices leaves two copies of its REDUCE over one range.  tinygrad
+// loops the two together (merge_reduce_ends, codegen/__init__.py:177); here an
+// accumulator is named after its axis and a split axis has one owner.  Neither
+// copy holds the other, so each round leaves one pair less.
+fn Term uop_dag_own_reduce_axes(Term root) {
+  return uop_root_map_stores(root, apply_opt_dag_own_axes_store, NULL);
+}
+
 // Renumber a kernel's RANGE ids to 0..n-1 in their order, as
 // each tinygrad kernel's axes start fresh; identical kernels then render
 // byte-identical source.  Returns `root` when the ids are already dense, or

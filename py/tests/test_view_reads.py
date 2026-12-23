@@ -17,8 +17,10 @@ A broadcast reduction read by two readers at different indices is one buffer rea
 at its own reader's index: with m a broadcast row maximum, m @ m read both factors at one of them,
 and m @ (x * m) stopped with a stranded range.
 
-A chained view of x beside x itself leaves an input slot no load reads, which the CPU dispatch
-must ignore.
+A kernel may hold two copies of one reduction, a product x @ x read through a padded slice and
+through its mirror: each loops ranges of its own, or the unrolled half of the second is missing and
+the two accumulators share a name.  And a chained view of x beside x itself leaves an input slot no
+load reads, which the CPU dispatch must ignore.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_view_reads.py -q
 """
@@ -105,6 +107,17 @@ class TestViewReads(unittest.TestCase):
                           ((((x @ m) * m).sum(axis=1)), ((a @ w) * w).sum(1)),
                           ((x * (m @ x)).sum(axis=1), (a * (w @ a)).sum(1))):
             np.testing.assert_allclose(got.numpy(), want, rtol=1e-5)
+
+    def test_reduction_held_twice(self):
+        a = np.random.default_rng(1).standard_normal((4, 4)).astype(np.float32)
+        x = Tensor(a).realize()
+        m, w = x @ x, a @ a
+        p, q = m[1:3].pad(((1, 1), None)), np.pad(w[1:3], ((1, 1), (0, 0)))
+        for got, want in (((p.flip(1) + p).sum(axis=0), (q[:, ::-1] + q).sum(0)),
+                          ((p * m)[:, 1:2].sum(axis=0), (q * w)[:, 1:2].sum(0)),
+                          ((p * m).sum(axis=0), (q * w).sum(0)),
+                          ((p.flip(0) * p).sum(axis=1), (q[::-1] * q).sum(1))):
+            np.testing.assert_allclose(got.numpy(), want, rtol=1e-4, atol=1e-5)
 
     def test_chained_view_beside_its_buffer(self):
         a = np.random.default_rng(2).standard_normal((4, 4)).astype(np.float32)
