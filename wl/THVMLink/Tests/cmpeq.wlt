@@ -34,3 +34,13 @@ VerificationTest[
     {0.0, 1.0, 0.0, 0.0},
     TestID -> "cmpeq/argmax-one-hot-via-broadcast"
 ]
+
+VerificationTest[
+    TInit[];
+    (* Broadcast of one axis: each row against the one row of b. *)
+    a = TTensorCreate @ NumericArray[{{1.0, 2.0}, {3.0, 4.0}, {1.0, 4.0}}, "Real32"];
+    b = TTensorCreate @ NumericArray[{{1.0, 4.0}}, "Real32"];
+    Normal @ TTensorData @ TRealize @ TUOpCmpeq[a, b],
+    {{1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}},
+    TestID -> "cmpeq/broadcast-one-axis"
+]

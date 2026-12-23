@@ -476,7 +476,7 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
 // 41, 42 = UOP_IOR / UOP_IXOR (declared in the Symbolic INDEX layer above).
 // Identity-forward, STOP-backward marker (tinygrad UOp detach / stop-grad).
 // uop_grad treats it as a leaf w.r.t. its child (the cotangent dies), and
-// materialize strips it (materialize_strip_detach) before lifting, so no
+// materialize strips it (materialize_early_rewrites) before lifting, so no
 // kernel/render/walker path ever sees it.  Used by BatchNorm.calc_stats
 // (`y = x - mean.detach()`) so the variance gradient does not flow back
 // through the mean -- mathematically d(var)/d(mean)=0, so the result is
@@ -489,7 +489,7 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
                              //   thvm_threefry (codegen/threefry.c) in kernels and the walker.
 // Identity forward; the cotangent passing it back is made contiguous (tinygrad
 // Ops.CONTIGUOUS_BACKWARD, mixin/gradient.py:68).  Heap = [src].  materialize
-// strips it with DETACH (materialize_strip_detach).
+// strips it with DETACH (materialize_early_rewrites).
 #define UOP_CONTIGUOUS_BACKWARD 47
 // A scheduled read of a STAGE: heap = [bufferize, NUM(n), idx_0 .. idx_{n-1}],
 // one index per axis of the staged value (tinygrad's Ops.INDEX,

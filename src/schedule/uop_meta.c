@@ -151,9 +151,11 @@ static int term_shape_in_inner(Term t, u32 env_id, Shape *out) {
   return ok;
 }
 
-// Broadcast as tinygrad's spec defines it (spec/tinyspec.tex:283): right-align
-// the shapes and take the per-axis max.
-static void shape_broadcast2(Shape const *a, Shape const *b, Shape *out) {
+// Broadcast as tinygrad does (_broadcast_shape, uop/ops.py:80-88): right-align
+// the shapes, and an axis of extent 1 takes the other's.  0 when an axis has two
+// extents other than 1; `out` then has the larger.
+static int shape_broadcast2(Shape const *a, Shape const *b, Shape *out) {
+  int ok = 1;
   u32 nd = a->ndim > b->ndim ? a->ndim : b->ndim;
   for (u32 i = 0; i < MAX_DIM; i++) out->dims[i] = 0;
   out->ndim = nd;
@@ -161,8 +163,14 @@ static void shape_broadcast2(Shape const *a, Shape const *b, Shape *out) {
     // The i-th axis from the end; a missing axis is 1.
     u32 da = (i < a->ndim) ? a->dims[a->ndim - 1 - i] : 1;
     u32 db = (i < b->ndim) ? b->dims[b->ndim - 1 - i] : 1;
-    out->dims[nd - 1 - i] = da >= db ? da : db;
+    if (da == 1 || db == 1) {
+      out->dims[nd - 1 - i] = da == 1 ? db : da;
+    } else {
+      out->dims[nd - 1 - i] = da >= db ? da : db;
+      ok = ok && da == db;
+    }
   }
+  return ok;
 }
 
 static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {

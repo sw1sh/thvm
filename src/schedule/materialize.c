@@ -4271,9 +4271,10 @@ static void materialize_write_src(u64 loc) {
 // at UOP_KERNEL.
 static void materialize_store_target(u64 loc, u32 kids0);
 
-// The identity-forward gradient markers, DETACH and CONTIGUOUS_BACKWARD.
-static int op_is_grad_marker(u32 op) {
-  return op == UOP_DETACH || op == UOP_CONTIGUOUS_BACKWARD;
+// The markers that are their source's value: the gradient's DETACH and
+// CONTIGUOUS_BACKWARD, and a LOAD of a graph not yet lowered.
+static int op_is_marker(u32 op) {
+  return op == UOP_DETACH || op == UOP_CONTIGUOUS_BACKWARD || op == UOP_LOAD;
 }
 
 static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
@@ -4315,7 +4316,7 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
       // tinygrad's assign walks down to the storage it writes (tensor.py:
       // 259-262): forwarding there would retarget that write.
       if (op != UOP_AFTER && !op_is_view_movement((u8)op) && op != UOP_PAD
-          && op != UOP_BITCAST && !op_is_grad_marker(op)) {
+          && op != UOP_BITCAST && !op_is_marker(op)) {
         Term fwd = materialize_write_forward(cloc);
         if (fwd != 0) {
           heap_set(loc + i, fwd);
@@ -4552,15 +4553,52 @@ static void materialize_inner_stages(Term term) {
   free(visited);
 }
 
-// Strip UOP_DETACH(x) and UOP_CONTIGUOUS_BACKWARD(x) -> x in place across a
-// UOp DAG, chains included, so the gradient markers never reach kernel
-// lifting, the renderer or the walker: they are the identity on values, and
-// the backward was built before materialize (tinygrad's
-// schedule/rangeify.py:163-164).
-static Term materialize_strip_detach_rec(Term term, u8 *visited, u64 cap) {
-  for (int hops = 0; hops < 64 && term_tag(term) == TAG_UOP
-                     && op_is_grad_marker(term_ext(term)); hops++) {
-    term = heap_read(term_val(term) + 0);
+// The sources of the elementwise `node` broadcast to its shape, in place, by
+// tinygrad's _broadcast_shape (uop/ops.py:80-88).  Its range walk reads a source
+// that is broadcast at index 0 (broadcast_rngs, schedule/indexing.py:62-67);
+// here an explicit EXPAND says so to every pass.  A constant is read at no
+// index, and a source of unknown shape (a VAR no lambda has bound) stays.
+static void materialize_broadcast_srcs(Term node) {
+  u64   loc = term_val(node);
+  u32   n   = uop_arity((u8)term_ext(node));
+  Shape shape[MAX_UOP_SRC], out = {0};
+  u8    known[MAX_UOP_SRC] = {0};
+  for (u32 i = 0; i < n; i++) {
+    Term src = term_resolve(heap_read(loc + i));
+    if (term_tag(src) == TAG_UOP && (term_ext(src) == UOP_CONST || term_ext(src) == UOP_DEFINE_VAR)) {
+      continue;
+    }
+    known[i] = (u8)term_shape_in(src, 0, &shape[i]);
+    Shape acc = out;
+    if (known[i] && !shape_broadcast2(&acc, &shape[i], &out)) {
+      thvm_fatal("materialize: the shapes of an elementwise node do not broadcast");
+    }
+  }
+  for (u32 i = 0; i < n; i++) {
+    if (!known[i]) {
+      continue;
+    }
+    u32 padded[MAX_DIM];
+    u32 lead = out.ndim - shape[i].ndim;
+    for (u32 d = 0; d < out.ndim; d++) {
+      padded[d] = d < lead ? 1 : shape[i].dims[d - lead];
+    }
+    Term src = heap_read(loc + i);
+    Term to  = uop_broadcast_to(src, shape[i].ndim, padded, out.ndim, out.dims);
+    if (to != src) {
+      heap_set(loc + i, to);
+    }
+  }
+}
+
+// The graph the scheduler reads, rewritten in place across the UOp DAG once
+// each realize: a marker is its source, chains included, since the backward was
+// built before materialize (tinygrad's earliest_rewrites,
+// schedule/prepare.py:206-207), and an elementwise node's sources get its shape.
+static Term materialize_early_rewrites_rec(Term term, u8 *visited, u64 cap) {
+  term = term_resolve(term);
+  while (term_tag(term) == TAG_UOP && op_is_marker(term_ext(term))) {
+    term = term_resolve(heap_read(term_val(term) + 0));
   }
   if (term_tag(term) != TAG_UOP) return term;
   u32 op = term_ext(term);
@@ -4568,28 +4606,26 @@ static Term materialize_strip_detach_rec(Term term, u8 *visited, u64 cap) {
   u64 loc = term_val(term);
   // Each node once, as in materialize_subst_cached_rec: walking a shared node
   // once per incoming edge is exponential in depth, and its children are
-  // already stripped.
+  // already rewritten.
   if (loc < cap && visited[loc]) return term;
   if (loc < cap) visited[loc] = 1;
   u8 ar = uop_arity((u8)op);
   for (u8 i = 0; i < ar; i++) {
     Term child = heap_read(loc + i);
-    Term stripped = materialize_strip_detach_rec(child, visited, cap);
-    if (stripped != child) heap_set(loc + i, stripped);
+    Term done  = materialize_early_rewrites_rec(child, visited, cap);
+    if (done != term_resolve(child)) heap_set(loc + i, done);
+  }
+  if (uop_is_binary_elementwise((u8)op) || uop_is_ternary_elementwise((u8)op)) {
+    materialize_broadcast_srcs(term);
   }
   return term;
 }
 
-static Term materialize_strip_detach(Term term) {
+static Term materialize_early_rewrites(Term term) {
   u64 cap = HEAP_NEXT > 0 ? HEAP_NEXT : 1;
   u8 *visited = (u8 *)calloc(cap, 1);
-  if (visited == NULL) {  // OOM: skip memoization, still de-DETACH the root
-    for (int hops = 0; hops < 64 && term_tag(term) == TAG_UOP
-                       && op_is_grad_marker(term_ext(term)); hops++)
-      term = heap_read(term_val(term) + 0);
-    return term;
-  }
-  Term r = materialize_strip_detach_rec(term, visited, cap);
+  if (visited == NULL) thvm_fatal("materialize: out of memory for the early rewrites");
+  Term r = materialize_early_rewrites_rec(term, visited, cap);
   free(visited);
   return r;
 }
@@ -4886,7 +4922,7 @@ static int store_target_take(u64 loc, u32 kids0, Term dst, u32 after) {
 }
 
 fn Term thvm_materialize(Term term) {
-  term = materialize_strip_detach(term);
+  term = materialize_early_rewrites(term);
   HOT_MATERIALIZE_CALLS++;
   wnf_stuck_drop();
   // A REF to an atom def (a TEN, a NUM, another REF) stands for it.  Any other
@@ -4971,9 +5007,8 @@ fn Term thvm_materialize(Term term) {
     // produced one instead of re-emitting its kernel.
     materialize_subst_cached_inplace(term);
   }
-  // DETACH and CONTIGUOUS_BACKWARD are the identity at runtime and the backward
-  // is already built: unwrap them.
-  if (op_is_grad_marker(term_ext(term))) {
+  // A marker the resolve loop above uncovered.
+  if (op_is_marker(term_ext(term))) {
     return thvm_materialize(heap_read(term_val(term) + 0));
   }
   // A bare BUFFERIZE: tinygrad's STAGE, py's contiguous() (materialize_stage).

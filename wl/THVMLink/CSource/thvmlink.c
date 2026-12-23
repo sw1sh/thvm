@@ -2214,16 +2214,14 @@ static u64 wl_shape_numel(const Shape *s) {
   return n;
 }
 
-// An elementwise kernel reads each source by element count, so operands of different counts
-// read past the smaller buffer; a single-element operand broadcasts.  An unshapeable operand
-// (a lambda-bound VAR) has nothing to check yet.
+// The operands of an elementwise operation broadcast to one shape.  An unshapeable operand
+// (a lambda-bound VAR) has nothing to check yet; materialize checks it once it is bound.
 static int wl_elementwise_ok(Term a, Term b) {
-  Shape sa = {0}, sb = {0};
+  Shape sa = {0}, sb = {0}, out;
   if (!term_shape_in(a, 0, &sa) || !term_shape_in(b, 0, &sb)) {
     return 1;
   }
-  u64 na = wl_shape_numel(&sa), nb = wl_shape_numel(&sb);
-  return na == nb || na == 1 || nb == 1;
+  return shape_broadcast2(&sa, &sb, &out);
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_uop_binary(WolframLibraryData libData, mint argc,

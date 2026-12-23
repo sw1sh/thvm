@@ -75,6 +75,17 @@ IDIV, affine normalisation, IWHERE-of-IWHERE collapse, etc.  Without
 these folds the addresses in the rendered MSL are giant ASTs the
 shader compiler can't reduce.
 
+`materialize_early_rewrites`
+([src/schedule/materialize.c](../../src/schedule/materialize.c)) then rewrites
+the graph of a realize in place, once:
+
+- a marker (`UOP_DETACH`, `UOP_CONTIGUOUS_BACKWARD`, `UOP_LOAD`) becomes its
+  source;
+- the sources of an elementwise node get the node's shape. The shapes may
+  differ: they align at the last axis, and an axis of extent 1, or a missing
+  one, repeats. An explicit `UOP_RESHAPE` and `UOP_EXPAND` says so to every
+  later pass. Extents that are neither equal nor 1 stop the realize.
+
 ## Pass 2: Schedule (bufferize)
 
 - Files: [src/schedule/bufferize_classify.c](../../src/schedule/bufferize_classify.c),

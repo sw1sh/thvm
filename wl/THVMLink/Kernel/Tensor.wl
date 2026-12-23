@@ -215,14 +215,14 @@ TUOpConst::args = "TUOpConst takes a number and a THVMLink dtype name; `1` with 
 TUOpCast[src_, dtype_String] := (ensureInit[]; TTerm[$uopCastFn[ttermRaw[src], dtypeCode[dtype]]])
 TUOpBitcast[src_, dtype_String] := (ensureInit[]; TTerm[$uopBitcastFn[ttermRaw[src], dtypeCode[dtype]]])
 
-(* The library refuses operands whose element counts differ (unless one has a single element),
-   and a reshape, permute or expand that does not fit the source: each would read past a buffer.
+(* The library refuses operands whose shapes do not broadcast together, and a reshape, permute or
+   expand that does not fit the source: each would read past a buffer.
    The refusal is a message, and the expression stays unevaluated. *)
 uopChecked[head_, args_List, raw_] := If[ IntegerQ[raw], raw,
     Message[MessageName[head, "shape"], Sequence @@ (shapeOrArg /@ args)]; $Failed]
 shapeOrArg[t_TTerm] := Replace[tUopShape[t], $Failed -> t]
 shapeOrArg[x_] := x
-General::shape = "`1` and `2` do not fit together: an elementwise operation needs equal element counts or a single element, and a movement operation a shape the source can take.";
+General::shape = "`1` and `2` do not fit together: an elementwise operation needs shapes that broadcast together, and a movement operation a shape the source can take.";
 
 (* The src/nn ops (nn_call, docs/NN/nn.md) by name over TTerms (None: an absent bias or weight),
    with their integer and real arguments.  A failed op is head::nn and a Failure.  Empty
