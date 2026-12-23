@@ -110,7 +110,7 @@ in the proof's source annotations.
 When the TF0 proof writer recovers the sorts, it declares AVATAR's
 fresh split names as Boolean constants and retains the typed definitions
 that tie those names to their closed components. The same records are
-available through LibraryLink and FindProof's `--typed-proof=1` option.
+available through LibraryLink and FindProof.
 The writer recovers a Skolem function's argument and result sorts across
 its uses. The `bind` annotation retains the function application from
 the Skolemization step. The tag erasure turns universal sort-tag
@@ -414,10 +414,13 @@ binders and Skolem witness bindings. The lift simplifies equalities made
 reflexive by sort-tag erasure and keeps reflexive disequalities already
 present in the clausal trace for equality resolution. It keeps the original
 untyped refutation if a sort is ambiguous or inconsistent, or if a proof
-contains a symbol it cannot recover. At the command line,
-`--typed-proof=1` requests the same reconstruction and includes the
-input signature in the proof text. The in-process proof uses the
-signature of the given problem and declares the new witnesses.
+contains a symbol it cannot recover. FindProof makes the same
+reconstruction and includes the
+input signature in the proof text; `--typed-proof=0` prints the erased
+proof instead. It declares the sorts and symbols that the proof names, not
+the whole signature. The in-process proof uses the
+signature of the given problem and declares the new witnesses. A sort such as
+`'$ki_world'` keeps its quotes in both, since TPTP reserves the bare spelling.
 
 A typed certificate with a one-level mixed signature can use declared
 predicate arguments of other sorts while all proof binders and equations
@@ -522,6 +525,10 @@ elements and replays every proof.
 profiles for particular proof shapes described in this page. If they do
 not apply, `tools/atp_cli/pc_tf0_ground.c` checks each record on its own:
 
+- The problem's declarations must agree: a symbol that two included files
+  declare must have one type. Its formulas must be well typed. A formula that
+  has a Boolean as a term, such as the argument of a symbol, may stand in the
+  problem but not in the proof (`tests/atp/native_tff_declarations.sh`).
 - A leaf must be a formula of the original problem, up to the names of bound
   variables and arithmetic normalization. An axiom that is an equivalence may
   also be cited as one of its two directions, a conjecture may not.

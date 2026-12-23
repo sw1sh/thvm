@@ -2811,7 +2811,6 @@ typedef struct I10Parser {
   const char *text;
   int nest;
   int strict_types;
-  int erased_sorts;
 } I10Parser;
 
 // lets: the $let symbols in scope (I10LetSym *), innermost last.
@@ -3055,8 +3054,8 @@ static I10Term *i10_tycon(const char *name, I10Term **args, int n) {
   return i10_app(i10_fun_new(i10_name_fixed(name), n, 0, NULL), args, n);
 }
 
-// Quoted names such as '$ki_world' denote declared sorts in an erased
-// problem. Keep the six built-in sort spellings reserved in strict replay.
+// Quoted names such as '$ki_world' denote declared sorts. Strict replay keeps
+// the six built-in spellings reserved.
 static int i10_builtin_sort(const char *s) {
   return !strcmp(s, "$i") || !strcmp(s, "$o") || !strcmp(s, "$tType") ||
          !strcmp(s, "$int") || !strcmp(s, "$rat") || !strcmp(s, "$real");
@@ -3068,7 +3067,7 @@ static const char *i10_p_sort(I10Parser *ps, I10Scope *sc, I10Term **tt) {
   const char *s = ps->text;
   switch (ps->tok) {
     case I10T_ATOM: {
-      if (ps->strict_types && s[0] == '$' && (!ps->erased_sorts || i10_builtin_sort(s))) {
+      if (ps->strict_types && i10_builtin_sort(s)) {
         i10_syntax(ps, "a quoted sort cannot denote a built-in type");
       }
       i10_lex(ps);

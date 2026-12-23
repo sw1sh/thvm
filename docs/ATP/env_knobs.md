@@ -110,7 +110,7 @@ operational ones.
 | `THVM_FOL_BD` | `0` | Backward demodulation mode (`0` all equations, `1` preordered only, `2` off). Same as `--fol-bd`. |
 | `THVM_TFA_AXIOMS` | `0` | TFA arithmetic theory axioms (`0` all, `1` order and successor only, `2` none, ground evaluation only). Same as `--tfa-axioms`. |
 | `THVM_TFF_GUARDS` | `0` | TF0 nonmonotonic sort encoding (`0` tag functions, `1` Claessen-Lilliestrom-Smallbone guard predicates, `2` an equality per sort without tags, [many-sorted search](typed_first_order.md#many-sorted-search)). Same as `--tff-guards`. |
-| `THVM_ATP_TYPED_PROOF` | off | `1` lifts clausal TF0 refutations to typed TSTP when the proof's sorts can be recovered. Same as `--typed-proof=1`. |
+| `THVM_ATP_TYPED_PROOF` | on | `0` prints a clausal TF0 refutation in its erased form. By default FindProof lifts it to typed TSTP when the proof's sorts can be recovered, as the in-process library always does. Same as `--typed-proof=0`. |
 | `THVM_FOL_AWR` | unset | Age:weight ratio `A:W` of the FOF clausal pre-pass's given-clause choice (`cnf_set_awr`), e.g. `1:1`; overrides `THVM_FOL_AGE_RATIO`. |
 | `THVM_TPTP_LANE=cfg:vorder=1,er=1` | 0 | Enable [filtered extensionality resolution](vampire_trace.md#extensionality-resolution) with Vampire's generator. The `focus-queue` and `cnf-ext` passes enable it. With `sup=0` the lane can only refute. |
 | `THVM_TPTP_LANE=cfg:vorder=1,sup=1,fdi=N` | 0 | Introduce a fresh function for a recurring term when the cumulative symbol count exceeds N. See [function definition introduction](vampire_trace.md#function-definition-introduction). |

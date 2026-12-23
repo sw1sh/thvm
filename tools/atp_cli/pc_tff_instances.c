@@ -161,7 +161,7 @@ static int pc_tff_instances_step(PcTffInstances *s, const PcTffRecord *r, int i)
   PcTffClause *out = &check->proof[i];
   const PcGt *src = r->source;
   if (r->decl) {
-    return !i && r->decl->res && r->decl->res[0] != '$' && pc_tff_mixed_decl(check, r, i);
+    return !i && r->decl->res && !i10_builtin_sort(r->decl->res) && pc_tff_mixed_decl(check, r, i);
   }
   if (!src || *src->e != ')' || !r->formula || r->definition ||
       i10_is_false(r->formula) != (i == pc_tff_steps.n - 1)) {

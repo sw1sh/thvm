@@ -83,8 +83,7 @@ static int pc_tff_read(const char *rec, I10Vec *records, char *source_file) {
   const char *text = i10_strn(rec, strlen(rec));
   int erased_input = !source_file && records == &pc_tff_inputs && !pc_tff_steps.n &&
                      pc_nstep && pc_prob_full_tff && pc_strict();
-  I10Parser ps = {.p = text, .file = "typed proof record", .line = 1, .strict_types = 1,
-                  .erased_sorts = erased_input};
+  I10Parser ps = {.p = text, .file = "typed proof record", .line = 1, .strict_types = 1};
   i10_lex(&ps);
   if (ps.tok != I10T_ATOM || strcmp(ps.text, "tff") != 0) {
     i10_syntax(&ps, "expected tff");

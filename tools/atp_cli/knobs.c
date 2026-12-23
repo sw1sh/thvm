@@ -225,7 +225,7 @@ static const AtpKnob KNOBS[] = {
   {"fol-sgt",                "THVM_FOL_SGT",             1, "(Vampire sgt: SInE generality threshold, default 0)"},
   {"fol-gtg",                "THVM_FOL_GTG",             1, "(Vampire gtg: 0 off, 1 all, 2 exists_top, 3 exists_all, 4 exists_sym, 5 position: formulas that look like goals are goal clauses)"},
   {"fol-gtgl",               "THVM_FOL_GTGL",            1, "(Vampire gtgl: exists_sym's limit, a symbol of at most this many formulas, default 1)"},
-  {"typed-proof",            "THVM_ATP_TYPED_PROOF",     1, "(lift clausal TF0 proofs to typed TSTP where sorts can be recovered; 1 enables)"},
+  {"typed-proof",            "THVM_ATP_TYPED_PROOF",     1, "(lift clausal TF0 proofs to typed TSTP where sorts can be recovered; 0 prints the erased proof)"},
   {"fol-awr",                "THVM_FOL_AWR",             1, "(clausal pre-pass age:weight ratio A:W, e.g. 1:1; overrides --fol-age-ratio)"},
   {"fof-stats",              "THVM_ATP_FOF_STATS",       0, "(front-end probe: clausify, print component-split stats, exit -- no engine)"},
   {"one-elt-probe",          "THVM_ATP_ONE_ELT_PROBE",   0, "(front-end probe: clausify, run the one-element-model gate (a verified model prints Satisfiable/CounterSatisfiable + FiniteModel), else GaveUp -- no engine)"},

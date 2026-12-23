@@ -837,8 +837,14 @@ static void te_put_name(TpBuf *b, const char *s, int record) {
   tp_buf_put(b, "'", 1);
 }
 
+static I10StrSet *g_te_put_sorts = NULL;  // collects the sorts printed
+
+// A quoted name such as '$ki_world' is a sort of the problem.
 static void te_put_type(TpBuf *out, const char *name) {
-  if (name[0] == '$') {
+  if (g_te_put_sorts != NULL) {
+    i10_ss_add(g_te_put_sorts, name);
+  }
+  if (i10_builtin_sort(name)) {
     tp_buf_put(out, name, strlen(name));
   } else {
     te_put_name(out, name, 0);
@@ -3222,7 +3228,7 @@ static char *tff_erase_mode(char *text, FofRelevance relevance, int *projection_
   int typed_proof = !g_cli_tf1 && !g_cli_thf;
 #ifndef THVM_TPTP_EMBEDDED
   const char *option = getenv("THVM_ATP_TYPED_PROOF");
-  typed_proof &= option != NULL && strcmp(option, "1") == 0;
+  typed_proof &= option == NULL || strcmp(option, "0") != 0;
 #endif
   if (projection_count == NULL && typed_proof && g_cli_want_proof && !g_cli_tfa_trivial_sat) {
     g_prov_lift = tff_proof_lift;

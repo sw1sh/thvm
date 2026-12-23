@@ -1471,16 +1471,26 @@ static void tff_proof_type(TpBuf *out, TffProof *proof, u32 args, int arity, con
   tff_proof_text(out, ").\n");
 }
 
-static void tff_proof_signature(TpBuf *out, TffProof *proof) {
+// The sorts of the problem that the proof's types and binders name.
+static void tff_proof_sorts(TpBuf *out, const I10StrSet *printed) {
 #ifndef THVM_TPTP_EMBEDDED
+  g_te_put_sorts = NULL;
   for (int i = 0; i < g_te_used.n; i++) {
     const char *sort = g_te_used.v[i];
-    if (sort[0] != '$') {
+    if (!i10_builtin_sort(sort) && i10_ss_has(printed, sort)) {
       tff_proof_text(out, i10_fmt("tff(proof_sort_%d,type,", i));
       te_put_type(out, sort);
       tff_proof_text(out, ":$tType).\n");
     }
   }
+#else
+  (void)out;
+  (void)printed;
+#endif
+}
+
+static void tff_proof_signature(TpBuf *out, TffProof *proof) {
+#ifndef THVM_TPTP_EMBEDDED
   for (int i = 0; i < g_te_syms.n; i++) {
     const TeSym *sym = g_te_syms.v[i];
     if (!i10_ss_has(&proof->symbols, sym->name)) {
@@ -1689,6 +1699,7 @@ static char *tff_proof_lift(const char *text) {
     }
     free(g_tff_proof_out.s);
     g_tff_proof_out = (TpBuf){0};
+    g_te_put_sorts  = NULL;
     return NULL;
   }
   I10StrMap names = {0};
@@ -1758,7 +1769,8 @@ static char *tff_proof_lift(const char *text) {
     tff_proof_fail();
   }
   TpBuf *out = &g_tff_proof_out;
-  tp_buf_put(out, text, (size_t)(body + 1 - text));
+  I10StrSet printed = {0};
+  g_te_put_sorts = &printed;
   tff_proof_signature(out, &proof);
   for (int i = 0; i < records.n; i++) {
     const TffProofRecord *r = records.v[i];
@@ -1832,7 +1844,12 @@ static char *tff_proof_lift(const char *text) {
     tff_proof_text(out, ".\n");
   }
   tff_proof_text(out, end);
-  char *lifted = out->s;
+  TpBuf lifted = {0};
+  tp_buf_put(&lifted, text, (size_t)(body + 1 - text));
+  tff_proof_sorts(&lifted, &printed);
+  tp_buf_put(&lifted, out->s, out->n);
+  g_te_put_sorts = NULL;
+  free(out->s);
   *out = (TpBuf){0};
-  return lifted;
+  return lifted.s;
 }

@@ -111,7 +111,7 @@ static const char *tc_word(const char *s) {
 }
 
 static const char *tc_sort(const char *name) {
-  return name[0] == '$' ? name : tc_word(name);
+  return i10_builtin_sort(name) ? name : tc_word(name);
 }
 
 // A numeral as TPTP writes it: 3, 3/4, 0.75 ($quotient of two reals when a

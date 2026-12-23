@@ -1107,7 +1107,7 @@ static int pc_tff_index_originals(PcTffCheck *check, int debug) {
     for (int i = 0; i < pc_tff_steps.n; i++) {
       const PcTffRecord *record = pc_tff_steps.v[i];
       const I10Decl *decl = record->decl;
-      if (decl && !decl->is_sort && decl->res && decl->res[0] != '$') {
+      if (decl && !decl->is_sort && decl->res && !i10_builtin_sort(decl->res)) {
         check->mixed_euf = 1;
       }
     }

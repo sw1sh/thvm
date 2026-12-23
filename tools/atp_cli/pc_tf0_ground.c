@@ -1617,14 +1617,66 @@ static int pc_ground_read(const I10Form *f) {
   return 1;
 }
 
-// Declares the symbols of the problem and checks every original formula.
+// Whether f has a Boolean where a first-order formula has a term.
+static int pc_ground_boolean_term(const I10Term *t, int depth) {
+  if (depth > PC_GROUND_DEPTH || t->fool != I10X_PLAIN) {
+    return 1;
+  }
+  if (t->var) {
+    return strcmp(te_var_sort(t->var), "$o") == 0;
+  }
+  const TeSym *sym = te_sym_find(t->fun->name->base);
+  for (int i = 0; sym != NULL && i < sym->nargs; i++) {
+    if (strcmp(sym->args[i], "$o") == 0) {
+      return 1;
+    }
+  }
+  for (int i = 0; i < t->nargs; i++) {
+    if (pc_ground_boolean_term(t->args[i], depth + 1)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int pc_ground_boolean(const I10Form *f, int depth) {
+  if (depth > PC_GROUND_DEPTH || f->kind < I10F_LIT || f->kind > I10F_CONN) {
+    return 1;
+  }
+  if (f->kind == I10F_LIT) {
+    const I10Atom *a = f->lit->a;
+    return pc_ground_boolean_term(a->l, depth) || (a->eq && pc_ground_boolean_term(a->r, depth));
+  }
+  for (int i = 0; i < f->n; i++) {
+    if (pc_ground_boolean(f->k[i], depth + 1)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// Whether two files declare a symbol alike. One file declares it once.
+static int pc_ground_same_decl(const PcTffRecord *first, const PcTffRecord *r) {
+  const I10Decl *a = first->decl, *b = r->decl;
+  int same = first->include_group != r->include_group && a->is_sort == b->is_sort &&
+             a->nargs == b->nargs && (a->is_sort || strcmp(a->res, b->res) == 0);
+  for (int i = 0; same && !a->is_sort && i < a->nargs; i++) {
+    same = strcmp(a->args[i], b->args[i]) == 0;
+  }
+  return same;
+}
+
+// Declares the symbols of the problem and checks its formulas. A library that
+// two includes bring in gives a symbol its type twice. A formula with Booleans
+// as terms does not pass pc_ground_scope_term, which matters only when the
+// proof cites it.
 static int pc_ground_originals(void) {
   if (!pc_tff_inputs.n) {
     return 0;
   }
   pc_tff_fof_reset_erasure();
   PcErasedRecords names = {0};
-  I10StrSet symbols = {0};
+  I10StrMap symbols = {0};
   int goals = 0;
   for (int i = 0; i < pc_tff_inputs.n; i++) {
     const PcTffRecord *r = pc_tff_inputs.v[i];
@@ -1637,11 +1689,16 @@ static int pc_ground_originals(void) {
     }
     i10_ss_add(&g_te_names, r->name);
     if (r->decl) {
-      if (i10_ss_has(&symbols, r->decl->name) || r->decl->ntv || r->decl->tarity) {
+      int *first = i10_sm_slot(&symbols, r->decl->name);
+      if (r->decl->ntv || r->decl->tarity ||
+          (*first && !pc_ground_same_decl(pc_tff_inputs.v[*first - 1], r))) {
+        pc_thf_trace("PCDBG ground TF0 refused the type of %s\n", r->decl->name);
         return 0;
       }
-      i10_ss_add(&symbols, r->decl->name);
-      i10_push(&g_i10_decls, r->decl);
+      if (!*first) {
+        i10_push(&g_i10_decls, r->decl);
+        *first = i + 1;
+      }
     } else if (!r->formula || (goals += r->role == PC_ROLE_CONJ) > 1) {
       return 0;
     }
@@ -1651,15 +1708,25 @@ static int pc_ground_originals(void) {
     const I10Decl *d = g_i10_decls.v[i];
     int ok = d->is_sort || !strcmp(d->res, "$o") || te_sort_ok(d->res);
     for (int j = 0; ok && !d->is_sort && j < d->nargs; j++) {
-      ok = te_sort_ok(d->args[j]);
+      ok = te_sort_ok(d->args[j]) || strcmp(d->args[j], "$o") == 0;
     }
     if (!ok) {
+      pc_thf_trace("PCDBG ground TF0 refused the sorts of %s\n", d->name);
       return 0;
+    }
+  }
+  I10StrSet cited = {0};
+  for (int i = 0; i < pc_tff_steps.n; i++) {
+    const PcGt *file = pc_tff_source_file(((const PcTffRecord *)pc_tff_steps.v[i])->source);
+    if (file != NULL) {
+      i10_ss_add(&cited, file->kid[1]->functor);
     }
   }
   for (int i = 0; i < pc_tff_inputs.n; i++) {
     const PcTffRecord *r = pc_tff_inputs.v[i];
-    if (r->formula && !pc_ground_read(r->formula)) {
+    int read = r->formula && (i10_ss_has(&cited, r->name) || !pc_ground_boolean(r->formula, 0));
+    if (read && !pc_ground_read(r->formula)) {
+      pc_thf_trace("PCDBG ground TF0 refused the formula %s\n", r->name);
       return 0;
     }
   }

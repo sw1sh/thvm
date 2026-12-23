@@ -17,14 +17,14 @@ static int pc_tff_mixed_unit_profile(void) {
     for (int j = 0; j < goal->vs.n; j++) {
       const char *sort = goal->vs.v[j]->sort;
       integer |= sort && !strcmp(sort, "$int");
-      user |= sort && sort[0] != '$';
+      user |= sort && !i10_builtin_sort(sort);
     }
     mixed = integer && user;
   }
   for (int i = 0; mixed && i < pc_tff_steps.n; i++) {
     const PcTffRecord *record = pc_tff_steps.v[i];
     const I10Decl *decl = record->decl;
-    witness |= decl && !decl->is_sort && decl->res && decl->res[0] != '$';
+    witness |= decl && !decl->is_sort && decl->res && !i10_builtin_sort(decl->res);
     const PcGt *src = record->source;
     if (pc_tff_gt(src, "inference", 3)) {
       instance |= pc_tff_gt(src->kid[0], "instantiation", 0);
