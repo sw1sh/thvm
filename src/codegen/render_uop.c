@@ -4027,10 +4027,27 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
     // factor, and short unwrapped axes unroll fully (rmu_reduce_full_unroll).
     u32 pa_red_depth = pa_body_depth;
     u8  pa_full[MAX_DIM];
-    u32 pa_unrolled = 1;
     rmu_reduce_full_unroll(red_ranges, red_kind_opts, red_factor_opts, red_n_axes, pa_full);
     RmuHeld pa_held = rmu_held_of(n_inner > 0 ? out_ranges[n_out - 1] : red_ranges[red_n_axes - 1],
                                   red_src, red_kind, red_dt, red_axis, pa_total);
+    // Where the reduce loops and the split halves inside them would together
+    // unroll past RMU_REDUCE_UNROLL_MAX, the CPU unrolls one of the two: both
+    // of a padded conv's 16x16 took clang two minutes.  It is the halves, unless
+    // clang can make a vector loop of them (a multiple of 4 floats).
+    u32 pa_inner_factors[RMU_MAX_RANGES];
+    u32 pa_outer_unroll = 1, pa_inner_unroll = 1;
+    for (u32 ai = 0; ai < red_n_axes; ai++) {
+      if (pa_held.range == 0 && pa_full[ai]) pa_outer_unroll *= uop_range_extent(red_ranges[ai]);
+    }
+    for (u32 i = 0; i < n_inner; i++) {
+      pa_inner_factors[i] = out_factors[n_out_true + i];
+      if (pa_inner_factors[i]) pa_inner_unroll *= pa_inner_factors[i];
+    }
+    if (RMU_TARGET == CG_TARGET_C && pa_outer_unroll > 1 && pa_inner_unroll > 1
+        && pa_outer_unroll * pa_inner_unroll > RMU_REDUCE_UNROLL_MAX) {
+      if (uop_range_extent(out_ranges[n_out - 1]) % 4 != 0) memset(pa_full, 0, sizeof(pa_full));
+      else                                                  memset(pa_inner_factors, 0, sizeof(pa_inner_factors));
+    }
     for (u32 ai = 0; ai < red_n_axes; ai++) {
       int arrays = rmu_emit_held_arrays(&pa_held, red_ranges[ai], fp, pa_red_depth);
       if (!arrays && red_kind_opts[ai] == UOP_OPT_UNROLL) {
@@ -4039,22 +4056,9 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
       } else if (pa_held.range == 0 && pa_full[ai]) {
         for (u32 d = 0; d < pa_red_depth; d++) fputs("  ", fp);
         fprintf(fp, "#pragma unroll(%u)\n", uop_range_extent(red_ranges[ai]));
-        pa_unrolled *= uop_range_extent(red_ranges[ai]);
       }
       rmu_emit_range_open(red_ranges[ai], fp, pa_red_depth, red_kind_opts[ai]);
       pa_red_depth++;
-    }
-    // The split halves these unrolled axes nest stay loops on the CPU past
-    // RMU_REDUCE_UNROLL_MAX: a padded conv's 16x16 took clang two minutes, and
-    // ran slower.
-    u32 pa_inner_factors[RMU_MAX_RANGES];
-    u32 pa_inner_unroll = pa_unrolled;
-    for (u32 i = 0; i < n_inner; i++) {
-      pa_inner_factors[i] = out_factors[n_out_true + i];
-      if (pa_inner_factors[i]) pa_inner_unroll *= pa_inner_factors[i];
-    }
-    if (RMU_TARGET == CG_TARGET_C && pa_unrolled > 1 && pa_inner_unroll > RMU_REDUCE_UNROLL_MAX) {
-      for (u32 i = 0; i < n_inner; i++) pa_inner_factors[i] = 0;
     }
     u32 pa_inner_depth = rmu_emit_inner_reduce_decomp_loops(
         out_ranges + n_out_true, out_kinds + n_out_true,

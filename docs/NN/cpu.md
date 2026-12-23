@@ -156,8 +156,10 @@ renderer.
   thvm compiles with contraction off, so that a compiled kernel and
   the walker agree bit for bit.
   Short reduce loops unroll while the unrolls they nest multiply to at
-  most 16 (`RMU_REDUCE_UNROLL_MAX`); a reduce with several accumulators
-  that passes it keeps its split lanes as a loop.
+  most 16 (`RMU_REDUCE_UNROLL_MAX`). Where a reduce with several
+  accumulators passes it, one of the two loops unrolls: the inner one,
+  or the outer one if the inner length is a multiple of 4, as clang
+  vectorizes such a loop itself.
 - [render_metal.c](../../src/codegen/render_metal.c): `cg_emit_metal`
   and `cg_emit_tile_metal`. Lifts every accepted kernel shape
   (matmul, conv2d_flat, elementwise, reduce, movement-fused) to a
