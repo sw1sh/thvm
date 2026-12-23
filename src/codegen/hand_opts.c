@@ -466,12 +466,13 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
     }
     // A batched matmul (attention's mhaBmm) escapes the 2-D classifier: TC, then
     // batch, M and N GLOBAL, the batch at any extent (one simdgroup per batch and
-    // 8x8 tile), while M, N and K are still one RANGE each.
+    // 8x8 tile), while M, N and K are still one RANGE each.  Metal's launch is
+    // sized by the tile, so a matmul the template declines must not get here.
     {
       u32 b_ax, b_ext, m_ax, m_ext, n_ax, n_ext, k_ext;
       if (uop_classify_batched_matmul(ke->cached_lift.store_root, &b_ax, &b_ext,
                                       &m_ax, &m_ext, &n_ax, &n_ext, &k_ext)
-          && (m_ext % 8u) == 0 && (n_ext % 8u) == 0 && (k_ext % 8u) == 0) {
+          && (hand_opt_kernel_is_cuda(ke) || rmu_metal_batched_tc_fits(ke->cached_lift.store_root))) {
         static const u32 tc_tiles[] = {8, 16, 32};
         u32 applied_tc = 0;
         for (u32 i = 0; i < 3; i++) {

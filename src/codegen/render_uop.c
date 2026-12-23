@@ -2228,6 +2228,43 @@ static const char *rmu_cuda_wmma_elem(u32 dt) {
        :                                       NULL;
 }
 
+// The addresses and buffer dtypes of the batched matmul `root` stores fit the
+// template of rmu_emit_matmul_tc: M, N and K multiples of `tile`, a unit stride
+// in each operand and along the output's N.  1 with the dtypes, else 0.
+static int rmu_batched_tc_fits(Term root, u32 tile, u32 *dt_a, u32 *dt_b) {
+  u32 m_ax = 0, m = 0, n_ax = 0, n = 0, k = 0;
+  if (!uop_classify_batched_matmul(root, NULL, NULL, &m_ax, &m, &n_ax, &n, &k)
+      || m % tile != 0 || n % tile != 0 || k % tile != 0) {
+    return 0;
+  }
+  Term red = heap_read(term_val(root) + 2);
+  if (term_ext(red) == UOP_OPT) red = uop_opt_target(red);
+  u32  k_ax = uop_reduce_axis(red, 0);
+  u64  mul  = term_val(uop_reduce_src(red));
+  u64  a    = term_val(rmu_peel_cast(heap_read(mul + 0)));
+  u64  b    = term_val(rmu_peel_cast(heap_read(mul + 1)));
+  Term at   = heap_read(a + 1), bt = heap_read(b + 1), ct = heap_read(term_val(root) + 1);
+  *dt_a = uop_buffer_dtype(heap_read(a));
+  *dt_b = uop_buffer_dtype(heap_read(b));
+  return (rmu_range_coeff(at, k_ax) == 1 || rmu_range_coeff(at, m_ax) == 1)
+      && (rmu_range_coeff(bt, n_ax) == 1 || rmu_range_coeff(bt, k_ax) == 1)
+      && rmu_range_coeff(ct, n_ax) == 1;
+}
+
+// The operand dtypes Metal's template takes: f32 and bf16 (simdgroup_load needs
+// the pointer type to match the fragment's, as in tinygrad's
+// MetalRenderer.tensor_cores), and an int8 or fp8 B, which it decodes.
+static int rmu_metal_tc_dtypes(u32 dt_a, u32 dt_b) {
+  return (dt_a == DT_FP32 || dt_a == DT_BF16)
+      && (dt_b == DT_FP32 || dt_b == DT_BF16 || dt_b == DT_INT8
+          || dt_b == DT_FP8E4M3 || dt_b == DT_FP8E5M2);
+}
+
+fn int rmu_metal_batched_tc_fits(Term root) {
+  u32 dt_a = 0, dt_b = 0;
+  return rmu_batched_tc_fits(root, 8, &dt_a, &dt_b) && rmu_metal_tc_dtypes(dt_a, dt_b);
+}
+
 // Whether WMMA fragments take the matmul `root` stores, 2-D or with one batch
 // axis: 16-bit operands, and M, N and K multiples of 16.  Any other matmul gets
 // the ordinary opts, as tinygrad's f32 one does (codegen/opt/postrange.py:185).
@@ -2235,24 +2272,19 @@ static int rmu_cuda_tc_fits(Term root) {
 #ifdef THVM_HAS_CUDA
   RMU_CUDA_SM = cuda_device_sm();
 #endif
-  u32 k = 0, m = 0, n = 0, unit = 0;
-  if (uop_classify_matmul(root, &k, &unit)) {
-    if (unit != 0 || !uop_matmul_mn_axes(root, NULL, &m, NULL, &n)) return 0;
-  } else if (!uop_classify_batched_matmul(root, NULL, NULL, NULL, &m, NULL, &n, &k)) {
-    return 0;
-  }
-  if (m % 16 != 0 || n % 16 != 0 || k % 16 != 0) return 0;
-  Term red = heap_read(term_val(root) + 2);
-  if (term_ext(red) == UOP_OPT) red = uop_opt_target(red);
-  Term mul = uop_reduce_src(red);
-  for (u32 i = 0; i < 2; i++) {
-    Term idx = rmu_peel_cast(heap_read(term_val(mul) + i));
-    if (term_tag(idx) != TAG_UOP || term_ext(idx) != UOP_INDEX_E
-        || rmu_cuda_wmma_elem(uop_buffer_dtype(heap_read(term_val(idx)))) == NULL) {
+  u32  k = 0, m = 0, n = 0, unit = 0, dt_a = 0, dt_b = 0;
+  Term a = 0, b = 0;
+  if (udg_classify_matmul_store(root, &k, &a, &b, &unit)) {
+    if (unit != 0 || !uop_matmul_mn_axes(root, NULL, &m, NULL, &n)
+        || m % 16 != 0 || n % 16 != 0 || k % 16 != 0) {
       return 0;
     }
+    dt_a = uop_buffer_dtype(heap_read(term_val(a)));
+    dt_b = uop_buffer_dtype(heap_read(term_val(b)));
+  } else if (!rmu_batched_tc_fits(root, 16, &dt_a, &dt_b)) {
+    return 0;
   }
-  return 1;
+  return rmu_cuda_wmma_elem(dt_a) != NULL && rmu_cuda_wmma_elem(dt_b) != NULL;
 }
 
 // `root` as the renderer and the launch see it: a bare 2-D matmul WMMA takes is
@@ -3156,15 +3188,7 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
     return 1;
   }
 
-  {
-    u32 dt_a = rmu_slot_dtype(buf_a);
-    u32 dt_b = rmu_slot_dtype(buf_b);
-    // Metal takes f32 and bf16 operands (simdgroup_load needs the pointer type
-    // to match the fragment's, as in tinygrad's MetalRenderer.tensor_cores); an
-    // int8 / fp8 B is decoded only by the tiled path's staging.
-    if (dt_a != DT_FP32 && dt_a != DT_BF16) return 0;
-    if (dt_b != DT_FP32 && dt_b != DT_BF16 && !b_is_int8 && !b_is_fp8) return 0;
-  }
+  if (!rmu_metal_tc_dtypes(rmu_slot_dtype(buf_a), rmu_slot_dtype(buf_b))) return 0;
 
   // Parallel TC: a GLOBAL M or N gives each threadgroup (one simdgroup) its own
   // output tiles, so no write guard is needed; with neither GLOBAL the body
@@ -3185,7 +3209,7 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
   u32 _dta = (a_val != 0)
       ? ((_dtb == DT_BF16 || b_is_int8 || b_is_fp8) ? DT_BF16 : DT_FP32)
       : uop_buffer_dtype(buf_a);
-  // An int8 / fp8 B fits only the tiled path (a quantized A bailed above).
+  // An int8 / fp8 B is decoded as it is staged (a quantized A bailed above).
   int _tc_dtype_ok = (_dta == DT_FP32 || _dta == DT_BF16)
                   && (_dtb == DT_FP32 || _dtb == DT_BF16 || b_is_int8 || b_is_fp8);
   // The tiled emitter takes a row-major A and a row-major or transposed B; a
@@ -3243,8 +3267,10 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
   // An epilogue off the tiled path takes the generic accumulator.
   if (epilogue_value != 0) return 0;
 
-  // So does a fused A: the paths below read A as a flat buffer.
+  // So does a fused A, as the paths below read A as a flat buffer, and a
+  // quantized B that the staged load below cannot take.
   if (a_val != 0) return 0;
+  if ((b_is_int8 || b_is_fp8) && !(m_par && n_par)) return 0;
 
   if (parallel_tc) {
     // No guard.  Bind axes per axis_type.
@@ -3310,9 +3336,10 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
   const char *b_el = (uop_buffer_dtype(buf_b) == DT_BF16) ? "bfloat" : "float";
   int c_is_bf = (uop_buffer_dtype(buf_c) == DT_BF16);
   // The MMA needs A and B of one type, and simdgroup_load cannot carry a batch
-  // offset, so mixed-type and batched matmuls stage each 8x8 sub-tile through
-  // threadgroup float; only the both-GLOBAL dispatch owns that scratch alone.
-  int need_stage = (is_batched || strcmp(a_el, b_el) != 0)
+  // offset or decode a quantized B, so mixed-type and batched matmuls stage each
+  // 8x8 sub-tile through threadgroup float; only the both-GLOBAL dispatch owns
+  // that scratch alone.
+  int need_stage = (is_batched || b_is_int8 || b_is_fp8 || strcmp(a_el, b_el) != 0)
                    && parallel_tc && m_par && n_par;
   fputs("/* TC simdgroup_matrix matmul */\n", fp);
   if (need_stage) {
@@ -3348,7 +3375,8 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
     fprintf(fp, "_As[_e] = (float)%s[_ab + _i*%lldu + _j*%lldu];\n",
             rmu_buf_name(buf_a), (long long)a_m, (long long)a_k);
     for (u32 d = 0; d < body_depth + 2; d++) fputs("  ", fp);
-    fprintf(fp, "_Bs[_e] = (float)%s[_bb + _i*%lldu + _j*%lldu];\n",
+    fprintf(fp, "_Bs[_e] = %s(%s[_bb + _i*%lldu + _j*%lldu]);\n",
+            !b_is_fp8 ? "float" : b_fp8_e5m2 ? "thvm_fp8e5m2_decode" : "thvm_fp8e4m3_decode",
             rmu_buf_name(buf_b), (long long)b_k, (long long)b_n);
     for (u32 d = 0; d < body_depth + 1; d++) fputs("  ", fp);
     fputs("}\n", fp);

@@ -692,14 +692,14 @@ static void test_hand_opts_upcasts_beside_a_mod(void) {
 }
 
 // Tensor cores go only to a matmul they take: CUDA's fragments are 16-bit
-// (codegen/opt/postrange.py:185) and 16 wide, Metal's also f32 and 8 wide.  Any
-// other matmul, batched or not, takes the ordinary 4 x 4 upcast of M and N.
+// (codegen/opt/postrange.py:185) and 16 wide, Metal's f32 or bf16 and 8 wide.
+// Any other matmul, batched or not, takes the ordinary 4 x 4 upcast of M and N.
 static void test_hand_opts_tensor_cores_by_device(void) {
   unsetenv("NOOPT");
   setenv("HAND_CODED_OPTS", "1", 1);
   static const struct { u32 backend, dt, batch, k; int tc; } cases[] = {
     { 3, DT_FP32, 0, 32, 0 }, { 3, DT_FP32, 64, 32, 0 }, { 3, DT_FP16, 64, 32, 1 }, { 3, DT_FP16, 64, 24, 0 },
-    { 2, DT_FP32, 0, 32, 1 }, { 2, DT_FP32, 64, 32, 1 },
+    { 2, DT_FP32, 0, 32, 1 }, { 2, DT_FP32, 64, 32, 1 }, { 2, DT_BF16, 64, 32, 1 }, { 2, DT_FP16, 64, 32, 0 },
   };
   Backend *real = DEFAULT_BACKEND, fake = *DEFAULT_BACKEND;
   DEFAULT_BACKEND = &fake;
