@@ -23,7 +23,9 @@ corpus=${3:-${TPTP:?supply the TPTP root as argument 3 or set TPTP}}
 prior=${4:-$data/DAT033_1.prior}
 export TPTP="$stage"
 mkdir "$stage/Axioms"
-cp "$corpus/Axioms/DAT002_0.ax" "$corpus/Axioms/DAT002=1.ax" "$stage/Axioms/"
+cp "$corpus/Axioms/DAT002_0.ax" "$stage/Axioms/"
+# TPTP v10.0.1 renamed this file; the saved proof includes the old name.
+cp "$corpus/Axioms/DAT002_1.ax" "$stage/Axioms/DAT002=1.ax"
 cp "$saved/input" "$stage/input"
 cp "$saved/proof.p" "$stage/valid.p"
 check valid VerifiedGood
