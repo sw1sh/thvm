@@ -1,10 +1,10 @@
 // schedule/split_reduceop.c - tinygrad's split_reduceop (schedule/prepare.py:
 // 110-132): a REDUCE of at least 32768 elements into few outputs becomes two.
 // The first reduces contiguous chunks of one reduced axis into up to 256
-// partials per output, so its kernel has outputs to upcast where one serial
-// accumulator would chain every add; the second reduces the partials.  The
-// rewrite reaches the new first REDUCE too, as tinygrad's graph_rewrite does.
-// SPLIT_REDUCEOP=0 turns it off.
+// partials per output, so its kernel has outputs to upcast, or to launch a GPU
+// thread for, where one accumulator would chain every add; the second reduces
+// the partials.  The rewrite reaches the new first REDUCE too, as tinygrad's
+// graph_rewrite does.  SPLIT_REDUCEOP=0 turns it off.
 
 // Axis ids of the probe ranges, far above the ones rangeify hands out.
 #define SPLIT_REDUCEOP_AID_BASE 0x70000000u
@@ -168,8 +168,11 @@ static void split_reduceop_one(Term red) {
 fn void split_reduceop(Term root) {
   char const *e = getenv("SPLIT_REDUCEOP");
   if (e != NULL && e[0] == '0') return;
-  // CPU only until a GPU run checks it: Metal and CUDA group a large reduce.
-  if (CURRENT_BACKEND != &CPU_BACKEND) return;
+#ifdef THVM_HAS_CUDA
+  // CUDA groups a large reduce, 16 threads for all of it, until a GPU run checks
+  // the split.
+  if (CURRENT_BACKEND == &CUDA_BACKEND) return;
+#endif
   UOpWalk w = {0};
   uop_walk_push(&w, root);
   Term t;
