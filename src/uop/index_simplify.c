@@ -1319,9 +1319,6 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
   return 0;
 }
 
-// Defined in uop/substitute.c, later in the translation unit.
-fn Term uop_substitute(Term root, Term const *from, Term const *to, u32 n);
-
 // Bits returned by uop_index_scan.
 #define UOP_SCAN_FOUND   1u  // one of the `find` terms occurs
 #define UOP_SCAN_GAVE_UP 2u  // too many visits or too deep

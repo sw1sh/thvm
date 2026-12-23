@@ -4240,6 +4240,473 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   return 1;
 }
 
+// Rows (not in tinygrad).  clang vectorizes a loop over consecutive elements, but
+// not one that waits on a float sum, nor one whose load has a condition.  So
+// where a reduce reads consecutive elements along the output's contiguous axis, a
+// C kernel runs that axis inside the reduce, over an array of accumulators, and
+// splits it where a padding condition on the axis changes.  Each output still
+// folds in the reduce's own order, so it keeps its bits.
+//   A reduce over positions whose value is a reduce itself (a convolution's data
+// gradient) folds the inner one into an array of its own.  There the element's
+// quotient and remainder by the padded window step once in a row: the row falls
+// into pieces, and in each the quotient is fixed and the remainder counts up.
+#define RMU_ROW_MIN  8u        // one vector; shorter rows gain nothing
+#define RMU_ROW_MAX  16384u    // the array is on the stack
+#define RMU_ROW_TAPS 8u        // the longest innermost reduce axis to unroll in a row
+#define RMU_ROW_BLOCK 4u       // the most steps of a longer one that unroll in a row
+#define RMU_ROW_NEST 32u       // the fewest steps of an inner reduce; with fewer its array does not pay
+#define RMU_ROW_CUTS 16u
+typedef struct {
+  Term range;                  // the row's RANGE
+  Term red;                    // the value's one REDUCE
+  Term inner;                  // the one REDUCE in its src, or 0
+  Term inside;                 // its src where every cut holds
+  Term nested;                 // `inner` in `inside`
+  Term piece;                  // the RANGE over the row's pieces, or 0
+  int  zero;                   // it adds 0 where a cut does not hold
+  u32  n_cuts;                 // comparisons of the row's element with a bound:
+  Term cuts [RMU_ROW_CUTS];
+  Term bound[RMU_ROW_CUTS];    // 0 < bound + element, or
+  u8   upper[RMU_ROW_CUTS];    // 0 < bound - element
+} RmuRow;
+
+static void rmu_row_push_cut(RmuRow *row, Term cond, Term bound, int upper) {
+  row->cuts [row->n_cuts] = cond;
+  row->bound[row->n_cuts] = bound;
+  row->upper[row->n_cuts] = upper != 0;
+  row->n_cuts++;
+}
+
+// Adds the comparisons ANDed in `cond` that split the row in two.
+static void rmu_row_add_cuts(RmuRow *row, Term cond) {
+  if (term_tag(cond) != TAG_UOP) return;
+  Term a = heap_read(term_val(cond) + 0), b = heap_read(term_val(cond) + 1);
+  if (term_ext(cond) == UOP_IAND) {
+    rmu_row_add_cuts(row, a);
+    rmu_row_add_cuts(row, b);
+    return;
+  }
+  u32 aid = uop_range_axis_id(row->range), n = row->n_cuts;
+  i64 sa, sb;
+  if (term_ext(cond) != UOP_ILT || n == RMU_ROW_CUTS || !rmu_index_is_pure(cond)
+      || rmu_index_wide(cond) || !rmu_axis_affine_coeff(a, aid, &sa)
+      || !rmu_axis_affine_coeff(b, aid, &sb) || (sb - sa != 1 && sb - sa != -1)) {
+    return;
+  }
+  for (u32 i = 0; i < n; i++) {
+    if (row->cuts[i] == cond) return;
+  }
+  Term zero = uop_const(DT_INT32, 0);
+  rmu_row_push_cut(row, cond, uop_substitute(uop_int_binary(UOP_ISUB, b, a), &row->range, &zero, 1),
+                   sb < sa);
+}
+
+static int rmu_row_is_zero(Term t) {
+  return term_tag(t) == TAG_UOP
+         && (term_ext(t) == UOP_INVALID || (term_ext(t) == UOP_CONST && uop_const_payload(t) == 0));
+}
+
+// `src` with the quotient and remainder by c of the row's element x written for
+// one piece, axis `aid`: x / c is q = x0 / c + piece, x0 the x of element 0, and
+// x % c is x - c * q, on c * q <= x < c * q + c.  `src` itself when it has none, 0
+// when the row does not fall into such pieces.
+static Term rmu_row_split_quotient(RmuRow *row, Term src, u32 aid) {
+  UOpWalk w = {0};
+  Term    t, x = 0, n = 0, from[2], to[2];
+  u32     n_from = 0;
+  i64     c, s, lo, hi;
+  uop_walk_push(&w, src);
+  while ((t = uop_walk_pop(&w)) != 0) {
+    u64 loc = term_val(t);
+    if ((term_ext(t) == UOP_IDIV || term_ext(t) == UOP_IMOD)
+        && rmu_term_uses_axis(heap_read(loc + 0), uop_range_axis_id(row->range))) {
+      if (x == 0) {
+        x = heap_read(loc + 0);
+        n = heap_read(loc + 1);
+      }
+      if (n_from < 2 && x == heap_read(loc + 0) && n == heap_read(loc + 1)) from[n_from++] = t;
+    }
+    for (u32 i = 0, na = rmu_walk_arity_kernel(term_ext(t)); i < na; i++) {
+      uop_walk_push(&w, heap_read(loc + i));
+    }
+  }
+  uop_walk_free(&w);
+  if (x == 0) return src;
+  if (row->piece != 0 || !uop_const_int(n, &c) || c < RMU_ROW_MIN || c > RMU_ROW_MAX
+      || row->n_cuts + 2 > RMU_ROW_CUTS
+      || !rmu_index_is_pure(x) || rmu_index_wide(x)
+      || !rmu_axis_affine_coeff(x, uop_range_axis_id(row->range), &s) || s != 1
+      || !uop_int_bounds(x, &lo, &hi) || lo < 0) {
+    return 0;
+  }
+  Term zero = uop_const(DT_INT32, 0), one = uop_const(DT_INT32, 1);
+  Term x0   = uop_substitute(x, &row->range, &zero, 1);
+  row->piece = uop_range(aid, KAX_REDUCE, (uop_range_extent(row->range) + (u32)c - 2) / (u32)c + 1);
+  Term q     = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IDIV, x0, n), row->piece);
+  Term start = uop_int_binary(UOP_IMUL, q, n), past = uop_int_binary(UOP_ISUB, x0, start);
+  rmu_row_push_cut(row, 0, uop_int_binary(UOP_IADD, past, one), 0);
+  rmu_row_push_cut(row, 0, uop_int_binary(UOP_ISUB, n, past), 1);
+  for (u32 i = 0; i < n_from; i++) {
+    to[i] = term_ext(from[i]) == UOP_IDIV ? q : uop_int_binary(UOP_ISUB, x, start);
+  }
+  return uop_substitute(src, from, to, n_from);
+}
+
+// 1 if clang can compute `t` as vectors along axis `aid`: it reads consecutive
+// elements there, or one, and no index condition of it changes along the axis.
+static int rmu_row_vectorizes(Term t, u32 aid) {
+  UOpWalk w  = {0};
+  int     ok = !rmu_term_has_call(t, 0), reads = 0;
+  uop_walk_push(&w, t);
+  while (ok && (t = uop_walk_pop(&w)) != 0) {
+    u64 loc = term_val(t);
+    if (term_ext(t) == UOP_INDEX_E) {
+      i64 s;
+      ok = rmu_axis_affine_coeff(heap_read(loc + 1), aid, &s) && (s == 0 || s == 1);
+      reads |= ok && s == 1;
+      continue;
+    }
+    ok = term_ext(t) != UOP_IWHERE || !rmu_index_is_pure(heap_read(loc + 0))
+         || !rmu_term_uses_axis(heap_read(loc + 0), aid);
+    for (u32 i = 0, na = rmu_walk_arity_kernel(term_ext(t)); i < na; i++) {
+      uop_walk_push(&w, heap_read(loc + i));
+    }
+  }
+  uop_walk_free(&w);
+  return ok && reads;
+}
+
+// The one REDUCE read in `t`, itself no part of another; 0 for none or several.
+static Term rmu_only_reduce(Term t) {
+  RmuReduces reds = {0};
+  rmu_collect_reduces(t, &reds);
+  Term red = reds.n == 1 ? reds.at[0] : 0;
+  free(reds.at);
+  return red;
+}
+
+// 1 if `t` reads `red` outside every other REDUCE.
+static int rmu_row_reads_outside(Term t, Term red) {
+  UOpWalk w     = {0};
+  int     found = 0;
+  uop_walk_push(&w, t);
+  while (!found && (t = uop_walk_pop(&w)) != 0) {
+    found = t == red;
+    for (u32 i = 0, n = rmu_walk_arity(term_ext(t)); i < n; i++) {
+      uop_walk_push(&w, heap_read(term_val(t) + i));
+    }
+  }
+  uop_walk_free(&w);
+  return found;
+}
+
+// Finds the row's pieces and cuts, and the value of the reduce inside them.
+static int rmu_row_cut(RmuRow *row, u32 fresh_aid) {
+  Term at = uop_reduce_src(row->red), next = 0, zero = uop_const(DT_INT32, 0), ones[RMU_ROW_CUTS];
+  for (u32 i = 0; i < RMU_ROW_CUTS; i++) ones[i] = uop_const(DT_INT32, 1);
+  row->zero = uop_reduce_kind(row->red) == REDUCE_SUM;
+  for (;; at = next) {
+    UOpWalk w = {0};
+    Term    t;
+    u32     had = row->n_cuts;
+    uop_walk_push(&w, at);
+    while ((t = uop_walk_pop(&w)) != 0) {
+      if (term_ext(t) == UOP_IWHERE) rmu_row_add_cuts(row, heap_read(term_val(t) + 0));
+      for (u32 i = 0, n = rmu_walk_arity_kernel(term_ext(t)); i < n; i++) {
+        uop_walk_push(&w, heap_read(term_val(t) + i));
+      }
+    }
+    uop_walk_free(&w);
+    for (u32 i = had; i < row->n_cuts && row->zero; i++) {
+      row->zero = rmu_row_is_zero(uop_substitute(at, &row->cuts[i], &zero, 1));
+    }
+    next = row->n_cuts > had ? uop_substitute(at, row->cuts + had, ones, row->n_cuts - had) : at;
+    next = rmu_row_split_quotient(row, next, fresh_aid);
+    if (next == 0) return 0;
+    if (next == at) break;
+  }
+  row->inside = at;
+  if (row->inner == 0) return row->zero || row->piece == 0;
+  // The inner reduce runs its axes inside the cuts.
+  for (u32 i = 0; i < uop_reduce_n_axes(row->inner); i++) {
+    for (u32 j = 0; j < row->n_cuts; j++) {
+      if (rmu_term_uses_axis(row->bound[j], uop_reduce_axis(row->inner, i))) return 0;
+    }
+  }
+  row->nested = rmu_only_reduce(at);
+  return row->zero && row->nested != 0
+         && rmu_term_uses_axis(uop_reduce_src(row->nested), uop_range_axis_id(row->range));
+}
+
+// The least number above `aid` and every axis of `red`.
+static u32 rmu_axis_past(u32 aid, Term red) {
+  for (u32 i = 0; red != 0 && i < uop_reduce_n_axes(red); i++) {
+    if (aid <= uop_reduce_axis(red, i)) aid = uop_reduce_axis(red, i) + 1;
+  }
+  return aid;
+}
+
+// 1 if a C kernel runs `store` in rows: an f32 SUM or MAX, alone or under an
+// epilogue, that every output axis takes part in and no opt has split, or such a
+// SUM of SUMs.
+static int rmu_find_row(Term store, RmuRow *row) {
+  memset(row, 0, sizeof *row);
+  if (term_tag(store) != TAG_UOP || term_ext(store) != UOP_STORE) return 0;
+  u64  loc   = term_val(store);
+  Term addr  = heap_read(loc + 1), value = heap_read(loc + 2);
+  RmuReduces reds = {0};
+  rmu_collect_reduces(value, &reds);
+  row->red = reds.n == 1 || reds.n == 2 ? reds.at[reds.n - 1] : 0;
+  int nests = reds.n == 2;
+  free(reds.at);
+  if (row->red == 0 || !uop_reduce_is_ranged(row->red)) return 0;
+  Term src  = uop_reduce_src(row->red);
+  u32  kind = uop_reduce_kind(row->red);
+  if ((kind != REDUCE_SUM && kind != REDUCE_MAX) || rmu_dtype_of(src) != DT_FP32
+      || rmu_dtype_of(row->red) != DT_FP32 || uop_buffer_dtype(heap_read(loc + 0)) != DT_FP32) {
+    return 0;
+  }
+  row->inner = nests ? rmu_only_reduce(src) : 0;
+  if (nests && (row->inner == 0 || !uop_reduce_is_ranged(row->inner)
+                || uop_reduce_kind(row->inner) != REDUCE_SUM
+                || rmu_dtype_of(row->inner) != DT_FP32
+                || rmu_dtype_of(uop_reduce_src(row->inner)) != DT_FP32
+                || rmu_row_reads_outside(value, row->inner))) {
+    return 0;
+  }
+  u32 steps = 1;
+  for (u32 i = 0; nests && i < uop_reduce_n_axes(row->inner); i++) {
+    steps *= uop_range_extent(uop_reduce_range(row->inner, i));
+  }
+  if (nests && steps < RMU_ROW_NEST) return 0;
+  Term ranges [RMU_MAX_RANGES];
+  u32  kinds  [RMU_MAX_RANGES] = {0};
+  u32  factors[RMU_MAX_RANGES] = {0};
+  u32  n = 0, n_out, fresh_aid = rmu_axis_past(rmu_axis_past(0, row->red), row->inner);
+  rmu_collect_ranges_with_opts_kernel(addr, ranges, kinds, factors, &n);
+  n_out = n;
+  rmu_collect_ranges_with_opts_through_reduce_kernel(value, ranges, kinds, factors, &n);
+  // Past the output's axes only an opt's: the reduces bind their own.
+  if (n != n_out || n == RMU_MAX_RANGES) return 0;
+  for (u32 i = 0; i < n; i++) {
+    u32 aid = uop_range_axis_id(ranges[i]), ext = uop_range_extent(ranges[i]);
+    if (kinds[i] != RMU_NO_OPT || kvar_extent_is_var(ext)
+        || term_val(heap_read(term_val(ranges[i]) + 1)) != KAX_LOOP) {
+      return 0;
+    }
+    if (fresh_aid <= aid) fresh_aid = aid + 1;
+    if (ext == 1) continue;
+    i64 s;
+    if (!rmu_term_uses_axis(src, aid)) return 0;
+    if (rmu_axis_affine_coeff(addr, aid, &s) && s == 1) row->range = ranges[i];
+  }
+  if (row->range == 0 || uop_range_extent(row->range) < RMU_ROW_MIN
+      || uop_range_extent(row->range) > RMU_ROW_MAX || !rmu_row_cut(row, fresh_aid)) {
+    return 0;
+  }
+  return rmu_row_vectorizes(row->inside, uop_range_axis_id(row->range));
+}
+
+// hand_opts asks before a target is set, and an index's type depends on it.
+static int rmu_store_row(Term store, RmuRow *row) {
+  cg_target was = RMU_TARGET;
+  RMU_TARGET    = CG_TARGET_C;
+  int ok        = rmu_find_row(store, row);
+  RMU_TARGET = was;
+  return ok;
+}
+
+static void rmu_indent(FILE *fp, u32 depth) {
+  for (u32 d = 0; d < depth; d++) fputs("  ", fp);
+}
+
+// Folds `src`, a value of `red`, into the row's elements from..to; `taps`, when
+// not 0, is the innermost reduce axis, run whole for one element before the next.
+// The few elements beside the padding (`edge`) stay a plain loop.
+// The innermost reduce axis's steps that run inside the row: all of them, or
+// `block` at a time in a loop over `_b<axis>`.
+typedef struct {
+  Term range;
+  u32  block;
+} RmuTaps;
+
+static void rmu_emit_taps_open(RmuTaps taps, FILE *fp, u32 depth) {
+  u32 aid = uop_range_axis_id(taps.range);
+  if (taps.block == 0) {
+    rmu_emit_range_open(taps.range, fp, depth, RMU_NO_OPT);
+    return;
+  }
+  rmu_indent(fp, depth);
+  fprintf(fp, "for (uint _t = 0; _t < %u; _t++) {\n", taps.block);
+  rmu_indent(fp, depth + 1);
+  fprintf(fp, "uint a%u = _b%u + _t;\n", aid, aid);
+}
+
+static void rmu_emit_row_loop(RmuRow const *row, Term red, char const *from, char const *to,
+                              Term src, RmuTaps taps, int edge, FILE *fp, u32 depth) {
+  u32  aid = uop_range_axis_id(row->range), kind = uop_reduce_kind(red);
+  int  mac = rmu_is_f32_mac(kind, DT_FP32, uop_reduce_src(red));
+  char acc[48];
+  snprintf(acc, sizeof acc, "_acc%u[a%u]", uop_reduce_axis(red, 0), aid);
+  if (edge) {
+    rmu_indent(fp, depth);
+    fputs("#pragma clang loop vectorize(disable) unroll(disable)\n", fp);
+  }
+  rmu_indent(fp, depth);
+  fprintf(fp, "for (uint a%u = %s; a%u < %s; a%u++) {\n", aid, from, aid, to, aid);
+  if (taps.range == 0) {
+    rmu_indent(fp, depth + 1);
+    rmu_emit_reduce_combine(acc, kind, DT_FP32, src, NULL, mac, fp);
+  } else {
+    rmu_indent(fp, depth + 1);
+    fprintf(fp, "float _acc = %s;\n", acc);
+    rmu_indent(fp, depth + 1);
+    fputs("#pragma clang loop unroll(full)\n", fp);
+    rmu_emit_taps_open(taps, fp, depth + 1);
+    rmu_indent(fp, depth + 2);
+    rmu_emit_reduce_combine("_acc", kind, DT_FP32, src, NULL, mac, fp);
+    rmu_indent(fp, depth + 1);
+    fputs("}\n", fp);
+    rmu_indent(fp, depth + 1);
+    fprintf(fp, "%s = _acc;\n", acc);
+  }
+  rmu_indent(fp, depth);
+  fputs("}\n", fp);
+}
+
+static void rmu_emit_row_init(RmuRow const *row, Term red, char const *from, char const *to,
+                              FILE *fp, u32 depth) {
+  u32 aid = uop_range_axis_id(row->range), name = uop_reduce_axis(red, 0);
+  rmu_indent(fp, depth);
+  fprintf(fp, "float _acc%u[%u];\n", name, uop_range_extent(row->range));
+  rmu_indent(fp, depth);
+  fprintf(fp, "for (uint a%u = %s; a%u < %s; a%u++) { _acc%u[a%u] = ", aid, from, aid, to, aid, name, aid);
+  rmu_emit_reduce_init(uop_reduce_kind(red), DT_FP32, fp);
+  fputs("; }\n", fp);
+}
+
+static void rmu_emit_closes(FILE *fp, u32 from, u32 to) {
+  while (from-- > to) {
+    rmu_indent(fp, from);
+    fputs("}\n", fp);
+  }
+}
+
+// Opens the loops of `red`'s axes and gives their depth; the steps of the
+// innermost one that run inside the row go to `taps`, where that is not NULL.
+static u32 rmu_emit_row_reduce_open(RmuRow const *row, Term red, RmuTaps *taps, FILE *fp, u32 depth) {
+  u32  n    = uop_reduce_n_axes(red), block = RMU_ROW_BLOCK;
+  Term last = uop_reduce_range(red, n - 1);
+  u32  ext  = uop_range_extent(last), aid = uop_range_axis_id(last);
+  while (kvar_extent_is_var(ext) ? block > 1 : ext % block != 0) block /= 2;
+  // A block would test the cuts of every step in it.
+  for (u32 i = 0; i < row->n_cuts; i++) {
+    if (rmu_term_uses_axis(row->bound[i], aid)) block = 1;
+  }
+  if (taps != NULL && (ext <= RMU_ROW_TAPS || block > 1)) {
+    *taps = (RmuTaps){ last, ext <= RMU_ROW_TAPS ? 0 : block };
+    n--;
+  }
+  for (u32 i = 0; i < n; i++) {
+    rmu_emit_range_open(uop_reduce_range(red, i), fp, depth++, RMU_NO_OPT);
+  }
+  if (taps != NULL && taps->block != 0) {
+    rmu_indent(fp, depth++);
+    fprintf(fp, "for (uint _b%u = 0; _b%u < %u; _b%u += %u) {\n", aid, aid, ext, aid, block);
+  }
+  return depth;
+}
+
+static Term rmu_reduce_gate(Term body, Term red);
+
+// The inner reduce over the row's elements from..to, then its sums into the outer.
+static void rmu_emit_row_nested(RmuRow const *row, char const *from, char const *to,
+                                FILE *fp, u32 depth) {
+  u32  aid  = uop_range_axis_id(row->range), d = depth;
+  Term gate = rmu_reduce_gate(row->inside, row->nested), zero = uop_const(DT_INT32, 0);
+  RmuTaps taps = {0}, none = {0};
+  if (row->n_cuts != 0) {
+    rmu_indent(fp, d++);
+    fprintf(fp, "if (%s < %s) {\n", from, to);
+  }
+  if (gate != 0 && !rmu_term_uses_axis(gate, aid)
+      && rmu_row_is_zero(uop_substitute(row->inside, &gate, &zero, 1))) {
+    rmu_indent(fp, d++);
+    fputs("if (", fp);
+    rmu_emit_term(gate, fp);
+    fputs(") {\n", fp);
+  }
+  rmu_emit_row_init(row, row->inner, from, to, fp, d);
+  u32 in = rmu_emit_row_reduce_open(row, row->inner, &taps, fp, d);
+  rmu_emit_row_loop(row, row->inner, from, to, uop_reduce_src(row->nested), taps, 0, fp, in);
+  rmu_emit_closes(fp, in, d);
+  snprintf(RMU_ACC_LANE_SUFFIX, sizeof RMU_ACC_LANE_SUFFIX, "[a%u]", aid);
+  rmu_emit_row_loop(row, row->red, from, to, row->inside, none, 0, fp, d);
+  RMU_ACC_LANE_SUFFIX[0] = '\0';
+  rmu_emit_closes(fp, d, depth);
+}
+
+static int rmu_emit_store_row(Term store, FILE *fp, u32 depth) {
+  RmuRow row;
+  if (RMU_TARGET != CG_TARGET_C || !rmu_store_row(store, &row)) return 0;
+  Term addr = heap_read(term_val(store) + 1), src = uop_reduce_src(row.red);
+  u32  ext  = uop_range_extent(row.range), n_out = 0, d = depth;
+  int  whole = row.piece != 0 || row.inner != 0;
+  Term out[RMU_MAX_RANGES];
+  RmuTaps taps = {0};
+  char const *lo = "_lo", *hi = "_hi";
+  char end[16];
+  snprintf(end, sizeof end, "%u", ext);
+  rmu_collect_ranges(addr, out, &n_out);
+  for (u32 i = 0; i < n_out; i++) {
+    if (out[i] != row.range) rmu_emit_range_open(out[i], fp, d++, RMU_NO_OPT);
+  }
+  rmu_emit_row_init(&row, row.red, "0", end, fp, d);
+  u32 in = rmu_emit_row_reduce_open(&row, row.red, whole ? NULL : &taps, fp, d);
+  if (row.piece != 0) rmu_emit_range_open(row.piece, fp, in++, RMU_NO_OPT);
+  if (row.n_cuts == 0) {
+    lo = "0";
+    hi = end;
+  } else {
+    // Every cut holds, for every tap, on [_lo, _hi).
+    rmu_indent(fp, in);
+    fprintf(fp, "int _lo = 0, _hi = %u, _b;\n", ext);
+    if (taps.range != 0) rmu_emit_taps_open(taps, fp, in);
+    for (u32 i = 0; i < row.n_cuts; i++) {
+      rmu_indent(fp, in + (taps.range != 0));
+      fputs(row.upper[i] ? "_b = " : "_b = 1 - ", fp);
+      rmu_emit_term(row.bound[i], fp);
+      fputs(row.upper[i] ? "; if (_b < _hi) { _hi = _b; }\n" : "; if (_lo < _b) { _lo = _b; }\n", fp);
+    }
+    if (taps.range != 0) rmu_emit_closes(fp, in + 1, in);
+    rmu_indent(fp, in);
+    fprintf(fp, "if (%u < _lo) { _lo = %u; }\n", ext, ext);
+    rmu_indent(fp, in);
+    fputs("if (_hi < _lo) { _hi = _lo; }\n", fp);
+  }
+  // Beside the cuts the value may add 0, which leaves a sum as it is.
+  int edges = row.n_cuts != 0 && !(row.zero && taps.range == 0);
+  if (edges) rmu_emit_row_loop(&row, row.red, "0", lo, src, taps, 1, fp, in);
+  if (row.inner != 0) {
+    rmu_emit_row_nested(&row, lo, hi, fp, in);
+  } else {
+    rmu_emit_row_loop(&row, row.red, lo, hi, row.inside, taps, 0, fp, in);
+  }
+  if (edges) rmu_emit_row_loop(&row, row.red, hi, end, src, taps, 1, fp, in);
+  rmu_emit_closes(fp, in, d);
+  rmu_emit_range_open(row.range, fp, d, RMU_NO_OPT);
+  rmu_indent(fp, d + 1);
+  fprintf(fp, "%s[", rmu_buf_name(heap_read(term_val(store) + 0)));
+  rmu_emit_term(addr, fp);
+  fputs("] = ", fp);
+  snprintf(RMU_ACC_LANE_SUFFIX, sizeof RMU_ACC_LANE_SUFFIX, "[a%u]", uop_range_axis_id(row.range));
+  rmu_emit_term(heap_read(term_val(store) + 2), fp);
+  RMU_ACC_LANE_SUFFIX[0] = '\0';
+  fputs(";\n", fp);
+  rmu_emit_closes(fp, d + 1, depth);
+  return 1;
+}
+
 // parent_idx[] of a reduce emitted at the top level.
 #define RMU_REDUCE_NO_PARENT 0xFFFFFFFFu
 
@@ -4499,6 +4966,7 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
 // and value; reduces in the value hoist their accumulators ahead of the store.
 static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
   if (term_tag(store) != TAG_UOP || term_ext(store) != UOP_STORE) return;
+  if (rmu_emit_store_row(store, fp, depth)) return;
   if (rmu_emit_store_reduce(store, fp, depth)) return;
   u64 loc = term_val(store);
   Term buf   = heap_read(loc + 0);
@@ -5157,6 +5625,17 @@ static void cg_emit_cpu_kvar_decls(Term root, FILE *fp) {
   fputs("  (void)kvar_vals;\n", fp);
 }
 
+// Late fast_idiv (tinygrad codegen/__init__.py:360, off upstream by
+// DISABLE_FAST_IDIV, helpers.py:249): constant div/mod of bounded indices
+// become a vectorizable multiply-shift.  C only: Metal miscompiles it.  A row
+// has none left along it, and its pieces are found by the plain division.
+static Term rmu_c_emit_root(Term root) {
+  RmuRow row;
+  if (root == 0 || rmu_store_row(root, &row)) return root;
+  UOpGraphRewriteRule rules[1] = { { "fast_idiv", uop_fast_idiv_rule } };
+  return uop_graph_rewrite(root, rules, 1, NULL);
+}
+
 // C99 kernel for the CPU JIT with explicit buffers (test-built kernels), in
 // the signature cpu/jit.c dlsyms: `void k(void *out_v, const void *const
 // *ins_v, unsigned n, const unsigned *in_numels, const unsigned *kvar_vals)`.
@@ -5208,14 +5687,7 @@ fn void cg_render_uop_kernel_c(Term root, const char *kernel_name,
   RMU_TARGET = CG_TARGET_C;
   RMU_C_ROOT  = root;
   RMU_C_LANES = rmu_dag_upcast_lanes(root);
-  // Late fast_idiv (tinygrad codegen/__init__.py:360, off upstream by
-  // DISABLE_FAST_IDIV, helpers.py:249): constant div/mod of bounded indices
-  // become a vectorizable multiply-shift.  C only: Metal miscompiles it.
-  Term emit_root = root;
-  if (root != 0) {
-    UOpGraphRewriteRule fi_rules[1] = { { "fast_idiv", uop_fast_idiv_rule } };
-    emit_root = uop_graph_rewrite(root, fi_rules, 1, NULL);
-  }
+  Term emit_root = rmu_c_emit_root(root);
   if (emit_root != 0 && term_tag(emit_root) == TAG_UOP) {
     u32 op = term_ext(emit_root);
     if (op == UOP_STORE)      rmu_emit_store(emit_root, fp, 1);
@@ -5350,14 +5822,7 @@ fn void cg_render_uop_kernel_c_root(Term root, const char *kernel_name,
   RMU_TARGET = CG_TARGET_C;
   RMU_C_ROOT  = root;
   RMU_C_LANES = rmu_dag_upcast_lanes(root);
-  // Late fast_idiv (tinygrad codegen/__init__.py:360, off upstream by
-  // DISABLE_FAST_IDIV, helpers.py:249): constant div/mod of bounded indices
-  // become a vectorizable multiply-shift.  C only: Metal miscompiles it.
-  Term emit_root = root;
-  if (root != 0) {
-    UOpGraphRewriteRule fi_rules[1] = { { "fast_idiv", uop_fast_idiv_rule } };
-    emit_root = uop_graph_rewrite(root, fi_rules, 1, NULL);
-  }
+  Term emit_root = rmu_c_emit_root(root);
   if (emit_root != 0 && term_tag(emit_root) == TAG_UOP) {
     u32 op = term_ext(emit_root);
     if (op == UOP_STORE)      rmu_emit_store(emit_root, fp, 1);

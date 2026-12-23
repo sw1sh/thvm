@@ -1854,6 +1854,7 @@ fn Term uop_const64(u32 dtype, u64 bits);
 fn int  uop_const_dtype_wide(u32 dtype);
 fn u64  uop_const_payload(Term t);
 fn int  uop_const_int(Term t, i64 *out);
+fn Term uop_substitute(Term root, Term const *from, Term const *to, u32 n);  // uop/substitute.c
 fn Term uop_index_const(i64 v);
 // REDUCE-node accessors (centralised so the heap layout can evolve
 // without touching every call site).  Caller passes a TAG_UOP cell with
@@ -1874,6 +1875,7 @@ fn Term uop_int_binary(u32 opcode, Term a, Term b);              // IADD/ISUB/IM
 fn Term uop_int_node(u32 opcode, Term a, Term b);                // the same node, not simplified
 fn Term uop_fast_idiv_rule(Term t, void *user);                  // late: x//c -> (x*m)>>s, x%c -> x-c*(x//c)
 fn Term uop_iwhere   (Term cond, Term then_v, Term else_v);
+fn Term uop_range    (u32 axis_id, u32 axis_type, u32 extent);
 fn int  uop_int_bounds(Term t, i64 *lo, i64 *hi);                 // tinygrad vmin/vmax; 0 = unknown
 fn u32  uop_src_count(Term t);                                    // the sources a rewrite reaches
 fn Term uop_src_at(Term t, u32 i);

@@ -402,6 +402,9 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
   int on_cpu = hand_opt_kernel_on_cpu(ke);
   if (on_cpu) {
     if (cpu_blas_takes(ke)) return 0;
+    // Not in tinygrad: a kernel the C renderer runs in rows takes no opts.
+    RmuRow row;
+    if (rmu_store_row(ke->cached_lift.store_root, &row)) return 0;
   } else if (!hand_opt_kernel_on_gpu(ke)) {
     return 0;
   }

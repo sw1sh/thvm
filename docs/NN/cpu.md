@@ -160,6 +160,30 @@ renderer.
   accumulators passes it, one of the two loops unrolls: the inner one,
   or the outer one if the inner length is a multiple of 4, as clang
   vectorizes such a loop itself.
+  Where an f32 sum or maximum reads consecutive elements along the
+  output's contiguous axis, the kernel runs that axis, the row,
+  innermost, over an array of accumulators (`rmu_emit_store_row`):
+  clang vectorizes the row, as no addition waits on another, and each
+  output still folds in the reduce's own order, so it keeps its bits.
+  A padding condition on the row splits it: the elements between `_lo`
+  and `_hi`, where every condition holds, load without one, and the few
+  beside them test it. An innermost reduce axis of at most 8 (a
+  convolution's kernel width) unrolls inside the row, and four steps at
+  a time of a longer one that no condition reads. The mean over the
+  rows of a 1024x1024 matrix takes 0.05 ms, 1.1 before, and a training
+  step of padded 3x3 convolutions of 64 channels 308 ms, 511 before.
+  tinygrad has no such form. A kernel in rows takes no hand-coded opts
+  (`rmu_store_row` decides); rows under 8 or over 16384 elements, other
+  dtypes and split axes keep the other forms.
+  The gradient of a convolution with respect to its input is a sum of
+  sums, over the window positions and over the output channels. Each
+  gets an array, so both run along the row, from 32 channels on; for
+  fewer the array costs more than it saves. The position that a window
+  gives an element is a quotient and a remainder by the padded window
+  length, and both step at most once in a row: the row falls into
+  pieces (`rmu_row_split_quotient`), in each of which the quotient is
+  fixed and the remainder counts up. Where a condition makes a SUM add
+  0, the row skips those elements.
 - [render_metal.c](../../src/codegen/render_metal.c): `cg_emit_metal`
   and `cg_emit_tile_metal`. Lifts every accepted kernel shape
   (matmul, conv2d_flat, elementwise, reduce, movement-fused) to a
