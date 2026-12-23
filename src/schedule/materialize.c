@@ -638,12 +638,23 @@ fn void materialized_loc_clear(void) {
   xpass_shared_tid_reset();
 }
 
+// A tensor made after `tid` names its buffer.
+fn int ten_buf_retaken(u32 tid) {
+  for (u32 i = tid + 1; i < TENS_NEXT; i++) {
+    if (TENS[i].buf_id == TENS[tid].buf_id && TENS[i].backend == TENS[tid].backend) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // Free this realize's fp8 -> bf16 cast transients: their one reader, a matmul
 // reduce, has fired, but the kloc+0 TAG_TEN cell would make
 // mark_heap_rooted_preserve keep the buffer every later realize.  Zero the
 // kloc+0 and pin cells and decref the buffer (Metal buffers only).  Skipped
 // during a JIT capture, whose pins keep replay-read buffers; result_tid is
-// never freed.
+// never freed, nor a buffer the memory planner has since given to a later
+// output: that TenDesc holds its one reference now.
 fn void thvm_free_fp8_transients(u32 result_tid) {
   if (jit_is_capturing()) {
     FP8_TRANSIENT_LEN = 0;
@@ -661,7 +672,9 @@ fn void thvm_free_fp8_transients(u32 result_tid) {
     if (tid == 0 || tid >= TENS_NEXT || tid == result_tid) continue;
     u32 bid = TENS[tid].buf_id;
     if (bid == 0) continue;
-    if (TENS[tid].backend == &METAL_BACKEND) thvm_metal_buf_decref_one(bid);
+    if (TENS[tid].backend != &METAL_BACKEND) continue;
+    if (METAL_BACKEND.buf_refcount(bid) == 1 && ten_buf_retaken(tid)) continue;
+    thvm_metal_buf_decref_one(bid);
   }
   FP8_TRANSIENT_LEN = 0;
 }
