@@ -89,7 +89,12 @@ boundaries.
 
 The unified rangeify walk then writes one `UOP_BUFFERIZE` term and
 one store root per boundary (`rangeify_unified_store_root_at`), which
-the lift reads.
+the lift reads.  A consumer reads a boundary through a `UOP_INDEX`, one
+index per axis (tinygrad's `STAGE.index(*src_rngs)`,
+`schedule/indexing.py:93`).  Emission turns it into an `INDEX_E` of a
+kernel input at the row-major address of those indices, or, when the
+boundary became no kernel, into its value with each closed range
+replaced by the index of its axis.
 
 A pending write, `ASSIGN(dst, src)`, is no boundary: wnf fires it
 (`interact_assign`) once its src is a tensor.  Before the classifier

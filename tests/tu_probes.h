@@ -74,6 +74,12 @@ static Term rangeify_unified_subst_at(u32 node_idx) {
   return RU_SUBST[node_idx];
 }
 
+// Bit i: axis i is closed in the node's BUFFERIZE.
+static u32 rangeify_unified_axes_mask_at(u32 node_idx) {
+  if (node_idx >= RU_MAX_NODES) return 0;
+  return RU_REALIZE_MAP[node_idx].axes_mask;
+}
+
 static u32 rangeify_unified_last_bufferizes_emitted(void) {
   return RU_LAST_BUFFERIZES_EMITTED;
 }

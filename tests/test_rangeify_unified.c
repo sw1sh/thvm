@@ -132,11 +132,10 @@ int main(void) {
   CHECK(counter_after >= 2);
 
   // (f) For a realized boundary, RU_SUBST holds the bare UOP_BUFFERIZE
-  // Term (non-zero, non-passthrough).  ru_rewrite_subtree wraps each
-  // downstream consumer with uop_index_e(BUFFERIZE, consumer_in_addr)
-  // (see rangeify_unified.c:~1796); that wrapping happens per-consumer,
-  // not in RU_SUBST itself.  Mirror: tinygrad/schedule/indexing.py:78
-  // (`BUFFERIZE.index(*consumer_ranges)`).
+  // Term (non-zero, non-passthrough).  Each consumer reads it as
+  // INDEX(BUFFERIZE, its in_rngs) (ru_rewrite_child, tinygrad's
+  // schedule/indexing.py:93); that wrapping happens per consumer, not in
+  // RU_SUBST itself.
   TEST_BEGIN("unified-rangeify/substitute-is-bufferize");
   Term s = rangeify_unified_subst_at(bufferize_info_find(term_val(sum2)));
   CHECK(s != 0);
@@ -207,8 +206,8 @@ int main(void) {
   CHECK_EQ(term_ext(r1), UOP_RANGE);
   // The stats counter ticks: at least one BUFFERIZE emitted.
   CHECK(rangeify_unified_last_bufferizes_emitted() >= 1);
-  // The substitute IS the BUFFERIZE term (consumers wrap with INDEX_E
-  // per-use in ru_rewrite_subtree).
+  // The substitute IS the BUFFERIZE term (each consumer's INDEX wraps it in
+  // ru_rewrite_child).
   Term hsub = rangeify_unified_subst_at(hsum_idx);
   CHECK_EQ(term_tag(hsub), TAG_UOP);
   CHECK_EQ(term_ext(hsub), UOP_BUFFERIZE);

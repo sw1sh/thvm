@@ -197,6 +197,9 @@ static Term uop_graph_rebuild_with_srcs(Term t, const Term *srcs) {
     case UOP_INDEX_E:
       return uop_index_e(srcs[0], srcs[1]);
 
+    case UOP_INDEX:
+      return uop_index(srcs[0], uop_index_n(t), srcs + 1);
+
     // Unreachable (arity 0: no source can change), kept for a total rebuild.
     case UOP_RANGE: {
       u32 axis_id   = (u32)term_val(heap_read(loc + 0));

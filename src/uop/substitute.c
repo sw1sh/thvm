@@ -4,7 +4,8 @@
 // stack, so a shared subtree is rewritten once and depth is unbounded.
 
 // The Term sources a rewrite reaches: uop_arity's children, plus a BUFFERIZE's
-// closed ranges, a kernel REDUCE's ranges and an AFTER's two cells.  Fatal on an
+// closed ranges, an INDEX's indices, a kernel REDUCE's ranges and an AFTER's two
+// cells.  Fatal on an
 // opcode with no case, so a new one cannot be skipped silently.
 fn u32 uop_src_count(Term t) {
   if (term_tag(t) != TAG_UOP) {
@@ -17,6 +18,8 @@ fn u32 uop_src_count(Term t) {
       return 0;
     case UOP_BUFFERIZE:
       return 1 + (u32)term_val(heap_read(term_val(t) + 3));
+    case UOP_INDEX:
+      return 1 + uop_index_n(t);
     case UOP_AFTER:
       return 2;
     case UOP_REDUCE:
@@ -45,10 +48,17 @@ fn Term uop_src_at(Term t, u32 i) {
   if (term_ext(t) == UOP_BUFFERIZE && i > 0) {
     return heap_read(loc + 3 + i);
   }
+  if (term_ext(t) == UOP_INDEX && i > 0) {
+    return uop_index_at(t, i - 1);
+  }
   if (term_ext(t) == UOP_REDUCE && i > 0) {
     return uop_reduce_slot(t, i - 1);
   }
   return heap_read(loc + i);
+}
+
+fn u32 uop_operand_count(Term t) {
+  return term_ext(t) == UOP_INDEX ? uop_src_count(t) : uop_arity((u8)term_ext(t));
 }
 
 static Term uop_substitute_rebuild(Term t, Term const *srcs) {

@@ -88,6 +88,17 @@ int main(void) {
   CHECK(uop_const_int(wc, &wv));
   CHECK_EQ(wv, (i64)((5ULL << 32) | 7));
 
+  TEST_BEGIN("gc-node-size/index-keeps-every-axis");
+  Term irs[2] = { uop_range(0, KAX_LOOP, 3), uop_range(1, KAX_LOOP, 5) };
+  Term ist    = uop_bufferize_new(uop_const(DT_FP32, 7), UOP_SCOPE_GLOBAL, 1, 2, irs);
+  Term ixs[2] = { uop_const(DT_INT32, 2), irs[1] };
+  Term ic     = collect_one(uop_index(ist, 2, ixs), 0);
+  CHECK_EQ(term_ext(ic), UOP_INDEX);
+  CHECK_EQ(uop_index_n(ic), 2);
+  CHECK_EQ(term_ext(heap_read(term_val(ic))), UOP_BUFFERIZE);
+  CHECK_EQ(term_val(heap_read(term_val(uop_index_at(ic, 0)))), 2);
+  CHECK_EQ(uop_range_extent(uop_index_at(ic, 1)), 5);
+
   // Loc 0 reads as "none" (an unbound book binder, assign_fire_claim), so no
   // node may live there: not the first allocation, nor the first cell a
   // collection evacuates into the lower semi-space.

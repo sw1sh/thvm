@@ -37,7 +37,7 @@ static int has_raw_leaf(Term t, u32 depth) {
   }
   u32 op  = term_ext(t);
   u64 loc = term_val(t);
-  if (op == UOP_BUFFERIZE) {
+  if (op == UOP_BUFFERIZE || op == UOP_INDEX) {
     return 1;
   }
   u8 ar = (op == UOP_AFTER) ? 2 : uop_arity((u8)op);
@@ -272,8 +272,7 @@ static void test_unified_rewrite_every_store(void) {
   Term valid  = in_range(iv, SV);
   Term t_addr = lin2(uop_iwhere(valid, iv, kh_i32(0)), SD, ed);
   Term old    = uop_index_e(out, t_addr);
-  Term two    = uop_index_e(uop_bufferize_new(kh_f32(2.0f), UOP_SCOPE_GLOBAL, 1, 0, NULL),
-                            kh_i32(0));
+  Term two    = uop_index(uop_bufferize_new(kh_f32(2.0f), UOP_SCOPE_GLOBAL, 1, 0, NULL), 0, NULL);
   Term sv     = uop_binary(UOP_MUL, uop_index_e(ten_of(src_tid), lin2(e, SD, ed)), two);
   Term root   = uop_after(uop_store(out, t_addr,
                                     uop_iwhere(valid, uop_binary(UOP_ADD, old, sv), old)),

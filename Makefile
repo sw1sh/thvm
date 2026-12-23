@@ -131,6 +131,7 @@ TESTS := \
   $(BIN)/test_extern_pin \
   $(BIN)/test_bufferize_classify \
   $(BIN)/test_rangeify_unified \
+  $(BIN)/test_rangeify_index \
   $(BIN)/test_expand_shared_view \
   $(BIN)/test_nn_conv \
   $(BIN)/test_nn_ops \

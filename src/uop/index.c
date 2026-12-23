@@ -1,5 +1,5 @@
 // The symbolic address layer: RANGE leaves, integer ops, IWHERE, the INVALID
-// pad-mask sentinel, INDEX_E (buffer + address) and BUFFERIZE.  All hash-cons,
+// pad-mask sentinel, INDEX_E (buffer + address), BUFFERIZE and its INDEX.  All hash-cons,
 // as movement lowering rebuilds the same address trees for each consumer.
 
 // Heap layout: [NUM(axis_id), NUM(axis_type), NUM(extent)], axis_type a KAX_*.
@@ -152,6 +152,40 @@ fn Term uop_bufferize_new(Term value, u32 addrspace, u32 removable,
   Term t = term_new(0, TAG_UOP, UOP_BUFFERIZE, loc);
   uop_mov_insert(key, t);
   return t;
+}
+
+// Heap layout: [stage, NUM(n), idx_0 .. idx_{n-1}].
+fn Term uop_index(Term stage, u32 n, Term const *idx) {
+  if (n > MAX_DIM) {
+    thvm_fatal("uop_index: more than MAX_DIM indices");
+  }
+  u32 args[3 + 2 * MAX_DIM] = { (u32)stage, (u32)(stage >> 32), n };
+  for (u32 i = 0; i < n; i++) {
+    args[3 + 2 * i + 0] = (u32)idx[i];
+    args[3 + 2 * i + 1] = (u32)(idx[i] >> 32);
+  }
+  u64  key = uop_mov_hash(UOP_INDEX, 0, args, 3 + 2 * n);
+  Term hit = uop_mov_lookup(key);
+  if (hit != 0) {
+    return hit;
+  }
+  u64 loc = heap_alloc(2 + n);
+  heap_set(loc + 0, stage);
+  heap_set(loc + 1, term_new(0, TAG_NUM, DT_INT32, n));
+  for (u32 i = 0; i < n; i++) {
+    heap_set(loc + 2 + i, idx[i]);
+  }
+  Term t = term_new(0, TAG_UOP, UOP_INDEX, loc);
+  uop_mov_insert(key, t);
+  return t;
+}
+
+fn u32 uop_index_n(Term t) {
+  return (u32)term_val(heap_read(term_val(t) + 1));
+}
+
+fn Term uop_index_at(Term t, u32 i) {
+  return heap_read(term_val(t) + 2 + i);
 }
 
 fn Term uop_bufferize_value(Term b) {

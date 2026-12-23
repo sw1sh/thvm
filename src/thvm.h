@@ -491,7 +491,13 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
 // Ops.CONTIGUOUS_BACKWARD, mixin/gradient.py:68).  Heap = [src].  materialize
 // strips it with DETACH (materialize_strip_detach).
 #define UOP_CONTIGUOUS_BACKWARD 47
-// 48-50: unassigned.
+// A scheduled read of a STAGE: heap = [bufferize, NUM(n), idx_0 .. idx_{n-1}],
+// one index per axis of the staged value (tinygrad's Ops.INDEX,
+// schedule/indexing.py:93).  pm_apply_rangeify builds it and kernel emission
+// turns it into an INDEX_E, so no kernel holds one; uop_arity counts it as a
+// leaf, and a walker that must see its indices takes uop_operand_count.
+#define UOP_INDEX       48
+// 49, 50: unassigned.
 // UOP_COPY: lazy device transfer.  Heap = [src, NUM(device+1)] (arity 1,
 //   src is the only child; the trailing NUM holds the EXPLICIT target
 //   device, device+1 so generic=-1 stores as 0).  The COPY carries src's
@@ -1919,6 +1925,7 @@ fn Term uop_iwhere   (Term cond, Term then_v, Term else_v);
 fn int  uop_int_bounds(Term t, i64 *lo, i64 *hi);                 // tinygrad vmin/vmax; 0 = unknown
 fn u32  uop_src_count(Term t);                                    // the sources a rewrite reaches
 fn Term uop_src_at(Term t, u32 i);
+fn u32  uop_operand_count(Term t);                                // uop_arity's sources, plus an INDEX's
 
 // === Movement-op range swizzlers ===
 // RESHAPE handler. Maps consumer's `out_rngs` (rank = out_ndim, with extents

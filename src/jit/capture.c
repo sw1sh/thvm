@@ -997,6 +997,15 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
       break;
     }
 
+    case UOP_INDEX: {
+      u32 n = uop_src_count(t);
+      h = uop_content_mix(h, (u64)n);
+      for (u32 i = 0; i < n; i++) {
+        h = uop_content_mix(h, uop_content_hash_rec(uop_src_at(t, i), depth + 1));
+      }
+      break;
+    }
+
     // Movement ops [src, NUM(ndim), payload]: ndim payload NUMs, or 2*ndim
     // for PAD and SHRINK.
     case UOP_RESHAPE: case UOP_EXPAND: case UOP_PERMUTE:

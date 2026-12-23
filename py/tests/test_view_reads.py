@@ -4,7 +4,7 @@ Several views of one buffer share the first view's input slot.  A one-element BU
 CONST(0), since the unified address can run past the element; a slot bound to an offset view's
 raw buffer instead reads the view's own address with its ranges at 0, or x[2:3] * 3 read x[0] and
 x[0:1] + x[2:3] read x[0] twice.  A partly realized producer (one closed axis) read at a bare
-RANGE binds its closed range through the per-axis side table: the address also spans the open
+RANGE binds its closed range to the index of that axis: a flat address also spans the open
 axes, and L[0:1] + L[1:2] of a lazy 2-D L bound the row to the column range.  A realized PAD
 stages its guarded value, so a consumer that inlines it reads 0 past the kept window rather than
 the folded INVALID address.  And tinygrad's broadcast of 1 against 0 is 0, the gradient of a
@@ -12,6 +12,10 @@ leaf with respect to itself is the seed, and an EXPAND from 1 to 0 sums to zeros
 pad's gradient sums broadcast edges whose reduce axis the inline drops: the repair after it is
 tinygrad's reduce_unparented, a SUM times its extent; and a no-op SHRINK passes its gradient
 through, where its zero-width PAD inverse hit that same reduce.
+
+A broadcast reduction read by two readers at different indices is one buffer read twice, each time
+at its own reader's index: with m a broadcast row maximum, m @ m read both factors at one of them,
+and m @ (x * m) stopped with a stranded range.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_view_reads.py -q
 """
@@ -86,6 +90,18 @@ class TestViewReads(unittest.TestCase):
         c = x.cat(x.shrink(((0, 1), (0, 1), (0, 5), (4, 5))).expand(1, 1, 5, 2), dim=3)
         Tensor._from_term(_TH.shrink(c.term, [0, 1, 0, 1, 0, 5, 0, 7]), c.dtype, c.shape).sum().backward()
         np.testing.assert_equal(x.grad.numpy()[0, 0, 0], [1, 1, 1, 1, 3])
+
+    def test_broadcast_reduction_read_at_two_indices(self):
+        a = np.random.default_rng(0).standard_normal((4, 4)).astype(np.float32)
+        x = Tensor(a).realize()
+        m = x.max(axis=1, keepdim=True).expand(4, 4)
+        w = np.broadcast_to(a.max(1, keepdims=True), (4, 4))
+        for got, want in (((m @ m).sum(axis=0), (w @ w).sum(0)),
+                          ((m @ x).sum(axis=1), (w @ a).sum(1)),
+                          (m @ (x * m), w @ (a * w)),
+                          ((((x @ m) * m).sum(axis=1)), ((a @ w) * w).sum(1)),
+                          ((x * (m @ x)).sum(axis=1), (a * (w @ a)).sum(1))):
+            np.testing.assert_allclose(got.numpy(), want, rtol=1e-5)
 
 
 if __name__ == "__main__":

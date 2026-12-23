@@ -32,9 +32,9 @@ static int rc_axis_visit(UOpWalk *w, Term n, u32 aid) {
     default:
       break;
   }
-  u8 ar = uop_arity(term_ext(n));
-  for (u8 i = 0; i < ar; i++) {
-    uop_walk_push(w, heap_read(loc + i));
+  u32 ns = uop_operand_count(n);
+  for (u32 i = 0; i < ns; i++) {
+    uop_walk_push(w, uop_src_at(n, i));
   }
   return 0;
 }
@@ -293,7 +293,7 @@ fn Term uop_reduce_arange_collapse(Term root) {
 
 // The same plus pm_load_collapse (codegen/simplify.py:153-157), which tinygrad
 // runs in codegen: it rewrites load addresses, so it waits for the walker
-// rewrite, whose per-axis table is keyed by the INDEX_E nodes rangeify built.
+// rewrite, which builds them from the INDEX nodes.
 fn Term uop_reduce_load_collapse(Term root) {
   static int load = 1;
   if (root == 0) return root;

@@ -8,6 +8,7 @@ fn u8 uop_arity(u8 op) {
     case UOP_RANGE:    // heap = [NUM(axis_id), NUM(axis_type), NUM(extent)]
     case UOP_INVALID:  // heap = [NUM(0)] sentinel
     case UOP_DEFINE_VAR:  // heap = [NUM(packed_extent)]
+    case UOP_INDEX:       // a scheduled read: uop_operand_count sees its sources
       return 0;
     // OPT = [target, NUM(kind), NUM(factor)].
     case UOP_OPT:
@@ -343,10 +344,10 @@ fn int term_dtype_in(Term t, u32 env_id, u32 *out) {
       Term src0 = heap_read(loc);
       return term_dtype_in(src0, env_id, out);
     }
-    // INDEX_E has its buffer's dtype.  The f32 default would trip
+    // An INDEX or INDEX_E has its buffer's dtype.  The f32 default would trip
     // uop_bitcast's itemsize check when graph_rewrite rebuilds a sub-32-bit
     // BITCAST over it (f16 -> u16, fp8 -> u8).
-    if (op == UOP_INDEX_E) {
+    if (op == UOP_INDEX || op == UOP_INDEX_E) {
       Term buf = heap_read(loc + 0);
       return term_dtype_in(buf, env_id, out);
     }
