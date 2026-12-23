@@ -127,6 +127,14 @@ floor is 0.1% of the fastest fire, the 99th percentile 3.4%, the largest
 12.4%. On `test_kernel_floor`'s kernels the floors are 15.2 us against 82
 to 126 us for the adds, 53.3 us against 1.1 ms for the reduction.
 
+On an A100 (80 GB, `THVM_CUDA_GPU_TIME=1`) the Python tests, a training
+step and a BEAM search give 10,196 rows, 974 with a nonzero floor, and none
+is marked: the median floor is 0.3% of the fastest fire, the 99th
+percentile 11.6%, the largest 27.8% (`x + 1` over 67,108,864 floats: 97 us
+of memory traffic against 349 us). Only the wall time of a launch that had
+failed ever beat a floor, so a failed launch is now an error, not a
+measurement.
+
 ## Pruning
 
 `kautotune_bench_seq` applies a candidate's opts, computes its floor, and
@@ -138,9 +146,12 @@ On one CPU core the candidates of a kernel share its floor unless their
 route changes. A 512x512x512 matmul runs through BLAS (floor 0) in 800 us;
 its UPCAST candidates leave BLAS for the JIT, where the floating-point
 term alone is 975 us, so BEAM=2 skips all four without compiling them. On
-CUDA the floor also grows as a candidate's grid occupies fewer SMs, which
-is where pruning should matter most; it has not yet been measured on a
-GPU.
+CUDA the floor also grows as a candidate's grid occupies fewer SMs, but on
+an A100 pruning has nothing to skip: with every candidate measured, the 920
+candidates of BEAM=2 over matmuls, convolutions, reductions and elementwise
+kernels ran at 4 times their floor or slower, and no floor passed the best
+time of its kernel. A floor that prunes there needs a tighter model than
+the five terms (launch cost, latency, partly filled warps).
 
 ## What is trusted
 
@@ -164,8 +175,9 @@ from it.
   bandwidth per level) would bound traffic beyond each level and tighten
   the floor of large kernels by an order of magnitude; the bandwidths would
   then be measured hypotheses rather than vendor ceilings.
-- The CUDA record follows the vendors' figures and has not been checked
-  against measured times; the profile's `!` column is the check to run.
+- The CUDA record follows the vendors' figures and has been checked against
+  measured times on one device, an A100; on another, the profile's `!`
+  column is the check to run.
 - Metal kernels, BLAS calls and custom programs have floor 0.
 
 ## Reproducing
