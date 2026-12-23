@@ -64,6 +64,8 @@ fn int cuda_device_sm(void);
 #endif
 
 // Defined in uop/dag_scan.c, which the unity build includes after this file.
+int uop_dag_extract_matmul_strides_from_addr(Term addr, u32 red_axis_id, u32 *out_red_coeff,
+                                             u32 *out_other_coeff, u32 *out_other_axis_id);
 static int udg_classify_matmul_store(Term store, u32 *out_k_extent,
                                      Term *out_a_idx, Term *out_b_idx,
                                      u32 *out_unit_axis);
@@ -1888,6 +1890,64 @@ static int rmu_tc_pick_tile_cuda(u32 m_extent, u32 n_extent, u32 k_extent,
   return 1;
 }
 
+// The element type of a WMMA a or b fragment, a 16-bit float: fp16 on sm_70+,
+// bf16 on sm_80+.  NULL for an operand no fragment takes.
+static const char *rmu_cuda_wmma_elem(u32 dt) {
+  return dt == DT_FP16                       ? "half"
+       : dt == DT_BF16 && RMU_CUDA_SM >= 80  ? "__nv_bfloat16"
+       :                                       NULL;
+}
+
+// The tile of a CUDA matmul that rmu_emit_matmul_tc_tiled_cuda renders, one
+// block of local_m * local_n * 32 threads per output tile: 1 with the tile, M
+// and N, or 0 when `root` (uop_recognise_tc_parallel's) renders otherwise.  The
+// declared __launch_bounds__, the body and the launch (cuda_launch_shape) all
+// decide here: CUDA refuses a launch past the declared bound.
+static int rmu_cuda_tc_tile(Term root, RmuTcTile *tile, u32 *m, u32 *n) {
+  if (term_tag(root) != TAG_UOP || term_ext(root) != UOP_STORE) return 0;
+  Term buf_c  = heap_read(term_val(root) + 0);
+  Term addr_c = heap_read(term_val(root) + 1);
+  Term value  = heap_read(term_val(root) + 2);
+  if (term_tag(value) != TAG_UOP || term_ext(value) != UOP_OPT
+      || uop_opt_kind(value) != UOP_OPT_TC) {
+    return 0;
+  }
+  // M and N on the grid (they are the only GLOBAL axes of a 2-D matmul).
+  u32 ids[MAX_AXES], types[MAX_AXES], exts[MAX_AXES];
+  u32 n_axes = uop_dag_collect_axes(root, ids, types, exts, MAX_AXES), n_glob = 0;
+  for (u32 i = 0; i < n_axes; i++) n_glob += types[i] == KAX_GLOBAL;
+  if (n_glob != 2) return 0;
+  Term red = uop_opt_target(value);
+  // The shape probes decline a TC value, so probe an unwrapped STORE.
+  Term bare = uop_store(buf_c, addr_c, red);
+  Term a = 0, b = 0;
+  u32 k = 0, unit = 0;
+  if (!udg_classify_matmul_store(bare, &k, &a, &b, &unit) || unit != 0 || a == 0 || b == 0
+      || !uop_matmul_mn_axes(bare, NULL, m, NULL, n) || uop_reduce_n_axes(red) != 1) {
+    return 0;
+  }
+  if (rmu_cuda_wmma_elem(uop_buffer_dtype(heap_read(term_val(a)))) == NULL
+      || rmu_cuda_wmma_elem(uop_buffer_dtype(heap_read(term_val(b)))) == NULL) {
+    return 0;
+  }
+  // A packed and untransposed, B packed (or transposed, any row stride), C packed.
+  u32 k_ax = uop_reduce_axis(red, 0);
+  u32 ak, am, m_ax, bk, bn, n_ax, cn, cm, c_ax;
+  if (!uop_dag_extract_matmul_strides_from_addr(heap_read(term_val(a) + 1), k_ax, &ak, &am, &m_ax)
+      || !uop_dag_extract_matmul_strides_from_addr(heap_read(term_val(b) + 1), k_ax, &bk, &bn, &n_ax)
+      || !uop_dag_extract_matmul_strides_from_addr(addr_c, n_ax, &cn, &cm, &c_ax)) {
+    return 0;
+  }
+  if (ak != 1 || am != k || !((bn == 1 && bk == *n) || bk == 1)
+      || cn != 1 || cm != *n || c_ax != m_ax) {
+    return 0;
+  }
+  u32 dt_c = uop_buffer_dtype(buf_c);
+  return rmu_tc_pick_tile_cuda(*m, *n, k, dt_c == DT_BF16 || dt_c == DT_FP16, tile);
+}
+// The tile of the kernel being rendered; local_m 0 when it has none.
+static RmuTcTile RMU_CUDA_TILE;
+
 // CUDA port of rmu_emit_matmul_tc_tiled: warps stage each K-block of A and B
 // in __shared__ (a transposed B n-major, loaded col_major); a 16-bit C goes
 // through a per-warp float scratch, as store_matrix_sync cannot narrow.
@@ -2607,8 +2667,10 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
   // whose N axis is not unit-stride goes to the scalar accumulator.
   if (batch_axis_id != 0xFFFFFFFFu && c_n != 1) return 0;
 
-  // CUDA WMMA: 16x16x16 fp32-accumulate fragments need M, N, K % 16.
+  // CUDA WMMA: 16x16x16 fp32-accumulate fragments need M, N, K % 16.  No WMMA
+  // path renders an epilogue.
   if (RMU_TARGET == CG_TARGET_CUDA) {
+    if (epilogue_value != 0) return 0;
     if ((m_extent % 16) != 0 || (n_extent % 16) != 0
         || (k_extent % 16) != 0) {
       return 0;
@@ -2620,40 +2682,21 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
       char const *e = getenv("THVM_TC_BATCHED");
       if (e && e[0] == '0') return 0;
     }
-    // WMMA a/b fragments need a 16-bit float source: fp16 on sm_70+, bf16 on
-    // sm_80+; f32 operands would not compile, so they bail.
-    const char *a_elem, *b_elem;
-    {
-      u32 dt_a = uop_buffer_dtype(buf_a);
-      u32 dt_b = uop_buffer_dtype(buf_b);
-      if (dt_a == DT_FP16)      a_elem = "half";
-      else if (dt_a == DT_BF16 && RMU_CUDA_SM >= 80) a_elem = "__nv_bfloat16";
-      else return 0;
-      if (dt_b == DT_FP16)      b_elem = "half";
-      else if (dt_b == DT_BF16 && RMU_CUDA_SM >= 80) b_elem = "__nv_bfloat16";
-      else return 0;
-    }
+    const char *a_elem = rmu_cuda_wmma_elem(uop_buffer_dtype(buf_a));
+    const char *b_elem = rmu_cuda_wmma_elem(uop_buffer_dtype(buf_b));
+    if (a_elem == NULL || b_elem == NULL) return 0;
     u32 dt_c = uop_buffer_dtype(buf_c);
-    // The tiled path needs an untransposed A and M, N both GLOBAL, so each
-    // block owns one output tile of the (M/tile_m)*(N/tile_n) launch.
-    {
-      int m_par_c = (m_axis_type == 5 /* KAX_GLOBAL */);
-      int n_par_c = (n_axis_type == 5 /* KAX_GLOBAL */);
-      int c_is_bf = (dt_c == DT_BF16 || dt_c == DT_FP16);
-      RmuTcTile tile;
-      if (batch_axis_id == 0xFFFFFFFFu && !a_trans && m_par_c && n_par_c
-          && rmu_tc_pick_tile_cuda(m_extent, n_extent, k_extent, c_is_bf, &tile)) {
-        char a_nm[24], b_nm[24], c_nm[24];
-        snprintf(a_nm, sizeof(a_nm), "%s", rmu_buf_name(buf_a));
-        snprintf(b_nm, sizeof(b_nm), "%s", rmu_buf_name(buf_b));
-        snprintf(c_nm, sizeof(c_nm), "%s", rmu_buf_name(buf_c));
-        for (u32 d = 0; d < depth; d++) fputs("  ", fp);
-        fputs("/* TC WMMA matmul (nvcuda::wmma 16x16x16) -- tiled */\n", fp);
-        rmu_emit_matmul_tc_tiled_cuda(a_nm, b_nm, c_nm, n_extent, k_extent,
-                                      tile, a_elem, b_elem, dt_c, b_trans,
-                                      ldb, fp, depth);
-        return 1;
-      }
+    if (RMU_CUDA_TILE.local_m != 0) {
+      char a_nm[24], b_nm[24], c_nm[24];
+      snprintf(a_nm, sizeof(a_nm), "%s", rmu_buf_name(buf_a));
+      snprintf(b_nm, sizeof(b_nm), "%s", rmu_buf_name(buf_b));
+      snprintf(c_nm, sizeof(c_nm), "%s", rmu_buf_name(buf_c));
+      for (u32 d = 0; d < depth; d++) fputs("  ", fp);
+      fputs("/* TC WMMA matmul (nvcuda::wmma 16x16x16) -- tiled */\n", fp);
+      rmu_emit_matmul_tc_tiled_cuda(a_nm, b_nm, c_nm, n_extent, k_extent,
+                                    RMU_CUDA_TILE, a_elem, b_elem, dt_c, b_trans,
+                                    ldb, fp, depth);
+      return 1;
     }
     // A fragment's transpose is its declared row_major / col_major layout; a
     // transposed operand loads col_major with the same leading dim.
@@ -5035,7 +5078,7 @@ fn void cg_render_uop_kernel_c_root(Term root, const char *kernel_name,
 }
 
 // 1 if a RANGE in `t` is KAX_GROUP_REDUCE, for RMU_HAS_GROUP_REDUCE: the grid
-// axes decode from `tg`, as cuda_dag_dispatch_shape launches one block per
+// axes decode from `tg`, as cg_dag_launch_shape launches one block per
 // grid-axis tuple.
 static int rmu_dag_has_group_reduce(Term t) {
   if (term_tag(t) != TAG_UOP) return 0;
@@ -5072,8 +5115,7 @@ fn void cg_render_uop_kernel_cuda_root(Term root, const char *kernel_name,
   if (fp == NULL) fp = stderr;
   if (kernel_name == NULL) kernel_name = "uop_kernel";
   // Stamp a TC matmul's M and N KAX_GLOBAL (K, M, N multiples of 8), as
-  // render_metal.c does; cuda_tc_tile_dispatch_shape repeats this to size the
-  // launch.
+  // render_metal.c does; cuda_launch_shape repeats this to size the launch.
   root = uop_recognise_tc_parallel(root);
   u32      n_inputs  = 0;
   RmuSlots slots     = rmu_slots_open(root, &n_inputs);
@@ -5087,6 +5129,10 @@ fn void cg_render_uop_kernel_cuda_root(Term root, const char *kernel_name,
 #else
   RMU_CUDA_SM = 0;
 #endif
+  u32 tile_m = 0, tile_n = 0;
+  if (!rmu_cuda_tc_tile(root, &RMU_CUDA_TILE, &tile_m, &tile_n)) {
+    memset(&RMU_CUDA_TILE, 0, sizeof(RMU_CUDA_TILE));
+  }
   RMU_HAS_GROUP_REDUCE = rmu_dag_has_group_reduce(root);
   rmu_group_local_dims(root, &RMU_GROUP_EXTENT, &RMU_GROUP_LOCAL_TOTAL);
   // Elementwise kernels use the half/bf16 types too.
@@ -5114,7 +5160,7 @@ fn void cg_render_uop_kernel_cuda_root(Term root, const char *kernel_name,
   fputs("\n__device__ ", fp);
   fputs(THVM_THREEFRY_SRC, fp);
   fputs("\n", fp);
-  // __launch_bounds__ from the LOCAL extents, the block cuda_dag_dispatch_shape
+  // __launch_bounds__ from the LOCAL extents, the block cg_dag_launch_shape
   // launches, so nvcc sizes registers for it; none for a GROUP_REDUCE or a flat
   // launch.
   {
@@ -5127,51 +5173,9 @@ fn void cg_render_uop_kernel_cuda_root(Term root, const char *kernel_name,
       if (lb_types[i] == KAX_LOCAL) block_size *= lb_exts[i];
       else if (lb_types[i] == KAX_GROUP_REDUCE) has_group_reduce = 1;
     }
-    // A tiled WMMA matmul's block is local_m * local_n * 32 threads; declare it
-    // only where the tiled emit fires (M, N GLOBAL, untransposed A, 16-bit
-    // operands, a tile the picker takes).
-    if (RMU_TARGET == CG_TARGET_CUDA && block_size == 1) {
-      u32 n_glob = 0;
-      for (u32 i = 0; i < lb_n; i++) if (lb_types[i] == KAX_GLOBAL) n_glob++;
-      if (n_glob >= 2 && term_tag(root) == TAG_UOP
-          && term_ext(root) == UOP_STORE) {
-        Term v = heap_read(term_val(root) + 2);
-        if (term_tag(v) == TAG_UOP && term_ext(v) == UOP_OPT
-            && uop_opt_kind(v) == UOP_OPT_TC) {
-          // The shape probes decline a TC value, so probe an unwrapped STORE.
-          Term bare = uop_store(heap_read(term_val(root) + 0),
-                                heap_read(term_val(root) + 1),
-                                uop_opt_target(v));
-          u32 mE = 0, nE = 0, kE = 0, ua = 0;
-          u32 dtc = uop_buffer_dtype(heap_read(term_val(root) + 0));
-          int cbf = (dtc == DT_BF16 || dtc == DT_FP16);
-          // Mirror the tiled emit's operand gate (rmu_emit_matmul_tc): an f32
-          // TC matmul renders scalar and launches flat 256-thread blocks, which
-          // a smaller __launch_bounds__ would make fail to launch.
-          Term ab_a = 0, ab_b = 0;
-          u32  ab_k = 0, ab_unit = 0;
-          int  ab16 = 0;
-          if (udg_classify_matmul_store(bare, &ab_k, &ab_a, &ab_b, &ab_unit)
-              && ab_a != 0 && ab_b != 0) {
-            u32 dt_a = uop_buffer_dtype(heap_read(term_val(ab_a) + 0));
-            u32 dt_b = uop_buffer_dtype(heap_read(term_val(ab_b) + 0));
-            int a16 = (dt_a == DT_FP16)
-                   || (dt_a == DT_BF16 && RMU_CUDA_SM >= 80);
-            int b16 = (dt_b == DT_FP16)
-                   || (dt_b == DT_BF16 && RMU_CUDA_SM >= 80);
-            ab16 = a16 && b16;
-          }
-          if (ab16
-              && uop_matmul_mn_axes(bare, NULL, &mE, NULL, &nE)
-              && uop_classify_matmul(bare, &kE, &ua) && ua == 0
-              && mE && nE && kE) {
-            RmuTcTile tl;
-            if (rmu_tc_pick_tile_cuda(mE, nE, kE, cbf, &tl)) {
-              block_size = tl.local_m * tl.local_n * 32u;
-            }
-          }
-        }
-      }
+    // A tiled WMMA matmul's block (rmu_cuda_tc_tile).
+    if (RMU_CUDA_TILE.local_m != 0) {
+      block_size = RMU_CUDA_TILE.local_m * RMU_CUDA_TILE.local_n * 32u;
     }
     if (block_size > 1 && block_size <= 1024 && !has_group_reduce) {
       fprintf(fp, "extern \"C\" __global__ void __launch_bounds__(%u) %s(\n",

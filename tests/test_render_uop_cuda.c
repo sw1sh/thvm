@@ -46,6 +46,22 @@ static char *render_cuda(Term root, const char *name) {
   return buf;
 }
 
+// C[m*N+n] = sum_k A[m*K+k] * B[k*N+n], every address packed, or A transposed.
+static Term matmul(u32 dt_ab, u32 dt_c, u32 M, u32 N, u32 K, int a_trans) {
+  u32  dims_c[2] = { M, N }, dims_a[2] = { a_trans ? K : M, a_trans ? M : K }, dims_b[2] = { K, N };
+  Term C = uop_buffer_inst(UOP_SCOPE_GLOBAL, dt_c, 2, dims_c, 0);
+  Term A = uop_buffer_inst(UOP_SCOPE_GLOBAL, dt_ab, 2, dims_a, 1);
+  Term B = uop_buffer_inst(UOP_SCOPE_GLOBAL, dt_ab, 2, dims_b, 2);
+  Term m = uop_range(0, KAX_LOOP, M), n = uop_range(1, KAX_LOOP, N), k = uop_range(2, KAX_REDUCE, K);
+  Term cm = uop_const(DT_INT32, M), cn = uop_const(DT_INT32, N), ck = uop_const(DT_INT32, K);
+  Term at = a_trans ? uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, k, cm), m)
+                    : uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, m, ck), k);
+  Term bt = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, k, cn), n);
+  Term ct = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, m, cn), n);
+  Term mul = uop_binary(UOP_MUL, uop_index_e(A, at), uop_index_e(B, bt));
+  return uop_store(C, ct, kernel_reduce(REDUCE_SUM, /*axis=*/2, mul));
+}
+
 int main(void) {
   thvm_init();
 
@@ -411,6 +427,67 @@ int main(void) {
     // Not the Metal simdgroup_matrix template.
     CHECK(!contains(cu, "simdgroup_matrix"));
     free(cu);
+  }
+
+  // === The declared block is the launched one ========================
+  // cuLaunchKernel refuses a block past __launch_bounds__, so the renderer and
+  // cuda_launch_shape take one decision (rmu_cuda_tc_tile).
+  TEST_BEGIN("render-uop-cuda/tiled-matmul-declares-the-block-it-launches");
+  {
+    static struct { u32 dt_ab, dt_c, m, n, k; int a_trans, tiled; } const cases[] = {
+      { DT_FP16, DT_FP32,  32,  32,  32, 0, 1 },
+      { DT_FP16, DT_FP16,  64,  64,  64, 0, 1 },
+      { DT_FP16, DT_FP16, 128, 256,  64, 0, 1 },
+      { DT_FP16, DT_FP16,  64,  64,  64, 1, 0 },   // transposed A: one warp a tile
+      { DT_BF16, DT_BF16,  64,  64,  64, 0, 0 },   // no device here, so no bf16 WMMA
+      { DT_FP32, DT_FP32,  64,  64,  64, 0, 0 },
+      { DT_FP16, DT_FP16,  24,  64,  64, 0, 0 },
+    };
+    for (u32 i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+      Term      st   = matmul(cases[i].dt_ab, cases[i].dt_c, cases[i].m, cases[i].n, cases[i].k,
+                              cases[i].a_trans);
+      RmuTcTile tile = {0};
+      u32       m = 0, n = 0;
+      int       tiled = rmu_cuda_tc_tile(uop_recognise_tc_parallel(st), &tile, &m, &n);
+      CHECK_EQ(tiled, cases[i].tiled);
+      char *cu = render_cuda(st, "k_mm");
+      CHECK_EQ(contains(cu, "-- tiled */"), tiled);
+      if (tiled) {
+        char bounds[48];
+        snprintf(bounds, sizeof(bounds), "__launch_bounds__(%u)", tile.local_m * tile.local_n * 32u);
+        CHECK(contains(cu, bounds));
+        CHECK_EQ(m, cases[i].m);
+        CHECK_EQ(n, cases[i].n);
+        CHECK_EQ(m % (tile.local_m * tile.rm * 16u), 0);
+        CHECK_EQ(n % (tile.local_n * tile.rn * 16u), 0);
+      } else {
+        CHECK(!contains(cu, "__launch_bounds__"));
+      }
+      free(cu);
+    }
+  }
+
+  // === A LOCAL split launches a block per remaining output ============
+  TEST_BEGIN("render-uop-cuda/global-axes-count-as-blocks");
+  {
+    // out[g*8+l] = in[g*8+l]: the autotuner stamps the outer axis KAX_GLOBAL
+    // (kernel_apply_tune_candidate), and 16 blocks of 8 threads cover 128.
+    u32  dims[1] = { 128 };
+    Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims, 0);
+    Term in  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims, 1);
+    u32  outer[2] = { KAX_LOOP, KAX_GLOBAL };
+    for (u32 i = 0; i < 2; i++) {
+      Term at = uop_int_binary(UOP_IADD,
+                               uop_int_binary(UOP_IMUL, uop_range(0, outer[i], 16), uop_const(DT_INT32, 8)),
+                               uop_range(1, KAX_LOCAL, 8));
+      KernelEntry ke = {0};
+      ke.cached_lift.store_root = uop_store(out, at, uop_unary(UOP_NEG, uop_index_e(in, at)));
+      u32 groups = 0, threads = 0;
+      CHECK(cg_dag_has_opt_axes(&ke));
+      CHECK_EQ(cg_dag_launch_shape(&ke, 1024, &groups, &threads), 1);
+      CHECK_EQ(groups, 16);
+      CHECK_EQ(threads, 8);
+    }
   }
 
   // === A bit cast keeps the bits of the stored type ===================

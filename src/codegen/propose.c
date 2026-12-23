@@ -379,7 +379,7 @@ fn u32 kernel_opts_propose(KernelEntry const *ke, KOpt *out, u32 cap) {
     }
   }
 
-  // CUDA: a LOCAL output LOOP axis is the threadblock (cuda_dag_dispatch_shape),
+  // CUDA: a LOCAL output LOOP axis is the threadblock (cg_dag_launch_shape),
   // which the rules above never offer here; reducing kernels get it too.
   if (propose_cuda_backend_enabled()) {
     static const u32 cuda_local[] = {256, 128, 64, 32};
@@ -395,7 +395,7 @@ fn u32 kernel_opts_propose(KernelEntry const *ke, KOpt *out, u32 cap) {
       out[n].arg  = cuda_local[i];
       n++;
     }
-    // UPCAST: `factor` outputs per thread, in-thread, so cuda_dag_dispatch_shape
+    // UPCAST: `factor` outputs per thread, in-thread, so cg_dag_launch_shape
     // needs nothing new.  Only for reducing kernels: the elementwise rule has it.
     if (axis_size > 0) {
       static const u32 cuda_upcast[] = {8, 4, 2};

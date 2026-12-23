@@ -71,7 +71,7 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 | --- | --- | --- |
 | `THVM_CUDA_FAST_MATH` | on | Enable PTX fast-math. |
 | `THVM_CUDA_SYNC` | off | Force a CUDA sync after each kernel. |
-| `THVM_CUDA_GPU_TIME` | off | Print GPU execution time. |
+| `THVM_CUDA_GPU_TIME` | off | Time each launch on the GPU, for the `THVM_KERNEL_PROFILE` table; replays then launch kernel by kernel instead of as a graph. |
 | `THVM_CUDA_JIT_GRAPH` | (impl) | Enable the CUDA JIT graph. |
 | `THVM_CUDA_JIT_GRAPH_TIME` | off | Print CUDA JIT-graph build/run time. |
 | `THVM_CUDA_JIT_GRAPH_TRACE` | off | Trace CUDA JIT-graph construction. |

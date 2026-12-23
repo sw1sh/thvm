@@ -278,10 +278,10 @@ int main(void) {
 
   // === vtable dispatch of a KOP_LOCAL-split kernel ===================
   // KOP_LOCAL splits the M output axis RANGE(0,LOOP,8) into an outer
-  // LOOP(2) + an inner LOCAL(4).  cuda_dag_dispatch_shape must then
+  // LOOP(2) + an inner LOCAL(4).  cg_dag_launch_shape must then
   // launch grid = 2*N, block = 4 (LOOP product x LOCAL product) rather
   // than the flat 64-thread shape -- and the result must still match
-  // the CPU reference.  Exercises cuda_dag_dispatch_shape's LOCAL arm
+  // the CPU reference.  Exercises cg_dag_launch_shape's LOCAL arm
   // + the renderer's tg/tt decode agreeing on axis order.
   TEST_BEGIN("cuda-backend/vtable-dispatch-kop-local");
   {
@@ -358,7 +358,7 @@ int main(void) {
   // === vtable dispatch of a KOP_UPCAST-split kernel ==================
   // KOP_UPCAST splits the M output axis RANGE(0,LOOP,8) into an outer
   // LOOP(2) + an inner UPCAST(4): each thread now computes 4 M-rows.
-  // UPCAST is in-thread, so cuda_dag_dispatch_shape leaves it out of
+  // UPCAST is in-thread, so cg_dag_launch_shape leaves it out of
   // the grid/block -- the launch stays the flat LOOP-product shape and
   // the renderer's UPCAST loop covers the 4 rows per thread.  Result
   // must still match the CPU reference.
