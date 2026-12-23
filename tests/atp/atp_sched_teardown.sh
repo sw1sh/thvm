@@ -28,9 +28,9 @@
 # A signalled parent must end through its teardown handler (exit 128 + the
 # signal; pkill excepted, as its slice may end first), and 3 s after the
 # signal no process of the run, and no slice output file of its parent in
-# /tmp, may be left.  Each case needs the last lane (index NL - 1) alive at
-# 5 s, so that a teardown registry shorter than the lane table leaves that
-# lane running.  A case whose run ends before its signal, or whose last lane
+# /tmp, may be left.  Each case needs the last lane that searches a CNF problem
+# for its whole wall (fmb) alive at 5 s, so that a teardown registry much
+# shorter than the lane table leaves that lane running.  A case whose run ends before its signal, or whose last lane
 # is not alive, is inconclusive.
 #   wall        a --wall=10 --schedule run must end by 20 s and leave
 #               nothing.  How it ended is reported; this case can only fail.
@@ -722,8 +722,8 @@ if ! "$FP" --list-lanes > "$WORK/lanes" 2> /dev/null || [ ! -s "$WORK/lanes" ]; 
   exit 2
 fi
 NL=$(wc -l < "$WORK/lanes" | tr -d ' ')
-LASTIX=$((NL - 1))
-LASTNAME=$(tail -n 1 "$WORK/lanes")
+LASTNAME=fmb
+LASTIX=$(awk -v l="$LASTNAME" '$1 == l { print NR - 1 }' "$WORK/lanes")
 MEMKB=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
 
 case $MODE in

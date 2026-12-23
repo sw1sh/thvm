@@ -23,13 +23,13 @@ for workers in 1 4; do
   test "$(grep -cE '^tptp lane .* steps [1-9][0-9]* r=0$' "$stage/log")" -ge 3
 done
 
-# What the chains do reach is proved by the first lane to refute it, and each
-# evaluation in the proof holds.
+# What the chains do reach is proved by the first lane to refute it, by
+# evaluations the strict checker follows.
 sed 's/^tff(meet, .*/tff(both, conjecture, (q(41) \& r(40)))./' "$data" > "$stage/input"
 timeout 12 "$solver" --proof --wall=6 "$stage/input" > "$stage/proof" 2> "$stage/log"
 grep -q '^% SZS status Theorem ' "$stage/proof"
 test "$(grep -cE '^tptp lane .* r=1$' "$stage/log")" = 1
-(cd "$stage" && THVM_PROOFCHECK_DBG=1 timeout 15 "$checker" --check --szs proof) > "$stage/check" 2>&1 || true
-grep -q 'rule=evaluation verdict=VALID' "$stage/check"
-if grep 'rule=evaluation verdict=' "$stage/check" | grep -v 'verdict=VALID'; then exit 1; fi
+test "$(grep -c 'inference(evaluation,' "$stage/proof")" -ge 3
+(cd "$stage" && timeout 15 "$checker" --check --szs proof) > "$stage/check" 2>&1 || true
+grep -q '^% SZS status VerifiedGood ' "$stage/check"
 echo 'Numeral label checks passed'

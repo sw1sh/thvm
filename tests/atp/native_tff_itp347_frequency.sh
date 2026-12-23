@@ -31,7 +31,7 @@ reject missing '/^cnf(p619,/s/, c69//'
 reject changed_predicate '/^cnf(p619,/s/less\$a/less_eq$/'
 reject changed_side '/^cnf(p533,/s/of_nat\$/to_nat$/'
 reject changed_sign '/^cnf(p534,/s/ != / = /'
-reject conflict '/^cnf(sat_ref,/s/, sct95//'
+reject conflict '/^cnf(sat_ref,/s/, sct[0-9]*//g'
 sed '/^tff(axiom30,/,/^$/s/ = / != /' "$fixture/input" > "$stage/input"
 ! cmp -s "$fixture/input" "$stage/input" || exit 1
 check target Unknown

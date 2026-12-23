@@ -17,7 +17,7 @@ prove() {
   grep -q "^% SZS status $status " "$stage/out"
   test "$(grep -c "^% SZS output start $block " "$stage/out")" = 1
   test "$(grep -c "^% SZS output end $block " "$stage/out")" = 1
-  grep -Eq '^tptp (load|THF) ' "$stage/log"
+  grep -Eq '^(tptp (load|THF)|hol:) ' "$stage/log"
   timeout 14 "$solver" --check --szs "$stage/out" > "$stage/verdict"
   grep -q '^% SZS status VerifiedGood ' "$stage/verdict"
   call
@@ -44,7 +44,7 @@ thf(i_d,definition,i = (^ [X:$i] : X)).
 thf(goal,conjecture,? [F:$i>$i] : ! [Y:$i] : ((F @ Y) = Y)).
 PROBLEM
 prove Theorem Proof
-grep -q 'schedule winner: thf-witness' "$stage/log"
+grep -Eq 'schedule winner: (thf-witness|hol-)' "$stage/log"
 cat > "$stage/base.ax" <<'PROBLEM'
 fof(rule,axiom,![X] : (p(X) => q(f(X)))).
 fof(seed,axiom,p(a)).

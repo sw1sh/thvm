@@ -31,7 +31,7 @@ reject theory '/^fof(f85,/s/theory_axiom/unsupported/'
 reject role '/^fof(f80,/s/, axiom,/, plain,/'
 reject source '/^fof(f71,/s/int_neg(Left)/int_neg(Right)/'
 reject substitution '/^cnf(p335,/s/int_neg(X0),X1/int_neg(X0),X0/'
-reject conflict '/^cnf(sat_ref,/s/, sct40//'
+reject conflict '/^cnf(sat_ref,/s/, sct[0-9]*//g'
 grep -Fq 'erased TFF simple evaluation bijection=2' "$stage/target.check"
 grep -Fq 'named CNF parent=f71_sk name=def0 arity=4 clauses=10' "$stage/target.check"
 grep -Fq 'AVATAR final conflict checked: 7 clauses over 6 names' "$stage/target.check"
@@ -45,9 +45,9 @@ reject missing '/^fof(f83,/d'
 reject wrong_parent '/^cnf(p335,/s/c126, c125/c126, c126/'
 reject false_less '/^cnf(p391,/s/int_less(int_0,int_0)/int_less(int_0,int_1)/'
 reject eval '/^cnf(p1328,/s/t2tb(X1)/t2tb(int_0)/'
-reject guard '/^cnf(p3533,/s/ | ~spl11//'
-reject first_branch '/^cnf(sat_ref,/s/, sct35//'
-reject unsupported '/^cnf(p3533,/s/inference(evaluation/inference(unrecognized/'
+reject guard '/^cnf(p3542,/s/ | ~spl11//'
+reject first_branch '/^cnf(sat_ref,/s/, sct[0-9]*//'
+reject unsupported '/^cnf(p3542,/s/inference(evaluation/inference(unrecognized/'
 reject skolem '/^fof(f71_sk,/s/sk4(Z,Z1,Z2,Z3)/sk4(Z,Z1,Z3,Z2)/'
 reject name '/^cnf(c89,/s/def0(X0,X1,X2,X3)/def0(X0,X0,X2,X3)/'
 reject mixed "/^fof(f71,/s/file('input', phase1_inversion)/inference(theory_normalization, [status(thm)], [file('input', phase1_inversion)])/"

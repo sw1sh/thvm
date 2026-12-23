@@ -42,9 +42,9 @@ check other VerifiedGood
 grep -Fq 'erased TFF verified: 238 records' "$stage/other.check"
 grep -Fq 'AVATAR final conflict checked: 19 clauses over 18 names' "$stage/other.check"
 reject wrong_subset '/^fof(f2,/s/subset(A,B)/subset(B,A)/'
-reject altered_sum '/^cnf(p3696,/s/int_2/int_1/'
-reject wrong_theory '/^cnf(p3696,/s/theory(arithmetic)/theory(equality)/'
-reject lost_branch '/^cnf(p3699,/s/ | ~spl30//'
-reject missing_conflict '/^cnf(sat_ref,/s/, sct270//'
+reject altered_sum '/^cnf(p3673,/s/int_2/int_1/'
+reject wrong_theory '/^cnf(p3673,/s/theory(arithmetic)/theory(equality)/'
+reject lost_branch '/^cnf(p3696,/s/ | ~spl30//'
+reject missing_conflict '/^cnf(sat_ref,/s/, sct[0-9]*//g'
 cp "$root/tests/atp/data/tfa/native_replay/sev425/input" "$stage/input"
 check other Unknown
