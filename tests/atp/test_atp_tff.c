@@ -780,7 +780,7 @@ static void test_proof_leaves(void) {
       "certificate([cut(c1, [h2:1], 1), antisymmetry(a1, h1, c1), equation(e1, [a1:1], 1, $fot(sk_X), $fot(0)), ",
       "congruence(g1, e1, h4), complementary(h3, g1)])"}},
     {"tfa/evaluated.p",
-     {"evaluated.p', step)).", "p(int_9), inference(evaluation, [status(thm)], [",
+     {"evaluated.p', step)).", "p(9), inference(evaluation, [status(thm)], [",
       ", theory(arithmetic)]))."}},
     {"tfa/witness_between.p",
      {"witness_between.p', between)])).",
