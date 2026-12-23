@@ -65,7 +65,7 @@ Returns Missing[\"NotLowered\"] when no rangeify tile plan exists."];
 
 SetUsage[TKernelSource, "TKernelSource[kid$] returns the source kid$'s program renders to on the active backend (the DEV env var, \"C\" otherwise).
 TKernelSource[kid$, backend$] renders on the named backend \"C\" or \"Metal\".
-Returns an empty string when kernel_lift_to_uop declines (too many inputs, no scalar arena, etc.) and the kernel falls back to the per-op interpreter.
+Returns an empty string when the backend cannot render the kernel (Metal takes at most 30 inputs); the kernel then runs in the per-op interpreter.
 Equivalent property surface: TKernel[kid$][\"Source\"] and TKernel[kid$][\"Source\", backend$]."];
 SetUsage[TKernelFlops, "TKernelFlops[kid$] gives the static flop estimate for one execution of kid$, equal to TKernel[kid$][\"Flops\"].
 Sums over the lifted UOp DAG (1 flop per elementwise op per element, 1 flop per reduce source element); 0 for movement and load."];
@@ -338,8 +338,8 @@ TKernel /: TTermExpr[k:TKernel[a_Association] /; tKernelInternalQ[k]] := TTermEx
 
 (* === property surface (used by both Information and k["name"]) === *)
 
-(* Decode KSRC_AS_INPUT(slot) vs program-index references.  Mirrors
-   the KSRC_INPUT_FLAG / KSRC_INDEX macros in src/thvm.h:247. *)
+(* Decode a program operand: with the top bit set it is an input slot,
+   else a program index. *)
 $kSrcInputFlag = 16^^80000000
 decodeKSrc[s_Integer] := If[BitAnd[s, $kSrcInputFlag] =!= 0, KIn[BitAnd[s, 16^^7FFFFFFF]], KOp[s]]
 
@@ -967,8 +967,7 @@ TKernelTileUops[kid_Integer] := Missing["NotLowered"]
 
 (* === explosion-audit helpers === *)
 
-(* Per-kernel MSL hash.  Empty MSL (kernel_lift_to_uop declined,
-   so the renderer returns "") still gets an entry; downstream
+(* Per-kernel MSL hash.  Empty MSL (a kernel Metal cannot render) still gets an entry; downstream
    helpers filter that case explicitly. *)
 TKernelSourceHashes[] := Module[{kids},
     kids = If[TKernelCount[] > 1, Range[1, TKernelCount[] - 1], {}];

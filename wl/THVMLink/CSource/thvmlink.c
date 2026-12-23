@@ -2658,30 +2658,20 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_source_c(WolframLibraryData libData,
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  KernelUopLift lift = {0};
-  if (!kernel_lift_to_uop(&KERNELS[kid], &lift)) {
-    kernel_lift_release(&lift);
+  KernelUopLift const *lift = &KERNELS[kid].cached_lift;
+  if (lift->store_root == 0) {
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  // Prefer the cached lift's mutated store_root when apply_opt has
-  // updated it post-realize.  kernel_lift_to_uop reads the unified
-  // pass's pre-opt root from the rangeify side table; cached_lift's
-  // store_root reflects subsequent TKernelApplyOpt mutations.
-  Term store_root = (KERNELS[kid].cached_lift.store_root != 0)
-                  ? KERNELS[kid].cached_lift.store_root
-                  : lift.store_root;
   // Render into a temp file (portable across macOS/Linux/Windows) and
   // read it back, rather than a fixed stack buffer - no length cap.
   FILE *fp = tmpfile();
   if (fp == NULL) {
-    kernel_lift_release(&lift);
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  cg_render_uop_kernel_c(store_root, "k", lift.out_buf,
-                         lift.in_bufs, lift.n_inputs, fp);
-  kernel_lift_release(&lift);
+  cg_render_uop_kernel_c(lift->store_root, "k", lift->out_buf,
+                         lift->in_bufs, lift->n_inputs, fp);
   long n = ftell(fp);
   if (n <= 0) {
     fclose(fp);
@@ -2706,8 +2696,7 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_source_c(WolframLibraryData libData,
 }
 
 // Same but for the Metal renderer.  Routes through cg_emit_metal ->
-// cg_emit_tile_metal -> cg_emit_via_uop (kernel_lift_to_uop +
-// cg_render_uop_kernel) so the WL inspector sees exactly the MSL
+// cg_emit_tile_metal -> cg_emit_via_uop, so the WL inspector sees exactly the MSL
 // the dispatch ladder will hand to MTLLibrary.
 EXTERN_C DLLEXPORT int thvm_wl_kernel_source_metal(WolframLibraryData libData,
                                                    mint argc, MArgument *args,

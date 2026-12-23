@@ -123,7 +123,7 @@ VerificationTest[
         WolframInstitute`THVMLink`Private`$lamShapeSetFn[lamLoc, {3}];
         varTerm = TVarFor[lamLoc];
         (* Body uses the TVAR; pre-substitution materialize
-           emits a kernel with KSRC_AS_INPUT(0) for the var. *)
+           emits a kernel whose input 0 is the var. *)
         matBody = TMaterialize[TUOpAdd[varTerm, varTerm]];
         THeapSet[lamLoc, matBody];
         lam = WolframInstitute`THVMLink`Private`packTerm[0, $TagLAM, 0, lamLoc];

@@ -255,9 +255,8 @@ either result.  Injected kernels (custom.c) and the ahead-of-time modules
 ## Comparison with Metal
 
 The Metal backend at [src/backend/metal/_.m](../../src/backend/metal/_.m)
-emits MSL through `cg_emit_tile_metal`, which lifts every kernel
-shape it accepts to a UOp DAG via `kernel_lift_to_uop` and renders
-through `cg_render_uop_kernel_root`. See `docs/NN/lowering_passes.md`
+emits MSL through `cg_emit_tile_metal`, which renders the kernel's
+UOp DAG through `cg_render_uop_kernel_root`. See `docs/NN/lowering_passes.md`
 for the pipeline. Both backends share `render_uop.c`; the CPU side
 just appends a clang invocation, while the Metal side hands MSL to
 the Apple driver.

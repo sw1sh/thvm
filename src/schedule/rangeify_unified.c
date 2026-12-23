@@ -1473,13 +1473,13 @@ static Term RU_SUBST[RU_SUBST_CAP];
 // 1 for a realized node that gets a kernel and a buffer of its own; any other
 // realized node is computed in its consumers' kernels.
 static u8 RU_KERNEL[RU_SUBST_CAP];
-// The kernel root for kernel_lift.c (rangeify_unified_store_root_at):
+// The kernel root for materialize.c (rangeify_unified_store_root_at):
 // UOP_STORE(buffer of the node's shape, output address, store value), or a
 // SCATTER's AFTER chain of stores.  0 when the node is no kernel or has no dtype.
 static Term RU_STORE_ROOT[RU_SUBST_CAP];
 
 // Per tid: 1 when an address here composes the tensor's views itself
-// (ru_compose_view_chain, ru_ten_leaf_addr).  materialize.c's input_slot_dedup
+// (ru_compose_view_chain, ru_ten_leaf_addr).  materialize.c's kernel_input
 // copies it to ke->input_chain_composed, so the backend binds the raw buffer
 // instead of first gathering the view, which would apply the views twice.
 static u8 RU_TID_CHAIN_COMPOSED[TENS_CAP_MAX];
@@ -1822,11 +1822,15 @@ static Term ru_read_node(u32 n, Term const *idx, u32 ni) {
 // The child as consumer `rm` reads it (tinygrad's create_bufferize_and_index_srcs,
 // indexing.py:73-99):
 //   - a node of the walk: ru_read_node at the consumer's ranges;
-//   - a leaf tensor or var: INDEX_E(leaf, in_addr), in_addr the flat in_rngs;
+//   - a leaf tensor, an emitted kernel's output or a var: INDEX_E(leaf,
+//     in_addr), in_addr the flat in_rngs;
 //   - anything else is kept.
 static Term ru_rewrite_child(Term old_child, Term in_addr, RuRangeMap const *rm) {
   Term resolved = term_resolve(old_child);
-  u8   tag      = term_tag(resolved);
+  if (term_tag(resolved) == TAG_UOP && term_ext(resolved) == UOP_KERNEL) {
+    resolved = heap_read(term_val(resolved));
+  }
+  u8 tag = term_tag(resolved);
   if (tag == TAG_UOP) {
     u32 cidx = bufferize_info_find(term_val(resolved));
     if (cidx == 0xFFFFFFFFu || RU_SUBST[cidx] == 0) {
@@ -1836,14 +1840,11 @@ static Term ru_rewrite_child(Term old_child, Term in_addr, RuRangeMap const *rm)
   }
   if (tag == TAG_TEN) {
     // A tensor that already carries a view (an alias of a slice, a chained
-    // intermediate reused across realizes) composes it into the address here;
-    // chains visit()'s view_resolve mints later are flagged by materialize.c's
-    // unified_fold_chain_scan.
+    // intermediate reused across realizes) composes it into the address.
     return uop_index_e(resolved, ru_compose_view_chain(in_addr, (u32)term_val(resolved)));
   }
   if (tag == TAG_VAR) {
-    // A symbolic input slot: visit() binds it via input_slot_dedup_var, and
-    // materialize.c's unified_rewrite_buffer_for_var swaps in its UOP_BUFFER.
+    // A symbolic input slot (materialize.c's kernel_input).
     return uop_index_e(resolved, in_addr);
   }
   return old_child;
@@ -1887,7 +1888,7 @@ static Term ru_lower_reduce(u32 n, Term in_addr, RuRangeMap const *rm) {
 // view's strides and offset (row-major when contiguous from 0), then every
 // prior view, as tendesc_strided_index (view/strided_index.c) computes it,
 // built symbolically.  Such an address reads the raw buffer, so the tid is
-// flagged for input_slot_dedup.
+// flagged for kernel_input.
 static Term ru_ten_leaf_addr(u32 tid, Term const *coords, u32 ndim) {
   TenDesc const *td = &TENS[tid];
   View const    *v  = &td->view;
@@ -1956,8 +1957,8 @@ static void ru_index_leaf_fail(u8 op, char const *why) {
 // (BUFFERIZE_REASON_INDEXED_SRC), a TEN's or VAR's storage, a KERNEL's
 // output tensor, or a CONST, which is its own value.  An operand that
 // reaches none of these was not realized, and no address reads it.  A
-// non-UOP term (an unfired grad projection) is returned unlowered; visit()
-// declines its kernel as it does elsewhere.
+// non-UOP term (an unfired grad projection) is returned unlowered, and the
+// kernel is not emitted (kernel_ast_is_bound).
 static Term ru_index_leaf(Term t, Term const *coords, u32 ndim) {
   Term c[RU_MAX_AXES];
   for (u32 d = 0; d < ndim; d++) {
@@ -1992,8 +1993,8 @@ static Term ru_index_leaf(Term t, Term const *coords, u32 ndim) {
       return uop_index_e(out, ru_ten_leaf_addr((u32)term_val(out), c, ndim));
     }
     // A realized node is storage, whatever realized it: its kernel binds
-    // its buffer (visit_indexed_leaf) and the arena keeps that buffer alive
-    // for this read, while the nodes under it may already be recycled.
+    // its buffer and the arena keeps that buffer alive for this read, while
+    // the nodes under it may already be recycled.
     u32 idx = bufferize_info_find(loc);
     if (idx != 0xFFFFFFFFu
         && ((BUFFERIZE_NODES[idx].reasons & BUFFERIZE_REASON_INDEXED_SRC)
@@ -2040,8 +2041,8 @@ static Term ru_index_leaf(Term t, Term const *coords, u32 ndim) {
 // The value of operand `t` of shape `dims` at the node's own ranges: the
 // operand an indexed op reads where its consumer does (GATHER idx, SCATTER
 // base).  A structural operand is read through its storage, as the storage
-// slots are (ru_index_leaf), so its views compose into the address exactly
-// and visit binds that storage (visit_operand_at_ranges).  A computed one
+// slots are (ru_index_leaf), so its views compose into the address exactly.
+// A computed one
 // fuses like an elementwise operand, at the row-major address over its own
 // shape (ru_build_input_addr_for would size a GATHER's by slot 0, src).
 static Term ru_read_operand_at_ranges(Term t, u32 const *dims,
@@ -2320,8 +2321,8 @@ fn void pm_apply_rangeify(Term root) {
       Term b = uop_bufferize_new(rewritten, UOP_SCOPE_GLOBAL, 1, n_closed, closed_ranges);
       RU_LAST_BUFFERIZES_EMITTED++;
       // The kernel root: STORE(buffer of the node's shape and dtype, my_addr,
-      // the value).  Without a dtype it stays 0 and kernel_lift_to_uop
-      // rejects the kernel.  DT_BOOL is 0, so the test is term_dtype_in's
+      // the value).  Without a dtype it stays 0 and
+      // emit_kernel_for_boundary emits no kernel.  DT_BOOL is 0, so the test is term_dtype_in's
       // result: store_dtype != 0 would drop every cast-to-bool kernel.
       u32 store_dtype = 0;
       if (term_dtype_in(self, 0, &store_dtype)) {

@@ -3711,9 +3711,9 @@ static int metal_kernel_has_applied_opt(struct KernelEntry const *ke, u8 op) {
 
 // === DAG-side per-op encoder ========================================
 //
-// Walks ke->cached_lift.store_root (a UOP_STORE produced by
-// kernel_lift_to_uop) and emits one MTLComputeCommandEncoder per
-// UOp tree node so Metal hazard-tracks reads/writes across encoders.
+// Walks ke->cached_lift.store_root (a UOP_STORE) and emits one
+// MTLComputeCommandEncoder per UOp tree node so Metal hazard-tracks
+// reads/writes across encoders.
 // Fires when the lift succeeded (cached_lift.store_root != 0) AND
 // metal_tile_jit_encode declined.
 //

@@ -512,7 +512,7 @@ int cg_tile_metal_dispatch_shape(KernelEntry *ke, u32 *groups_x,
 
 
 // The MSL of a kernel's lifted DAG, buffer slots read off UOP_BUFFER.instance
-// (slot + 1, kernel_lift.c).  Caller frees; NULL if it cannot render.
+// (slot + 1).  Caller frees; NULL if it cannot render.
 static char *cg_emit_via_uop(KernelEntry const *ke) {
   // Metal caps buffer arguments at index 30: the output and 30 inputs.
   if (ke->n_inputs > 30) {

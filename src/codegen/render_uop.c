@@ -4721,16 +4721,6 @@ static void rmu_slots_free(RmuSlots *slots) {
   slots->cap  = 0;
 }
 
-// The number of inputs the rendered signature declares, from the same discover
-// walk; materialize.c reconciles ke->n_inputs with it.  As tinygrad's
-// args_from_ast reads buffers off the AST (codegen/opt/postrange.py:256-258).
-fn u32 cg_render_input_inst_count(Term root) {
-  u32      n_inputs = 0;
-  RmuSlots slots    = rmu_slots_open(root, &n_inputs);
-  rmu_slots_free(&slots);
-  return n_inputs;
-}
-
 // Metal kernel for `root` (a STORE or an AFTER chain) with explicit buffers:
 // out_buf is "out" and in_bufs[i] "in<i>", for test-built kernels whose
 // BUFFERs carry no instance.

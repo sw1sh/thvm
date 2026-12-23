@@ -185,8 +185,7 @@ static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {
       if (lam_shape_lookup(loc, &s)) { *out = s; return 1; }
     }
   }
-  // Resolve as visit() (materialize.c) does, so a substituted VAR yields
-  // its argument.
+  // A substituted VAR yields its argument.
   t = term_resolve(t);
   u8 tag = term_tag(t);
   if (tag == TAG_TEN) {
@@ -445,8 +444,7 @@ static u64 shape_numel_u32(Shape const *s) {
 }
 
 // Describes in *out the single REDUCE equivalent to the chain of same-kind
-// REDUCEs at root, which visit() (materialize.c) then emits as one kernel;
-// 0 when there is none.  A SUM or PROD chain must consume its axes inner to outer,
+// REDUCEs at root, which is then emitted as one kernel; 0 when there is none.  A SUM or PROD chain must consume its axes inner to outer,
 // so the fused loop keeps the chain's row-major combine order.
 static int reduce_chain_collect(Term root, ReduceChainInfo *out) {
   memset(out, 0, sizeof(*out));

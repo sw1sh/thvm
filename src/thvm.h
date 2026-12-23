@@ -893,15 +893,9 @@ static inline u64 thvm_live_byte_ceiling(void) {
 // === KernelEntry ===
 // A unit of compute produced by materialize; consumed by the
 // backend's dispatch_kernel.  The kernel body lives on the lifted
-// UOp DAG rooted at `cached_lift.store_root`; visit() walks the
-// pre-bufferize UOp graph and records input bindings on the entry,
-// then kernel_lift_to_uop produces the canonical post-lift DAG that
-// the renderers / DAG-side encoder / cpu_uop_walk all consume.
-
-#define KSRC_INPUT_FLAG  0x80000000u
-#define KSRC_AS_INPUT(n) (KSRC_INPUT_FLAG | (u32)(n))
-#define KSRC_IS_INPUT(s) (((s) & KSRC_INPUT_FLAG) != 0)
-#define KSRC_INDEX(s)    ((s) & 0x7FFFFFFFu)
+// UOp DAG rooted at `cached_lift.store_root`, which the renderers, the
+// DAG-side encoder and cpu_uop_walk consume; its inputs are the tensors
+// that DAG reads, numbered as kernel_bind_inputs (materialize.c) meets them.
 
 // Matmul shape facts (M/N/K/ldA/ldB/flags/dtype/a_input/b_input)
 // flow through UopDagGemmShape (src/uop/dag_scan.c) read from
@@ -938,10 +932,6 @@ typedef struct {
 } TileConv2DInfo;
 
 // === Kernel lift to UOp DAG (forward decl) ===
-// Full prose lives near the kernel_lift_to_uop declaration further down;
-// the typedef is hoisted here so KernelEntry can embed it by-value as
-// `cached_lift`.
-//
 // in_bufs is a heap array of in_cap slots, one per kernel input, so a
 // lifted kernel takes any number of inputs: tinygrad caps kernel buffers
 // only on WEBGPU (schedule/rangeify.py:170), and wide fusions are real
@@ -1001,8 +991,8 @@ typedef struct KernelEntry {
   Shape     output_shape;
   u32       output_numel;
 
-  // Original root UOP term that this kernel was built from.  The
-  // walker rewrites parent cells to UOP_KERNEL but leaves the
+  // Original root UOP term that this kernel was built from.
+  // thvm_materialize rewrites parent cells to UOP_KERNEL but leaves the
   // source UOP cells in the heap (now "orphaned" -- no live
   // references reach them through the rewritten parents).  Grad
   // chain-rule walks this term directly: heap_read on its child
@@ -1011,28 +1001,13 @@ typedef struct KernelEntry {
   // recurses into the original UOp graph naturally.
   Term      source_uop;
 
-  // Phase C dual-write: post-lift UOp DAG root for this kernel's
-  // compute (the UOP_STORE produced by kernel_lift_to_uop).  0 / NULL
-  // when the lift hasn't been attempted (gemm/conv2d-only kernels
-  // before dispatch) or declines.  Populated by emit_kernel_for_boundary
-  // alongside cached_lift below.  Heap-resident terms are evacuated by
-  // gc_evacuate_side_tables (heap/collect.c).
-  //
-  // The topo walker selects this kernel's boundary from
-  // rangeify_unified_bufferize_at (the unified-pass main-heap UOP_BUFFERIZE)
-  // and stashes it here. Mirror source: tinygrad/schedule/indexing.py:77
-  // (the BUFFERIZE node consumed by create_kernel via the lowered DAG).
-  // Heap-resident; gc_evacuate_side_tables walks it.
-  Term      compute_bufferize;
-
   // A pending ASSIGN whose readers read this kernel's output instead
   // (materialize_write_forward): its write fires once, from the output the
   // first dispatch filled.  Heap-resident; gc_evacuate_side_tables walks it.
   Term      post_write;
 
-  // Cached output of kernel_lift_to_uop, populated by
-  // emit_kernel_for_boundary.  When the lift declines,
-  // cached_lift.store_root stays 0.  All Term-typed fields
+  // The kernel's UOp DAG, filled by emit_kernel_for_boundary; a raw
+  // injected program (kernel_custom.c) has none.  All Term-typed fields
   // (store_root, out_buf, in_bufs[0..n_inputs)) are heap-resident
   // and walked by gc_evacuate_side_tables across collections.
   // Embedded by-value; its in_bufs array is reserved with the
@@ -1964,9 +1939,8 @@ fn int  ru_fuse_matmul_input_on                (void);
 fn int  ru_fuse_epilogue_on                    (void);
 fn void pm_apply_rangeify                      (Term root);
 // Main-heap UOP_STORE Term at this node's realize boundary (0 if not
-// a boundary or if dtype inference declined).  Structurally equivalent
-// to `cached_lift.store_root` from kernel_lift_to_uop; serves as the
-// substrate for the lifter-bypass cutover.
+// a boundary or if dtype inference declined), which
+// emit_kernel_for_boundary rewrites into `cached_lift.store_root`.
 fn Term rangeify_unified_store_root_at         (u32 node_idx);
 // === UOP_RANGE field accessors ===
 // Wrap the [NUM(axis_id), NUM(axis_type), NUM(extent)] heap layout;
@@ -2358,8 +2332,8 @@ fn Term uop_dag_apply_global(Term root, u32 axis_id);
 // === UOp DAG renderer ===
 
 // Structural-mode entry points.  Discover the kernel's buffer slots
-// from the DAG itself via UOP_BUFFER.instance (kernel_lift.c sets
-// instance=0 on the output and instance=slot+1 on input slot k).
+// from the DAG itself via UOP_BUFFER.instance (0 on the output,
+// slot + 1 on input slot k: kernel_input, materialize.c).
 // Production callers (cg_emit_via_uop, cpu_jit_build) pass
 // ke->cached_lift.store_root directly; no out_buf/in_bufs[] tuple
 // needed.

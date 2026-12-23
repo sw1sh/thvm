@@ -1648,14 +1648,8 @@ static int uwalk_emit_after(UWalkCtx *c, Term after) {
 
 // Resolve a CPU input slot to (raw buffer pointer, base offset).
 //
-// IMPORTANT: the walker mirrors the lifter's view.strides addressing
-// (kernel_lift_to_uop's INDEX_E lift uses ke->input_views[slot].strides[d]
-// directly, F3.5 fix 099c78f6). That means UOP_INDEX_E expressions
-// reference offsets relative to the View's `offset` (not the start of
-// the contig storage). Pre-materializing here would lose the view.offset
-// shift and double-apply the strides; we instead pass the RAW underlying
-// buffer pointer biased by view.offset so the lifter's view-stride
-// addressing lands on the correct elements.
+// A slot whose address composes its tensor's views reads the raw buffer; any
+// other reads its view, so its pointer starts at the view's offset.
 //
 // Returns 0; never bails (pre-mat path would have for packed nibbles
 // but the walker doesn't pre-mat; packed dtypes are out of scope for

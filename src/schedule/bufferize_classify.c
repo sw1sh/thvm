@@ -164,8 +164,8 @@ static void bufferize_walk_rec(Term t, u8 *visited) {
   u64 seen[MAX_UOP_SRC] = {0};
   u8  n_seen = 0;
   for (u8 i = 0; i < ar; i++) {
-    // Resolve as visit() (materialize.c) does, so both walks agree on the
-    // boundaries.
+    // Resolve as the topo sort (materialize.c) does, so both walks agree on
+    // the boundaries.
     Term raw = heap_read(loc + i);
     Term child = term_resolve(raw);
     u8 ctag = term_tag(child);
@@ -372,7 +372,7 @@ static int bufferize_reduce_consumer_in_realized_chain(u64 loc, u32 hops_left) {
 // reduce_loc: a unary elementwise op, or a binary one whose other operand is
 // a broadcast scalar, so it iterates exactly the reduce's output ranges (the
 // optimizer's `(1-b1)*g`).  Reduce and epilogue then share one kernel, as in
-// tinygrad; visit() (materialize.c) takes a REDUCE mid-kernel.
+// tinygrad.
 static int bufferize_is_scalar_preserving_epilogue(u64 loc, u64 reduce_loc) {
   u32 idx = bufferize_info_find(loc);
   if (idx == 0xFFFFFFFFu) return 0;

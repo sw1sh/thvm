@@ -215,40 +215,6 @@ int main(void) {
 
   thvm_free();
 
-  // === compute_bufferize wiring on the always-on unified path ===
-  // Build a small ADD kernel, materialise and confirm the kernel's
-  // compute_bufferize field points at a UOP_BUFFERIZE Term whose
-  // value is the boundary's UOP root.
-  TEST_BEGIN("unified-rangeify/compute-bufferize-wired");
-  unsetenv("DEV");
-  thvm_init();
-  Shape sd = {0}; sd.ndim = 1; sd.dims[0] = 4;
-  f32 srcda[4] = {1.0f, 2.0f, 3.0f, 4.0f};
-  f32 srcdb[4] = {5.0f, 6.0f, 7.0f, 8.0f};
-  u32 tda = tensor_alloc(CURRENT_BACKEND, sd, DT_FP32);
-  u32 tdb = tensor_alloc(CURRENT_BACKEND, sd, DT_FP32);
-  CURRENT_BACKEND->buf_write(TENS[tda].buf_id, srcda, sizeof(srcda));
-  CURRENT_BACKEND->buf_write(TENS[tdb].buf_id, srcdb, sizeof(srcdb));
-  u32 ks_before = KERNELS_NEXT;
-  Term dadd = thvm_materialize(uop_binary(UOP_ADD,
-      term_new(0, TAG_TEN, DT_FP32, tda),
-      term_new(0, TAG_TEN, DT_FP32, tdb)));
-  CHECK(dadd != 0);
-  int saw_bz = 0;
-  for (u32 k = ks_before; k < KERNELS_NEXT; k++) {
-    if (KERNELS[k].compute_bufferize != 0) { saw_bz = 1; break; }
-  }
-  CHECK(saw_bz);
-  for (u32 k = ks_before; k < KERNELS_NEXT; k++) {
-    Term cb = KERNELS[k].compute_bufferize;
-    if (cb == 0) continue;
-    CHECK_EQ(term_tag(cb), TAG_UOP);
-    CHECK_EQ(term_ext(cb), UOP_BUFFERIZE);
-    Term val = uop_bufferize_value(cb);
-    CHECK(val != 0);
-  }
-  thvm_free();
-
   // (g) A softmax (max-reduce -> sub -> exp -> sum-reduce -> recip -> mul):
   // both reduces realize, and the exp, read by the sum over axis 1 and by
   // the output mul, realizes in full.

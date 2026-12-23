@@ -3,12 +3,11 @@
 //
 // bufferize_classify (which runs the unified rangeify pass) picks the realize
 // boundaries; topo_sort_boundaries puts them in fire order in BOUNDARY_ORDER;
-// emit_kernel_for_boundary emits a KernelEntry per boundary (visit() records
-// the input bindings, kernel_lift_to_uop builds cached_lift.store_root, the
-// walker rewrite binds its leaves to input slots).  An unsupported op makes
-// visit return VISIT_BAIL, and thvm_materialize then rewinds and returns its
-// input unchanged.  The per-pass memory planners and the cross-pass and
-// cross-realize caches live here too.
+// emit_kernel_for_boundary emits a KernelEntry per boundary, whose inputs are
+// the tensors its store root reads (kernel_bind_inputs).  A root that holds an
+// unsupported op or leaf (kernel_ast_is_bound) gets no kernel, and
+// thvm_materialize then rewinds and returns its input unchanged.  The per-pass
+// memory planners and the cross-pass and cross-realize caches live here too.
 
 // Recursion budget of the graph walks and rewrites below.  Past it a walk
 // returns a wrong result (the term unchanged, 0 or an empty set) instead of
@@ -37,8 +36,8 @@ static Term BOUNDARY_TERM [BOUNDARY_ORDER_CAP];   // emitted UOP_KERNEL term
 
 // Per boundary, the UOP_BUFFERIZE the rangeify pass emitted there
 // (rangeify_unified_bufferize_at), tinygrad's STAGE (schedule/indexing.py:92).
-// Set by topo_sort_boundaries; emit_kernel_for_boundary copies it to
-// ke->compute_bufferize.
+// Set by topo_sort_boundaries; boundary_index_for_bufferize finds the stage a
+// kernel reads in it.
 static Term BOUNDARY_BUFFERIZE_TERM[BOUNDARY_ORDER_CAP];
 static u32  BOUNDARY_ORDER_LEN = 0;
 
@@ -54,7 +53,7 @@ static u64 FP8_TRANSIENT_PINS [FP8_TRANSIENT_CAP];  // kernel-term pin cell
 static u32 FP8_TRANSIENT_LEN = 0;
 
 // Open-addressed loc -> BOUNDARY_ORDER index hash behind
-// boundary_index_for_loc, which visit() calls for every child it reaches.
+// boundary_index_for_loc.
 #define BOUNDARY_HASH_CAP   (1u << 16)        // 4x BOUNDARY_ORDER_CAP
 #define BOUNDARY_HASH_EMPTY 0xFFFFFFFFu
 static u32 BOUNDARY_HASH[BOUNDARY_HASH_CAP];
@@ -82,7 +81,7 @@ static void boundary_hash_insert(u64 loc, u32 idx) {
 }
 
 // Open-addressed BUFFERIZE Term -> BOUNDARY_ORDER index hash for
-// unified_rewrite_index, filled by topo_sort_boundaries.
+// kernel_bind_read, filled by topo_sort_boundaries.
 static u32 BOUNDARY_BUF_HASH[BOUNDARY_HASH_CAP];
 
 static inline u32 boundary_term_hash_of(Term t) {
@@ -114,19 +113,20 @@ static void boundary_buf_hash_insert(Term buf, u32 idx) {
   }
 }
 
-// The tensor of the boundary whose BUFFERIZE is buf, or 0.
-static u32 boundary_tid_for_bufferize(Term buf) {
+// The BOUNDARY_ORDER index of the boundary whose BUFFERIZE is buf, or
+// 0xFFFFFFFF.
+static u32 boundary_index_for_bufferize(Term buf) {
   u32 h = boundary_term_hash_of(buf);
   for (u32 probe = 0; probe < BOUNDARY_HASH_CAP; probe++) {
     u32 idx = BOUNDARY_BUF_HASH[(h + probe) & (BOUNDARY_HASH_CAP - 1)];
     if (idx == BOUNDARY_HASH_EMPTY) {
-      return 0;
+      return 0xFFFFFFFFu;
     }
     if (idx < BOUNDARY_ORDER_LEN && BOUNDARY_BUFFERIZE_TERM[idx] == buf) {
-      return BOUNDARY_TID[idx];
+      return idx;
     }
   }
-  return 0;
+  return 0xFFFFFFFFu;
 }
 
 // loc -> tid cache: once emit_kernel_for_boundary realizes the UOp at heap loc
@@ -967,7 +967,7 @@ static int copy_upload_has_tid(u32 tid) {
 // PAD and CAST to the weight upload under it: a live one (fxLinear's
 // Transpose[TUOpCast[upload]]) or a trimmed one (WEIGHT_MOVE_SRCID); anything
 // else gives 0, so the chase is also the purity gate.  Chasing the tree, not
-// the kernel inputs, works before visit() (a hit skips emission) and survives
+// the kernel inputs, works before emission (which a hit skips) and survives
 // the WL side re-deriving the movement at fresh locs: the upload tid is stable,
 // so (upload, shape, dtype) is the durable key.
 static u8 op_is_view_movement(u8 op);
@@ -1237,65 +1237,6 @@ static u32 BOUNDARY_FIRE_SEQ [BUFFERIZE_NODES_CAP];
 // realized-boundary consumer (the first position reads no boundary): the
 // realize root, which the caller reads, or a preserved orphan, never recycled.
 static u32 BOUNDARY_LAST_USE_POS [BUFFERIZE_NODES_CAP];
-
-#define VISIT_BAIL 0xDEADBEEFu
-// visit() returns VISIT_OK, an input-slot ref, or VISIT_BAIL.  KSRC_AS_INPUT
-// sets bit 31, so no input ref equals VISIT_OK (0).  visit only records input
-// bindings: the kernel body is the lifted UOp DAG (cached_lift.store_root).
-#define VISIT_OK   0u
-
-typedef struct {
-  u64 *locs;
-  u32 *refs;
-  u32  len;
-  u32  cap;
-  u8   indexed;   // 1 once the kernel holds a gather or scatter (CPU only)
-} VisitMemo;
-
-static void visit_memo_free(VisitMemo *m) {
-  if (m == NULL) return;
-  free(m->locs);
-  free(m->refs);
-  m->locs = NULL;
-  m->refs = NULL;
-  m->len  = 0;
-  m->cap  = 0;
-}
-
-static u32 visit_memo_lookup(VisitMemo *m, u64 loc) {
-  if (m == NULL) return VISIT_BAIL;
-  for (u32 i = 0; i < m->len; i++) {
-    if (m->locs[i] == loc) return m->refs[i];
-  }
-  return VISIT_BAIL;
-}
-
-static void visit_memo_store(VisitMemo *m, u64 loc, u32 ref) {
-  if (m == NULL || ref == VISIT_BAIL) return;
-  for (u32 i = 0; i < m->len; i++) {
-    if (m->locs[i] == loc) {
-      m->refs[i] = ref;
-      return;
-    }
-  }
-  if (m->len >= m->cap) {
-    u32 new_cap = m->cap == 0 ? 64u : m->cap * 2u;
-    u64 *new_locs = (u64 *)realloc(m->locs, (size_t)new_cap * sizeof(u64));
-    if (new_locs == NULL) {
-      thvm_fatal("visit_memo_store: out of memory");
-    }
-    m->locs = new_locs;
-    u32 *new_refs = (u32 *)realloc(m->refs, (size_t)new_cap * sizeof(u32));
-    if (new_refs == NULL) {
-      thvm_fatal("visit_memo_store: out of memory");
-    }
-    m->refs = new_refs;
-    m->cap  = new_cap;
-  }
-  m->locs[m->len] = loc;
-  m->refs[m->len] = ref;
-  m->len++;
-}
 
 // Per-pass freelist planner, the freelist analogue of tinygrad's
 // memory_plan_rewrite: before each kernel allocates its output, every recorded
@@ -1796,7 +1737,6 @@ static u32 arena_tensor_alloc(u32 ord_idx, Shape shape, u32 dtype) {
   return tid;
 }
 
-
 // Realize-boundary depth, last use and fire order.
 
 static u32 boundary_depth_rec(u64 loc) {
@@ -1810,7 +1750,7 @@ static u32 boundary_depth_rec(u64 loc) {
   u64 seen[MAX_UOP_SRC] = {0};
   u8  n_seen = 0;
   for (u8 i = 0; i < ar; i++) {
-    // term_resolve, as bufferize_walk_rec and visit() do, so the topo sort sees
+    // term_resolve, as bufferize_walk_rec does, so the topo sort sees
     // the same boundary set.
     Term child = term_resolve(heap_read(loc + i));
     if (term_tag(child) != TAG_UOP)        continue;
@@ -1830,7 +1770,7 @@ static u32 boundary_depth_rec(u64 loc) {
 
 // Raise BOUNDARY_LAST_USE_POS of each buffer read below from_loc to
 // visiting_pos, the consuming parent's BOUNDARY_ORDER index, descending through
-// non-realized intermediates: visit() inlines those into the consuming kernel.
+// non-realized intermediates: the consuming kernel computes those itself.
 // visited holds per-loc epoch stamps; the caller bumps epoch per parent instead
 // of clearing it.
 static u32 boundary_index_for_loc(u64 loc);
@@ -1949,508 +1889,175 @@ static void boundary_compute_fire_seq(Term root) {
   free(visited);
 }
 
-// input_slot_dedup (defined with visit()) adds (tid, term) to ke->input_tids,
-// or returns the slot it already has.
-static u32 input_slot_dedup(KernelEntry *ke, u32 tid, Term term);
+// A kernel's inputs are the tensors its AST reads, numbered in the order a
+// depth-first walk of the stores meets them: tinygrad's split_store
+// (schedule/rangeify.py:335-341), whose debuf numbers each buffer at its first
+// read (:283-290).
 
-// The unified pass's store_root holds TAG_TEN leaves (in UOP_INDEX_E buffer
-// slots, ru_rewrite_subtree).  cpu_uop_walk binds a kernel's inputs to
-// UOP_BUFFER leaves by instance (slot + 1), so the rewrite below replaces each
-// TAG_TEN that is a kernel input with its slot's UOP_BUFFER.
-
-#define UNIFIED_REWRITE_MEMO_CAP 4096
-typedef struct {
-  Term key;
-  Term value;
-} UnifiedRewriteMemoSlot;
-
-typedef struct {
-  KernelEntry           *ke;
-  UnifiedRewriteMemoSlot memo[UNIFIED_REWRITE_MEMO_CAP];
-  u32                    memo_used;
-} UnifiedRewriteState;
-
-static u32 unified_rewrite_hash(Term t) {
-  u64 x = t;
-  x ^= x >> 33; x *= 0xff51afd7ed558ccdULL;
-  x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ULL;
-  x ^= x >> 33;
-  return (u32)x & (UNIFIED_REWRITE_MEMO_CAP - 1);
-}
-
-static int unified_rewrite_memo_lookup(UnifiedRewriteState *st, Term key,
-                                       Term *out) {
-  u32 h = unified_rewrite_hash(key);
-  for (u32 p = 0; p < UNIFIED_REWRITE_MEMO_CAP; p++) {
-    u32 i = (h + p) & (UNIFIED_REWRITE_MEMO_CAP - 1);
-    if (st->memo[i].key == 0) return 0;
-    if (st->memo[i].key == key) { *out = st->memo[i].value; return 1; }
-  }
-  return 0;
-}
-
-static void unified_rewrite_memo_insert(UnifiedRewriteState *st, Term key,
-                                        Term value) {
-  if (st->memo_used * 2 >= UNIFIED_REWRITE_MEMO_CAP) return;
-  u32 h = unified_rewrite_hash(key);
-  for (u32 p = 0; p < UNIFIED_REWRITE_MEMO_CAP; p++) {
-    u32 i = (h + p) & (UNIFIED_REWRITE_MEMO_CAP - 1);
-    if (st->memo[i].key == 0) {
-      st->memo[i].key = key;
-      st->memo[i].value = value;
-      st->memo_used++;
-      return;
-    }
-    if (st->memo[i].key == key) {
-      st->memo[i].value = value;
-      return;
+// The UOP_BUFFER (instance slot + 1; 0 is the output's) of the input slot that
+// holds tensor `tid`, a new slot at the first read.  tid 0 is a VAR bound by a
+// TLam with a shape annotation (the lam_shape side table): kernel_fire_by_id
+// finds its tensor through `term` once an APP-LAM has substituted it.  0 when
+// the VAR has no shape.
+static Term kernel_input(KernelEntry *ke, u32 tid, Term term) {
+  for (u32 i = 0; i < ke->n_inputs; i++) {
+    if (ke->input_tids[i] == tid && (tid != 0 || ke->input_terms[i] == term)) {
+      return ke->cached_lift.in_bufs[i];
     }
   }
-}
-
-// The UOP_BUFFER of TAG_TEN leaf tid if it is one of ke's input slots, else 0
-// (the unified pass can carry tensor handles that are no kernel inputs, such as
-// constants).  A tid that predates the consumer's view_resolve aliasing misses
-// the exact match; tensor_view_of clones share buf_id, so a second scan matches
-// by buffer.
-static Term unified_rewrite_buffer_for_tid(KernelEntry const *ke, u32 tid) {
-  if (tid == 0 || tid >= TENS_NEXT) return 0;
-  if (ke->input_tids == NULL) return 0;
-  for (u32 slot = 0; slot < ke->n_inputs; slot++) {
-    if (ke->input_tids[slot] != tid) continue;
-    u32 dtype = (ke->input_dtypes != NULL) ? ke->input_dtypes[slot] : DT_FP32;
-    TenDesc const *td = &TENS[tid];
-    return uop_buffer_inst(UOP_SCOPE_GLOBAL, dtype,
-                           td->view.shape.ndim, td->view.shape.dims,
-                           slot + 1);
-  }
-  u32 want_buf = TENS[tid].buf_id;
-  if (want_buf != 0) {
-    for (u32 slot = 0; slot < ke->n_inputs; slot++) {
-      u32 in_tid = ke->input_tids[slot];
-      if (in_tid == 0 || in_tid >= TENS_NEXT) continue;
-      if (TENS[in_tid].buf_id != want_buf) continue;
-      u32 dtype = (ke->input_dtypes != NULL) ? ke->input_dtypes[slot] : DT_FP32;
-      TenDesc const *td = &TENS[in_tid];
-      return uop_buffer_inst(UOP_SCOPE_GLOBAL, dtype,
-                             td->view.shape.ndim, td->view.shape.dims,
-                             slot + 1);
+  View view;
+  u32  dtype = DT_FP32;
+  if (tid != 0) {
+    view  = TENS[tid].view;
+    dtype = TENS[tid].dtype;
+  } else {
+    // No strides until fire time: a contiguous row of its elements.
+    Shape s, row = {0};
+    if (!lam_shape_lookup(term_val(term), &s)) {
+      return 0;
     }
+    row.ndim    = 1;
+    row.dims[0] = (u32)shape_numel(s);
+    view        = view_create(row);
   }
-  return 0;
-}
-
-// As unified_rewrite_buffer_for_tid, but a tid no slot holds gets a new input
-// slot, mirrored into cached_lift.in_bufs so cpu_uop_walk binds a buffer for
-// it: the unified pass splices in producers whose values read tensors the
-// kernel's inputs lack.
-static Term unified_rewrite_buffer_for_tid_extend(KernelEntry *ke, u32 tid) {
-  Term repl = unified_rewrite_buffer_for_tid(ke, tid);
-  if (repl != 0) return repl;
-  if (tid == 0 || tid >= TENS_NEXT) return 0;
-  TenDesc const *td = &TENS[tid];
-  Term ten_term = term_new(0, TAG_TEN, td->dtype, tid);
-  u32 slot = input_slot_dedup(ke, tid, ten_term);
-  u32 dtype = ke->input_dtypes[slot];
-  Term buf = uop_buffer_inst(UOP_SCOPE_GLOBAL, dtype,
-                             td->view.shape.ndim, td->view.shape.dims,
-                             slot + 1);
-  // Mirror into cached_lift.in_bufs and n_inputs, so cpu_uop_walk's
-  // ctx.in_terms[slot] resolves to the BUFFER instance just emitted.
-  kernel_lift_reserve(&ke->cached_lift, ke->n_inputs);
-  ke->cached_lift.in_bufs[slot] = buf;
-  if (ke->cached_lift.n_inputs < ke->n_inputs) {
-    ke->cached_lift.n_inputs = ke->n_inputs;
-  }
+  u32  slot = ke->n_inputs;
+  Term buf  = uop_buffer_inst(UOP_SCOPE_GLOBAL, dtype, view.shape.ndim, view.shape.dims, slot + 1);
+  kernel_inputs_reserve(ke, slot + 1);
+  ke->input_tids  [slot] = tid;
+  ke->input_dtypes[slot] = dtype;
+  ke->input_numels[slot] = view.numel;
+  ke->input_views [slot] = view;
+  ke->input_terms [slot] = term;
+  // The address composes the tensor's own views: bind the raw buffer.
+  ke->input_chain_composed[slot] = (u8)rangeify_unified_tid_chain_composed(tid);
+  ke->cached_lift.in_bufs [slot] = buf;
+  ke->n_inputs = ke->cached_lift.n_inputs = slot + 1;
   return buf;
 }
 
-// A TLam-bound TVAR that visit() registered as an input slot (input_tids[slot]
-// 0, input_terms[slot] the var, its shape from the lam_shape side table): build
-// its UOP_BUFFER (instance slot + 1), so cpu_uop_walk binds the buffer the var
-// resolves to at fire time.
-static Term unified_rewrite_buffer_for_var(KernelEntry const *ke,
-                                           Term var_term) {
-  if (ke->input_tids == NULL || ke->input_terms == NULL) return 0;
-  for (u32 slot = 0; slot < ke->n_inputs; slot++) {
-    if (ke->input_tids[slot] != 0) continue;
-    if (ke->input_terms[slot] != var_term) continue;
-    u32 dtype = (ke->input_dtypes != NULL) ? ke->input_dtypes[slot] : DT_FP32;
-    u32 numel = (ke->input_numels != NULL) ? ke->input_numels[slot] : 1;
-    Shape s = {0}; s.ndim = 1; s.dims[0] = numel;
-    return uop_buffer_inst(UOP_SCOPE_GLOBAL, dtype, s.ndim, s.dims, slot + 1);
+// Rewrite rule: a read of a stage, INDEX(stage, idx ..), or of a leaf,
+// INDEX_E(TEN or VAR, addr), becomes INDEX_E(input buffer, addr).
+static Term kernel_bind_read(Term t, void *ctx) {
+  KernelEntry *ke = (KernelEntry *)ctx;
+  if (term_ext(t) == UOP_INDEX) {
+    u32 bi  = boundary_index_for_bufferize(term_resolve(uop_src_at(t, 0)));
+    u32 tid = bi != 0xFFFFFFFFu ? BOUNDARY_TID[bi] : 0;
+    if (tid == 0) {
+      thvm_fatal("materialize: a kernel reads a stage that has no buffer");
+    }
+    Term idx[MAX_DIM];
+    u32  n = uop_index_n(t);
+    for (u32 i = 0; i < n; i++) {
+      idx[i] = uop_index_at(t, i);
+    }
+    Shape const *s = &TENS[tid].view.shape;
+    Term addr = ru_build_addr_with_dims(idx, (u8)n, s->ndim == n ? s->dims : NULL);
+    return uop_index_e(kernel_input(ke, tid, BOUNDARY_TERM[bi]), addr);
   }
-  return 0;
-}
-
-static u64 uop_buffer_numel(Term t);
-static int slot_needs_chain_skip(u32 tid);
-
-// addr with every RANGE at 0.
-static Term unified_addr_at_zero(Term t, u32 depth) {
-  Term r = term_resolve(t);
-  if (term_tag(r) != TAG_UOP || depth > MAT_MAX_WALK_DEPTH) {
-    return r;
+  if (term_ext(t) == UOP_INDEX_E) {
+    Term leaf = term_resolve(heap_read(term_val(t) + 0));
+    u8   tag  = term_tag(leaf);
+    if (tag == TAG_TEN || tag == TAG_VAR) {
+      Term buf = kernel_input(ke, tag == TAG_TEN ? (u32)term_val(leaf) : 0, leaf);
+      return buf != 0 ? uop_index_e(buf, heap_read(term_val(t) + 1)) : t;
+    }
   }
-  if (term_ext(r) == UOP_RANGE) {
-    return uop_const(DT_INT32, 0);
-  }
-  u8   ar = uop_arity(term_ext(r));
-  Term srcs[MAX_UOP_SRC] = {0};
-  int  changed = 0;
-  for (u8 i = 0; i < ar && i < MAX_UOP_SRC; i++) {
-    Term old = heap_read(term_val(r) + i);
-    srcs[i]  = unified_addr_at_zero(old, depth + 1);
-    changed |= srcs[i] != old;
-  }
-  return changed ? uop_graph_rebuild_with_srcs(r, srcs) : r;
-}
-
-// The address that reads a one-element BUFFER: 0, the unified addr being the
-// consumer's multi-axis expression, which can pass the one element.  A slot
-// whose tid is an offset or chained view binds the raw buffer
-// (unified_fold_chain_scan), and several such views of one buffer share it, so
-// there the addr keeps its composed view, at the coordinates 0.
-static Term unified_one_elem_addr(UnifiedRewriteState const *st, Term buf, Term addr) {
-  KernelEntry const *ke   = st->ke;
-  u32                inst = uop_buffer_inst_get(buf);
-  if (ke != NULL && ke->input_tids != NULL && inst > 0 && inst - 1 < ke->n_inputs
-      && slot_needs_chain_skip(ke->input_tids[inst - 1])) {
-    return unified_addr_at_zero(addr, 0);
-  }
-  return uop_const(DT_INT32, 0);
-}
-
-static Term unified_rewrite_rec(UnifiedRewriteState *st, Term t, u32 depth);
-
-// INDEX(stage, idx ..): the kernel input holding the stage's buffer, read at the
-// row-major address of the indices over its shape.
-__attribute__((noinline))
-static Term unified_rewrite_index(UnifiedRewriteState *st, Term t, u32 depth) {
-  u32  tid = boundary_tid_for_bufferize(term_resolve(heap_read(term_val(t))));
-  Term buf = unified_rewrite_buffer_for_tid_extend(st->ke, tid);
-  if (buf == 0) {
-    thvm_fatal("materialize: a kernel reads a stage that has no buffer");
-  }
-  Term idx[MAX_DIM];
-  u32  n = uop_index_n(t);
-  for (u32 i = 0; i < n; i++) {
-    idx[i] = unified_rewrite_rec(st, uop_index_at(t, i), depth + 1);
-  }
-  Shape const *s    = TENS[tid].view.shape.ndim == n ? &TENS[tid].view.shape : NULL;
-  Term         addr = ru_build_addr_with_dims(idx, (u8)n, s != NULL ? s->dims : NULL);
-  if (uop_buffer_numel(buf) == 1) {
-    addr = unified_one_elem_addr(st, buf, addr);
-  }
-  return uop_index_e(buf, addr);
-}
-
-static Term unified_rewrite_rec(UnifiedRewriteState *st, Term t, u32 depth) {
-  if (depth > MAT_MAX_WALK_DEPTH) return t;
-  Term resolved = term_resolve(t);
-  u8 tag = term_tag(resolved);
-  if (tag == TAG_TEN) {
-    Term repl = unified_rewrite_buffer_for_tid_extend(st->ke, (u32)term_val(resolved));
-    return repl != 0 ? repl : resolved;
-  }
-  if (tag == TAG_VAR) {
-    Term repl = unified_rewrite_buffer_for_var(st->ke, resolved);
-    return repl != 0 ? repl : resolved;
-  }
-  if (tag != TAG_UOP) return resolved;
-  if (term_ext(resolved) == UOP_KERNEL) return resolved;
-
-  u8  op  = term_ext(resolved);
-  u64 loc = term_val(resolved);
-  Term hit = 0;
-  if (unified_rewrite_memo_lookup(st, resolved, &hit)) return hit;
-
-  if (op == UOP_INDEX) {
-    Term read = unified_rewrite_index(st, resolved, depth);
-    unified_rewrite_memo_insert(st, resolved, read);
-    return read;
-  }
-
-  // UOP_LOAD (tinygrad's Ops.LOAD) is an identity around its src at the value
-  // layer, and cpu_uop_walk has no LOAD case (a LOAD around an INDEX_E reads
-  // 0): strip it.
-  if (op == UOP_LOAD) {
-    Term inner = unified_rewrite_rec(st, heap_read(loc), depth + 1);
-    unified_rewrite_memo_insert(st, resolved, inner);
-    return inner;
-  }
-
-  // Movement ops in a value subtree are structural markers: their dims describe
-  // the producer's iteration shape, the surrounding INDEX_E addr already
-  // encodes the read, and RANGE leaves map to walker slots by axis id.
-  // cpu_uop_walk has no movement cases, so strip them.
-  if (op == UOP_RESHAPE || op == UOP_PERMUTE
-      || op == UOP_EXPAND  || op == UOP_PAD
-      || op == UOP_SHRINK  || op == UOP_FLIP) {
-    Term inner = unified_rewrite_rec(st, heap_read(loc), depth + 1);
-    unified_rewrite_memo_insert(st, resolved, inner);
-    return inner;
-  }
-
-  u8 ar = uop_arity(op);
-  if (ar == 0) {
-    unified_rewrite_memo_insert(st, resolved, resolved);
-    return resolved;
-  }
-  Term srcs[MAX_UOP_SRC] = {0};
-  int changed = 0;
-  for (u8 i = 0; i < ar && i < MAX_UOP_SRC; i++) {
-    Term old_child = heap_read(loc + i);
-    Term new_child = unified_rewrite_rec(st, old_child, depth + 1);
-    srcs[i] = new_child;
-    if (new_child != old_child) changed = 1;
-  }
-  if (op == UOP_INDEX_E
-      && term_tag(srcs[0]) == TAG_UOP && term_ext(srcs[0]) == UOP_BUFFER
-      && uop_buffer_numel(srcs[0]) == 1) {
-    Term elem = unified_one_elem_addr(st, srcs[0], srcs[1]);
-    if (srcs[1] != elem) { srcs[1] = elem; changed = 1; }
-  }
-  Term out = changed ? uop_graph_rebuild_with_srcs(resolved, srcs) : resolved;
-  unified_rewrite_memo_insert(st, resolved, out);
-  return out;
+  return t;
 }
 
 // Inlining a producer invariant over a reduce axis (a per-channel mean
 // broadcast, a bias.expand(...).sum() gradient, a replicate pad's gradient) can
 // drop that axis from a body: tinygrad's reduce_unparented (codegen/simplify.py:
 // 81-91), which runs on the final kernel.
-static Term unified_reduce_unparented(Term t, void *user) {
+static Term kernel_reduce_unparented(Term t, void *user) {
   (void)user;
   return ru_reduce_unparented(t);
 }
 
-// Walker rewrite of one store: bind its TAG_TEN leaves and INDEX reads,
-// then drop the reduce ranges its bodies no longer read.
-static Term unified_rewrite_store_for_walker(Term store, void *ctx) {
+static Term kernel_bind_store(Term store, void *ke) {
   UOpGraphRewriteRule rules[] = {
-    { "reduce-unparented", unified_reduce_unparented },
+    { "bind-read", kernel_bind_read },
+    { "reduce-unparented", kernel_reduce_unparented },
   };
-  return uop_graph_rewrite(unified_rewrite_rec((UnifiedRewriteState *)ctx, store, 0), rules, 1, NULL);
+  return uop_graph_rewrite(store, rules, 2, ke);
 }
 
-static Term unified_store_root_for_walker(KernelEntry *ke, Term root) {
-  if (root == 0 || ke == NULL) return root;
-  UnifiedRewriteState st;
-  memset(&st, 0, sizeof(st));
-  st.ke = ke;
-  return uop_root_map_stores(root, unified_rewrite_store_for_walker, &st);
+// ke's slots and lift from the store root rangeify emitted, whose reads become
+// reads of input slots.
+static Term kernel_bind_inputs(KernelEntry *ke, Term root) {
+  return uop_root_map_stores(root, kernel_bind_store, ke);
 }
 
-// Visited set of the emit-time DAG scans: a resolved UOp's loc is stable
-// (hash-consing), so a generation-stamped loc-indexed array marks and tests in
-// O(1).  A BufferizeScanArena binds the shared stamp buffer; a
-// BufferizeScanVisited holds it and its generation.
-typedef struct {
-  u32  *stamp;     // loc-indexed; stamp[loc] == gen iff loc marked in gen
-  u32   cap;       // stamp length (0: memoize nothing)
-  u32   next_gen;  // monotonic; bumped per fresh context
-} BufferizeScanArena;
-
-typedef struct {
-  BufferizeScanArena *a;
-  u32                 gen;
-} BufferizeScanVisited;
-
-// The stamp buffer shared by every bufferize scan: grown to HEAP_NEXT and
-// reused, each open taking a new generation instead of clearing it.  The u32
-// generation advances globally, so a prior scan's marks read as unvisited; a
-// wrap clears the buffer.
-static u32 *BUFSCAN_STAMP     = NULL;
-static u64  BUFSCAN_STAMP_CAP = 0;
-static u32  BUFSCAN_GEN       = 0;
-
-// Open a top-level scan on the shared stamp buffer (grown to HEAP_NEXT if
-// needed) with a fresh generation.  If growing fails, cap 0: seen() always
-// answers 0, unmemoized but correct.
-static void bufferize_scan_open(BufferizeScanVisited *v, BufferizeScanArena *a) {
-  u64 want = HEAP_NEXT;
-  if (want > BUFSCAN_STAMP_CAP) {
-    u32 *grown = (u32 *)realloc(BUFSCAN_STAMP, want * sizeof(u32));
-    if (grown != NULL) {
-      memset(grown + BUFSCAN_STAMP_CAP, 0,
-             (want - BUFSCAN_STAMP_CAP) * sizeof(u32));
-      BUFSCAN_STAMP = grown;
-      BUFSCAN_STAMP_CAP = want;
+// 1 iff each leaf under a bound root is a buffer, a range or a constant.  A
+// pending grad projection, a VAR with no shape or an op rangeify has no
+// lowering for gets no kernel: the realize loop runs wnf on the graph instead.
+static int kernel_ast_is_bound(Term root) {
+  UOpWalk w  = {0};
+  int     ok = 1;
+  uop_walk_push(&w, root);
+  for (Term t; ok && (t = uop_walk_pop(&w)) != 0;) {
+    switch (term_ext(t)) {
+      case UOP_KERNEL: case UOP_BUFFERIZE: case UOP_INDEX: case UOP_GATHER: case UOP_SCATTER:
+      case UOP_ASSIGN: case UOP_COPY: case UOP_DETACH: case UOP_CONTIGUOUS_BACKWARD:
+        ok = 0;
+        break;
+      default:
+        break;
+    }
+    for (u32 i = 0; ok && i < uop_src_count(t); i++) {
+      Term s = uop_src_at(t, i);
+      ok     = term_tag(s) == TAG_UOP || term_tag(s) == TAG_NUM;
+      uop_walk_push(&w, s);
     }
   }
-  // A generation wrapping to 0 (never visited) clears the buffer.
-  if (++BUFSCAN_GEN == 0) {
-    if (BUFSCAN_STAMP != NULL)
-      memset(BUFSCAN_STAMP, 0, BUFSCAN_STAMP_CAP * sizeof(u32));
-    BUFSCAN_GEN = 1;
+  uop_walk_free(&w);
+  return ok;
+}
+
+// A simplification can fold a read away: `root` with the slots it still reads
+// renumbered from 0, so that a kernel's inputs are the parameters a renderer
+// declares for it.
+static Term kernel_inputs_compact(KernelEntry *ke, Term root) {
+  u32   n    = ke->n_inputs, kept = 0, moved = 0;
+  u8   *read = (u8 *)calloc((size_t)n + 1, 1);
+  Term *from = (Term *)malloc(((size_t)n + 1) * 2 * sizeof(Term)), *to = from + n + 1;
+  if (read == NULL || from == NULL) {
+    thvm_fatal("kernel_inputs_compact: out of memory");
   }
-  a->stamp    = BUFSCAN_STAMP;
-  a->cap      = (BUFSCAN_STAMP != NULL) ? (u32)BUFSCAN_STAMP_CAP : 0;
-  a->next_gen = BUFSCAN_GEN;
-  v->a   = a;
-  v->gen = a->next_gen;
-}
-
-static void bufferize_scan_close(BufferizeScanArena *a) {
-  // The stamp buffer is shared: just detach the arena from it.
-  a->stamp = NULL;
-  a->cap = 0;
-}
-
-static int bufferize_scan_seen(BufferizeScanVisited *v, Term t) {
-  BufferizeScanArena *a = v->a;
-  u64 loc = term_val(t);
-  if (loc >= a->cap) return 0;          // OOM arena or out-of-range: never memoized
-  if (a->stamp[loc] == v->gen) return 1;
-  a->stamp[loc] = v->gen;
-  return 0;
-}
-
-// 1 iff a store of a gather / scatter kernel still holds a TAG_TEN, an INDEX, a
-// BUFFERIZE, or a GATHER / SCATTER: a leaf the walker rewrite did not bind
-// to an input slot, or an indexed op the lowering did not replace.  The
-// backends read such a node as 0.
-static int unbound_leaf_scan_rec(BufferizeScanVisited *v, Term t, u32 depth) {
-  if (depth > MAT_MAX_WALK_DEPTH) return 0;
-  Term r = term_resolve(t);
-  if (term_tag(r) == TAG_TEN) return 1;
-  if (term_tag(r) != TAG_UOP) return 0;
-  if (bufferize_scan_seen(v, r)) return 0;
-  u8 op = term_ext(r);
-  if (op == UOP_BUFFERIZE || op == UOP_INDEX || op == UOP_GATHER || op == UOP_SCATTER) return 1;
-  u8 ar = uop_arity(op);
-  for (u8 i = 0; i < ar; i++) {
-    if (unbound_leaf_scan_rec(v, heap_read(term_val(r) + i), depth + 1)) return 1;
-  }
-  return 0;
-}
-
-static int unbound_leaf_in_store(Term store, void *ctx) {
-  return unbound_leaf_scan_rec((BufferizeScanVisited *)ctx, store, 0);
-}
-
-static int indexed_kernel_has_unbound_leaf(Term root) {
-  BufferizeScanArena arena;
-  BufferizeScanVisited v;
-  bufferize_scan_open(&v, &arena);
-  int rc = uop_root_each_store(root, unbound_leaf_in_store, &v);
-  bufferize_scan_close(&arena);
-  return rc;
-}
-
-// input_chain_composed, for slots whose tid has a non-trivial layout (a
-// prior_views chain, a non-contiguous or offset view).  The unified pass put
-// the movement chain into the INDEX_E addr over the underlying buffer, while
-// visit() also routed the movement through view_resolve, so the slot's tid is a
-// chained or strided descriptor; unflagged, the backend would pre-gather the
-// public view or offset the pointer, applying the movement twice.
-// ru_rewrite_subtree flags a chain it composed (RU_TID_CHAIN_COMPOSED, copied
-// by input_slot_dedup); the scan below flags the rest, the slots an INDEX_E in
-// the rewritten store_root reads whose tid visit() minted later.
-typedef struct {
-  u8  *flagged;           // flagged[i] = 1 iff input slot i was flagged
-  u32  n_slots;
-} ChainFoldMarks;
-
-static int slot_needs_chain_skip(u32 tid) {
-  if (tid == 0 || tid >= TENS_NEXT) return 0;
-  TenDesc const *td = &TENS[tid];
-  return (td->nviews > 0
-       || !td->view.contiguous
-       || td->view.offset != 0);
-}
-
-static void unified_fold_chain_scan(KernelEntry const *ke, Term t,
-                                    ChainFoldMarks *marks,
-                                    BufferizeScanVisited *v, u32 depth) {
-  if (depth > MAT_MAX_WALK_DEPTH) return;
-  Term r = term_resolve(t);
-  if (term_tag(r) != TAG_UOP) return;
-  if (bufferize_scan_seen(v, r)) return;
-  u8  op  = term_ext(r);
-  u64 loc = term_val(r);
-  if (op == UOP_KERNEL || op == UOP_BUFFER) return;
-  if (op == UOP_INDEX_E && ke->input_tids != NULL) {
-    Term buf = term_resolve(heap_read(loc + 0));
-    if (term_tag(buf) == TAG_UOP && term_ext(buf) == UOP_BUFFER) {
-      u32 inst = uop_buffer_inst_get(buf);
-      if (inst > 0 && (u32)(inst - 1) < ke->n_inputs) {
-        u32 slot = inst - 1;
-        u32 tid  = ke->input_tids[slot];
-        int already = (ke->input_chain_composed != NULL
-                       && ke->input_chain_composed[slot] != 0);
-        if (slot_needs_chain_skip(tid)
-            && !already
-            && !rangeify_unified_tid_chain_composed(tid)
-            && slot < marks->n_slots) {
-          marks->flagged[slot] = 1;
-        }
-      }
+  UOpWalk w = {0};
+  uop_walk_push(&w, root);
+  for (Term t; (t = uop_walk_pop(&w)) != 0;) {
+    if (term_ext(t) == UOP_BUFFER && uop_buffer_inst_get(t) <= n) {
+      read[uop_buffer_inst_get(t)] = 1;
+    }
+    for (u32 i = 0; i < uop_src_count(t); i++) {
+      uop_walk_push(&w, uop_src_at(t, i));
     }
   }
-  u8 ar = uop_arity(op);
-  for (u8 i = 0; i < ar; i++) {
-    unified_fold_chain_scan(ke, heap_read(loc + i), marks, v, depth + 1);
+  uop_walk_free(&w);
+  for (u32 i = 0; i < n; i++) {
+    if (!read[i + 1]) {
+      continue;
+    }
+    if (kept != i) {
+      View const *v = &ke->input_views[i];
+      from[moved] = ke->cached_lift.in_bufs[i];
+      to[moved]   = uop_buffer_inst(UOP_SCOPE_GLOBAL, ke->input_dtypes[i], v->shape.ndim, v->shape.dims, kept + 1);
+      ke->input_tids  [kept] = ke->input_tids  [i];
+      ke->input_dtypes[kept] = ke->input_dtypes[i];
+      ke->input_numels[kept] = ke->input_numels[i];
+      ke->input_views [kept] = ke->input_views [i];
+      ke->input_terms [kept] = ke->input_terms [i];
+      ke->input_chain_composed[kept] = ke->input_chain_composed[i];
+      ke->cached_lift.in_bufs [kept] = to[moved++];
+    }
+    kept++;
   }
-}
-
-typedef struct {
-  KernelEntry const    *ke;
-  ChainFoldMarks       *marks;
-  BufferizeScanVisited *v;
-} FoldChainScan;
-
-static int fold_chain_scan_store(Term store, void *ctx) {
-  FoldChainScan *s = (FoldChainScan *)ctx;
-  unified_fold_chain_scan(s->ke, store, s->marks, s->v, 0);
-  return 0;
-}
-
-// The marks hold one flag per input slot; unified_fold_chain_commit_flags
-// consumes them.
-static Term unified_fold_chain(KernelEntry *ke, Term root, ChainFoldMarks *marks) {
-  marks->flagged = NULL;
-  marks->n_slots = 0;
-  if (root == 0 || ke == NULL || ke->input_tids == NULL || ke->n_inputs == 0) {
-    return root;
-  }
-  marks->flagged = (u8 *)calloc(ke->n_inputs, sizeof(u8));
-  if (marks->flagged == NULL) {
-    thvm_fatal("unified_fold_chain: out of memory");
-  }
-  marks->n_slots = ke->n_inputs;
-  BufferizeScanArena arena;
-  BufferizeScanVisited v;
-  bufferize_scan_open(&v, &arena);
-  FoldChainScan scan = { ke, marks, &v };
-  uop_root_each_store(root, fold_chain_scan_store, &scan);
-  bufferize_scan_close(&arena);
+  ke->n_inputs = ke->cached_lift.n_inputs = kept;
+  root = uop_substitute(root, from, to, moved);
+  free(read);
+  free(from);
   return root;
-}
-
-static void unified_fold_chain_commit_flags(KernelEntry *ke,
-                                             ChainFoldMarks *marks) {
-  if (ke != NULL && ke->input_chain_composed != NULL) {
-    for (u32 slot = 0; slot < ke->n_inputs && slot < marks->n_slots; slot++) {
-      if (marks->flagged[slot]) {
-        ke->input_chain_composed[slot] = 1;
-      }
-    }
-  }
-  free(marks->flagged);
-  marks->flagged = NULL;
-  marks->n_slots = 0;
-}
-
-// Compute the static numel of a UOP_BUFFER (product of dims).  Returns
-// 0 if t is not a UOP_BUFFER.
-static u64 uop_buffer_numel(Term t) {
-  if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_BUFFER) return 0;
-  u32 ndim = uop_buffer_ndim(t);
-  u64 n = 1;
-  for (u32 d = 0; d < ndim; d++) n *= (u64)uop_buffer_dim(t, d);
-  return n;
 }
 
 // Opcode name for the stderr diagnostics.
@@ -2853,45 +2460,9 @@ static u32 const_to_tendesc(u64 const_loc) {
   return tid;
 }
 
-static u32 boundary_index_for_loc(u64 loc);
-static u8  op_is_view_movement(u8 op);
+static u8 op_is_view_movement(u8 op);
 
-// 1 iff the movement chain under t has tinygrad's _pool im2col signature (a
-// rank-reducing RESHAPE directly over an EXPAND) and bottoms out at an emitted
-// boundary.  Only then does view_resolve_inner take the boundary as a base:
-// view_apply_reshape cannot absorb the rank merge, the kernel-op path reads
-// zeros for it, and tensor_view_chain_append plus the dispatch pre-mat need a
-// buffer-backed source.
-static int view_chain_needs_boundary_base(Term t) {
-  int saw_pool_merge = 0;
-  Term cur = term_resolve(t);
-  for (u32 hops = 0; hops < 64; hops++) {
-    if (term_tag(cur) != TAG_UOP) return 0;            // a TAG_TEN or other leaf: handled directly
-    u8 op = term_ext(cur);
-    if (op == UOP_KERNEL) return 0;                    // buffer-backed already
-    if (!op_is_view_movement(op) && op != UOP_PAD) {
-      // The chain's source, a non-movement UOp: it qualifies only as an emitted
-      // boundary under a _pool merge.
-      if (!saw_pool_merge) return 0;
-      u32 bi = boundary_index_for_loc(term_val(cur));
-      return (bi != 0xFFFFFFFFu && bi < BOUNDARY_ORDER_CAP
-              && BOUNDARY_TID[bi] != 0);
-    }
-    u64 loc = term_val(cur);
-    Term src = term_resolve(heap_read(loc + 0));
-    if (op == UOP_RESHAPE && term_tag(src) == TAG_UOP
-        && term_ext(src) == UOP_EXPAND) {
-      Shape rs_out, ex_out;
-      if (term_shape_in(cur, 0, &rs_out) && term_shape_in(src, 0, &ex_out)
-          && rs_out.ndim < ex_out.ndim)
-        saw_pool_merge = 1;
-    }
-    cur = src;
-  }
-  return 0;
-}
-
-static u32 view_resolve_inner(Term t, int boundary_base);
+static u32 view_resolve_inner(Term t);
 
 // view_resolve walks a movement chain, allocating one alias TenDesc per layer,
 // and returns the final tid, or 0 for the caller to emit a kernel.  The source
@@ -2900,13 +2471,13 @@ static u32 view_resolve_inner(Term t, int boundary_base);
 // view-aware.
 static u32 view_resolve(Term t) {
   if (CURRENT_BACKEND == NULL || !CURRENT_BACKEND->view_aware) return 0;
-  return view_resolve_inner(t, view_chain_needs_boundary_base(t));
+  return view_resolve_inner(t);
 }
 
 // The alias an AFTER's write lands in, on any backend: no kernel reads it, and
 // tensor_assign writes each element where its view puts it.
 static u32 view_resolve_dst(Term t) {
-  return view_resolve_inner(t, 0);
+  return view_resolve_inner(t);
 }
 
 // Whether a write through `view`, a chain of RESHAPE, SHRINK, PERMUTE and FLIP
@@ -2942,7 +2513,7 @@ fn int view_store_fits(Term view, Term base, View *out) {
   }
 }
 
-static u32 view_resolve_inner(Term t, int boundary_base) {
+static u32 view_resolve_inner(Term t) {
   u8 tag = term_tag(t);
   if (tag == TAG_TEN) {
     u32 tid = (u32)term_val(t);
@@ -2969,27 +2540,11 @@ static u32 view_resolve_inner(Term t, int boundary_base) {
   // grad chain stalls as a UOp that never fires.
   if (op == UOP_CONST) return const_to_tendesc(loc);
 
-  // Under boundary_base, an emitted boundary is the chain's base: the rest
-  // composes as a view over its buffer, gathered once by the dispatch pre-mat.
-  // Its TenDesc carries producer_kid, so kernel_fire_by_id fires the producer
-  // first.  Only with boundary_base and a set BOUNDARY_TID: unconditionally,
-  // pending boundaries would alias uninitialised buffers and plain
-  // Reshape(Shrink) or Pad chains would become strided aliases kernel consumers
-  // misread.
-  if (boundary_base) {
-    u32 bi = boundary_index_for_loc(loc);
-    if (bi != 0xFFFFFFFFu && bi < BOUNDARY_ORDER_CAP && BOUNDARY_TID[bi] != 0) {
-      u32 btid = BOUNDARY_TID[bi];
-      if (btid != 0 && btid < TENS_NEXT && !dtype_is_packed(TENS[btid].dtype))
-        return btid;
-    }
-  }
-
   // PAD and non-movement ops bail before the walk under them (down a chain of
   // pending writes, an AFTER's buffer state).
   if (!op_is_view_movement(op)) return 0;
   // The source: another movement chain, a CONST, a leaf.
-  u32 src_tid = view_resolve_inner(heap_read(loc), boundary_base);
+  u32 src_tid = view_resolve_inner(heap_read(loc));
   if (src_tid == 0) return 0;
   View const *src_view = &TENS[src_tid].view;
 
@@ -3143,8 +2698,6 @@ static Term materialize_root_alias(Term t, int record_replay) {
   return term_new(0, TAG_TEN, d->dtype, dst_tid);
 }
 
-// Kernel input bindings: visit() and its slot helpers.
-
 static u32 boundary_index_for_loc(u64 loc) {
   u32 h = boundary_hash_of(loc);
   for (u32 probe = 0; probe < BOUNDARY_HASH_CAP; probe++) {
@@ -3156,316 +2709,16 @@ static u32 boundary_index_for_loc(u64 loc) {
   return 0xFFFFFFFFu;
 }
 
-static u32 input_slot_dedup(KernelEntry *ke, u32 tid, Term term) {
-  for (u32 i = 0; i < ke->n_inputs; i++)
-    if (ke->input_tids[i] == tid && ke->input_terms[i] == term) return i;
-  kernel_inputs_reserve(ke, ke->n_inputs + 1);
-  u32 slot = ke->n_inputs++;
-  ke->input_tids   [slot] = tid;
-  ke->input_dtypes [slot] = TENS[tid].dtype;
-  ke->input_numels [slot] = TENS[tid].view.numel;
-  ke->input_terms  [slot] = term;
-  ke->input_views  [slot] = TENS[tid].view;     // codegen consumes for strided reads
-  // When the unified pass folded this tid's prior_views into the INDEX_E addr
-  // (RU_TID_CHAIN_COMPOSED), the backend must skip the pre-mat gather and read
-  // the underlying buffer.  Slots that visit() or view_resolve mint for a chain
-  // the unified pass already swizzled into the addr are flagged by
-  // unified_fold_chain_scan.
-  if (ke->input_chain_composed != NULL
-      && rangeify_unified_tid_chain_composed(tid)) {
-    ke->input_chain_composed[slot] = 1;
-  }
-  return slot;
-}
+static int ten_is_plain(TenDesc const *d);
 
-// A symbolic input slot: a TVAR whose binding LAM has a shape annotation but no
-// TEN yet (before APP-LAM).  tid 0 marks it for fire-time resolution:
-// interact_kernel term_resolves a slot with tid 0 and a term.
-static u32 input_slot_dedup_var(KernelEntry *ke, Term var_term,
-                                 u32 dtype, u32 numel) {
-  for (u32 i = 0; i < ke->n_inputs; i++)
-    if (ke->input_tids[i] == 0 && ke->input_terms[i] == var_term) return i;
-  kernel_inputs_reserve(ke, ke->n_inputs + 1);
-  u32 slot = ke->n_inputs++;
-  ke->input_tids   [slot] = 0;          // resolved at fire time
-  ke->input_dtypes [slot] = dtype;
-  ke->input_numels [slot] = numel;
-  ke->input_terms  [slot] = var_term;
-  // No strides until fire time: a 1-D contiguous view of numel, so codegen
-  // reads no garbage strides.
-  Shape s = {0}; s.ndim = 1; s.dims[0] = numel;
-  ke->input_views  [slot] = view_create(s);
-  return slot;
-}
-
-static u32 visit_indexed_leaf(Term t, KernelEntry *ke, u64 root_loc,
-                              VisitMemo *memo);
-static u32 visit_operand_at_ranges(Term t, KernelEntry *ke, u64 root_loc,
-                                   VisitMemo *memo);
-
-// Record ke's input bindings for the subgraph under t, inlining every
-// non-boundary op: VISIT_OK, an input-slot ref (KSRC_AS_INPUT), or VISIT_BAIL
-// on an unsupported op, which fails the kernel.
-static u32 visit(Term t, KernelEntry *ke, u64 root_loc, VisitMemo *memo) {
-  // Resolve VAR (SUB-bit) and ALO chains, so a body after APP-LAM exposes its
-  // bound argument instead of a bare VAR.  term_resolve forces ALO layers but
-  // fires nothing.
-  t = term_resolve(t);
-  u8 tag = term_tag(t);
-
-  // A grad projection that survives into visit is no UOp and bails
-  // (term_resolve unwraps a grad DP0 to its value; a pending DP1 stays): the
-  // realize loop then runs wnf, which fires it, and materializes again.
-  // Materialize compiles kernels; it never fires interactions.
-
-  if (tag == TAG_TEN) {
-    u32 tid  = (u32)term_val(t);
-    u32 slot = input_slot_dedup(ke, tid, t);
-    if (slot == 0xFFFFFFFFu) return VISIT_BAIL;
-    return KSRC_AS_INPUT(slot);
-  }
-  // A shape-annotated TVAR (a TLamShape binding, its shape in the lam_shape
-  // side table) is a symbolic input slot: at fire time interact_kernel resolves
-  // input_terms[slot] through SUB to the APP-LAM argument (a loop iteration's
-  // weight).  The body materializes once, and the kernel-program cache dedups
-  // later identical emissions.
-  if (tag == TAG_VAR) {
-    Shape s;
-    if (lam_shape_lookup(term_val(t), &s)) {
-      u32 numel = 1;
-      for (u32 i = 0; i < s.ndim; i++) numel *= s.dims[i];
-      u32 slot = input_slot_dedup_var(ke, t, DT_FP32, numel);
-      if (slot == 0xFFFFFFFFu) return VISIT_BAIL;
-      return KSRC_AS_INPUT(slot);
-    }
-    return VISIT_BAIL;          // no shape annotation: cannot compile
-  }
-  if (tag != TAG_UOP) return VISIT_BAIL;
-
-  u8  op  = term_ext(t);
-  u64 loc = term_val(t);
-  u32 memo_ref = visit_memo_lookup(memo, loc);
-  if (memo_ref != VISIT_BAIL) {
-    return memo_ref;
-  }
-
-  if (op == UOP_KERNEL) {
-    Term outbuf = heap_read(loc);
-    if (term_tag(outbuf) != TAG_TEN) return VISIT_BAIL;
-    u32 tid  = (u32)term_val(outbuf);
-    u32 slot = input_slot_dedup(ke, tid, t);
-    if (slot == 0xFFFFFFFFu) return VISIT_BAIL;
-    u32 ref = KSRC_AS_INPUT(slot);
-    visit_memo_store(memo, loc, ref);
-    return ref;
-  }
-
-  // A boundary other than this kernel's root becomes an input.  Boundaries emit
-  // in topo order, so an upstream one's BOUNDARY_TID is set; 0 means it was not
-  // emitted, and the kernel bails.
-  if (loc != root_loc) {
-    u32 bi = boundary_index_for_loc(loc);
-    if (bi != 0xFFFFFFFFu) {
-      u32 tid = BOUNDARY_TID[bi];
-      Term boundary_term = BOUNDARY_TERM[bi];
-      if (tid == 0) return VISIT_BAIL;
-      u32 slot = input_slot_dedup(ke, tid, boundary_term);
-      if (slot == 0xFFFFFFFFu) return VISIT_BAIL;
-      u32 ref = KSRC_AS_INPUT(slot);
-      visit_memo_store(memo, loc, ref);
-      return ref;
-    }
-  }
-
-  if (op == UOP_CONST) {
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  if (uop_is_unary_elementwise(op) || op == UOP_LOAD) {
-    u32 src_idx = visit(heap_read(loc), ke, root_loc, memo);
-    if (src_idx == VISIT_BAIL) return VISIT_BAIL;
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  if (op == UOP_CAST || op == UOP_BITCAST) {
-    u32 src_idx = visit(heap_read(loc), ke, root_loc, memo);
-    if (src_idx == VISIT_BAIL) return VISIT_BAIL;
-    Term num = heap_read(loc + 1);
-    if (term_tag(num) != TAG_NUM) return VISIT_BAIL;
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  if (uop_is_binary_elementwise(op)) {
-    u32 li = visit(heap_read(loc + 0), ke, root_loc, memo);
-    if (li == VISIT_BAIL) return VISIT_BAIL;
-    u32 ri = visit(heap_read(loc + 1), ke, root_loc, memo);
-    if (ri == VISIT_BAIL) return VISIT_BAIL;
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  if (uop_is_ternary_elementwise(op)) {
-    // IWHERE(cond, then, else): float ternary select.  Visit all three
-    // value srcs (the renderer emits `cond ? then : else`).
-    u32 ci = visit(heap_read(loc + 0), ke, root_loc, memo);
-    if (ci == VISIT_BAIL) return VISIT_BAIL;
-    u32 ti = visit(heap_read(loc + 1), ke, root_loc, memo);
-    if (ti == VISIT_BAIL) return VISIT_BAIL;
-    u32 ei = visit(heap_read(loc + 2), ke, root_loc, memo);
-    if (ei == VISIT_BAIL) return VISIT_BAIL;
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  // GATHER: src is read at the lowered address, which rangeify composed
-  // against its storage; idx is bound as rangeify reads it.
-  if (op == UOP_GATHER) {
-    memo->indexed = 1;
-    u32 ii = visit_operand_at_ranges(heap_read(loc + 1), ke, root_loc, memo);
-    if (ii == VISIT_BAIL) {
-      return VISIT_BAIL;
-    }
-    u32 si = visit_indexed_leaf(heap_read(loc + 0), ke, root_loc, memo);
-    if (si == VISIT_BAIL) {
-      return VISIT_BAIL;
-    }
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  // SCATTER (always its own kernel root): idx and src are read at lowered
-  // addresses composed against their storage; base is bound as rangeify reads
-  // it.
-  if (op == UOP_SCATTER) {
-    memo->indexed = 1;
-    u32 bi = visit_operand_at_ranges(heap_read(loc + 0), ke, root_loc, memo);
-    if (bi == VISIT_BAIL) {
-      return VISIT_BAIL;
-    }
-    for (u32 s = 1; s <= 2; s++) {
-      if (visit_indexed_leaf(heap_read(loc + s), ke, root_loc, memo) == VISIT_BAIL) {
-        return VISIT_BAIL;
-      }
-    }
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  // A movement op: a view-only alias when the chain resolves to a TenDesc;
-  // otherwise (an EXPAND over a MUL from interact_grad) visit its source.
-  if (op_is_view_movement(op)) {
-    u32 alias_tid = view_resolve(t);
-    if (alias_tid != 0) {
-      u32 slot = input_slot_dedup(ke, alias_tid, t);
-      if (slot == 0xFFFFFFFFu) return VISIT_BAIL;
-      u32 ref = KSRC_AS_INPUT(slot);
-      visit_memo_store(memo, loc, ref);
-      return ref;
-    }
-    u32 src_idx = visit(heap_read(loc), ke, root_loc, memo);
-    if (src_idx == VISIT_BAIL) return VISIT_BAIL;
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  if (op == UOP_PAD) {
-    u32 src_idx = visit(heap_read(loc), ke, root_loc, memo);
-    if (src_idx == VISIT_BAIL) return VISIT_BAIL;
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  // REDUCE, as the kernel root or as an intermediate whose result later ops
-  // read broadcast.
-  if (op == UOP_REDUCE) {
-    ReduceChainInfo rc;
-    if (reduce_chain_collect(t, &rc)) {
-      int chain_inlined = 1;
-      for (u32 j = 1; j < rc.n_reduces; j++) {
-        u32 cidx = bufferize_info_find(rc.locs[j]);
-        if (cidx != 0xFFFFFFFFu && BUFFERIZE_NODES[cidx].realized) {
-          chain_inlined = 0;
-          break;
-        }
-      }
-      if (!chain_inlined) goto single_reduce_emit;
-      u32 src_idx = visit(rc.src, ke, root_loc, memo);
-      if (src_idx == VISIT_BAIL) return VISIT_BAIL;
-      visit_memo_store(memo, loc, VISIT_OK);
-      return VISIT_OK;
-    }
-
-  single_reduce_emit:
-    {
-      // A keepdim REDUCE over only size-1 axes (output shape equal to the
-      // input's) is the identity on data: visit its source.  As a reduce, its
-      // extent-1 axes would be CONST(0) with no RANGE in the body, which the
-      // walker cannot loop over.
-      u32 n_axes = uop_reduce_n_axes(t);
-      Shape src_sh0 = {0};
-      Shape out_sh0 = {0};
-      int same_shape = term_shape_in(uop_reduce_src(t), 0, &src_sh0)
-                    && term_shape_in(t, 0, &out_sh0)
-                    && src_sh0.ndim == out_sh0.ndim;
-      if (same_shape) {
-        for (u32 d = 0; d < src_sh0.ndim; d++) {
-          if (src_sh0.dims[d] != out_sh0.dims[d]) { same_shape = 0; break; }
-        }
-      }
-      int all_size_one = same_shape;
-      for (u32 ai = 0; ai < n_axes && all_size_one; ai++) {
-        u32 ax = uop_reduce_axis(t, ai);
-        if (!(ax < src_sh0.ndim && src_sh0.dims[ax] == 1)) all_size_one = 0;
-      }
-      if (all_size_one) {
-        u32 sidx = visit(uop_reduce_src(t), ke, root_loc, memo);
-        if (sidx == VISIT_BAIL) return VISIT_BAIL;
-        visit_memo_store(memo, loc, sidx);
-        return sidx;
-      }
-    }
-    u32 src_idx = visit(heap_read(loc), ke, root_loc, memo);
-    if (src_idx == VISIT_BAIL) return VISIT_BAIL;
-    visit_memo_store(memo, loc, VISIT_OK);
-    return VISIT_OK;
-  }
-
-  return VISIT_BAIL;
-}
-
-// Input slot for an indexed operand: the storage under its views (a TEN, a
-// VAR, a KERNEL's output or a realized boundary), never a view alias.  The
-// lowered address is composed against that storage (ru_index_leaf); an
-// alias slot would need the chain-fold mark to keep its own offset and
-// pre-materialization off the read.
-static u32 visit_indexed_leaf(Term t, KernelEntry *ke, u64 root_loc,
-                              VisitMemo *memo) {
-  for (;;) {
-    t = term_resolve(t);
-    if (term_tag(t) != TAG_UOP || !op_is_view_movement((u8)term_ext(t))) {
-      break;
-    }
-    u64 loc = term_val(t);
-    if (loc != root_loc && boundary_index_for_loc(loc) != 0xFFFFFFFFu) {
-      break;
-    }
-    t = heap_read(loc);
-  }
-  return visit(t, ke, root_loc, memo);
-}
-
-// The operand an indexed op reads at the node's own ranges (GATHER idx,
-// SCATTER base), bound as rangeify reads it (ru_read_operand_at_ranges):
-// a structural one as its storage, a computed one as any fused operand.
-static u32 visit_operand_at_ranges(Term t, KernelEntry *ke, u64 root_loc,
-                                   VisitMemo *memo) {
-  if (uop_indexed_operand_is_structural(t)) {
-    return visit_indexed_leaf(t, ke, root_loc, memo);
-  }
-  return visit(t, ke, root_loc, memo);
+// The tensor whose buffer already holds the value of the movement chain t
+// row-major from its start, or 0: a boundary that has one needs no kernel.  One
+// that resolves to a strided view (a transpose of a tensor) does need it: its
+// consumers index a row-major buffer, as tinygrad's a STAGE
+// (schedule/indexing.py:92-93).
+static u32 stored_tid(Term t) {
+  u32 tid = op_is_view_movement((u8)term_ext(t)) ? view_resolve(t) : 0;
+  return tid != 0 && tid < TENS_NEXT && ten_is_plain(&TENS[tid]) ? tid : 0;
 }
 
 // Does the UOp subtree at loc read TAG_TEN(tid)?  visited makes a shared node
@@ -3608,6 +2861,18 @@ static Term emit_kernel_for_boundary(u32 bi) {
       }
     }
   }
+  // Nothing to compute (a reshape of a stored tensor): the boundary is that
+  // tensor.
+  u32 held = stored_tid(root_term);
+  if (held != 0) {
+    BOUNDARY_TID [bi] = held;
+    BOUNDARY_TERM[bi] = term_new(0, TAG_TEN, TENS[held].dtype, held);
+    return BOUNDARY_TERM[bi];
+  }
+  Term root = rangeify_unified_store_root_at(idx);
+  if (root == 0) {
+    return 0;
+  }
   u32 out_tid = (op_backend == CURRENT_BACKEND)
                   ? arena_tensor_alloc(bi, out_shape, out_dtype) : 0;
   // Under a capture, adopt a dead same-size captured intermediate that
@@ -3631,139 +2896,49 @@ static Term emit_kernel_for_boundary(u32 bi) {
   ke->output_shape  = out_shape;
   ke->output_numel  = TENS[out_tid].view.numel;
   ke->source_uop    = root_term;
-  // The UOP_BUFFERIZE the unified pass emitted for this boundary (tests inspect
-  // it).
-  ke->compute_bufferize = BOUNDARY_BUFFERIZE_TERM[bi];
   TENS[out_tid].producer_kid = kid;
 
-  VisitMemo memo = {0};
-  u32 result;
-  result = visit(root_term, ke, boundary_loc, &memo);
-  u8 indexed = memo.indexed;
-  visit_memo_free(&memo);
-  if (result == VISIT_BAIL) {
-    kernel_dealloc_last(kid);
-    TENS[out_tid].producer_kid = 0;
-    return 0;
-  }
-  // A gather or scatter kernel is lowered for, and verified on, the serial
-  // CPU backends only: a GPU renderer would spread its loops over threads
-  // (racing a scatter's read-modify-write).  Decline loudly; the realize
-  // leaves the graph unrealized.
-  if (indexed && op_backend != &CPU_BACKEND) {
+  // The arange collapse, tinygrad's pm_reduce_simplify (codegen/simplify.py:147),
+  // runs right after the rangeify walk (schedule/rangeify.py:356-358): a
+  // single-axis SUM REDUCE over a pure RANGE (a triangular-mask arange, cumsum,
+  // one-hot) folds to its closed form on the raw RANGE arithmetic.  Each pass
+  // below runs on every store of a multi-store (AFTER) root.
+  root = kernel_bind_inputs(ke, uop_reduce_arange_collapse(root));
+  // A gather or scatter kernel is lowered for, and verified on, the serial CPU
+  // backends only: a GPU renderer would spread its loops over threads (racing a
+  // scatter's read-modify-write).  Decline loudly; the realize leaves the graph
+  // unrealized.
+  int gpu_indexed = op_backend != &CPU_BACKEND && uop_dag_has_dynamic_index(root);
+  if (gpu_indexed) {
     fprintf(stderr, "thvm: gather/scatter kernels run on the CPU backend "
                     "only; the kernel for a %s boundary was not emitted\n",
             bypass_dbg_op_name(op));
+  }
+  if (gpu_indexed || !kernel_ast_is_bound(root)) {
     kernel_dealloc_last(kid);
     TENS[out_tid].producer_kid = 0;
     return 0;
   }
-
-  // visit() consumed the whole subgraph as one input slot: the boundary is a
-  // movement chain view_resolve aliased, with nothing to compute.  An empty
-  // kernel would leave the output zeroed (losing the gy = CONST(1.0) seed of an
-  // MSE backward), so the boundary aliases the input tid instead.
-  if (KSRC_IS_INPUT(result)) {
-    u32 alias_tid = ke->input_tids[KSRC_INDEX(result)];
-    if (alias_tid != 0 && alias_tid < TENS_NEXT) {
-      // Except a realized movement boundary whose alias is not contiguous (a
-      // transpose of a computed source): it was realized for consumers whose
-      // swizzles diverge (Newton-Schulz `Gw` vs `Gw.T`), which read it
-      // row-major over its output shape, as tinygrad indexes a contiguous STAGE
-      // (schedule/indexing.py:92-93).  Aliasing the strided source would drop
-      // the transpose, so the copy kernel is emitted.
-      int alias_contig = TENS[alias_tid].view.contiguous
-                      && TENS[alias_tid].view.offset == 0
-                      && TENS[alias_tid].nviews == 0;
-      int boundary_is_movement = uop_is_movement(op);
-      if (!(boundary_is_movement && !alias_contig)) {
-        // Release the speculatively allocated output.
-        tensor_release(out_tid);
-        kernel_dealloc_last(kid);
-        Term alias_term = term_new(0, TAG_TEN, TENS[alias_tid].dtype, alias_tid);
-        BOUNDARY_TID [bi] = alias_tid;
-        BOUNDARY_TERM[bi] = alias_term;
-        return alias_term;
-      }
-    }
-  }
-
-  ke->schedule = &ke->_local_schedule;
-
-  // Cache kernel_lift_to_uop's KernelUopLift on the entry.  When the lift
-  // declines, cached_lift.store_root stays 0 and each backend falls back to its
-  // unlifted path (cpu_blas_dispatch by pattern; cpu_jit_dispatch and
-  // cpu_uop_walk decline; Metal returns -1).  The dispatch-time readers
-  // (cpu_jit_build, cg_emit_via_uop, cpu_uop_walk) use cached_lift without
-  // re-running the lifter.
-  if (kernel_lift_to_uop(ke, &ke->cached_lift)) {
-    // store_root is the unified pass's root here (the lift returns 0 without
-    // one).  First the arange collapse, tinygrad's pm_reduce_simplify
-    // (codegen/simplify.py:147), which runs right after the rangeify walk
-    // (schedule/rangeify.py:356-358): a single-axis SUM REDUCE over a pure
-    // RANGE (a triangular-mask arange, cumsum, one-hot) folds to its closed
-    // form on the raw RANGE arithmetic.  Each pass below runs on every store of
-    // a multi-store (AFTER) root.
-    ke->cached_lift.store_root =
-        uop_reduce_arange_collapse(ke->cached_lift.store_root);
-    Term ru_rewritten = unified_store_root_for_walker(ke, ke->cached_lift.store_root);
-    // Again on the walker's root, with the gated-load rule: the walker inlines
-    // removable BUFFERIZEs, whose values (a one-hot over an arange) the pass
-    // above saw only as buffer reads.
-    ru_rewritten = uop_reduce_load_collapse(ru_rewritten);
-    // Flag the slots whose tid has a non-trivial layout (a chain, a
-    // non-contiguous view) that INDEX_E reads; the marks commit below.
-    ChainFoldMarks _cf_marks;
-    ru_rewritten = unified_fold_chain(ke, ru_rewritten, &_cf_marks);
-    ke->cached_lift.store_root = ru_rewritten;
-    // A gather / scatter address holds loads, so an unbound leaf read as 0
-    // would misplace data, not just misvalue it.  Stop rather than run it.
-    if (indexed && indexed_kernel_has_unbound_leaf(ru_rewritten)) {
-      thvm_fatal("emit: a gather/scatter kernel kept an unbound TEN, "
-                 "BUFFERIZE or indexed op after the walker rewrite");
-    }
-    // The marks describe this store_root's loads, so they commit with it: an
-    // unflagged slot whose load is already composed over the raw buffer would
-    // get its view gathered again (or, in the walker, its pointer offset),
-    // applying the movement chain twice.
-    unified_fold_chain_commit_flags(ke, &_cf_marks);
-  }
-
-  // Renumber axis ids densely from 0 per kernel (the lifter's ids are global
-  // and sparse): after every materialize-time rewrite and before the init
-  // snapshot and the fire-time hand_opts, so their axis_id + 1 splits stay
+  // The gated-load rule, which needs the loads' addresses.
+  root = uop_reduce_load_collapse(root);
+  // Dense axis ids from 0, after every materialize-time rewrite and before the
+  // init snapshot and the fire-time hand_opts, so their axis_id + 1 splits stay
   // contiguous.  A multi-store root or a data-dependent address turns the opt
   // passes off (KernelEntry.no_opts).
-  if (ke->cached_lift.store_root != 0) {
-    Term root = uop_dag_own_reduce_axes(uop_sym(ke->cached_lift.store_root));
-    // tinygrad merges ranges before its opts; CPU only until a GPU run checks
-    // the Metal and CUDA renderers on merged axes.
-    if (CURRENT_BACKEND == &CPU_BACKEND) root = uop_simplify_ranges(root);
-    root = uop_dag_renumber_axes(root);
-    ke->cached_lift.store_root = root;
-    ke->no_opts = (term_tag(root) == TAG_UOP && term_ext(root) == UOP_AFTER)
-               || uop_dag_has_dynamic_index(root);
+  root = uop_dag_own_reduce_axes(uop_sym(root));
+  // tinygrad merges ranges before its opts; CPU only until a GPU run checks
+  // the Metal and CUDA renderers on merged axes.
+  if (CURRENT_BACKEND == &CPU_BACKEND) {
+    root = uop_simplify_ranges(root);
   }
-
-  // Trim the dispatch input count to the rendered signature: the walker rewrite
-  // can collapse visit()'s slots (view clones of one buffer fold to one
-  // UOP_BUFFER instance) or leave a fused-away producer's slot unread, and the
-  // renderer emits parameters only for the instances in store_root, so extra
-  // slots would bind buffers the function never reads.  tinygrad derives a
-  // kernel's buffers from its final sink (ProgramInfo.from_sink,
-  // uop/ops.py:1361-1378).  Instances are slot + 1 of this store_root, so only
-  // trailing slots go.
-  if (ke->cached_lift.store_root != 0 && ke->n_inputs > 0) {
-    u32 rendered = cg_render_input_inst_count(ke->cached_lift.store_root);
-    if (rendered < ke->n_inputs) {
-      ke->n_inputs = rendered;
-      ke->cached_lift.n_inputs = rendered;
-    }
-  }
-
-  // Snapshot cached_lift before runtime opts, so axes_reset_to_default can undo
+  root = kernel_inputs_compact(ke, uop_dag_renumber_axes(root));
+  ke->no_opts = term_ext(root) == UOP_AFTER || uop_dag_has_dynamic_index(root);
+  ke->schedule = &ke->_local_schedule;
+  ke->cached_lift.out_buf    = uop_root_store_buf(root);
+  ke->cached_lift.store_root = root;
+  // Snapshot before runtime opts, so axes_reset_to_default can undo
   // kernel_apply_opt's DAG changes while autotune benches each variant.
-  ke->cached_lift_init_root = ke->cached_lift.store_root;
+  ke->cached_lift_init_root = root;
 
   u64 kloc = heap_alloc(2);
   heap_set(kloc + 0, term_new(0, TAG_TEN, out_dtype, out_tid));
@@ -4726,12 +3901,9 @@ static int store_target_reads_in_place(KernelEntry const *ke, TenDesc const *dd,
     if (sd->backend == dd->backend && sd->buf_id == dd->buf_id) {
       hit[i] = 1;
       any    = 1;
-      // Through a view, the load must address the buffer as the store will:
-      // its view composed into the address (input_chain_composed), not added
-      // to the pointer at dispatch.
-      ok     = through ? sd->nviews == 0 && view_same(&sd->view, &dd->view)
-                         && ke->input_chain_composed != NULL && ke->input_chain_composed[i]
-                       : ten_is_plain(sd) && sd->view.numel == dd->view.numel;
+      // The load must address the buffer as the store does, not a view of it
+      // that the dispatch adds to the pointer or gathers.
+      ok     = ten_is_plain(sd) || ke->input_chain_composed[i];
     }
   }
   if (!ok || (!any && !through) || (any && ke->no_opts)) {

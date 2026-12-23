@@ -9,11 +9,11 @@
 //      0 and unselected -inf/inf/NaN rows never leak;
 //   2. AFTER(acc, init) scatter-sum with duplicate and invalid ids;
 //   3. a three-store scatter-max with an exact -inf identity;
-//   4. every materialize-time pass sees every store of an AFTER root: the
-//      unified rewrite leaves no TEN/BUFFERIZE leaf, and the arange collapse
-//      and the chain-fold scan reach the later store;
+//   4. every materialize-time pass sees every store of an AFTER root: binding
+//      the inputs leaves no TEN/BUFFERIZE leaf, and the arange collapse
+//      reaches the later store;
 //   5. renumbering sparse axis ids 17/40/41 gives one dense 0..n space;
-//   6. kernel_lift_to_uop names the output buffer of an AFTER root;
+//   6. uop_root_store_buf names the output buffer of an AFTER root;
 //   7. uop_dag_has_dynamic_index, and no_opts closing every opt gate.
 //
 // Kernels 1-3 (and 5 after renumbering) run through kernel_harness.h: the
@@ -256,7 +256,7 @@ static Term ten_of(u32 tid) {
   return term_new(0, TAG_TEN, TENS[tid].dtype, tid);
 }
 
-static void test_unified_rewrite_every_store(void) {
+static void test_bind_inputs_every_store(void) {
   u32 idx_tid = kh_tensor(DT_INT32, SE, SIDX);
   u32 src_tid = kh_tensor(DT_FP32, SE * SD, SSRC);
   u32 base_tid = kh_tensor(DT_FP32, SV * SD, NULL);
@@ -277,35 +277,17 @@ static void test_unified_rewrite_every_store(void) {
                                     uop_iwhere(valid, uop_binary(UOP_ADD, old, sv), old)),
                           init);
   CHECK(has_raw_leaf(root, 0));
-  Term rw = unified_store_root_for_walker(ke, root);
+  Term rw = kernel_bind_inputs(ke, root);
   CHECK_EQ(term_ext(rw), UOP_AFTER);
   CHECK(!has_raw_leaf(rw, 0));
+  CHECK(kernel_ast_is_bound(rw));
   CHECK_EQ(ke->n_inputs, 3u);
   kernel_dealloc_last(kid);
 }
 
 static void test_folds_see_every_store(void) {
   u32 odims[1] = { 8 };
-  u32 idims[1] = { 8 };
-  Term out   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, odims, 0);
-  Term in8   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, idims, 1);
-  Term a0    = uop_range(0, KAX_LOOP, 8);
-  Term first = uop_store(out, a0, kh_f32(0.0f));
-  u32 kid = kernel_alloc();
-  KernelEntry *ke = &KERNELS[kid];
-  Term clean = uop_after(uop_store(out, a0, uop_index_e(in8, a0)), first);
-  // The chain-fold scan flags a strided input slot read by the second store.
-  f32 data[16] = {0};
-  u32 tid = kh_tensor(DT_FP32, 16, data);
-  TENS[tid].view.offset = 2;
-  u32 slot = input_slot_dedup(ke, tid, ten_of(tid));
-  CHECK_EQ(slot, 0u);
-  ChainFoldMarks marks;
-  unified_fold_chain(ke, clean, &marks);
-  CHECK(marks.n_slots >= 1 && marks.flagged[0] == 1);
-  unified_fold_chain_commit_flags(ke, &marks);
-  CHECK_EQ(ke->input_chain_composed[0], 1);
-  kernel_dealloc_last(kid);
+  Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, odims, 0);
   // The arange collapse folds a triangular-mask SUM in the later store.
   Term r0  = uop_range(0, KAX_LOOP, 8);
   Term r1  = uop_range(1, KAX_LOOP, 8);
@@ -334,29 +316,13 @@ static void test_renumber_every_store(void) {
   kh_check(dense, &k, want, "scatter-sum-renumbered");
 }
 
-// === 6. the lift names an AFTER root's output buffer ===
+// === 6. the output buffer of an AFTER root ===
 static void test_lift_out_buf(void) {
   static u32 const aid[4] = { 0, 1, 2, 3 };
   KhKernel k;
   kh_init(&k, DT_FP32, SV * SD);
   Term root = scatter_sum_root(&k, aid);
   CHECK_EQ(uop_root_store_buf(root), k.out);
-  Term src_uop = uop_unary(UOP_NEG, ten_of(kh_tensor(DT_FP32, SV * SD, NULL)));
-  bufferize_info_clear();
-  u32 idx = bufferize_node_get_or_add(term_val(src_uop), UOP_NEG);
-  CHECK(idx != 0xFFFFFFFFu);
-  RU_STORE_ROOT[idx] = root;
-  u32 kid = kernel_alloc();
-  KernelEntry *ke = &KERNELS[kid];
-  ke->source_uop = src_uop;
-  KernelUopLift lift;
-  memset(&lift, 0, sizeof lift);
-  CHECK(kernel_lift_to_uop(ke, &lift));
-  CHECK_EQ(lift.store_root, root);
-  CHECK_EQ(lift.out_buf, k.out);
-  kernel_dealloc_last(kid);
-  RU_STORE_ROOT[idx] = 0;
-  bufferize_info_clear();
 }
 
 // === 7. dynamic addresses and the no_opts gate ===
@@ -420,8 +386,8 @@ int main(void) {
   test_scatter_sum();
   TEST_BEGIN("after-root/scatter-max-three-stores");
   test_scatter_max_three_stores();
-  TEST_BEGIN("after-root/unified-rewrite-every-store");
-  test_unified_rewrite_every_store();
+  TEST_BEGIN("after-root/bind-inputs-every-store");
+  test_bind_inputs_every_store();
   TEST_BEGIN("after-root/folds-see-every-store");
   test_folds_see_every_store();
   TEST_BEGIN("after-root/renumber-every-store");

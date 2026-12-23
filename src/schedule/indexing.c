@@ -11,10 +11,7 @@ fn void apply_movement_op_shrink(u32 ndim,
                                   u32 const *begin_end,
                                   Term const *out_rngs,
                                   Term *in_rngs) {
-  // indexing.py:173: a if off == 0 else a+off.  visit() (materialize.c) also
-  // turns a SHRINK of a buffer into an offset view slot (view_apply_shrink),
-  // but unified_fold_chain_scan flags that slot input_chain_composed, so the
-  // backend binds the raw buffer and only this index applies the offset.
+  // indexing.py:173: a if off == 0 else a+off.
   for (u32 i = 0; i < ndim; i++) {
     // A kvar-packed begin (KVAR_BASE | id) is a runtime row offset, as in a
     // decode's posTable[pos:pos+1]: use the bound value (kvar_hi if

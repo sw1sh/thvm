@@ -544,9 +544,6 @@ static void gc_evacuate_side_tables(u64 *alloc) {
     if (ke->source_uop != 0) {
       ke->source_uop = gc_evacuate(ke->source_uop, alloc);
     }
-    if (ke->compute_bufferize != 0) {
-      ke->compute_bufferize = gc_evacuate(ke->compute_bufferize, alloc);
-    }
     if (ke->post_write != 0) {
       ke->post_write = gc_evacuate(ke->post_write, alloc);
     }
