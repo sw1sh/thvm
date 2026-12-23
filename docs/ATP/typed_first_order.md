@@ -47,7 +47,20 @@ If the front end leaves an open problem, the clausal pre-pass and
 superposition configurations run in sequence over one clausification.
 Each attempt gets a deadline within the call's wall time.
 
-A TFA problem is clausified four times in turn, by three encodings of its
+A TFA problem first runs a fitted table of short slots, `TPTP_TFA_SLOTS`
+up to 2,000 clauses and `TPTP_TFA_LARGE_SLOTS` above (2.4 s and 2 s of a
+15 s wall). `tools/casc/fit_slots.c` picked them from 111 lanes run alone
+for 2 s each on 476 training problems that the arithmetic decision leaves
+open. Most of the strong ones are Vampire's casc strategies for TFA
+(`TPTP_VT_LANES`): on software verification inputs of 60,000 clauses
+`vt-dis+11_1`, lookahead selection with LPO and no forward subsumption
+resolution, closes proofs that no other lane finds. A slot name can carry
+fields (`vamp-n10,tha=1`), and a lane that wants another encoding of the
+arithmetic loads the problem again. The next slot takes that load as it is,
+so the table orders slots to share loads. The load's time does not count
+against the slot. After the table the phase's own load comes back.
+
+The problem is then clausified four times in turn, by three encodings of its
 arithmetic (item 5 of [Arithmetic (TFA)](#arithmetic-tfa)):
 
 | Encoding | Attempts, in order (share of the wall) |
