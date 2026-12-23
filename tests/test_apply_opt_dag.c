@@ -7,6 +7,7 @@
 // dispatcher takes the DAG path when cached_lift.store_root is populated.
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include <string.h>
 
@@ -45,7 +46,7 @@ static Term build_matmul_root(Term *out_a, Term *out_b, Term *out_c) {
   Term a_load = uop_index_e(A, a_addr);
   Term b_load = uop_index_e(B, b_addr);
   Term mul    = uop_binary(UOP_MUL, a_load, b_load);
-  Term reduce = uop_reduce(REDUCE_SUM, 2, mul);
+  Term reduce = kernel_reduce(REDUCE_SUM, 2, mul);
   Term root   = uop_store(C, c_addr, reduce);
 
   if (out_a != NULL) *out_a = A;
@@ -475,7 +476,7 @@ static Term build_wide_row_sum_root(int wide) {
   Term mk  = uop_int_binary(UOP_IADD,
                             uop_int_binary(UOP_IMUL, r_m, uop_const(DT_INT32, 32)),
                             r_k);
-  Term sum = uop_reduce(REDUCE_SUM, 1,
+  Term sum = kernel_reduce(REDUCE_SUM, 1,
                         add_wide_term(uop_index_e(X, mk), r_m, wide));
   return uop_store(O, r_m, sum);
 }
@@ -499,9 +500,9 @@ static Term build_nested_reduce_root(int wide) {
   Term mjk = uop_int_binary(UOP_IADD,
                             uop_int_binary(UOP_IMUL, mj, uop_const(DT_INT32, 16)),
                             r_k);
-  Term inner = uop_reduce(REDUCE_MAX, 2,
+  Term inner = kernel_reduce(REDUCE_MAX, 2,
                           add_wide_term(uop_index_e(Y, mjk), r_m, wide));
-  Term outer = uop_reduce(REDUCE_SUM, 1,
+  Term outer = kernel_reduce(REDUCE_SUM, 1,
                           uop_binary(UOP_MUL, uop_index_e(X, mj), inner));
   return uop_store(O, r_m, outer);
 }
@@ -583,7 +584,7 @@ static void test_hand_opts_unroll_skips_orphan_reduce_axis(void) {
   Term mj = uop_int_binary(UOP_IADD,
                            uop_int_binary(UOP_IMUL, r_m, uop_const(DT_INT32, 32)),
                            uop_int_binary(UOP_IMUL, r_j, uop_const(DT_INT32, 4)));
-  Term red  = uop_reduce(REDUCE_MAX, 1,
+  Term red  = kernel_reduce(REDUCE_MAX, 1,
                          uop_index_e(X, uop_int_binary(UOP_IADD, mj, r_o)));
   Term root = uop_store(O, r_m, red);
 
@@ -625,7 +626,7 @@ static void test_hand_opts_upcasts_bare_output_range(void) {
   Term r_k = uop_range(1, KAX_REDUCE, 64);
   Term addr = uop_int_binary(UOP_IADD,
                              uop_int_binary(UOP_IMUL, r_m, uop_const(DT_INT32, 64)), r_k);
-  Term root = uop_store(O, r_m, uop_reduce(REDUCE_SUM, 1, uop_index_e(X, addr)));
+  Term root = uop_store(O, r_m, kernel_reduce(REDUCE_SUM, 1, uop_index_e(X, addr)));
 
   u32 kid = kernel_alloc();
   KernelEntry *ke = &KERNELS[kid];

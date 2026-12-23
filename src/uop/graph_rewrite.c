@@ -112,6 +112,11 @@ static Term uop_graph_rebuild_with_srcs(Term t, const Term *srcs) {
     case UOP_REDUCE: {
       u32 kind   = uop_reduce_kind(t);
       u32 n_axes = uop_reduce_n_axes(t);
+      if (uop_reduce_is_ranged(t)) {
+        Term slots[MAX_DIM];
+        for (u32 i = 0; i < n_axes; i++) slots[i] = uop_reduce_slot(t, i);
+        return uop_reduce_ranges(kind, n_axes, slots, srcs[0]);
+      }
       u32 axes[MAX_DIM];
       for (u32 i = 0; i < n_axes; i++) axes[i] = uop_reduce_axis(t, i);
       return uop_reduce_multi(kind, n_axes, axes, srcs[0]);

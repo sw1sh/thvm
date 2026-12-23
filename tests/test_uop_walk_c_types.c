@@ -47,6 +47,7 @@
 // walker compared a u32 load with -1, so `x < 0xFFFFFFFFu` was false for
 // every x (a scatter-min's identity, uint32's max).
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include <dlfcn.h>
 
@@ -288,7 +289,7 @@ static void build_reduces(void) {
     }
     Kern *k = kern("f32-sum", DT_FP32, NO);
     input(k, DT_FP32, NO * NJ, x);
-    k->root = uop_store(k->out, at_i(), uop_reduce(REDUCE_SUM, 1, ld(k, 0, at_ij())));
+    k->root = uop_store(k->out, at_i(), kernel_reduce(REDUCE_SUM, 1, ld(k, 0, at_ij())));
     want(k, w);
   }
   {
@@ -306,7 +307,7 @@ static void build_reduces(void) {
     }
     Kern *k = kern("f32-sum-of-sqrt", DT_FP32, NO);
     input(k, DT_FP32, NO * NJ, x);
-    k->root = uop_store(k->out, at_i(), uop_reduce(REDUCE_SUM, 1,
+    k->root = uop_store(k->out, at_i(), kernel_reduce(REDUCE_SUM, 1,
                                                 uop_unary(UOP_SQRT, ld(k, 0, at_ij()))));
     want(k, w);
   }
@@ -341,7 +342,7 @@ static void build_reduces(void) {
     Kern *k = kern("i32-sum-of-quotients", DT_INT32, NO);
     input(k, DT_INT32, NO * NJ, a);
     input(k, DT_INT32, NO * NJ, b);
-    k->root = uop_store(k->out, at_i(), uop_reduce(REDUCE_SUM, 1,
+    k->root = uop_store(k->out, at_i(), kernel_reduce(REDUCE_SUM, 1,
                                                 quot(ld(k, 0, at_ij()), ld(k, 1, at_ij()))));
     want(k, w);
   }
@@ -400,7 +401,7 @@ static void build_guards(void) {
 
 // reduce_j body + y[i] with the output axis UPCAST 4.
 static Term lane_block(Kern *k, Term body, u32 y_slot) {
-  Term val = uop_binary(UOP_ADD, uop_reduce(REDUCE_SUM, 1, body), ld(k, y_slot, at_i()));
+  Term val = uop_binary(UOP_ADD, kernel_reduce(REDUCE_SUM, 1, body), ld(k, y_slot, at_i()));
   KOpt up  = { KOP_UPCAST, 0, 4 };
   k->hoists = 1;
   return uop_dag_apply_kopt(uop_store(k->out, at_i(), val), up);

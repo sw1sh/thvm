@@ -50,15 +50,6 @@ typedef struct {
   u8  n;
 } RuEndingRanges;
 
-// The fresh REDUCE ranges of a UOP_REDUCE node, which tinygrad's
-// convert_reduce_to_reduce_with_ranges puts in src[1:] (indexing.py:107-113).
-// An extent-1 reduce axis is CONST(0) and not listed, so n == 0 for a
-// non-REDUCE or an all-extent-1 REDUCE.
-typedef struct {
-  Term ranges[MAX_DIM];
-  u8   n;
-} RuReduceRanges;
-
 #define RU_FUSE_ALL_REDUCE_AIDS_CAP 512
 static u32 RU_FUSE_ALL_REDUCE_AIDS[RU_FUSE_ALL_REDUCE_AIDS_CAP];
 static u32 RU_FUSE_ALL_REDUCE_AIDS_N;
@@ -66,8 +57,30 @@ static u32 RU_FUSE_ALL_REDUCE_AIDS_N;
 static RuRangeMap      RU_RANGE_MAP    [RU_MAX_NODES];
 static RuRealizeEntry  RU_REALIZE_MAP  [RU_MAX_NODES];
 static RuEndingRanges  RU_ENDING_RANGES[RU_MAX_NODES];
-static RuReduceRanges  RU_REDUCE_RANGES[RU_MAX_NODES];
 static u32             RU_RANGE_IDX_COUNTER;  // monotonic axis_id source
+
+// The fresh ranges of REDUCE node `n`, its input ranges at the reduced axes
+// (tinygrad's convert_reduce_to_reduce_with_ranges, indexing.py:107-113).  An
+// extent-1 axis is CONST(0) and left out, so 0 for a non-REDUCE and for a
+// REDUCE of nothing but such axes.
+static u32 ru_reduce_ranges(u32 n, Term out[MAX_DIM]) {
+  if (BUFFERIZE_NODES[n].op != UOP_REDUCE) {
+    return 0;
+  }
+  Term red     = term_new(0, TAG_UOP, UOP_REDUCE, BUFFERIZE_NODES[n].loc);
+  u32  reduced = 0;
+  for (u32 i = 0; i < uop_reduce_n_axes(red); i++) {
+    reduced |= 1u << uop_reduce_axis(red, i);
+  }
+  u32 k = 0;
+  for (u32 a = 0; a < RU_RANGE_MAP[n].in_ndim; a++) {
+    Term r = RU_RANGE_MAP[n].in_rngs[a];
+    if ((reduced >> a & 1) && term_tag(r) == TAG_UOP && term_ext(r) == UOP_RANGE) {
+      out[k++] = r;
+    }
+  }
+  return k;
+}
 
 // Consumers before producers: tinygrad's reversed(tsink.toposort())
 // (indexing.py:199, 207).  bufferize_walk_rec's DFS pre-order puts a shared
@@ -345,23 +358,18 @@ static Term ru_const_of(u32 dt, u64 v) {
 // REDUCE.  A SUM multiplies by its extent (a DEFINE_VAR for a symbolic one), a
 // PROD raises to it; a MAX, or a bool SUM or PROD (an OR, an AND), keeps the
 // body's value.  With no range left the REDUCE is its body.
-static Term ru_reduce_unparented(Term red, Term const *ranges, u32 n_ranges) {
-  if (term_tag(red) != TAG_UOP || term_ext(red) != UOP_REDUCE) {
+static Term ru_reduce_unparented(Term red) {
+  if (term_tag(red) != TAG_UOP || term_ext(red) != UOP_REDUCE || !uop_reduce_is_ranged(red)) {
     return red;
   }
   u32  kind = uop_reduce_kind(red);
   Term body = uop_reduce_src(red);
-  u32  parented[MAX_DIM];
-  Term unparented[MAX_DIM];
+  Term parented[MAX_DIM], unparented[MAX_DIM];
   u32  n_par = 0, n_unpar = 0;
-  for (u32 r = 0; r < n_ranges && r < MAX_DIM; r++) {
-    Term rng = ranges[r];
-    if (term_tag(rng) != TAG_UOP || term_ext(rng) != UOP_RANGE) {
-      return red;
-    }
-    u32 aid = uop_range_axis_id(rng);
-    if (ru_subtree_uses_axis(body, aid)) {
-      parented[n_par++] = aid;
+  for (u32 i = 0; i < uop_reduce_n_axes(red); i++) {
+    Term rng = uop_reduce_range(red, i);
+    if (ru_subtree_uses_axis(body, uop_range_axis_id(rng))) {
+      parented[n_par++] = rng;
     } else {
       unparented[n_unpar++] = rng;
     }
@@ -371,7 +379,7 @@ static Term ru_reduce_unparented(Term red, Term const *ranges, u32 n_ranges) {
   }
   u32 dt = DT_FP32;
   (void)term_dtype_in(red, 0, &dt);
-  Term ret = (n_par > 0) ? uop_reduce_multi(kind, n_par, parented, body) : body;
+  Term ret = (n_par > 0) ? uop_reduce_ranges(kind, n_par, parented, body) : body;
   if (kind == REDUCE_MAX || dtype_is_bool(dt)) {
     return ret;
   }
@@ -1168,9 +1176,9 @@ static void ru_limit_bufs_node(u32 root_idx) {
 
 // run_rangeify (indexing.py:189-320) over BUFFERIZE_NODES, then
 // pm_apply_rangeify.  Requires bufferize_classify(root): BUFFERIZE_NODES,
-// CMAP_LL and the realized bits.  Fills RU_RANGE_MAP, RU_REALIZE_MAP,
-// RU_ENDING_RANGES and RU_REDUCE_RANGES; the realize decision lives in
-// RU_REALIZE_MAP, apart from BUFFERIZE_NODES[].realized.
+// CMAP_LL and the realized bits.  Fills RU_RANGE_MAP, RU_REALIZE_MAP and
+// RU_ENDING_RANGES; the realize decision lives in RU_REALIZE_MAP, apart from
+// BUFFERIZE_NODES[].realized.
 fn void run_rangeify_unified(Term root) {
   for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
     RU_RANGE_MAP[i].out_ndim   = 0;
@@ -1186,8 +1194,6 @@ fn void run_rangeify_unified(Term root) {
     RU_REALIZE_MAP[i].n_realized_axes  = 0;
     RU_REALIZE_MAP[i].pinned           = 0;
     RU_ENDING_RANGES[i].n = 0;
-    RU_REDUCE_RANGES[i].n = 0;
-    for (u32 a = 0; a < MAX_DIM; a++) RU_REDUCE_RANGES[i].ranges[a] = 0;
   }
   RU_RANGE_IDX_COUNTER    = 0;
   RU_LAST_NODES_WALKED    = 0;
@@ -1429,8 +1435,7 @@ fn void run_rangeify_unified(Term root) {
     } else if (info->op == UOP_REDUCE) {
       // indexing.py:300-301: a fresh KAX_REDUCE range on each reduced axis, the
       // output ranges in order on the others (tinygrad's reduced axes are the
-      // source's leading arg[1] axes; thvm's stay in place).  RU_REDUCE_RANGES
-      // keeps the fresh ranges, tinygrad's REDUCE src[1:] (indexing.py:113).
+      // source's leading arg[1] axes; thvm's stay in place).
       Shape src_shape;
       Term red_t = term_new(0, TAG_UOP, info->op, info->loc);
       u32 n_axes = uop_reduce_n_axes(red_t);
@@ -1447,19 +1452,9 @@ fn void run_rangeify_unified(Term root) {
         u8 dst_ndim = (u8)src_shape.ndim;
         if (dst_ndim > RU_MAX_AXES) dst_ndim = RU_MAX_AXES;
         u8 src_cursor = 0;
-        RU_REDUCE_RANGES[node_idx].n = 0;
         for (u8 a = 0; a < dst_ndim; a++) {
           if (is_reduce_axis[a]) {
-            Term rng = ru_new_range(src_shape.dims[a], KAX_REDUCE);
-            in_rngs[a] = rng;
-            // Only true RANGEs: an extent-1 axis is CONST(0) (ru_new_range).
-            if (term_tag(rng) == TAG_UOP && term_ext(rng) == UOP_RANGE) {
-              u8 k = RU_REDUCE_RANGES[node_idx].n;
-              if (k < MAX_DIM) {
-                RU_REDUCE_RANGES[node_idx].ranges[k] = rng;
-                RU_REDUCE_RANGES[node_idx].n = k + 1;
-              }
-            }
+            in_rngs[a] = ru_new_range(src_shape.dims[a], KAX_REDUCE);
           } else {
             in_rngs[a] = (src_cursor < my_ndim)
                        ? out_rngs[src_cursor]
@@ -2019,13 +2014,17 @@ static void ru_collect_free_axes_rec(Term t, RuFreeAxisSet *s, u32 depth) {
 }
 
 // Append the axis ids of node ci's reduce ranges to out_aids, deduplicated.
-static void ru_collect_reduce_aids_into(u32 ci, u32 *out_aids, u8 *n_out, u8 cap) {
-  for (u8 k = 0; k < RU_REDUCE_RANGES[ci].n; k++) {
-    u32 aid = uop_range_axis_id(RU_REDUCE_RANGES[ci].ranges[k]);
+// Returns the count of ci's reduce ranges.
+static u32 ru_collect_reduce_aids_into(u32 ci, u32 *out_aids, u8 *n_out, u8 cap) {
+  Term rngs[MAX_DIM];
+  u32  n = ru_reduce_ranges(ci, rngs);
+  for (u32 k = 0; k < n; k++) {
+    u32 aid = uop_range_axis_id(rngs[k]);
     u8 dup = 0;
     for (u8 j = 0; j < *n_out; j++) if (out_aids[j] == aid) { dup = 1; break; }
     if (!dup && *n_out < cap) out_aids[(*n_out)++] = aid;
   }
+  return n;
 }
 
 #define RU_CONSRED_AIDS_CAP 64
@@ -2056,8 +2055,7 @@ static void ru_collect_consumer_reduce_aids(u32 node_idx, u32 *out_aids,
       if (seen) continue;
       if (n_visited < RU_CONSRED_BFS_CAP) visited[n_visited++] = ci;
       u8 cop = BUFFERIZE_NODES[ci].op;
-      if (RU_REDUCE_RANGES[ci].n > 0) {
-        ru_collect_reduce_aids_into(ci, out_aids, n_out, cap);
+      if (ru_collect_reduce_aids_into(ci, out_aids, n_out, cap) > 0) {
         int red_realized = RU_REALIZE_MAP[ci].realized_full
                         || RU_REALIZE_MAP[ci].realized_partial;
         if (!red_realized && qtail < RU_CONSRED_BFS_CAP) queue[qtail++] = ci;
@@ -2254,6 +2252,21 @@ static Term ru_rewrite_subtree(Term self, u64 loc, u8 op, Term in_addr,
   }
   if (!changed) return self;
   return uop_graph_rebuild_with_srcs(self, srcs);
+}
+
+// tinygrad's convert_reduce_to_reduce_with_ranges (indexing.py:107-113), less the
+// ranges a stride-0 broadcast collapsed out of the body.  A REDUCE with no range
+// (every reduced axis has extent 1) is its body: the sum over [0, 1) of f(i) is
+// f(0).
+static Term ru_lower_reduce(u32 n, Term in_addr, RuRangeMap const *rm) {
+  Term red  = term_new(0, TAG_UOP, UOP_REDUCE, BUFFERIZE_NODES[n].loc);
+  Term body = ru_rewrite_child(uop_reduce_src(red), in_addr, rm);
+  Term rngs[MAX_DIM];
+  u32  k = ru_reduce_ranges(n, rngs);
+  if (k == 0) {
+    return body;
+  }
+  return ru_reduce_unparented(uop_reduce_ranges(uop_reduce_kind(red), k, rngs, body));
 }
 
 // Indexed ops: UOP_GATHER and UOP_SCATTER.
@@ -2620,8 +2633,10 @@ fn void pm_apply_rangeify(Term root) {
   // them as covered.  A genuine strand (a stripped closed range) is neither.
   RU_FUSE_ALL_REDUCE_AIDS_N = 0;
   for (u32 n = 0; n < BUFFERIZE_NODES_LEN; n++) {
-    for (u8 k = 0; k < RU_REDUCE_RANGES[n].n; k++) {
-      u32 aid = uop_range_axis_id(RU_REDUCE_RANGES[n].ranges[k]);
+    Term rrng[MAX_DIM];
+    u32  n_rrng = ru_reduce_ranges(n, rrng);
+    for (u32 k = 0; k < n_rrng; k++) {
+      u32 aid = uop_range_axis_id(rrng[k]);
       u8 dup = 0;
       for (u32 j = 0; j < RU_FUSE_ALL_REDUCE_AIDS_N; j++)
         if (RU_FUSE_ALL_REDUCE_AIDS[j] == aid) { dup = 1; break; }
@@ -2671,29 +2686,12 @@ fn void pm_apply_rangeify(Term root) {
     // The rewritten node is the realized store value or the spliced substitute.
     // A REDUCE then gets its range axes, and the strand checks run.
     Term in_addr   = ru_build_input_addr_for(rm, info->loc);
-    Term rewritten = (info->op == UOP_GATHER)
-                   ? ru_lower_gather(self, info->loc, rm)
-                   : ru_rewrite_subtree(self, info->loc, info->op,
-                                        in_addr, rm);
-    // Rewire the REDUCE from source-shape axis indices to the fresh ranges'
-    // axis_ids (RU_REDUCE_RANGES): uwalk_run_reduce and render_uop match reduce
-    // axes by RANGE axis_id.
-    if (info->op == UOP_REDUCE && RU_REDUCE_RANGES[i].n >= 1
+    Term rewritten = info->op == UOP_GATHER ? ru_lower_gather(self, info->loc, rm)
+                   : info->op == UOP_REDUCE ? ru_lower_reduce(i, in_addr, rm)
+                   : ru_rewrite_subtree(self, info->loc, info->op, in_addr, rm);
+    if (info->op == UOP_REDUCE
         && term_tag(rewritten) == TAG_UOP
         && term_ext(rewritten) == UOP_REDUCE) {
-      u32 n_rrng = RU_REDUCE_RANGES[i].n;
-      u32 new_axes[MAX_DIM];
-      for (u32 k = 0; k < n_rrng && k < MAX_DIM; k++) {
-        Term rng = RU_REDUCE_RANGES[i].ranges[k];
-        new_axes[k] = (u32)term_val(heap_read(term_val(rng) + 0));
-      }
-      u32 kind  = uop_reduce_kind(rewritten);
-      Term src  = uop_reduce_src(rewritten);
-      rewritten = uop_reduce_multi(kind, n_rrng, new_axes, src);
-      // Drop the reduce ranges a stride-0 broadcast collapsed out of the
-      // body (tinygrad reduce_unparented).
-      rewritten = ru_reduce_unparented(rewritten, RU_REDUCE_RANGES[i].ranges,
-                                       n_rrng);
       // THVM_FUSE_MATMUL_INPUT rank-grow remap.  A fused A producer splices in
       // through the matmul lowering's RESHAPE({M,K,1}) + EXPAND({M,K,N}), and
       // ru_build_axis_subst's positional map does not compose up that chain, so
@@ -2703,9 +2701,8 @@ fn void pm_apply_rangeify(Term root) {
       // range of equal extent that the weight B does not read (so M, never N,
       // even when N has the same extent), else to the reduce range when it has
       // K's extent.  Only a 1-axis SUM over a 2-D output qualifies.
-      if (ru_fuse_matmul_input_on() && kind == REDUCE_SUM && n_rrng == 1
-          && rm->out_ndim == 2
-          && term_tag(rewritten) == TAG_UOP && term_ext(rewritten) == UOP_REDUCE) {
+      if (ru_fuse_matmul_input_on() && uop_reduce_kind(rewritten) == REDUCE_SUM
+          && uop_reduce_n_axes(rewritten) == 1 && rm->out_ndim == 2) {
         Term rbody = uop_reduce_src(rewritten);
         Term b_idx = 0;   // the weight operand (the clean INDEX_E side of the MUL)
         Term a_side = 0;  // the other operand, which must be a fused producer
@@ -2732,19 +2729,15 @@ fn void pm_apply_rangeify(Term root) {
                      || aop == UOP_CAST || aop == UOP_BITCAST;
           if (!a_is_ew) b_idx = 0;   // bare INDEX_E or a movement view: not fused
         }
-        Term k_rng = 0;
-        for (u32 k = 0; k < n_rrng; k++) {
-          Term kr = RU_REDUCE_RANGES[i].ranges[k];
-          if (term_tag(kr)==TAG_UOP && term_ext(kr)==UOP_RANGE) { k_rng = kr; break; }
-        }
-        u32 k_ext = (k_rng != 0) ? uop_range_extent(k_rng) : 0;
+        Term k_rng = uop_reduce_range(rewritten, 0);
+        u32  k_ext = uop_range_extent(k_rng);
         RuFreeAxisSet mg_fs;
         mg_fs.n_bound = 0;
         mg_fs.n_free  = 0;
         ru_collect_free_axes_rec(rbody, &mg_fs, 0);
         RuAxisSubst mg_map;
         mg_map.n = 0;
-        for (u8 fi = 0; fi < mg_fs.n_free && b_idx != 0 && k_rng != 0; fi++) {
+        for (u8 fi = 0; fi < mg_fs.n_free && b_idx != 0; fi++) {
           if (mg_fs.free_types[fi] != KAX_LOOP) continue;
           u32 faid = mg_fs.free_aids[fi];
           if (faid == uop_range_axis_id(k_rng)) continue; // already the reduce axis
@@ -2772,7 +2765,7 @@ fn void pm_apply_rangeify(Term root) {
         if (mg_map.n > 0) {
           Term nb = ru_subtree_rewrite_ranges(rbody, &mg_map, 0);
           if (nb != rbody)
-            rewritten = uop_reduce_multi(kind, n_rrng, new_axes, nb);
+            rewritten = uop_reduce_ranges(REDUCE_SUM, 1, &k_rng, nb);
         }
       }
       // A free LOOP range in a reduce body that is neither an output nor a
@@ -2802,15 +2795,6 @@ fn void pm_apply_rangeify(Term root) {
         }
       }
     }
-    // A REDUCE whose reduce axes all have extent 1 has no range left
-    // (ru_new_range made them CONST(0)): it is its body, as the sum over [0, 1)
-    // of f(i) is f(0).
-    if (info->op == UOP_REDUCE && RU_REDUCE_RANGES[i].n == 0
-        && term_tag(rewritten) == TAG_UOP
-        && term_ext(rewritten) == UOP_REDUCE) {
-      rewritten = heap_read(term_val(rewritten) + 0);
-    }
-
     // The strand check: a free RANGE in the rewritten subtree must be bound by
     // the producer's out_rngs (consumers rebind those on splice) or by a REDUCE
     // inside it.  Any other is a stranded producer-internal range (a

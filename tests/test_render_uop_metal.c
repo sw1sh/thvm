@@ -20,6 +20,7 @@
 // every kernel scheduled by the system flows through this validator.
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include <unistd.h>
 
@@ -88,7 +89,7 @@ int main(void) {
   Term r_o = uop_range(0, 0, 32);
   Term r_k = uop_range(1, 1, 16);
   Term ld  = uop_index_e(in0, r_k);
-  Term red = uop_reduce(REDUCE_SUM, /*axis=*/1, ld);
+  Term red = kernel_reduce(REDUCE_SUM, /*axis=*/1, ld);
   Term st_r = uop_store(out, r_o, red);
   char bufr[4096];
   FILE *mpr = fmemopen(bufr, sizeof(bufr), "w");
@@ -107,7 +108,7 @@ int main(void) {
   Term b_o  = uop_range(0, 0, 48);
   Term b_k  = uop_range(1, 1, 16);
   Term bprod = uop_binary(UOP_MUL, uop_index_e(bA, b_k), uop_index_e(bB, b_k));
-  Term bred  = uop_reduce(REDUCE_SUM, /*axis=*/1, uop_cast(bprod, DT_FP32));
+  Term bred  = kernel_reduce(REDUCE_SUM, /*axis=*/1, uop_cast(bprod, DT_FP32));
   Term bst   = uop_store(bOut, b_o, uop_cast(bred, DT_BF16));
   Term b_in[2] = { bA, bB };
   char bufb[8192];
@@ -145,7 +146,7 @@ int main(void) {
   Term addrB= uop_int_binary(UOP_IADD, kN, r_n);
   Term ldB  = uop_index_e(mmB, addrB);
   Term mulm = uop_binary(UOP_MUL, ldA, ldB);
-  Term redM = uop_reduce(REDUCE_SUM, 2, mulm);
+  Term redM = kernel_reduce(REDUCE_SUM, 2, mulm);
   Term tcv  = uop_opt(redM, UOP_OPT_TC, 0);
   Term mN   = uop_int_binary(UOP_IMUL, r_m, k16);
   Term addrC= uop_int_binary(UOP_IADD, mN, r_n);
@@ -193,7 +194,7 @@ int main(void) {
   Term tAaddr = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, tm, c16), tk);
   Term tBaddr = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, tk, c64), tn);
   Term tmul = uop_binary(UOP_MUL, uop_index_e(tA, tAaddr), uop_index_e(tB, tBaddr));
-  Term tred = uop_reduce(REDUCE_SUM, 2, tmul);
+  Term tred = kernel_reduce(REDUCE_SUM, 2, tmul);
   Term ttc  = uop_opt(tred, UOP_OPT_TC, 0);
   Term tCaddr = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, tm, c64), tn);
   Term st_t = uop_store(out, tCaddr, ttc);
@@ -240,7 +241,7 @@ int main(void) {
   // The int8 weight read is cast int8 -> bf16 (the TUOpCast in the WL test).
   Term qbCast = uop_cast(uop_index_e(qWi, qBaddr), DT_BF16);
   Term qmul = uop_binary(UOP_MUL, uop_index_e(qA, qAaddr), qbCast);
-  Term qred = uop_reduce(REDUCE_SUM, 2, qmul);
+  Term qred = kernel_reduce(REDUCE_SUM, 2, qmul);
   Term qCaddr = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, qm, qc64), qn);
   // Let the producer-side recogniser install OPT(_, TC, 0) + stamp M/N GLOBAL,
   // exactly as the Metal render path does (render_metal.c).

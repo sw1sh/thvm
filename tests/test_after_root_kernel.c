@@ -19,6 +19,7 @@
 // Kernels 1-3 (and 5 after renumbering) run through kernel_harness.h: the
 // rendered C and cpu_uop_walk must equal a host reference byte for byte.
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include "kernel_harness.h"
 
@@ -310,7 +311,7 @@ static void test_folds_see_every_store(void) {
   // The arange collapse folds a triangular-mask SUM in the later store.
   Term r0  = uop_range(0, KAX_LOOP, 8);
   Term r1  = uop_range(1, KAX_LOOP, 8);
-  Term tri = uop_reduce(REDUCE_SUM, 1,
+  Term tri = kernel_reduce(REDUCE_SUM, 1,
                         uop_iwhere(uop_int_binary(UOP_ILT, r1, r0), kh_i32(1), kh_i32(0)));
   Term ar  = uop_after(uop_store(out, r0, tri), uop_store(out, r0, kh_i32(0)));
   CHECK(has_reduce(ar, 0));

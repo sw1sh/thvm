@@ -54,36 +54,6 @@ static int rc_uses_axis(Term t, u32 aid) {
   return found;
 }
 
-// First RANGE(aid) under `body`, bound or free (only its extent is read);
-// 0 when there is none.
-static Term rc_find_range(Term body, u32 aid) {
-  UOpWalk w = {0};
-  uop_walk_push(&w, body);
-  Term found = 0;
-  Term n;
-  while (found == 0 && (n = uop_walk_pop(&w)) != 0) {
-    u64 loc = term_val(n);
-    switch (term_ext(n)) {
-      case UOP_RANGE:
-        if ((u32)term_val(heap_read(loc + 0)) == aid) {
-          found = n;
-        }
-        break;
-      case UOP_BUFFER: case UOP_BUFFERIZE: case UOP_KERNEL:
-        break;
-      default: {
-        u8 ar = uop_arity(term_ext(n));
-        for (u8 i = 0; i < ar; i++) {
-          uop_walk_push(&w, heap_read(loc + i));
-        }
-        break;
-      }
-    }
-  }
-  uop_walk_free(&w);
-  return found;
-}
-
 static int rc_const_i32(Term t, i32 *out) {
   i64 v;
   if (!uop_const_raw(t, &v) || v < INT32_MIN || v > INT32_MAX) return 0;
@@ -148,14 +118,7 @@ static Term rc_collapse_one(Term red) {
   // over the body.
   if (term_tag(body) != TAG_UOP || term_ext(body) != UOP_IWHERE) return 0;
 
-  Term range_leaf = rc_find_range(body, aid);
-
-  if (range_leaf == 0) {
-    // The body never reads aid, so there is no RANGE leaf to take the extent
-    // from; rangeify's reduce_unparented owns this case.
-    return 0;
-  }
-  u32 ext = uop_range_extent(range_leaf);
+  u32 ext = uop_range_extent(uop_reduce_range(red, 0));
   if (ext == 0 || ext > (1u << 24)) return 0;          // guard absurd extents
 
   u64 bloc = term_val(body);

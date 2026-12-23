@@ -1,19 +1,22 @@
 // test_nested_reduce_unroll.c -- an UNROLL split of one reduce's axis, in a
 // kernel that nests reduces, folds into exactly that reduce.
 //
-// uop_dag_apply_split rewrites the split axis to
-// IADD(IMUL(outer, k), OPT(inner, UNROLL, k)) while REDUCE.axes keeps naming
-// only `outer`, so the unrolled `inner` half lies inside the body of every
-// reduce that encloses the split one.  Two shapes, each checked for
-// ownership (uop_reduce_owns_split_axis), for the rendered C (compiled with the JIT's C compiler + run)
-// and for the CPU UOp walker:
+// uop_dag_apply_split leaves IADD(IMUL(outer, k), OPT(inner, UNROLL, k)) in the
+// split REDUCE's own range and in the body of every reduce that reads it.  Two
+// shapes, each checked for ownership (uop_reduce_owns_split_axis), for the
+// rendered C (compiled with the JIT's C compiler and run) and for the CPU UOp
+// walker:
 //   A  out[i] = 0.5 * sum_j (x[i,j] + sum_k x[i,k])   UNROLL k: the INNER
 //      reduce owns it.  Unowned, the outer loop re-summed the inner reduce
 //      once per lane (the 9x nested-reduce broadcast bug).
 //   B  out[i] = sum_j y[i,j] * sum_k z[i,j,k]         UNROLL j: the OUTER
 //      reduce owns it while the inner body reads it.  Unowned, the inner
 //      reduce summed z over every j.
+// Two more run without an opt:
+//   C  out[i] = sum_j x[i]                            the body reads no j.
+//   D  out[i] = sum_j sum_k z[i,j,k]                  one kind, two REDUCEs.
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include <dlfcn.h>
 
@@ -40,11 +43,11 @@ static Term build_a(Term out, Term x) {
   Term j     = uop_range(1, KAX_REDUCE, NJ);
   Term k     = uop_range(2, KAX_REDUCE, NK);
   Term row   = uop_int_binary(UOP_IMUL, i, uop_const(DT_INT32, NJ));
-  Term inner = uop_reduce(REDUCE_SUM, 2,
+  Term inner = kernel_reduce(REDUCE_SUM, 2,
                           uop_index_e(x, uop_int_binary(UOP_IADD, row, k)));
   Term body  = uop_binary(UOP_ADD,
                           uop_index_e(x, uop_int_binary(UOP_IADD, row, j)), inner);
-  Term outer = uop_reduce(REDUCE_SUM, 1, body);
+  Term outer = kernel_reduce(REDUCE_SUM, 1, body);
   Term half  = uop_const(DT_FP32, f32_bits(0.5f));
   return uop_store(out, i, uop_binary(UOP_MUL, outer, half));
 }
@@ -57,8 +60,8 @@ static Term build_b(Term out, Term y, Term z) {
                               uop_int_binary(UOP_IMUL, i, uop_const(DT_INT32, NJ)), j);
   Term ijk   = uop_int_binary(UOP_IADD,
                               uop_int_binary(UOP_IMUL, ij, uop_const(DT_INT32, NK)), k);
-  Term inner = uop_reduce(REDUCE_SUM, 2, uop_index_e(z, ijk));
-  Term outer = uop_reduce(REDUCE_SUM, 1,
+  Term inner = kernel_reduce(REDUCE_SUM, 2, uop_index_e(z, ijk));
+  Term outer = kernel_reduce(REDUCE_SUM, 1,
                           uop_binary(UOP_MUL, uop_index_e(y, ij), inner));
   return uop_store(out, i, outer);
 }
@@ -232,12 +235,51 @@ static void test_outer_reduce_owns_unroll_read_by_inner(void) {
   check_close(got, want, "B walker");
 }
 
+static void check_plain(Term root, Term out, Term in, f32 const *data, u32 n, f32 const *want, char const *what) {
+  f32         got[NI];
+  const void *in_data[1] = { data };
+  unsigned    numels [1] = { n };
+  CHECK(run_rendered(root, out, &in, 1, in_data, numels, got));
+  check_close(got, want, what);
+  CHECK(run_walker(root, out, &in, 1, &data, numels, got));
+  check_close(got, want, what);
+}
+
+static void test_unread_range_still_counts(void) {
+  u32  dims[1] = { NI };
+  Term x   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims, 1);
+  Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims, 0);
+  Term i   = uop_range(0, KAX_LOOP, NI), j = uop_range(1, KAX_REDUCE, NJ);
+  f32  xv[NI] = { 1.5f, -2.0f }, want[NI] = { NJ * 1.5f, NJ * -2.0f };
+  check_plain(uop_store(out, i, uop_reduce_ranges(REDUCE_SUM, 1, &j, uop_index_e(x, i))), out, x, xv, NI, want, "C");
+}
+
+static void test_same_kind_nest(void) {
+  u32  zdims[1] = { NI * NJ * NK }, odims[1] = { NI };
+  Term z   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, zdims, 1);
+  Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, odims, 0);
+  Term i   = uop_range(0, KAX_LOOP, NI), j = uop_range(1, KAX_REDUCE, NJ), k = uop_range(2, KAX_REDUCE, NK);
+  Term ij  = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, i, uop_const(DT_INT32, NJ)), j);
+  Term ijk = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, ij, uop_const(DT_INT32, NK)), k);
+  Term sum = uop_reduce_ranges(REDUCE_SUM, 1, &j, uop_reduce_ranges(REDUCE_SUM, 1, &k, uop_index_e(z, ijk)));
+  f32  zv[NI * NJ * NK], want[NI] = {0};
+  for (u32 n = 0; n < NI * NJ * NK; n++) {
+    zv[n] = 0.1f * (f32)n - 1.0f;
+    want[n / (NJ * NK)] += zv[n];
+  }
+  check_plain(uop_store(out, i, sum), out, z, zv, NI * NJ * NK, want, "D");
+}
+
 int main(void) {
   thvm_init();
   TEST_BEGIN("nested-reduce-unroll/inner-reduce-owns-its-unroll");
   test_inner_reduce_owns_its_unroll();
   TEST_BEGIN("nested-reduce-unroll/outer-reduce-owns-unroll-read-by-inner");
   test_outer_reduce_owns_unroll_read_by_inner();
+  TEST_BEGIN("nested-reduce-unroll/unread-range-still-counts");
+  test_unread_range_still_counts();
+  TEST_BEGIN("nested-reduce-unroll/same-kind-nest");
+  test_same_kind_nest();
   thvm_free();
   TEST_REPORT();
 }

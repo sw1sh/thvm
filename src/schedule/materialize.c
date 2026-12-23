@@ -2612,186 +2612,22 @@ static Term unified_rewrite_rec_sub(UnifiedRewriteState *st,
   return out;
 }
 
-// Broadcast-collapsed REDUCE repair.  A UOP_REDUCE stores only axis ids, and
-// uwalk_run_reduce takes each extent from a RANGE with that id in the body
-// (fatal if none).  Inlining a producer invariant over a reduce axis (a
-// per-channel mean broadcast, a bias.expand(...).sum() gradient, a replicate
-// pad's gradient) can drop that axis's RANGEs.  ru_reduce_unparented repairs
-// this before the inline and repair_collapsed_reduces_rec after it, tinygrad's
-// reduce_unparented (codegen/simplify.py:81-91), which runs on the final
-// kernel: a SUM becomes `body * extent`, a MAX, MIN or bool SUM the body, with
-// extents from the pre-inline tree.  tinygrad's REDUCE carries its ranges
-// (schedule/indexing.py:107-113).
-
-#define RU_AXEXT_CAP 256
-typedef struct { u32 aid[RU_AXEXT_CAP]; u32 ext[RU_AXEXT_CAP]; u32 n; } AxExtMap;
-
-static void axext_add(AxExtMap *m, u32 aid, u32 ext) {
-  if (ext == 0) return;
-  for (u32 i = 0; i < m->n; i++) if (m->aid[i] == aid) return;
-  if (m->n < RU_AXEXT_CAP) { m->aid[m->n] = aid; m->ext[m->n] = ext; m->n++; }
-}
-
-static u32 axext_lookup(AxExtMap const *m, u32 aid) {
-  for (u32 i = 0; i < m->n; i++) if (m->aid[i] == aid) return m->ext[i];
-  return 0;
-}
-
-static void axext_collect_rec(AxExtMap *m, Term t, u32 *visited, u64 cap,
-                              u32 epoch, u32 depth) {
-  if (depth > MAT_MAX_WALK_DEPTH) return;
-  Term r = term_resolve(t);
-  if (term_tag(r) != TAG_UOP) return;
-  // Each node once: m is a set keyed by axis id (axext_add dedups), so the
-  // result does not depend on how many paths reach a node, and walking a shared
-  // node once per incoming edge is exponential in depth.  visited holds
-  // per-call epoch stamps (AXEXT_VISITED).
-  u64 loc = term_val(r);
-  if (loc < cap && visited[loc] == epoch) return;
-  if (loc < cap) visited[loc] = epoch;
-  u8 op = term_ext(r);
-  if (op == UOP_RANGE) {
-    axext_add(m, uop_range_axis_id(r), uop_range_extent(r));
-    return;
-  }
-  // A BUFFERIZE's closed ranges carry the producer's realized output-axis
-  // extents, the axes a consumer reduce contracts.
-  if (op == UOP_BUFFERIZE) {
-    u32 nr = uop_bufferize_n_ranges(r);
-    for (u32 i = 0; i < nr; i++) {
-      Term cr = uop_bufferize_range_at(r, i);
-      if (cr != 0 && term_tag(cr) == TAG_UOP && term_ext(cr) == UOP_RANGE) {
-        axext_add(m, uop_range_axis_id(cr), uop_range_extent(cr));
-      }
-    }
-  }
-  if (op == UOP_BUFFER) return;
-  u8 ar = uop_arity(op);
-  for (u8 i = 0; i < ar; i++)
-    axext_collect_rec(m, heap_read(loc + i), visited, cap, epoch, depth + 1);
-}
-
-// The epoch-stamped visited buffer of axext_collect: grown to HEAP_NEXT and
-// reused across calls, an epoch bump replacing a clear.  Never freed.
-static u32 *AXEXT_VISITED     = NULL;
-static u64  AXEXT_VISITED_CAP = 0;
-static u32  AXEXT_EPOCH       = 0;
-
-// Collect the axis extents under t.  If growing the buffer fails, cap 0 walks
-// unmemoized: correct, but exponential on a shared DAG.
-static void axext_collect(AxExtMap *m, Term t) {
-  u64 want = HEAP_NEXT;
-  if (want > AXEXT_VISITED_CAP) {
-    u32 *grown = (u32 *)realloc(AXEXT_VISITED, want * sizeof(u32));
-    if (grown != NULL) {
-      // Zero only the grown tail: older stamps are below the next epoch, so
-      // they read as unvisited.
-      memset(grown + AXEXT_VISITED_CAP, 0,
-             (want - AXEXT_VISITED_CAP) * sizeof(u32));
-      AXEXT_VISITED = grown;
-      AXEXT_VISITED_CAP = want;
-    }
-  }
-  u64 cap = (AXEXT_VISITED != NULL) ? AXEXT_VISITED_CAP : 0;
-  // An epoch wrapping to 0 (never visited) clears the buffer and restarts at 1.
-  if (++AXEXT_EPOCH == 0) {
-    if (AXEXT_VISITED != NULL)
-      memset(AXEXT_VISITED, 0, AXEXT_VISITED_CAP * sizeof(u32));
-    AXEXT_EPOCH = 1;
-  }
-  axext_collect_rec(m, t, AXEXT_VISITED, cap, AXEXT_EPOCH, 0);
-}
-
-// 1 if t reads a UOP_RANGE with axis id aid.  UOP_BUFFER is opaque; no
-// BUFFERIZE survives the inline, so everything else is descended.
-static int subtree_uses_axis_mat(Term t, u32 aid, u32 depth) {
-  if (depth > MAT_MAX_WALK_DEPTH) return 0;
-  Term r = term_resolve(t);
-  if (term_tag(r) != TAG_UOP) return 0;
-  u8 op = term_ext(r);
-  if (op == UOP_RANGE) return uop_range_axis_id(r) == aid;
-  if (op == UOP_BUFFER) return 0;
-  u8 ar = uop_arity(op);
-  u64 loc = term_val(r);
-  for (u8 i = 0; i < ar; i++)
-    if (subtree_uses_axis_mat(heap_read(loc + i), aid, depth + 1)) return 1;
-  return 0;
-}
-
-static Term repair_collapsed_reduces_rec(Term t, AxExtMap const *m, u32 depth) {
-  if (depth > MAT_MAX_WALK_DEPTH) return t;
-  Term r = term_resolve(t);
-  if (term_tag(r) != TAG_UOP) return t;
-  u8 op = term_ext(r);
-  if (op == UOP_BUFFER) return r;
-  u8 ar = uop_arity(op);
-  u64 loc = term_val(r);
-  Term srcs[MAX_UOP_SRC] = {0};
-  int changed = 0;
-  for (u8 i = 0; i < ar && i < MAX_UOP_SRC; i++) {
-    Term c  = heap_read(loc + i);
-    Term nc = repair_collapsed_reduces_rec(c, m, depth + 1);
-    srcs[i] = nc;
-    if (nc != c) changed = 1;
-  }
-  if (op != UOP_REDUCE) {
-    return changed ? uop_graph_rebuild_with_srcs(r, srcs) : r;
-  }
-  // Axes the rebuilt body no longer reads: a SUM gains each one's extent as a
-  // factor, a PROD as a power, a MAX or MIN drops it (reducing a body constant
-  // over an axis gives the body).
-  u32 n_axes = uop_reduce_n_axes(r);
-  u32 kind   = uop_reduce_kind(r);
-  Term body  = srcs[0];   // the recursively-repaired body
-  u32 kept_axes[MAX_DIM];
-  u32 n_kept = 0;
-  u64 prod   = 1;
-  int any_collapsed = 0;
-  int bail = 0;
-  for (u32 a = 0; a < n_axes && a < MAX_DIM; a++) {
-    u32 ax = uop_reduce_axis(r, a);
-    if (subtree_uses_axis_mat(body, ax, 0)) {
-      if (n_kept < MAX_DIM) kept_axes[n_kept++] = ax;
-    } else {
-      u32 ext = axext_lookup(m, ax);
-      // No recoverable extent: keep the original reduce.
-      if (ext == 0) { bail = 1; break; }
-      any_collapsed = 1;
-      prod *= (u64)ext;
-    }
-  }
-  if (bail || !any_collapsed) {
-    // A nested reduce may still have been repaired: rebuild the shell over the
-    // original axes.
-    if (!changed) return r;
-    u32 all_axes[MAX_DIM];
-    for (u32 a = 0; a < n_axes && a < MAX_DIM; a++) all_axes[a] = uop_reduce_axis(r, a);
-    return uop_reduce_multi(kind, n_axes, all_axes, body);
-  }
-  Term new_body = body;
-  u32  dt       = DT_FP32;
-  (void)term_dtype_in(r, 0, &dt);
-  if (kind == REDUCE_SUM && prod != 1 && !dtype_is_bool(dt)) {
-    new_body = uop_binary(UOP_MUL, body, ru_const_of(dt, prod));
-  } else if (kind == REDUCE_PROD && !dtype_is_bool(dt)) {
-    new_body = uop_reduce_pow(body, prod);
-  }
-  // Rebuild the reduce over only the surviving (still-referenced) axes;
-  // if none survive, the reduce degenerates to its (scaled) body.
-  if (n_kept == 0) return new_body;
-  return uop_reduce_multi(kind, n_kept, kept_axes, new_body);
+// Inlining a producer invariant over a reduce axis (a per-channel mean
+// broadcast, a bias.expand(...).sum() gradient, a replicate pad's gradient) can
+// drop that axis from a body: tinygrad's reduce_unparented (codegen/simplify.py:
+// 81-91), which runs on the final kernel.
+static Term unified_reduce_unparented(Term t, void *user) {
+  (void)user;
+  return ru_reduce_unparented(t);
 }
 
 // Walker rewrite of one store: substitute its TAG_TEN and BUFFERIZE leaves,
-// then repair each REDUCE that lost a reduce axis's RANGE leaves to the inline
-// (repair_collapsed_reduces_rec, with extents from the pre-inline store).
+// then drop the reduce ranges its bodies no longer read.
 static Term unified_rewrite_store_for_walker(Term store, void *ctx) {
-  UnifiedRewriteState *st = (UnifiedRewriteState *)ctx;
-  Term rewritten = unified_rewrite_rec(st, store, 0);
-  AxExtMap axm;
-  axm.n = 0;
-  axext_collect(&axm, store);
-  return repair_collapsed_reduces_rec(rewritten, &axm, 0);
+  UOpGraphRewriteRule rules[] = {
+    { "reduce-unparented", unified_reduce_unparented },
+  };
+  return uop_graph_rewrite(unified_rewrite_rec((UnifiedRewriteState *)ctx, store, 0), rules, 1, NULL);
 }
 
 static Term unified_store_root_for_walker(KernelEntry *ke, Term root) {

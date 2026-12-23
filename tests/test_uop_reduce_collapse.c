@@ -9,6 +9,7 @@
 // "skips" case so an over-eager fold shows up as a regression.
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include <unistd.h>
 
@@ -71,7 +72,7 @@ int main(void) {
     Term affine = uop_int_binary(UOP_IADD, r0, r1);    // r0 + r1
     Term cond = uop_int_binary(UOP_ILT, six, affine);  // 6 < r0+r1
     Term body = uop_iwhere(cond, one, uop_invalid());
-    Term red = uop_reduce(REDUCE_SUM, INNER, body);
+    Term red = kernel_reduce(REDUCE_SUM, INNER, body);
     Term folded = uop_reduce_arange_collapse(red);
     CHECK(folded != red);
     CHECK(!has_reduce(folded, 0));
@@ -94,7 +95,7 @@ int main(void) {
     Term one = uop_const(DT_INT32, 1);
     Term cond = uop_int_binary(UOP_ILT, r1, r0);    // r1 < r0
     Term body = uop_iwhere(cond, one, uop_const(DT_INT32, 0));
-    Term red = uop_reduce(REDUCE_SUM, INNER, body);
+    Term red = kernel_reduce(REDUCE_SUM, INNER, body);
     Term folded = uop_reduce_arange_collapse(red);
     CHECK(folded != red);
     CHECK(!has_reduce(folded, 0));
@@ -110,7 +111,7 @@ int main(void) {
     Term r1   = uop_range(INNER, KAX_LOOP, 8);
     Term cond = uop_int_binary(UOP_ILT, r1, r0);
     Term body = uop_iwhere(cond, uop_const(DT_INT32, 1), uop_const(DT_INT32, 0));
-    Term red  = uop_reduce(REDUCE_SUM, INNER, body);
+    Term red  = kernel_reduce(REDUCE_SUM, INNER, body);
     f32  half = 0.5f;
     u32  bits;
     memcpy(&bits, &half, sizeof bits);
@@ -132,7 +133,7 @@ int main(void) {
     Term affine = uop_int_binary(UOP_IADD, r0, r1);
     Term cond = uop_int_binary(UOP_ILT, six, affine);
     Term body = uop_iwhere(cond, r1, uop_const(DT_INT32, 0));   // val == r1
-    Term red = uop_reduce(REDUCE_SUM, INNER, body);
+    Term red = kernel_reduce(REDUCE_SUM, INNER, body);
     Term folded = uop_reduce_arange_collapse(red);
     CHECK_EQ(folded, red);          // unchanged
     CHECK(has_reduce(folded, 0));
@@ -161,7 +162,7 @@ int main(void) {
     Term affine = uop_int_binary(UOP_IADD, r0, r1);
     Term cond = uop_int_binary(UOP_ILT, six, affine);
     Term body = uop_iwhere(cond, val, uop_const(DT_INT32, 0));
-    Term red = uop_reduce(REDUCE_SUM, INNER, body);
+    Term red = kernel_reduce(REDUCE_SUM, INNER, body);
     Term folded = uop_reduce_arange_collapse(red);
     CHECK_EQ(folded, red);
   }
@@ -196,7 +197,7 @@ int main(void) {
     Term r1 = uop_range(INNER, KAX_LOOP, 8);
     Term cond = uop_int_binary(UOP_ILT, r1, r0);
     Term body = uop_iwhere(cond, uop_const(DT_INT32, 1), uop_const(DT_INT32, 0));
-    Term red = uop_reduce(REDUCE_SUM, INNER, body);
+    Term red = kernel_reduce(REDUCE_SUM, INNER, body);
     Term root = uop_int_binary(UOP_IADD, ladder, red);
     alarm(60);
     Term folded = uop_reduce_arange_collapse(root);
@@ -219,7 +220,7 @@ int main(void) {
     Term affine = uop_int_binary(UOP_IADD, r0, r1);
     Term cond = uop_int_binary(UOP_ILT, six, affine);
     Term body = uop_iwhere(cond, one, uop_const(DT_INT32, 0));
-    Term red = uop_reduce(REDUCE_MAX, INNER, body);
+    Term red = kernel_reduce(REDUCE_MAX, INNER, body);
     Term folded = uop_reduce_arange_collapse(red);
     CHECK_EQ(folded, red);
     CHECK(has_reduce(folded, 0));

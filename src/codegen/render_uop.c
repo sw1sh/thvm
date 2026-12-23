@@ -4017,7 +4017,6 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
   u32  r_kinds[RMU_MAX_RANGES]   = {0};
   u32  r_factors[RMU_MAX_RANGES] = {0};
   u32  n_r_ranges = 0;
-  // A reduce axis may appear only inside a nested reduce's body.
   rmu_collect_ranges_with_opts_through_reduce_kernel(
       r_src, r_ranges, r_kinds, r_factors, &n_r_ranges);
   // Each reduce axis's RANGE, axis 0 outermost (REDUCE.src[1:] order).
@@ -4025,18 +4024,9 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
   u32  axis_extents[MAX_DIM] = {0};
   u32  axis_ids    [MAX_DIM] = {0};
   for (u32 ai = 0; ai < r_n_axes; ai++) {
-    u32 want = uop_reduce_axis(red, ai);
-    axis_ids[ai] = want;
-    for (u32 j = 0; j < n_r_ranges; j++) {
-      u32 ax = term_val(heap_read(term_val(r_ranges[j]) + 0));
-      if (ax == want) {
-        axis_ranges [ai] = r_ranges[j];
-        axis_extents[ai] = uop_range_extent(r_ranges[j]);
-        break;
-      }
-    }
-    // Without the RANGE the reduce is empty: the accumulator keeps its init.
-    if (axis_ranges[ai] == 0) return;
+    axis_ranges [ai] = uop_reduce_range(red, ai);
+    axis_extents[ai] = uop_range_extent(axis_ranges[ai]);
+    axis_ids    [ai] = uop_range_axis_id(axis_ranges[ai]);
   }
   u32  reduce_extent     = axis_extents[0];
   // On GPU a short outermost reduce axis unrolls fully.

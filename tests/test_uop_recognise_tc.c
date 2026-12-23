@@ -4,6 +4,7 @@
 // SAME-input matmul -> unchanged, MAX reduction -> unchanged).
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 
 int main(void) {
@@ -42,7 +43,7 @@ int main(void) {
   Term ldB   = uop_index_e(B, addrB);
   // MUL + REDUCE(SUM, k)
   Term mul   = uop_binary(UOP_MUL, ldA, ldB);
-  Term red   = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+  Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
   // C[m*N + n]
   Term mN    = uop_int_binary(UOP_IMUL, r_m, k16);
   Term addrC = uop_int_binary(UOP_IADD, mN, r_n);
@@ -82,7 +83,7 @@ int main(void) {
     Term lA = uop_index_e(A, aA);
     Term bB = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, sk, k16), sn);
     Term lB = uop_index_e(B, bB);
-    Term rd = uop_reduce(REDUCE_SUM, 2, uop_binary(UOP_MUL, lA, lB));
+    Term rd = kernel_reduce(REDUCE_SUM, 2, uop_binary(UOP_MUL, lA, lB));
     // C[m,n] with M split: m0*128 + m1*16 + n
     Term aC = uop_int_binary(UOP_IADD,
                 uop_int_binary(UOP_IADD,
@@ -114,7 +115,7 @@ int main(void) {
     Term lA = uop_index_e(A, aA);
     Term bB = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, sk, k16), sn);
     Term lB = uop_index_e(B, bB);
-    Term rd = uop_reduce(REDUCE_SUM, 2, uop_binary(UOP_MUL, lA, lB));
+    Term rd = kernel_reduce(REDUCE_SUM, 2, uop_binary(UOP_MUL, lA, lB));
     Term aC = uop_int_binary(UOP_IADD,
                 uop_int_binary(UOP_IADD,
                   uop_int_binary(UOP_IMUL, sm0, c999),
@@ -139,7 +140,7 @@ int main(void) {
   // The recogniser's distinctness gate must reject this.
   Term ldA2     = uop_index_e(A, addrA);
   Term mul_sq   = uop_binary(UOP_MUL, ldA, ldA2);
-  Term red_sq   = uop_reduce(REDUCE_SUM, /*axis=*/2, mul_sq);
+  Term red_sq   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul_sq);
   Term store_sq = uop_store(C, addrC, red_sq);
   Term out_sq   = uop_recognise_tc(store_sq);
   CHECK_EQ(out_sq, store_sq);
@@ -148,7 +149,7 @@ int main(void) {
   // REDUCE_MAX is not matmul.  render_uop's TC template only handles
   // SUM; the recogniser gates accordingly so a useless OPT wrap
   // doesn't get installed.
-  Term red_max   = uop_reduce(REDUCE_MAX, /*axis=*/2, mul);
+  Term red_max   = kernel_reduce(REDUCE_MAX, /*axis=*/2, mul);
   Term store_max = uop_store(C, addrC, red_max);
   Term out_max   = uop_recognise_tc(store_max);
   CHECK_EQ(out_max, store_max);
@@ -210,7 +211,7 @@ int main(void) {
   Term aB7  = uop_int_binary(UOP_IADD, kN7, r_n);
   Term ldB7 = uop_index_e(B7, aB7);
   Term mul7 = uop_binary(UOP_MUL, ldA7, ldB7);
-  Term red7 = uop_reduce(REDUCE_SUM, /*axis=*/7, mul7);
+  Term red7 = kernel_reduce(REDUCE_SUM, /*axis=*/7, mul7);
   Term st7  = uop_store(C, addrC, red7);
   u32 k7_out = 0;
   CHECK(uop_classify_matmul(st7, &k7_out, NULL));
@@ -321,7 +322,7 @@ int main(void) {
     Term aBi  = uop_int_binary(UOP_IADD, kNi, r_ni);
     Term ldBi = uop_index_e(Bi, aBi);
     Term muli = uop_binary(UOP_MUL, ldAi, ldBi);
-    Term redi = uop_reduce(REDUCE_SUM, /*axis=*/22, muli);
+    Term redi = kernel_reduce(REDUCE_SUM, /*axis=*/22, muli);
     Term mNi  = uop_int_binary(UOP_IMUL, r_mi, k16i);
     Term aCi  = uop_int_binary(UOP_IADD, mNi, r_ni);
     Term store_unwrapped = uop_store(Ci, aCi, redi);
@@ -397,7 +398,7 @@ int main(void) {
   Term xi   = uop_int_binary(UOP_IADD, xi_a, owS1);
   Term ldX  = uop_index_e(Xb, xi);
   Term mulC = uop_binary(UOP_MUL, ldW, ldX);
-  Term redC = uop_reduce(REDUCE_SUM, /*axis=*/11, mulC);
+  Term redC = kernel_reduce(REDUCE_SUM, /*axis=*/11, mulC);
   Term stC  = uop_store(C, addrC, redC);
   u32 conv_k = 99;
   CHECK(!uop_classify_matmul(stC, &conv_k, NULL));
@@ -422,7 +423,7 @@ int main(void) {
     Term ldAv = uop_index_e(Av, r_kd);
     Term ldBv = uop_index_e(Bv, r_kd);
     Term mulD = uop_binary(UOP_MUL, ldAv, ldBv);
-    Term redD = uop_reduce(REDUCE_SUM, /*axis=*/40, mulD);
+    Term redD = kernel_reduce(REDUCE_SUM, /*axis=*/40, mulD);
     Term zero = uop_const(DT_INT32, 0);
     Term stD  = uop_store(Cv, zero, redD);
     // Matmul classifier rejects this shape (1 range per addr, not 2).
@@ -451,7 +452,7 @@ int main(void) {
     Term ldW2 = uop_index_e(Wb, aW);
     Term ldXg = uop_index_e(Xb, r_kg);
     Term mulG = uop_binary(UOP_MUL, ldW2, ldXg);
-    Term redG = uop_reduce(REDUCE_SUM, /*axis=*/51, mulG);
+    Term redG = kernel_reduce(REDUCE_SUM, /*axis=*/51, mulG);
     Term stG  = uop_store(Co, r_mg, redG);
     // The matmul classifier accepts the matvec shape as a collapsed-
     // unit-axis GEMM (B carries only the reduce axis, so N==1) and
@@ -586,7 +587,7 @@ int main(void) {
     Term ldAn = uop_index_e(Ai, aA);
     Term ldBn = uop_index_e(Bi, aB);
     Term mln  = uop_binary(UOP_MUL, ldAn, ldBn);
-    Term rdn  = uop_reduce(REDUCE_SUM, /*axis=*/202, mln);
+    Term rdn  = kernel_reduce(REDUCE_SUM, /*axis=*/202, mln);
     Term aC   = uop_int_binary(UOP_IADD,
                                uop_int_binary(UOP_IMUL, r_mn, k16n),
                                r_nn);
@@ -628,7 +629,7 @@ int main(void) {
     Term ldA  = uop_index_e(At, aA);
     Term ldB  = uop_index_e(Bi, aB);
     Term mlt  = uop_binary(UOP_MUL, ldA, ldB);
-    Term rdt  = uop_reduce(REDUCE_SUM, 212, mlt);
+    Term rdt  = kernel_reduce(REDUCE_SUM, 212, mlt);
     Term aC   = uop_int_binary(UOP_IADD,
                                uop_int_binary(UOP_IMUL, r_m, k16),
                                r_n);
@@ -671,7 +672,7 @@ int main(void) {
     Term ldA = uop_index_e(Ai, aA);
     Term ldB = uop_index_e(Bt, aB);
     Term mlt = uop_binary(UOP_MUL, ldA, ldB);
-    Term rdt = uop_reduce(REDUCE_SUM, 222, mlt);
+    Term rdt = kernel_reduce(REDUCE_SUM, 222, mlt);
     Term aC  = uop_int_binary(UOP_IADD,
                               uop_int_binary(UOP_IMUL, r_m, k16),
                               r_n);
@@ -711,7 +712,7 @@ int main(void) {
     Term ldA = uop_index_e(At, aA);
     Term ldB = uop_index_e(Bt, aB);
     Term ml  = uop_binary(UOP_MUL, ldA, ldB);
-    Term rd  = uop_reduce(REDUCE_SUM, 232, ml);
+    Term rd  = kernel_reduce(REDUCE_SUM, 232, ml);
     Term aC  = uop_int_binary(UOP_IADD,
                               uop_int_binary(UOP_IMUL, r_m, k16),
                               r_n);

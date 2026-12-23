@@ -4,8 +4,8 @@
 // stack, so a shared subtree is rewritten once and depth is unbounded.
 
 // The Term sources a rewrite reaches: uop_arity's children, plus a BUFFERIZE's
-// closed ranges and an AFTER's two cells.  Fatal on an opcode with no case, so
-// a new one cannot be skipped silently.
+// closed ranges, a kernel REDUCE's ranges and an AFTER's two cells.  Fatal on an
+// opcode with no case, so a new one cannot be skipped silently.
 fn u32 uop_src_count(Term t) {
   if (term_tag(t) != TAG_UOP) {
     return 0;
@@ -19,10 +19,12 @@ fn u32 uop_src_count(Term t) {
       return 1 + (u32)term_val(heap_read(term_val(t) + 3));
     case UOP_AFTER:
       return 2;
+    case UOP_REDUCE:
+      return uop_reduce_is_ranged(t) ? 1 + uop_reduce_n_axes(t) : 1;
     case UOP_RESHAPE: case UOP_PERMUTE: case UOP_EXPAND: case UOP_PAD:
     case UOP_SHRINK: case UOP_FLIP: case UOP_ADD: case UOP_MUL: case UOP_POW: case UOP_THREEFRY: case UOP_NEG:
     case UOP_RECIP: case UOP_EXP2: case UOP_LOG2: case UOP_SQRT: case UOP_SIN: case UOP_CMPLT:
-    case UOP_REDUCE: case UOP_CMPEQ: case UOP_LOAD: case UOP_ASSIGN: case UOP_CAST:
+    case UOP_CMPEQ: case UOP_LOAD: case UOP_ASSIGN: case UOP_CAST:
     case UOP_BITCAST: case UOP_INDEX_E: case UOP_IADD: case UOP_ISUB: case UOP_IMUL:
     case UOP_IDIV: case UOP_IMOD: case UOP_ILT: case UOP_IAND: case UOP_IWHERE:
     case UOP_STORE: case UOP_OPT: case UOP_IOR: case UOP_IXOR: case UOP_DETACH:
@@ -43,6 +45,9 @@ fn Term uop_src_at(Term t, u32 i) {
   if (term_ext(t) == UOP_BUFFERIZE && i > 0) {
     return heap_read(loc + 3 + i);
   }
+  if (term_ext(t) == UOP_REDUCE && i > 0) {
+    return uop_reduce_slot(t, i - 1);
+  }
   return heap_read(loc + i);
 }
 
@@ -54,6 +59,9 @@ static Term uop_substitute_rebuild(Term t, Term const *srcs) {
       return uop_bufferize_new(srcs[0], (u32)term_val(heap_read(loc + 1)),
                                (u32)term_val(heap_read(loc + 2)), n, srcs + 1);
     }
+    case UOP_REDUCE:
+      return uop_reduce_is_ranged(t) ? uop_reduce_ranges(uop_reduce_kind(t), uop_reduce_n_axes(t), srcs + 1, srcs[0])
+                                     : uop_graph_rebuild_with_srcs(t, srcs);
     case UOP_AFTER:
       return uop_after(srcs[0], srcs[1]);
     case UOP_DETACH:

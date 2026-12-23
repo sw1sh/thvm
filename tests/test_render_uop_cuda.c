@@ -14,6 +14,7 @@
 // adds nvrtc compilation + dispatch.
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 
 static int contains(const char *haystack, const char *needle) {
@@ -134,7 +135,7 @@ int main(void) {
     Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsOut, 0);
     Term r_k = uop_range(0, KAX_REDUCE, 64);
     Term ld  = uop_index_e(in0, r_k);
-    Term red = uop_reduce(REDUCE_SUM, /*axis=*/0, ld);
+    Term red = kernel_reduce(REDUCE_SUM, /*axis=*/0, ld);
     Term zero = uop_const(DT_INT32, 0);
     Term st  = uop_store(out, zero, red);
     char *cu = render_cuda(st, "k_red");
@@ -229,7 +230,7 @@ int main(void) {
         uop_int_binary(UOP_IMUL, rm, uop_const(DT_INT32, 64)), rn);
     Term mul = uop_binary(UOP_MUL, uop_index_e(a, aAddr),
                           uop_index_e(b, bAddr));
-    Term red = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+    Term red = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
     Term st  = uop_store(cbuf, cAddr, red);
     Term rec = uop_recognise_tc_parallel(st);
     char *cu = render_cuda(rec, "k_f32mm");
@@ -255,7 +256,7 @@ int main(void) {
     Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_BF16, 1, dimsOut, 0);
     Term r_k = uop_range(0, KAX_REDUCE, 64);
     Term ld  = uop_index_e(in0, r_k);
-    Term red = uop_reduce(REDUCE_SUM, /*axis=*/0, ld);
+    Term red = kernel_reduce(REDUCE_SUM, /*axis=*/0, ld);
     Term one = uop_const(DT_FP32, 0x3F800000u);
     Term val = uop_binary(UOP_ADD, red, one);
     Term st  = uop_store(out, uop_const(DT_INT32, 0), val);
@@ -314,10 +315,10 @@ int main(void) {
     Term jk_n = uop_int_binary(
         UOP_IADD,
         uop_int_binary(UOP_IMUL, rj_n, uop_const(DT_INT32, 5)), rk_n);
-    Term inner_n = uop_reduce(REDUCE_SUM, /*axis=*/2,
+    Term inner_n = kernel_reduce(REDUCE_SUM, /*axis=*/2,
                               uop_index_e(m_n, jk_n));
     Term body_n  = uop_binary(UOP_MUL, uop_index_e(in_n, ri_n), inner_n);
-    Term outer_n = uop_reduce(REDUCE_SUM, /*axis=*/1, body_n);
+    Term outer_n = kernel_reduce(REDUCE_SUM, /*axis=*/1, body_n);
     Term st_n    = uop_store(out_n, ri_n, outer_n);
     char *cu = render_cuda(st_n, "k_nested_red");
     CHECK(cu != NULL);
@@ -369,7 +370,7 @@ int main(void) {
                                 uop_int_binary(UOP_IMUL, r_k, k16), r_n);
     Term ldB   = uop_index_e(B, addrB);
     Term mul   = uop_binary(UOP_MUL, ldA, ldB);
-    Term red   = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+    Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
     // BARE matmul (no pre-installed OPT(_, TC, 0)): mirrors the real
     // lifted store_root.  cg_render_uop_kernel_cuda_root applies
     // uop_recognise_tc_parallel itself (stamping M/N GLOBAL + wrapping
@@ -435,7 +436,7 @@ int main(void) {
                                 uop_int_binary(UOP_IMUL, r_k, k16), r_n);
     Term ldB   = uop_index_e(B, addrB);
     Term mul   = uop_binary(UOP_MUL, ldA, ldB);
-    Term red   = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+    Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
     Term addrC = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_m, k16), r_n);
     Term st    = uop_store(C, addrC, red);  /* bare matmul */
@@ -475,7 +476,7 @@ int main(void) {
                                 uop_int_binary(UOP_IMUL, r_k, k16), r_n);
     Term ldB   = uop_index_e(B, addrB);
     Term mul   = uop_binary(UOP_MUL, ldA, ldB);
-    Term red   = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+    Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
     Term addrC = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_m, k16), r_n);
     Term st    = uop_store(C, addrC, red);  /* bare matmul */

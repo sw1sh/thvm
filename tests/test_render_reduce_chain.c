@@ -11,6 +11,7 @@
 // (cg_render_uop_kernel_c_root), compiled with the JIT's C compiler and run, and walked
 // by cpu_uop_walk; both must match the reference.
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 
 #define NI 2
@@ -102,8 +103,8 @@ static Term max_of_sum(Term out, Term x_buf, u32 unroll_l) {
   Term k = uop_range(2, KAX_REDUCE, NK);
   Term l = uop_range(3, KAX_REDUCE, NL);
   u32 kl[2] = { 2, 3 };
-  Term sum = uop_reduce_multi(REDUCE_SUM, 2, kl, uop_index_e(x_buf, x_index(i, j, k, l)));
-  Term root = uop_store(out, i, uop_reduce(REDUCE_MAX, 1, sum));
+  Term sum = kernel_reduce_multi(REDUCE_SUM, 2, kl, uop_index_e(x_buf, x_index(i, j, k, l)));
+  Term root = uop_store(out, i, kernel_reduce(REDUCE_MAX, 1, sum));
   if (unroll_l) {
     KOpt opt = { KOP_UNROLL, 3, NL };
     root = uop_dag_apply_kopt(root, opt);
@@ -145,9 +146,9 @@ static void test_sum_over_two_of_max_over_one(void) {
   Term j = uop_range(1, KAX_REDUCE, NJ);
   Term k = uop_range(2, KAX_REDUCE, NK);
   Term l = uop_range(3, KAX_REDUCE, NL);
-  Term mx = uop_reduce(REDUCE_MAX, 3, uop_index_e(x_buf, x_index(i, j, k, l)));
+  Term mx = kernel_reduce(REDUCE_MAX, 3, uop_index_e(x_buf, x_index(i, j, k, l)));
   u32 jk[2] = { 1, 2 };
-  Term root = uop_store(out, i, uop_reduce_multi(REDUCE_SUM, 2, jk, mx));
+  Term root = uop_store(out, i, kernel_reduce_multi(REDUCE_SUM, 2, jk, mx));
   f32 x[NX], want[NI];
   fill_x(x);
   for (u32 r = 0; r < NI; r++) {
@@ -176,8 +177,8 @@ static void test_single_axis_links(void) {
                            uop_int_binary(UOP_IMUL, i, uop_const(DT_INT32, NJ)), j);
   Term addr = uop_int_binary(UOP_IADD,
                              uop_int_binary(UOP_IMUL, ij, uop_const(DT_INT32, NK)), k);
-  Term sum = uop_reduce(REDUCE_SUM, 2, uop_index_e(y_buf, addr));
-  Term root = uop_store(out, i, uop_reduce(REDUCE_MAX, 1, sum));
+  Term sum = kernel_reduce(REDUCE_SUM, 2, uop_index_e(y_buf, addr));
+  Term root = uop_store(out, i, kernel_reduce(REDUCE_MAX, 1, sum));
   f32 x[NX], want[NI];
   fill_x(x);
   for (u32 r = 0; r < NI; r++) {

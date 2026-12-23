@@ -5,6 +5,7 @@
 // IDIV or IMOD, keeps them apart.
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 
 static Term kc(u32 v) { return uop_const(DT_INT32, v); }
@@ -60,7 +61,7 @@ static void test_reduce_output_merges(void) {
   Term a1   = uop_range(1, KAX_LOOP,   16);
   Term k    = uop_range(2, KAX_REDUCE, 32);
   Term row  = affine2(a0, 16, a1);
-  Term red  = uop_reduce(REDUCE_SUM, 2, uop_index_e(buf(1, 4096 * 32), affine2(row, 32, k)));
+  Term red  = kernel_reduce(REDUCE_SUM, 2, uop_index_e(buf(1, 4096 * 32), affine2(row, 32, k)));
   Term root = uop_store(buf(0, 4096), row, red);
   Term out  = uop_simplify_ranges(root);
   CHECK_EQ(loop_count(out), 1);

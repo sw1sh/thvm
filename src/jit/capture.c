@@ -974,7 +974,8 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
       u32 n_axes = uop_reduce_n_axes(t);
       h = uop_content_mix(h, (u64)n_axes);
       for (u32 i = 0; i < n_axes; i++) {
-        h = uop_content_mix(h, (u64)uop_reduce_axis(t, i));
+        h = uop_content_mix(h, uop_reduce_is_ranged(t) ? uop_content_hash_rec(uop_reduce_slot(t, i), depth + 1)
+                                                       : (u64)uop_reduce_axis(t, i));
       }
       h = uop_content_mix(h, uop_content_hash_rec(uop_reduce_src(t), depth + 1));
       break;

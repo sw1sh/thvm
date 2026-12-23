@@ -323,6 +323,8 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
                              // n_axes==1 case retains 4-cell layout
                              // [src, kind, n_axes=1, axis_0] -- builder
                              // uop_reduce(kind, axis, src) wraps n=1.
+                             // In a kernel the axis cells hold the RANGEs
+                             // themselves (uop_reduce_ranges).
 // UOP_DEFINE_VAR: the runtime value of a symbolic (kvar) extent, an int.
 //   Heap = [NUM(packed_extent)] (kvar_pack_extent).  Arity 0.  tinygrad's
 //   DEFINE_VAR (uop/ops.py); reduce_unparented multiplies a SUM reduce by
@@ -1900,6 +1902,10 @@ fn Term uop_index_const(i64 v);
 fn u32  uop_reduce_kind   (Term red);
 fn u32  uop_reduce_n_axes (Term red);
 fn u32  uop_reduce_axis   (Term red, u32 i);   // i in [0..n_axes)
+fn Term uop_reduce_ranges (u32 kind, u32 n, Term const *ranges, Term src);
+fn int  uop_reduce_is_ranged(Term red);
+fn Term uop_reduce_slot   (Term red, u32 i);
+fn Term uop_reduce_range  (Term red, u32 i);
 fn Term uop_reduce_src    (Term red);
 
 // === Symbolic INDEX layer ===

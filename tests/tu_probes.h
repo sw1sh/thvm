@@ -7,6 +7,21 @@
 #ifndef THVM_TU_PROBES_H
 #define THVM_TU_PROBES_H
 
+// --- hand-built kernels ---------------------------------------------------
+// The kernel REDUCE over the ranges `axes` that `src` reads.
+static Term kernel_reduce_multi(u32 kind, u32 n, u32 const *axes, Term src) {
+  Term ranges[MAX_DIM];
+  for (u32 i = 0; i < n; i++) {
+    ranges[i] = ru_find_axis_range(src, axes[i], 0);
+    if (ranges[i] == 0) thvm_fatal("kernel_reduce: src does not read the axis");
+  }
+  return uop_reduce_ranges(kind, n, ranges, src);
+}
+
+static Term kernel_reduce(u32 kind, u32 axis, Term src) {
+  return kernel_reduce_multi(kind, 1, &axis, src);
+}
+
 // --- bufferize_classify: per-node classification -------------------------
 static u8 bufferize_is_realized(Term uop_term) {
   if (term_tag(uop_term) != TAG_UOP) return 0;
@@ -45,13 +60,13 @@ static int rangeify_unified_has_ranges_at(u32 node_idx) {
 
 static u32 rangeify_unified_reduce_n_ranges_at(u32 node_idx) {
   if (node_idx >= BUFFERIZE_NODES_LEN) return 0;
-  return RU_REDUCE_RANGES[node_idx].n;
+  Term rngs[MAX_DIM];
+  return ru_reduce_ranges(node_idx, rngs);
 }
 
 static Term rangeify_unified_reduce_range_at(u32 node_idx, u32 i) {
-  if (node_idx >= BUFFERIZE_NODES_LEN) return 0;
-  if (i >= RU_REDUCE_RANGES[node_idx].n) return 0;
-  return RU_REDUCE_RANGES[node_idx].ranges[i];
+  Term rngs[MAX_DIM];
+  return i < rangeify_unified_reduce_n_ranges_at(node_idx) && ru_reduce_ranges(node_idx, rngs) ? rngs[i] : 0;
 }
 
 static Term rangeify_unified_subst_at(u32 node_idx) {
