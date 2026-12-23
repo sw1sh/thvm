@@ -168,11 +168,6 @@ static void split_reduceop_one(Term red) {
 fn void split_reduceop(Term root) {
   char const *e = getenv("SPLIT_REDUCEOP");
   if (e != NULL && e[0] == '0') return;
-#ifdef THVM_HAS_CUDA
-  // CUDA groups a large reduce, 16 threads for all of it, until a GPU run checks
-  // the split.
-  if (CURRENT_BACKEND == &CUDA_BACKEND) return;
-#endif
   UOpWalk w = {0};
   uop_walk_push(&w, root);
   Term t;

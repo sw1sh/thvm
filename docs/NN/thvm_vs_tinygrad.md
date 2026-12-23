@@ -181,7 +181,7 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
 
 | Name | Effect | Default |
 |---|---|---|
-| `SPLIT_REDUCEOP` | tinygrad's split of a large reduce into two (`src/schedule/split_reduceop.c`, CPU and Metal) | 1 |
+| `SPLIT_REDUCEOP` | tinygrad's split of a large reduce into two (`src/schedule/split_reduceop.c`) | 1 |
 | `THVM_TILE` | Enable Metal conv2d tiling (autotune cache key) | unset |
 | `THVM_METAL_FUSION_MAX_INPUTS` | Cap inputs to a fused Metal kernel | unset |
 
@@ -327,7 +327,7 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
 **Optimization heuristic (opt coverage)**
 
 - **ImageDType float4 UPCAST** - *medium* (small if no image workloads). No `ImageDType`.
-- **Mask UPCAST (WHERE detection)** - *PORTED on the CPU* (`hand_opt_where_gate_axes`); Metal and CUDA wait for a GPU run, as do the range split and merge (`src/uop/simplify_ranges.c`) and, on CUDA only, `split_reduceop`.
+- **Mask UPCAST (WHERE detection)** - *PORTED on the CPU* (`hand_opt_where_gate_axes`); Metal and CUDA wait for a GPU run, as does the range split and merge (`src/uop/simplify_ranges.c`).
 - **THREAD axis + warp-shuffle reduce** - *large*. No `KOP_THREAD`; CPU via cBLAS; CUDA uses 16-thread GROUP_REDUCE instead of 32-lane warp-shuffle (2-3x slower per-warp reduce).
 - **Full-extent UNROLL** - *PORTED*. `hand_opts.c` Section 7 now applies tinygrad's `UNROLL(last, 0)` (full extent) + the `s<=3` second-axis unroll; `uop_dag_apply_split` leaves a live extent-1 reduce RANGE so `rmu_emit_store_reduce` renders straight-line `#pragma unroll(extent)` accumulation (numerically exact). The historical "bare #pragma unroll, no loop" defect predated the multi-axis reduce machinery and no longer reproduces. In a kernel that nests reduces the unrolled inner half lies inside every enclosing reduce's body; it folds only into its owner (`uop_reduce_owns_split_axis`), else an enclosing SUM re-accumulated the inner reduce once per lane (9x on a mean-subtract-then-sum).
 - **Multi-reduce TC (`TC_OPT>=1`)** - *small*. `hand_opt_classify_matmul` requires single reduce axis. Where: `hand_opts.c:192-202`.
