@@ -14,6 +14,7 @@ trap 'rm -rf "$stage"' EXIT
 unset THVM_TPTP_LANE
 export TPTP="$stage" THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_PROOFCHECK_STRICT=native THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10
+# It has no finite model, or a fast machine settles it in the probe for a small one.
 cat > "$stage/open" <<'PROBLEM'
 fof(left_unit,axiom,![X]: m(e,X) = X).
 fof(left_inverse,axiom,![X]: m(i(X),X) = e).
@@ -23,6 +24,8 @@ fof(sub_m,axiom,![X,Y]: ((s(X) & s(Y)) => s(m(X,i(Y))))).
 fof(either,axiom,![X]: (s(X) | t(X) | t(i(X)))).
 fof(in,axiom,~t(a)).
 fof(in_i,axiom,(t(i(a)) => s(a))).
+fof(injective,axiom,![X,Y]: (f(X) = f(Y) => X = Y)).
+fof(not_onto,axiom,![X]: f(X) != e).
 fof(goal,conjecture,s(m(a,b))).
 PROBLEM
 cat > "$stage/cnf" <<'PROBLEM'
