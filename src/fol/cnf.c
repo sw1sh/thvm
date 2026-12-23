@@ -104,8 +104,13 @@ static void *fol_grow(void *a, u32 *cap, u32 need, size_t elt) {
 static void (*g_fol_poll)(void) = NULL;
 static u32 g_fol_poll_tick = 0u;
 
+// The tables of the variables in scope are empty between walks. A walk that
+// was abandoned left its own entries: the next formula would read them.
+static void fol_scopes_clear(void);
+
 fn void fol_set_poll(void (*hook)(void)) {
   g_fol_poll = hook;
+  fol_scopes_clear();
 }
 
 static inline void fol_poll(void) {
@@ -1905,6 +1910,17 @@ static void fol_nm_var_fit(u32 id) {
 
 // Read the variables right to left, as Vampire's iterator does.
 static u8 g_nm_backward = 0u;
+
+static void fol_scopes_clear(void) {
+  if (g_fol_run_map != NULL) {
+    memset(g_fol_run_map, 0, (size_t)g_fol_run_map_cap * sizeof *g_fol_run_map);
+  }
+  if (g_nm_bound != NULL) {
+    memset(g_nm_bound, 0, (size_t)g_nm_var_cap * sizeof *g_nm_bound);
+  }
+  g_nm_backward = 0u;
+}
+
 // Tells an equation whose sides that iterator meets the other way round.
 static u8 (*g_fol_eq_turned)(Term atom) = NULL;
 

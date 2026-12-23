@@ -2,6 +2,7 @@
 
 #include "../../src/thvm.c"
 #include "../test.h"
+#include <setjmp.h>
 
 // Predicate labels.
 #define P_P  1u   // P(_)
@@ -18,6 +19,15 @@ static Term k(u32 lab) { return term_new_ctr(lab, NULL, 0); }
 static Term v(u32 id) { return term_new_fvr(id); }
 static Term pred1(u32 lab, Term x) { Term cs[1] = {x}; return term_new_ctr(lab, cs, 1); }
 static Term pred2(u32 lab, Term x, Term y) { Term cs[2] = {x, y}; return term_new_ctr(lab, cs, 2); }
+
+// Abandons a clausification while variable 3 stands for a Skolem term.
+static jmp_buf g_cut_jb;
+static void cut_in_scope(void) {
+  if (g_fol_run_map_cap > 3u && term_tag(g_fol_run_map[3]) == TAG_CTR) {
+    longjmp(g_cut_jb, 1);
+  }
+}
+
 static u8 drops_label(const void *ctx, u32 lab) { return lab == *(const u32 *)ctx; }
 
 static KboCmp paramod_kbo(const void *cfg, Term a, Term b) {
@@ -3154,6 +3164,32 @@ static CnfState *lrs_split_state(u8 layered, u8 nested) {
 
 int main(void) {
   thvm_init();
+
+  TEST_BEGIN("fol/abandoned-skolemization-leaves-no-scope");
+  {
+    u64 mark = HEAP_NEXT;
+    Term big = pred2(P_R, v(3), v(4));
+    for (u32 i = 0u; i < 17u; i++) {
+      big = fol_mk_and(big, big);
+    }
+    fol_set_poll(cut_in_scope);
+    volatile int cut = 1;
+    if (setjmp(g_cut_jb) == 0) {
+      fol_skolemize(fol_mk_ex(v(3), fol_mk_ex(v(4), big)));
+      cut = 0;
+    }
+    CHECK(cut);
+    fol_set_poll(NULL);
+    HEAP_NEXT = mark;
+    // The same variable, bound by a universal: it stays a variable.
+    Term body = fol_mk_and(pred2(P_R, v(3), v(4)), pred2(P_R, v(3), v(5)));
+    Term n = fol_skolemize(fol_mk_all(v(3), fol_mk_ex(v(4), fol_mk_ex(v(5), body))));
+    for (u32 i = 0u; i < 2u; i++) {
+      Term r = term_ctr_at(n, i);
+      CHECK(term_ctr_at(r, 0u) == v(3));
+      CHECK(term_tag(term_ctr_at(r, 1u)) == TAG_CTR && term_ctr_at(term_ctr_at(r, 1u), 0u) == v(3));
+    }
+  }
 
   TEST_BEGIN("fol/vgen-shuffle-only-this-batch");
   {
