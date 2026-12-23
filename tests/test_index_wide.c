@@ -259,6 +259,21 @@ int main(void) {
   check_render("render/int32-operand-of-wide", mixed, CG_TARGET_C,
                "((long long)((((int)(a0) * (int)(64)) + (int)(a1))) + (long long)(2147483000))");
 
+  // Metal's compiler misreads an int32 index that descends along a loop, so
+  // there it computes in int64; what ascends, or reads a value, keeps int32.
+  Term down = uop_int_node(UOP_ISUB, uop_const(DT_INT32, 3), a1);
+  Term back = uop_int_node(UOP_IADD, a1, uop_const(DT_INT32, (u32)-1));
+  Term val  = uop_index_e(uop_buffer(UOP_SCOPE_GLOBAL, DT_INT32, 1, &(u32){ 64 }), a1);
+  check_render("render/c-descending", down, CG_TARGET_C, "((int)(3) - (int)(a1))");
+  check_render("render/cuda-descending", down, CG_TARGET_CUDA, "((int)(3) - (int)(a1))");
+  check_render("render/metal-descending", down, CG_TARGET_METAL, "((long)(3) - (long)(a1))");
+  check_render("render/metal-negative-offset", back, CG_TARGET_METAL, "((long)(a1) + (long)(-1))");
+  check_render("render/metal-over-descending", uop_int_node(UOP_IADD, small, down), CG_TARGET_METAL,
+               "((long)((((int)(a0) * (int)(64)) + (int)(a1))) + ((long)(3) - (long)(a1)))");
+  check_render("render/metal-ascending", small, CG_TARGET_METAL, "(((int)(a0) * (int)(64)) + (int)(a1))");
+  TEST_BEGIN("render/metal-value-difference");
+  CHECK(strstr(render(uop_int_node(UOP_ISUB, val, a1), CG_TARGET_METAL), "long") == NULL);
+
   // A kvar is KVAR_BASE | id; an extent or begin past 2^31 is a literal, and a
   // packed end pack(begin) + T stays a kvar.
   TEST_BEGIN("kvar/literal-past-2^31");

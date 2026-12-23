@@ -487,6 +487,39 @@ static int rmu_is_int_binary(Term t) {
 
 static u32 rmu_dtype_of(Term t);
 
+// 1 if `t` is integer arithmetic over ranges, variables and constants alone.
+static int rmu_index_is_pure(Term t) {
+  if (term_tag(t) != TAG_UOP) {
+    return 0;
+  }
+  u32 op = term_ext(t);
+  if (op == UOP_RANGE || op == UOP_CONST || op == UOP_DEFINE_VAR) {
+    return 1;
+  }
+  if (op == UOP_OPT) {
+    return rmu_index_is_pure(heap_read(term_val(t)));
+  }
+  if (!rmu_is_int_binary(t)) {
+    return 0;
+  }
+  return rmu_index_is_pure(heap_read(term_val(t) + 0))
+      && rmu_index_is_pure(heap_read(term_val(t) + 1));
+}
+
+// 1 if `t` itself lowers an index: a difference, or a negative factor or offset.
+static int rmu_index_descends(Term t) {
+  u32 op = term_ext(t);
+  if (op != UOP_ISUB && op != UOP_IADD && op != UOP_IMUL) {
+    return 0;
+  }
+  int down = op == UOP_ISUB;
+  for (u32 i = 0; i < 2 && !down; i++) {
+    i64 v;
+    down = uop_const_int(heap_read(term_val(t) + i), &v) && v < 0;
+  }
+  return down && rmu_index_is_pure(t);
+}
+
 // tinygrad's select_dtype (uop/ops.py:1655-1659): an index node computes in
 // int64 where its bounds leave int32, and so does every node over it
 // (least_upper_dtype of the operands); C's int would overflow, which is
@@ -513,6 +546,12 @@ static int rmu_index_wide(Term t) {
   // A value op of another int dtype renders in its own type.
   u32 dt = rmu_dtype_of(t);
   if (dtype_is_int(dt) && dt != DT_INT32 && !dtype_is_bool(dt)) return 0;
+  // Metal's compiler (32023.404) unrolls a loop over loads whose int32 index
+  // descends (`in[(3 - r) * 4 + c]`) and drops all but the first; in int64 it
+  // does not.  tinygrad expands such a loop itself, so never meets it.
+  if (RMU_TARGET == CG_TARGET_METAL && rmu_index_descends(t)) {
+    return 1;
+  }
   i64 lo, hi;
   if (uop_int_bounds(t, &lo, &hi) && (lo < INT32_MIN || hi > INT32_MAX)) return 1;
   for (u32 i = 0; i < n; i++) {

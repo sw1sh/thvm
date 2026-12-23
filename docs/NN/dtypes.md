@@ -237,6 +237,12 @@ two narrow integer CONSTs wraps to their dtype; an index fold
 (`uop_index_const`) is exact, int32 while the value fits and int64
 past it.
 
+An index node renders in int64 where its bounds leave int32, as in
+tinygrad's `select_dtype` (uop/ops.py:1655-1659).  On Metal a descending
+index (a difference, or a negative factor or offset, over ranges alone)
+is int64 too: Metal's compiler drops loads from a loop whose int32 index
+goes down.
+
 Folding rules, all at the constructor level:
 - `CAST(x, x.dtype) -> x`
 - `CAST(CONST(v, src), dst) -> CONST(v, dst)` when src and dst are

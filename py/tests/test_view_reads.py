@@ -22,6 +22,9 @@ through its mirror: each loops ranges of its own, or the unrolled half of the se
 the two accumulators share a name.  And a chained view of x beside x itself leaves an input slot no
 load reads, which the CPU dispatch must ignore.
 
+Metal's compiler drops loads whose int32 index descends along a loop, as a sum over a mirrored
+axis does, so that index is int64 there.
+
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_view_reads.py -q
 """
 import unittest
@@ -126,6 +129,15 @@ class TestViewReads(unittest.TestCase):
         for got, want in ((s * x, w * a), (x * s, a * w), ((s * x).sum(axis=0), (w * a).sum(0)),
                           (s @ s, w @ w), (s @ x, w @ a)):
             np.testing.assert_allclose(got.numpy(), want, rtol=1e-5, atol=1e-6)
+
+    def test_descending_reduction(self):
+        for n, k in ((2, 2), (4, 2), (4, 4), (8, 4), (3, 4)):
+            a = np.random.default_rng(3).standard_normal((2 * k, n)).astype(np.float32)
+            x = Tensor(a).realize()
+            t, w = x.permute(1, 0).flip(1).reshape(n, 2, k), a.T[:, ::-1].reshape(n, 2, k)
+            for got, want in ((t.sum(axis=2), w.sum(2)), (t.max(axis=2), w.max(2)),
+                              ((t * t).sum(axis=2), (w * w).sum(2)), (t.sum(axis=1), w.sum(1))):
+                np.testing.assert_allclose(got.numpy(), want, rtol=1e-4, atol=1e-5, err_msg=f"{n} {k}")
 
 
 if __name__ == "__main__":
