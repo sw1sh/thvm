@@ -1,0 +1,144 @@
+% SZS output start Proof for input
+fof(sdef42, definition, (spl42 <=> (! [X0] : (esti(X0,setof(not_nat_o(eq_nat_o(x))))))), introduced(definition, [new_symbols(naming, [spl42])], [avatar_definition])).
+cnf(p1551, plain, (esti(X0,setof(not_nat_o(eq_nat_o(x)))) | ~spl42), inference(avatar_component_clause, [status(thm)], [sdef42])).
+fof(f0, axiom, (! [Xp] : (! [Xs] : (esti(Xs,setof(Xp)) => app_nat_o(Xp,Xs)))), file('input', estie)).
+fof(f0_nnf, plain, ! [Xp,Xs] : ((~(esti(Xs,setof(Xp))) | app_nat_o(Xp,Xs))), inference(nnf_transformation, [status(thm)], [f0])).
+fof(f0_sk, plain, ! [Xs,Xp] : ((~(esti(Xs,setof(Xp))) | app_nat_o(Xp,Xs))), inference(skolemisation, [status(esa)], [f0_nnf])).
+cnf(c0, plain, ~esti(X1,setof(X0)) | app_nat_o(X0,X1), inference(cnf_transformation, [status(esa)], [f0_sk])).
+cnf(p1563, plain, (app_nat_o(not_nat_o(eq_nat_o(x)),X0) | ~spl42), inference(resolution, [status(thm)], [p1551, c0])).
+fof(f7, axiom, (! [P] : (! [X] : (app_nat_o(not_nat_o(P),X) <=> ~ (app_nat_o(P,X))))), introduced(definition, [new_symbols(definition, [not_nat_o])])).
+fof(f7_nnf, plain, ! [P,X] : (((~(app_nat_o(not_nat_o(P),X)) | ~(app_nat_o(P,X))) & (app_nat_o(not_nat_o(P),X) | app_nat_o(P,X)))), inference(nnf_transformation, [status(thm)], [f7])).
+fof(f7_sk, plain, ! [P,X] : (((~(app_nat_o(not_nat_o(P),X)) | ~(app_nat_o(P,X))) & (app_nat_o(not_nat_o(P),X) | app_nat_o(P,X)))), inference(skolemisation, [status(esa)], [f7_nnf])).
+cnf(c10, plain, ~app_nat_o(not_nat_o(X0),X1) | ~app_nat_o(X0,X1), inference(cnf_transformation, [status(esa)], [f7_sk])).
+cnf(p1579, plain, (~app_nat_o(eq_nat_o(x),X0) | ~spl42), inference(resolution, [status(thm)], [p1563, c10])).
+fof(f10, axiom, (! [Y1] : (! [X] : (app_nat_o(eq_nat_o(Y1),X) <=> tag_nat(X) = tag_nat(Y1)))), introduced(definition, [new_symbols(definition, [eq_nat_o])])).
+fof(f10_nnf, plain, ! [Y1,X] : (((~(app_nat_o(eq_nat_o(Y1),X)) | tag_nat(X) = tag_nat(Y1)) & (app_nat_o(eq_nat_o(Y1),X) | tag_nat(X) != tag_nat(Y1)))), inference(nnf_transformation, [status(thm)], [f10])).
+fof(f10_sk, plain, ! [Y1,X] : (((~(app_nat_o(eq_nat_o(Y1),X)) | tag_nat(X) = tag_nat(Y1)) & (app_nat_o(eq_nat_o(Y1),X) | tag_nat(X) != tag_nat(Y1)))), inference(skolemisation, [status(esa)], [f10_nnf])).
+cnf(c19, plain, app_nat_o(eq_nat_o(X0),X1) | tag_nat(X1) != tag_nat(X0), inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p60, plain, app_nat_o(eq_nat_o(X0),X0), inference(equality_resolution, [status(thm)], [c19])).
+cnf(p1600, plain, ($false | ~spl42), inference(resolution, [status(thm)], [p1579, p60])).
+cnf(sct9, plain, (~spl42), inference(avatar_contradiction_clause, [status(thm)], [p1600])).
+fof(f3, axiom, (! [Xx2] : ~ (suc(Xx2) = n_1)), file('input', ax3)).
+fof(f3_nnf, plain, ! [Xx2] : (suc(Xx2) != n_1), inference(nnf_transformation, [status(thm)], [f3])).
+fof(f3_sk, plain, ! [Xx2] : (suc(Xx2) != n_1), inference(skolemisation, [status(esa)], [f3_nnf])).
+cnf(c5, plain, suc(X0) != n_1, inference(cnf_transformation, [status(esa)], [f3_sk])).
+fof(f5, conjecture, ~ (suc(x) = x), file('input', satz2)).
+fof(f5_neg, negated_conjecture, ~(~ (suc(x) = x)), inference(negated_conjecture, [status(cth)], [f5])).
+fof(f5_nnf, plain, suc(x) = x, inference(nnf_transformation, [status(thm)], [f5_neg])).
+cnf(c7, plain, suc(x) = x, inference(cnf_transformation, [status(esa)], [f5_nnf])).
+cnf(p32, plain, n_1 != x, inference(superposition, [status(thm)], [c5, c7])).
+fof(sdef28, definition, (spl28 <=> (~esti(n_1,setof(not_nat_o(eq_nat_o(x)))))), introduced(definition, [new_symbols(naming, [spl28])], [avatar_definition])).
+cnf(p1001, plain, (~esti(n_1,setof(not_nat_o(eq_nat_o(x)))) | ~spl28), inference(avatar_component_clause, [status(thm)], [sdef28])).
+fof(f2, axiom, (! [Xp1] : (! [Xs2] : (app_nat_o(Xp1,Xs2) => esti(Xs2,setof(Xp1))))), file('input', estii)).
+fof(f2_nnf, plain, ! [Xp1,Xs2] : ((~(app_nat_o(Xp1,Xs2)) | esti(Xs2,setof(Xp1)))), inference(nnf_transformation, [status(thm)], [f2])).
+fof(f2_sk, plain, ! [Xp1,Xs2] : ((~(app_nat_o(Xp1,Xs2)) | esti(Xs2,setof(Xp1)))), inference(skolemisation, [status(esa)], [f2_nnf])).
+cnf(c4, plain, ~app_nat_o(X0,X1) | esti(X1,setof(X0)), inference(cnf_transformation, [status(esa)], [f2_sk])).
+cnf(p1016, plain, (~app_nat_o(not_nat_o(eq_nat_o(x)),n_1) | ~spl28), inference(resolution, [status(thm)], [p1001, c4])).
+cnf(c11, plain, app_nat_o(not_nat_o(X0),X1) | app_nat_o(X0,X1), inference(cnf_transformation, [status(esa)], [f7_sk])).
+cnf(p1027, plain, (app_nat_o(eq_nat_o(x),n_1) | ~spl28), inference(resolution, [status(thm)], [p1016, c11])).
+fof(f15, axiom, tag_nat(x) = x, introduced(definition, [new_symbols(definition, [tag_nat])])).
+fof(f15_nnf, plain, tag_nat(x) = x, inference(nnf_transformation, [status(thm)], [f15])).
+cnf(c28, plain, tag_nat(x) = x, inference(cnf_transformation, [status(esa)], [f15_nnf])).
+cnf(c18, plain, ~app_nat_o(eq_nat_o(X0),X1) | tag_nat(X1) = tag_nat(X0), inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p45, plain, tag_nat(X0) = x | ~app_nat_o(eq_nat_o(x),X0), inference(superposition, [status(thm)], [c28, c18])).
+fof(f13, axiom, tag_nat(n_1) = n_1, introduced(definition, [new_symbols(definition, [tag_nat])])).
+fof(f13_nnf, plain, tag_nat(n_1) = n_1, inference(nnf_transformation, [status(thm)], [f13])).
+cnf(c26, plain, tag_nat(n_1) = n_1, inference(cnf_transformation, [status(esa)], [f13_nnf])).
+cnf(p1074_f0, plain, (x = tag_nat(n_1) | ~spl28), inference(resolution, [status(thm)], [p1027, p45])).
+cnf(p1074, plain, (n_1 = x | ~spl28), inference(demodulation, [status(thm)], [p1074_f0, c26])).
+cnf(p1075, plain, ($false | ~spl28), inference(resolution, [status(thm)], [p32, p1074])).
+cnf(p1076, plain, (esti(n_1,setof(not_nat_o(eq_nat_o(x))))), inference(avatar_contradiction_clause, [status(thm)], [p1075, sdef28])).
+fof(f1, axiom, (! [Xs1] : (esti(n_1,Xs1) => ((! [Xx] : ((tag_nat(Xx) = Xx) => (esti(Xx,Xs1) => esti(suc(Xx),Xs1)))) => (! [Xx1] : esti(Xx1,Xs1))))), file('input', ax5)).
+fof(f1_nnf, plain, ! [Xs1] : ((~(esti(n_1,Xs1)) | (? [Xx] : ((tag_nat(Xx) = Xx & (esti(Xx,Xs1) & ~(esti(suc(Xx),Xs1))))) | ! [Xx1] : (esti(Xx1,Xs1))))), inference(nnf_transformation, [status(thm)], [f1])).
+fof(f1_sk, plain, ! [Xs1,Xx1] : ((~(esti(n_1,Xs1)) | ((tag_nat(sk0(Xs1)) = sk0(Xs1) & (esti(sk0(Xs1),Xs1) & ~(esti(suc(sk0(Xs1)),Xs1)))) | esti(Xx1,Xs1)))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk0])], [f1_nnf])).
+cnf(c2, plain, ~esti(n_1,X0) | esti(X2,X0) | esti(sk0(X0),X0), inference(cnf_transformation, [status(esa)], [f1_sk])).
+cnf(p33, plain, esti(sk0(X0),X0) | ~esti(n_1,X0), inference(factoring, [status(thm)], [c2])).
+cnf(p103, plain, ~esti(n_1,setof(X0)) | app_nat_o(X0,sk0(setof(X0))), inference(resolution, [status(thm)], [p33, c0])).
+cnf(p520, plain, ~esti(n_1,setof(not_nat_o(X0))) | ~app_nat_o(X0,sk0(setof(not_nat_o(X0)))), inference(resolution, [status(thm)], [p103, c10])).
+fof(sdef58, definition, (spl58 <=> (x = sk0(setof(not_nat_o(eq_nat_o(x)))))), introduced(definition, [new_symbols(naming, [spl58])], [avatar_definition])).
+cnf(p2338, plain, (x = sk0(setof(not_nat_o(eq_nat_o(x)))) | ~spl58), inference(avatar_component_clause, [status(thm)], [sdef58])).
+cnf(p2345, plain, (~app_nat_o(eq_nat_o(x),x) | ~esti(n_1,setof(not_nat_o(eq_nat_o(x)))) | ~spl58), inference(superposition, [status(thm)], [p520, p2338])).
+cnf(p2351, plain, (~esti(n_1,setof(not_nat_o(eq_nat_o(x)))) | ~spl58), inference(resolution, [status(thm)], [p60, p2345])).
+cnf(p2352, plain, ($false | ~spl58), inference(resolution, [status(thm)], [p1076, p2351])).
+cnf(sct10, plain, (~spl58), inference(avatar_contradiction_clause, [status(thm)], [p2352])).
+fof(f6, axiom, ((! [X] : ~ (app_nat_o(k_nat_o(ff),X))) & (! [X] : app_nat_o(k_nat_o(tt),X))), introduced(definition, [new_symbols(definition, [k_nat_o])])).
+fof(f6_nnf, plain, (! [X] : (~(app_nat_o(k_nat_o(ff),X))) & ! [X] : (app_nat_o(k_nat_o(tt),X))), inference(nnf_transformation, [status(thm)], [f6])).
+fof(f6_sk, plain, ! [X,X1] : ((~(app_nat_o(k_nat_o(ff),X)) & app_nat_o(k_nat_o(tt),X1))), inference(skolemisation, [status(esa)], [f6_nnf])).
+cnf(c8, plain, ~app_nat_o(k_nat_o(ff),X0), inference(cnf_transformation, [status(esa)], [f6_sk])).
+fof(sdef52, definition, (spl52 <=> (k_nat_o(ff) = eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))))), introduced(definition, [new_symbols(naming, [spl52])], [avatar_definition])).
+cnf(p1859, plain, (k_nat_o(ff) = eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))) | ~spl52), inference(avatar_component_clause, [status(thm)], [sdef52])).
+cnf(p2673, plain, (app_nat_o(k_nat_o(ff),suc(sk0(setof(not_nat_o(eq_nat_o(x)))))) | ~spl52), inference(superposition, [status(thm)], [p60, p1859])).
+cnf(p2674, plain, ($false | ~spl52), inference(resolution, [status(thm)], [c8, p2673])).
+cnf(sct13, plain, (~spl52), inference(avatar_contradiction_clause, [status(thm)], [p2674])).
+fof(sdef45, definition, (spl45 <=> (! [X0] : (esti(X0,setof(not_nat_o(eq_nat_o(x))))))), introduced(definition, [new_symbols(naming, [spl45])], [avatar_definition])).
+cnf(p1745, plain, (esti(X0,setof(not_nat_o(eq_nat_o(x)))) | ~spl45), inference(avatar_component_clause, [status(thm)], [sdef45])).
+cnf(p2359, plain, (app_nat_o(not_nat_o(eq_nat_o(x)),X0) | ~spl45), inference(resolution, [status(thm)], [p1745, c0])).
+cnf(p2908, plain, (~app_nat_o(eq_nat_o(x),X0) | ~spl45), inference(resolution, [status(thm)], [p2359, c10])).
+cnf(p3117, plain, ($false | ~spl45), inference(resolution, [status(thm)], [p2908, p60])).
+cnf(sct14, plain, (~spl45), inference(avatar_contradiction_clause, [status(thm)], [p3117])).
+fof(f14, axiom, ! [X1] : tag_nat(suc(X1)) = suc(X1), introduced(definition, [new_symbols(definition, [tag_nat])])).
+fof(f14_nnf, plain, ! [X1] : (tag_nat(suc(X1)) = suc(X1)), inference(nnf_transformation, [status(thm)], [f14])).
+fof(f14_sk, plain, ! [X1] : (tag_nat(suc(X1)) = suc(X1)), inference(skolemisation, [status(esa)], [f14_nnf])).
+cnf(c27, plain, tag_nat(suc(X0)) = suc(X0), inference(cnf_transformation, [status(esa)], [f14_sk])).
+cnf(p52, plain, tag_nat(X0) = tag_nat(X1) | ~app_nat_o(eq_nat_o(X1),X2) | ~app_nat_o(eq_nat_o(X2),X0), inference(superposition, [status(thm)], [c18, c18])).
+cnf(p184, plain, tag_nat(X0) = suc(X1) | ~app_nat_o(eq_nat_o(suc(X1)),X2) | ~app_nat_o(eq_nat_o(X2),X0), inference(superposition, [status(thm)], [c27, p52])).
+cnf(p1188, plain, ~app_nat_o(eq_nat_o(x),X0) | tag_nat(X1) = x | ~app_nat_o(eq_nat_o(X0),X1), inference(superposition, [status(thm)], [p184, c7])).
+cnf(c3, plain, ~esti(n_1,X0) | esti(X2,X0) | ~esti(suc(sk0(X0)),X0), inference(cnf_transformation, [status(esa)], [f1_sk])).
+cnf(p35, plain, ~app_nat_o(X0,suc(sk0(setof(X0)))) | esti(X1,setof(X0)) | ~esti(n_1,setof(X0)), inference(resolution, [status(thm)], [c4, c3])).
+cnf(p126, plain, esti(X0,setof(not_nat_o(X1))) | ~esti(n_1,setof(not_nat_o(X1))) | app_nat_o(X1,suc(sk0(setof(not_nat_o(X1))))), inference(resolution, [status(thm)], [p35, c11])).
+cnf(p1541, plain, tag_nat(X0) = x | ~app_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),X0) | ~esti(n_1,setof(not_nat_o(eq_nat_o(x)))) | esti(X1,setof(not_nat_o(eq_nat_o(x)))), inference(resolution, [status(thm)], [p1188, p126])).
+cnf(p1550, plain, tag_nat(X0) = x | ~app_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),X0) | esti(X1,setof(not_nat_o(eq_nat_o(x)))), inference(resolution, [status(thm)], [p1076, p1541])).
+fof(sdef36, definition, (spl36 <=> (! [X0] : (tag_nat(X0) = x | ~app_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),X0)))), introduced(definition, [new_symbols(naming, [spl36])], [avatar_definition])).
+cnf(ssp32, plain, (spl36 | spl42), inference(avatar_split_clause, [status(thm)], [p1550, sdef36, sdef42])).
+cnf(p1136, plain, (tag_nat(X0) = x | ~app_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),X0) | ~spl36), inference(avatar_component_clause, [status(thm)], [sdef36])).
+fof(f16, axiom, ! [X1] : tag_fn_nat_o(k_nat_o(X1)) = k_nat_o(X1), introduced(definition, [new_symbols(definition, [tag_fn_nat_o])])).
+fof(f16_nnf, plain, ! [X1] : (tag_fn_nat_o(k_nat_o(X1)) = k_nat_o(X1)), inference(nnf_transformation, [status(thm)], [f16])).
+fof(f16_sk, plain, ! [X1] : (tag_fn_nat_o(k_nat_o(X1)) = k_nat_o(X1)), inference(skolemisation, [status(esa)], [f16_nnf])).
+cnf(c29, plain, tag_fn_nat_o(k_nat_o(X0)) = k_nat_o(X0), inference(cnf_transformation, [status(esa)], [f16_sk])).
+fof(f11, axiom, (! [F] : (! [G] : ((! [X1] : ((tag_nat(X1) = X1) => (app_nat_o(F,X1) <=> app_nat_o(G,X1)))) => tag_fn_nat_o(F) = tag_fn_nat_o(G)))), introduced(theory_axiom, [])).
+fof(f11_nnf, plain, ! [F,G] : ((? [X1] : ((tag_nat(X1) = X1 & ((app_nat_o(F,X1) & ~(app_nat_o(G,X1))) | (~(app_nat_o(F,X1)) & app_nat_o(G,X1))))) | tag_fn_nat_o(F) = tag_fn_nat_o(G))), inference(nnf_transformation, [status(thm)], [f11])).
+fof(f11_sk, plain, ! [F,G] : (((tag_nat(sk1(F,G)) = sk1(F,G) & ((app_nat_o(F,sk1(F,G)) & ~(app_nat_o(G,sk1(F,G)))) | (~(app_nat_o(F,sk1(F,G))) & app_nat_o(G,sk1(F,G))))) | tag_fn_nat_o(F) = tag_fn_nat_o(G))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk1])], [f11_nnf])).
+cnf(c22, plain, tag_fn_nat_o(X0) = tag_fn_nat_o(X1) | app_nat_o(X0,sk1(X0,X1)) | app_nat_o(X1,sk1(X0,X1)), inference(cnf_transformation, [status(esa)], [f11_sk])).
+cnf(p83, plain, tag_fn_nat_o(X0) = k_nat_o(X1) | app_nat_o(X0,sk1(X0,k_nat_o(X1))) | app_nat_o(k_nat_o(X1),sk1(X0,k_nat_o(X1))), inference(superposition, [status(thm)], [c29, c22])).
+cnf(p635, plain, app_nat_o(X0,sk1(X0,k_nat_o(ff))) | k_nat_o(ff) = tag_fn_nat_o(X0), inference(resolution, [status(thm)], [p83, c8])).
+fof(f20, axiom, ! [X1] : tag_fn_nat_o(eq_nat_o(X1)) = eq_nat_o(X1), introduced(definition, [new_symbols(definition, [tag_fn_nat_o])])).
+fof(f20_nnf, plain, ! [X1] : (tag_fn_nat_o(eq_nat_o(X1)) = eq_nat_o(X1)), inference(nnf_transformation, [status(thm)], [f20])).
+fof(f20_sk, plain, ! [X1] : (tag_fn_nat_o(eq_nat_o(X1)) = eq_nat_o(X1)), inference(skolemisation, [status(esa)], [f20_nnf])).
+cnf(c33, plain, tag_fn_nat_o(eq_nat_o(X0)) = eq_nat_o(X0), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p1857_f0, plain, (x = tag_nat(sk1(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),k_nat_o(ff))) | k_nat_o(ff) = tag_fn_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x))))))) | ~spl36), inference(resolution, [status(thm)], [p1136, p635])).
+cnf(p1857, plain, (x = tag_nat(sk1(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),k_nat_o(ff))) | k_nat_o(ff) = eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))) | ~spl36), inference(demodulation, [status(thm)], [p1857_f0, c33])).
+fof(sdef51, definition, (spl51 <=> (x = tag_nat(sk1(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),k_nat_o(ff))))), introduced(definition, [new_symbols(naming, [spl51])], [avatar_definition])).
+cnf(ssp38, plain, (~spl36 | spl51 | spl52), inference(avatar_split_clause, [status(thm)], [p1857, sdef51, sdef52])).
+cnf(c1, plain, ~esti(n_1,X0) | esti(X2,X0) | tag_nat(sk0(X0)) = sk0(X0), inference(cnf_transformation, [status(esa)], [f1_sk])).
+fof(f4, axiom, (! [Xx3] : (! [Xy] : (~ (tag_nat(Xx3) = tag_nat(Xy)) => ~ (suc(Xx3) = suc(Xy))))), file('input', satz1)).
+fof(f4_nnf, plain, ! [Xx3,Xy] : ((tag_nat(Xx3) = tag_nat(Xy) | suc(Xx3) != suc(Xy))), inference(nnf_transformation, [status(thm)], [f4])).
+fof(f4_sk, plain, ! [Xx3,Xy] : ((tag_nat(Xx3) = tag_nat(Xy) | suc(Xx3) != suc(Xy))), inference(skolemisation, [status(esa)], [f4_nnf])).
+cnf(c6, plain, tag_nat(X0) = tag_nat(X1) | suc(X0) != suc(X1), inference(cnf_transformation, [status(esa)], [f4_sk])).
+cnf(p37, plain, suc(X0) != x | tag_nat(X0) = tag_nat(x), inference(superposition, [status(thm)], [c6, c7])).
+cnf(p38, plain, suc(X0) != x | tag_nat(X0) = x, inference(demodulation, [status(thm)], [c28, p37])).
+fof(sdef55, definition, (spl55 <=> (x = suc(sk0(setof(not_nat_o(eq_nat_o(x))))))), introduced(definition, [new_symbols(naming, [spl55])], [avatar_definition])).
+cnf(p1907, plain, (x = suc(sk0(setof(not_nat_o(eq_nat_o(x))))) | ~spl55), inference(avatar_component_clause, [status(thm)], [sdef55])).
+cnf(p1936, plain, (x != x | x = tag_nat(sk0(setof(not_nat_o(eq_nat_o(x))))) | ~spl55), inference(superposition, [status(thm)], [p38, p1907])).
+cnf(p1937, plain, (x = tag_nat(sk0(setof(not_nat_o(eq_nat_o(x))))) | ~spl55), inference(equality_resolution, [status(thm)], [p1936])).
+cnf(p2317, plain, (x = sk0(setof(not_nat_o(eq_nat_o(x)))) | esti(X0,setof(not_nat_o(eq_nat_o(x)))) | ~esti(n_1,setof(not_nat_o(eq_nat_o(x)))) | ~spl55), inference(superposition, [status(thm)], [c1, p1937])).
+cnf(p2337, plain, (x = sk0(setof(not_nat_o(eq_nat_o(x)))) | esti(X0,setof(not_nat_o(eq_nat_o(x)))) | ~spl55), inference(resolution, [status(thm)], [p1076, p2317])).
+cnf(ssp46, plain, (~spl55 | spl45 | spl58), inference(avatar_split_clause, [status(thm)], [p2337, sdef45, sdef58])).
+cnf(c20, plain, tag_fn_nat_o(X0) = tag_fn_nat_o(X1) | tag_nat(sk1(X0,X1)) = sk1(X0,X1), inference(cnf_transformation, [status(esa)], [f11_sk])).
+cnf(p1858, plain, (x = tag_nat(sk1(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),k_nat_o(ff))) | ~spl51), inference(avatar_component_clause, [status(thm)], [sdef51])).
+cnf(p2636_f0, plain, (x = sk1(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),k_nat_o(ff)) | tag_fn_nat_o(k_nat_o(ff)) = tag_fn_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x))))))) | ~spl51), inference(superposition, [status(thm)], [c20, p1858])).
+cnf(p2636_f1, plain, (x = sk1(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),k_nat_o(ff)) | tag_fn_nat_o(k_nat_o(ff)) = eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))) | ~spl51), inference(demodulation, [status(thm)], [p2636_f0, c33])).
+cnf(p2636, plain, (x = sk1(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),k_nat_o(ff)) | k_nat_o(ff) = eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))) | ~spl51), inference(demodulation, [status(thm)], [p2636_f1, c29])).
+fof(sdef63, definition, (spl63 <=> (x = sk1(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),k_nat_o(ff)))), introduced(definition, [new_symbols(naming, [spl63])], [avatar_definition])).
+cnf(ssp58, plain, (~spl51 | spl52 | spl63), inference(avatar_split_clause, [status(thm)], [p2636, sdef52, sdef63])).
+cnf(p2637, plain, (x = sk1(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),k_nat_o(ff)) | ~spl63), inference(avatar_component_clause, [status(thm)], [sdef63])).
+cnf(p2656_f0, plain, (app_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),x) | k_nat_o(ff) = tag_fn_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x))))))) | ~spl63), inference(superposition, [status(thm)], [p635, p2637])).
+cnf(p2656, plain, (app_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),x) | k_nat_o(ff) = eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))) | ~spl63), inference(demodulation, [status(thm)], [p2656_f0, c33])).
+fof(sdef60, definition, (spl60 <=> (app_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),x))), introduced(definition, [new_symbols(naming, [spl60])], [avatar_definition])).
+cnf(ssp62, plain, (~spl63 | spl52 | spl60), inference(avatar_split_clause, [status(thm)], [p2656, sdef52, sdef60])).
+cnf(p2367, plain, (app_nat_o(eq_nat_o(suc(sk0(setof(not_nat_o(eq_nat_o(x)))))),x) | ~spl60), inference(avatar_component_clause, [status(thm)], [sdef60])).
+cnf(p46, plain, tag_nat(X0) = suc(X1) | ~app_nat_o(eq_nat_o(suc(X1)),X0), inference(superposition, [status(thm)], [c27, c18])).
+cnf(p2713_f0, plain, (tag_nat(x) = suc(sk0(setof(not_nat_o(eq_nat_o(x))))) | ~spl60), inference(resolution, [status(thm)], [p2367, p46])).
+cnf(p2713, plain, (x = suc(sk0(setof(not_nat_o(eq_nat_o(x))))) | ~spl60), inference(demodulation, [status(thm)], [p2713_f0, c28])).
+cnf(ssp70, plain, (~spl60 | spl55), inference(avatar_split_clause, [status(thm)], [p2713, sdef55])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp32, ssp38, ssp46, ssp58, ssp62, ssp70, sct9, sct10, sct13, sct14])).
+% SZS output end Proof for input

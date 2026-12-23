@@ -2011,6 +2011,32 @@ Proofs cite the axioms and facts as `introduced(theory_axiom, [])`, named
 `int_less_transitive`, `rat_value_3`, and so on; a normalized record as
 `inference(theory_normalization, [status(thm)], [file(...)])`.
 
+#### Arithmetic as Vampire reads it: `vorder=2`
+
+A lane that follows Vampire's search ([vampire_trace.md](vampire_trace.md))
+needs its clauses too, so under `vorder=2` items 1 to 6 change:
+
+- Formulas stay as written. Only `$difference`, `$lesseq`, `$greater` and
+  `$greatereq` go, and no formula is evaluated or normalized before
+  clausification (`g_ta_as_written`, `tools/atp_cli/tff_erase.c`).
+- The theory axioms are the clauses of `Shell/TheoryAxioms.cpp`, at the
+  front of the units and in Vampire's order (`k_ta_vampire_axioms`,
+  `tools/atp_cli/tff_arith.c`). `tha=2` keeps the cheap ones, `tha=1` none.
+  Each is put before the last one made, so their literals are numbered from
+  the last axiom of the list to the first (`fof_lane_choose`).
+- Clauses are evaluated as Vampire does it (`fol_arith_evaluate`): when one
+  enters the unprocessed queue, before subsumption. All inputs are evaluated
+  before the first one leaves that queue (`cnf_vg_evaluate_inputs`). A theory
+  axiom is not evaluated. `ev=4` turns evaluation off.
+- Ground literals that arithmetic refutes together are left to `smt=2`
+  ([avatar.md](avatar.md#equality-and-arithmetic-together-smt2)). Vampire
+  does not find such a refutation without Z3 either.
+- Symbols are numbered at their declarations, numerals and operations where
+  the parser first builds them. In the precedence integers come before
+  rationals and reals, a numeral is ranked by denominator, absolute value
+  and then sign, and unary minus is above every other symbol
+  (`fol_arith_order`).
+
 A decided conjecture's proof is the decision's own refutation
 (`tools/atp_cli/tff_cert.c`), in the problem's words:
 

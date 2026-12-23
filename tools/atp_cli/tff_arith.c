@@ -455,6 +455,61 @@ static const TaAxiom k_ta_axioms[] = {
   {"abs_neg", TA_NEED_ABS, "! [X] : (~ {lt}(X,{0}) | {abs}(X) = {neg}(X))"},
 };
 
+// The theory clauses of Vampire's TheoryAxioms::apply (Shell/TheoryAxioms.cpp)
+// in the order it adds them, for the lanes that follow its search. A cheap
+// clause is in under theory_axioms=some.
+enum {
+  TA_VNEED_GROUP, TA_VNEED_MUL, TA_VNEED_ABS, TA_VNEED_DIV, TA_VNEED_QUOT, TA_VNEED_INT,
+  TA_VNEED_FLOOR, TA_VNEED_CEIL, TA_VNEED_TRUNC, TA_VNEED_COUNT
+};
+
+typedef struct TaVampireAxiom {
+  TaAxiom axiom;
+  u8      cheap;
+} TaVampireAxiom;
+
+static const TaVampireAxiom k_ta_vampire_axioms[] = {
+  {{"sum_commutative", TA_VNEED_GROUP, "! [X,Y] : {sum}(X,Y) = {sum}(Y,X)"}, 0},
+  {{"sum_associative", TA_VNEED_GROUP, "! [X,Y,Z] : {sum}(X,{sum}(Y,Z)) = {sum}({sum}(X,Y),Z)"}, 0},
+  {{"sum_zero", TA_VNEED_GROUP, "! [X] : {sum}(X,{0}) = X"}, 0},
+  {{"neg_sum", TA_VNEED_GROUP, "! [X,Y] : {neg}({sum}(X,Y)) = {sum}({neg}(Y),{neg}(X))"}, 0},
+  {{"sum_neg", TA_VNEED_GROUP, "! [X] : {sum}(X,{neg}(X)) = {0}"}, 0},
+  {{"less_irreflexive", TA_VNEED_GROUP, "! [X] : ~ {lt}(X,X)"}, 1},
+  {{"less_transitive", TA_VNEED_GROUP, "! [X,Y,Z] : (~ {lt}(X,Y) | ~ {lt}(Y,Z) | {lt}(X,Z))"}, 1},
+  {{"less_total", TA_VNEED_GROUP, "! [X,Y] : ({lt}(X,Y) | {lt}(Y,X) | X = Y)"}, 1},
+  {{"less_sum", TA_VNEED_GROUP, "! [X,Y,Z] : (~ {lt}(X,Y) | {lt}({sum}(X,Z),{sum}(Y,Z)))"}, 0},
+  {{"less_successor", TA_VNEED_GROUP, "! [X,Y] : ({lt}(X,Y) | {lt}(Y,{sum}(X,{1})))"}, 0},
+  {{"neg_neg", TA_VNEED_GROUP, "! [X] : {neg}({neg}(X)) = X"}, 0},
+  {{"product_commutative", TA_VNEED_MUL, "! [X,Y] : {mul}(X,Y) = {mul}(Y,X)"}, 0},
+  {{"product_associative", TA_VNEED_MUL, "! [X,Y,Z] : {mul}(X,{mul}(Y,Z)) = {mul}({mul}(X,Y),Z)"}, 0},
+  {{"product_one", TA_VNEED_MUL, "! [X] : {mul}(X,{1}) = X"}, 0},
+  {{"product_zero", TA_VNEED_MUL, "! [X] : {mul}(X,{0}) = {0}"}, 0},
+  {{"distributive", TA_VNEED_MUL,
+    "! [X,Y,Z] : {mul}(X,{sum}(Y,Z)) = {sum}({mul}(X,Y),{mul}(X,Z))"}, 0},
+  {{"product_cancel", TA_VNEED_MUL,
+    "! [X,Y,Z,W] : (X = {0} | {mul}(X,Z) != Y | {mul}(X,W) != Y | Z = W)"}, 0},
+  {{"abs_nonneg", TA_VNEED_ABS, "! [X] : (~ {lt}({0},X) | {abs}(X) = X)"}, 0},
+  {{"abs_neg", TA_VNEED_ABS, "! [X] : (~ {lt}(X,{0}) | {abs}(X) = {neg}(X))"}, 0},
+  {{"division_e", TA_VNEED_DIV,
+    "! [X,Y] : (Y = {0} | X = {sum}({re}(X,Y),{mul}(Y,{qe}(X,Y))))"}, 0},
+  {{"remainder_e_low", TA_VNEED_DIV, "! [X,Y] : (Y = {0} | ~ {lt}({re}(X,Y),{0}))"}, 0},
+  {{"remainder_e_high", TA_VNEED_DIV,
+    "! [X,Y] : (Y = {0} | ~ {lt}({sum}({abs}(Y),{neg}({1})),{re}(X,Y)))"}, 0},
+  {{"quotient_nonzero", TA_VNEED_QUOT, "! [X] : (X = {0} | {quot}({1},X) != {0})"}, 0},
+  {{"quotient_inverse", TA_VNEED_QUOT, "! [X,Y] : (X = {0} | {quot}({mul}(Y,X),X) = Y)"}, 0},
+  {{"discrete", TA_VNEED_INT, "! [X,Y] : (~ {lt}(X,Y) | ~ {lt}(Y,{sum}(X,{1})))"}, 0},
+  {{"floor_low", TA_VNEED_FLOOR, "! [X] : ~ {lt}(X,{floor}(X))"}, 0},
+  {{"floor_high", TA_VNEED_FLOOR, "! [X] : {lt}({sum}(X,{neg}({1})),{floor}(X))"}, 0},
+  {{"ceiling_high", TA_VNEED_CEIL, "! [X] : ~ {lt}({ceiling}(X),X)"}, 0},
+  {{"ceiling_low", TA_VNEED_CEIL, "! [X] : {lt}({ceiling}(X),{sum}(X,{1}))"}, 0},
+  {{"truncate_1", TA_VNEED_TRUNC, "! [X] : ({lt}(X,{0}) | ~ {lt}(X,{truncate}(X)))"}, 0},
+  {{"truncate_2", TA_VNEED_TRUNC,
+    "! [X] : ({lt}(X,{0}) | {lt}({sum}(X,{neg}({1})),{truncate}(X)))"}, 0},
+  {{"truncate_3", TA_VNEED_TRUNC, "! [X] : (~ {lt}(X,{0}) | ~ {lt}({truncate}(X),X))"}, 0},
+  {{"truncate_4", TA_VNEED_TRUNC,
+    "! [X] : (~ {lt}(X,{0}) | {lt}({truncate}(X),{sum}(X,{1})))"}, 0},
+};
+
 // The placeholder of an axiom template and the operation it names.
 static const struct {
   const char *key;

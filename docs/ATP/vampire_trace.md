@@ -302,12 +302,14 @@ takes Vampire's order of search, each described in its section below:
 | `vpp.fde`, `vpp.updr`, `vpp.erd` | definition elimination, unused predicate removal and equality resolution with deletion in the preprocessing port, at Vampire's place. `der=0`, as Vampire has no such rule during the search |
 | `otter_fd=2`, `otter_fsr=1` | on Otter and limited resource lanes, simplification by the passive clauses and of the input clauses |
 | `vpp.ss`, `vpp.st`, `vpp.sd`, `vpp.sgt` | SInE in the preprocessing port in place of the formula-level one, which leaves the units in Vampire's order |
+| `smt=2` | for `sas=z3`, a theory solver behind the SAT solver, see [avatar.md](avatar.md#equality-and-arithmetic-together-smt2) |
+| `max_lits=255` | no limit of 64 literals on a clause |
 | `cnf=4`, `cnf=5`, `nm` | the lane's own clauses, by Vampire's naming or NewCNF in Vampire's order, see [below](#the-lanes-own-clauses) |
 
 `THVM_FOL_TRACE_GIVEN=1` against Vampire's `--show_active on` shows how
 far the two given-clause sequences agree.
-`tests/atp/atp_inproc_vampire_activations.sh` checks this on small random
-clause sets under 18 strategies, against sequences stored from Vampire
+`tests/atp/atp_inproc_vampire_activations.sh` checks this on small, mostly random
+clause sets, typed ones among them, against sequences stored from Vampire
 5.1.2. The stored lanes add `vq=1` and `lma=1`, Vampire's literal
 ordering and its maximality aftercheck, which `follow` leaves out: they
 lose proofs on the engine's own schedule, and a lane with `vq=1` never
@@ -340,7 +342,8 @@ makes its own clauses from the parsed formulas (`tools/atp_cli/fof_lane.c`),
 in the order of `Shell/Preprocess.cpp`:
 
 1. goal guessing and the SInE levels (`s2a`, `slsq`) read every formula;
-2. SInE chooses among the formulas and gives their order;
+2. SInE chooses among the formulas and gives their order, and only then
+   the truth constants in them are folded away;
 3. unused predicate definitions and pure predicates go, to a fixed point
    (`fof_up_run`, `Shell/PredicateDefinition.cpp`): a definition of `p`
    keeps the half that the other occurrences of `p` can use, the last
@@ -380,6 +383,23 @@ preprocessing on clauses runs:
   and as each preprocessing step adds more (`Vpp.ids`). The search takes the
   table over (`cnf_vgen_take_ids`): an input clause keeps its sides, a
   conclusion gets them from the same numbers.
+- **Literal numbers.** Vampire breaks ties between literals by the order in
+  which it first built them (`Indexing/TermSharing.cpp:250`). An atom takes
+  a number, its negation the next one, and a disequation only one. The
+  numbers come from the same walk (`cnf_lit_see`, `Vpp.lits`) and go to the
+  search with those of the terms. A conclusion's literals are numbered when it
+  is made, also if it is then discarded (`cnf_vg_see_lits`). A leaf of an
+  index lists the entries of one clause by these numbers, so they decide in
+  which order one clause gives its conclusions (`VtEnt.made`).
+- **Variable numbers.** A demodulated, cut or split clause keeps the
+  variables' numbers of its main premise (`cnf_settle_vars`), and literal
+  selection breaks its last ties by them. A clause with a number past 127 is
+  renumbered. Printed proofs therefore have variables such as `X100`.
+- **Split parts.** The literals of a part come in the order of Vampire's
+  union-find (`fol_components`): the first one, and each later one right
+  behind the one it was joined to.
+- **Arithmetic.** Typed input keeps its formulas and gets Vampire's theory
+  clauses, see [typed_first_order.md](typed_first_order.md#arithmetic-as-vampire-reads-it-vorder2).
 - **Goal affinity.** Ties of weight and age go to the clause nearer the
   goal (`Kernel/Inference.hpp`): conjecture, hypothesis, axiom of the problem
   file, included axiom. A conclusion has the highest level of its premises
@@ -667,7 +687,7 @@ again, following `Saturation/Splitter.cpp:1314-1380`.
 For example, given `q(a)` and a temporary `~q(a)` under a component,
 the empty clause refutes only that component. The proof cites both
 premises. The given-clause trace records the stored original and the
-side clause in `[TG] fsr-park`. See `tests/atp/atp_inproc_vav_fsr.sh`.
+side clause in `[TG] park`. See `tests/atp/atp_inproc_vav_fsr.sh`.
 The setting defaults to off and works independently of `otter_fsr`.
 
 ### Forward subsumption when AVATAR selects a guarded clause
@@ -685,7 +705,7 @@ A live subsumer under a subset of the selected clause's assumptions
 retires the selected clause. The trace records both identifiers in
 `[TG] pick-subsumed`. Mode `vav_pick_fs=2` also allows a subsumer
 with additional currently true assumptions to park the selected
-clause temporarily (`[TG] pick-park`). It can return when the
+clause temporarily (`[TG] park`). It can return when the
 subsumer's assumptions no longer hold. The final model still needs
 coverage for active parked clauses. Both modes exclude component
 targets, reactivations and proof-only witnesses. The option defaults
@@ -887,6 +907,14 @@ same term as the first. The target's `X` stays rigid even when its number
 equals the pattern variable's. This saves a renamed copy for each stored
 clause and each forward query. Binary unification still renames its
 premises apart. See `fol/subsumption-rigid-query` in `tests/atp/test_fol.c`.
+
+Under `vav_queue` a query goes to Vampire's own index instead, its clause
+code tree (`src/fol/clause_tree.c`, `Indexing/ClauseCodeTree.cpp`). One
+query answers both questions: the first stored clause it meets either
+subsumes the new one or cuts one of its literals, and which comes first
+follows from the shape of the tree, which depends on the order of
+insertions and removals. `fol/clause-tree-matches-pairwise-subsumption` compares it with the
+subsumption test on random clauses.
 
 A generalization query walks the whole query term, so only the stored
 side is cut. Forward demodulation uses the same query on a tree of
@@ -1611,6 +1639,30 @@ of deleted. `vav_fsr=1` gives subsumption resolution the same right.
 Clauses that went to the SAT solver, or that a limit retired, stay as
 proof records and simplify nothing.
 
+The order in which clauses leave and return is Vampire's as well. Each
+assumption has the list of the clauses that were built under it, the ones
+since simplified or split included (`CnfVgKids`,
+`Splitter::assignClauseSplitSet`). When it leaves, the list is read from
+the front and the last entry fills each gap. When it returns, the list
+goes to the queue from its end.
+
+- A clause that another one made redundant is gone from the list. A clause
+  that split, or that evaluation changed as it entered the queue, stays in
+  it, and comes back to split or to be evaluated again.
+- An empty clause goes to the SAT solver as it enters the queue, not at the
+  end of the round (`cnf_vgen_requeue_empty`).
+- A clause that cannot be split goes to the SAT solver when it is selected.
+  If its assumptions still hold, the component that names it must be in the
+  search from then on, so it returns to the queue at once
+  (`Splitter::handleNonSplittable`, `cnf_hand_over`). The clause handed over
+  simplifies nothing any more. The engine's own AVATAR does the same: before,
+  a component could be parked by a clause that then left, and SYN466-1 ended
+  without an answer (`fol/avatar-unit-handed-to-its-component`).
+
+`THVM_FOL_TRACE_GIVEN=1` prints `[TG] park:` for each clause that waits and
+`[TG] back:` for each that returns. One difference is left: a clause that a
+limit retired stays away, while Vampire keeps it in the lists.
+
 Every replacement, forward or backward, goes to the end of the queue and
 is checked for subsumption before its next rewrite. The rewritten literal
 comes first in it (`Inferences/ForwardDemodulation.cpp:161-172`). A lane
@@ -2066,9 +2118,9 @@ behind it, is the list of what trace-level parity still needs:
   join(...) <- (1)`, most likely rewritten to a tautology when selected),
   while the engine activates a partly rewritten copy and spends its search
   under it.
-- Forward subsumption resolution. When several literals can be cut,
-  Vampire takes the one its clause code tree meets first; the engine takes
-  the first in its own index order.
+- Forward subsumption resolution without `vav_queue`. When several literals
+  can be cut, Vampire takes the one its clause code tree meets first; the
+  engine takes the first in its own index order.
 - Inputs with a trivial literal (`t = t`, `t != t`, a repeated one). The
   engine drops it before it counts the symbols, which can change the
   precedence.

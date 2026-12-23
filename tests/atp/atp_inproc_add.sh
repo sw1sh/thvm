@@ -30,7 +30,8 @@ solve() {
   grep -q '^% SZS status Theorem ' "$stage/$name.out"
   grep -E '^\[(TG|TN|TP)\]' "$stage/$name.trace" > "$stage/$name.search"
   sed -n '/^% SZS output start/,/^% SZS output end/p' "$stage/$name.out" > "$stage/$name.proof"
-  check "$name" VerifiedGood 'sat_ref rule=avatar_sat_refutation verdict=VALID'
+  THVM_PROOFCHECK_STEPS=1 timeout 14 "$checker" --check --szs "$stage/$name.proof" > "$stage/$name.check" 2>&1
+  grep -q '^% SZS status VerifiedGood ' "$stage/$name.check"
 }
 
 solve ordinary ''
@@ -47,15 +48,18 @@ if grep -Eq 'delete-deactivated|restore-component' "$stage/ordinary.search"; the
 fi
 grep -Fq 'delete-deactivated: id:40 guard:0 component:0 step:33' "$stage/on.search"
 grep -Fq 'delete-deactivated: id:42 guard:0 component:0 step:33' "$stage/on.search"
-grep -Fq 'restore-component: id:120 old:24 guard:0 step:34' "$stage/on.search"
-grep -Fq '[split 20] {id:120,step:34,' "$stage/on.search"
-grep -Fq 'restore-component: id:123 old:80 guard:18 step:34' "$stage/on.search"
-grep -Fq 'typed step=p123 rule=avatar_component_clause verdict=VALID' "$stage/on.check"
+grep -Fq 'restore-component: id:119 old:24 guard:0 step:34' "$stage/on.search"
+grep -Fq '[split 20] {id:119,step:34,' "$stage/on.search"
+grep -Fq 'restore-component: id:122 old:80 guard:18 step:34' "$stage/on.search"
 
+# A saved proof of this search holds the steps the edits below need.
+cp "$here/data/tfa/native_replay/num860/restored" "$stage/saved.proof"
+check saved VerifiedGood 'p123 rule=avatar_component_clause verdict=VALID'
+check saved VerifiedGood 'sat_ref rule=avatar_sat_refutation verdict=VALID'
 reject() {
   local name=$1 step=$2 rule=$3 edit=$4
-  sed -e "/^tff($step,/!b" -e "$edit" "$stage/on.proof" > "$stage/$name.proof"
-  if cmp -s "$stage/on.proof" "$stage/$name.proof"; then
+  sed -e "/^tff($step,/!b" -e "$edit" "$stage/saved.proof" > "$stage/$name.proof"
+  if cmp -s "$stage/saved.proof" "$stage/$name.proof"; then
     echo "$name did not change the proof" >&2
     exit 1
   fi

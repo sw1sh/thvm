@@ -498,6 +498,32 @@ static u8 fol_match_atom(Term a, Term b, FolSubst *subst, u8 swap) {
          fol_match(term_ctr_at(a, 1u), term_ctr_at(b, 0u), subst);
 }
 
+static inline u8 fol_same_head(Term a, Term b) {
+  return term_tag(a) != TAG_CTR ||
+         (term_tag(b) == TAG_CTR && term_ext(a) == term_ext(b) && term_ctr_n(a) == term_ctr_n(b));
+}
+
+// No when the heads of a and b or of their first two arguments differ.
+static u8 fol_may_match(Term a, Term b) {
+  if (term_tag(a) != TAG_CTR || term_tag(b) != TAG_CTR) {
+    return 1u;
+  }
+  if (!fol_same_head(a, b)) {
+    return fol_eq_swappable(a, b);
+  }
+  u32 n = term_ctr_n(a);
+  if (n == 0u) {
+    return 1u;
+  }
+  Term a0 = term_ctr_at(a, 0u), b0 = term_ctr_at(b, 0u);
+  if (n == 1u) {
+    return fol_same_head(a0, b0);
+  }
+  Term a1 = term_ctr_at(a, 1u), b1 = term_ctr_at(b, 1u);
+  return (fol_same_head(a0, b0) && fol_same_head(a1, b1)) ||
+         (fol_eq_swappable(a, b) && fol_same_head(a0, b1) && fol_same_head(a1, b0));
+}
+
 // Does a match b in some orientation, from empty bindings?
 static u8 fol_match_atom_any(Term a, Term b, FolSubst *subst, u32 nvars) {
   if (nvars > 0u) memset(subst->bindings, 0, nvars * sizeof(Term));
@@ -580,6 +606,172 @@ static u8 fol_subsume_rec(const FolClause *c1, const u64 *cand, u64 left,
   return 0u;
 }
 
+// The same over targets of more than 64 literals.
+#define FOL_SET_WORDS ((FOL_MAX_LITS + 63u) / 64u)
+typedef struct {
+  u64 w[FOL_SET_WORDS];
+} FolLitSet;
+
+static inline void fol_set_flip(FolLitSet *s, u32 i) {
+  s->w[i >> 6u] ^= 1ull << (i & 63u);
+}
+
+// The first member of s from i on that is not in skip, or FOL_MAX_LITS.
+static u32 fol_set_next(const FolLitSet *s, const FolLitSet *skip, u32 i) {
+  for (u32 k = i >> 6u; k < FOL_SET_WORDS; k++, i = k << 6u) {
+    u64 m = (s->w[k] & ~skip->w[k]) >> (i & 63u);
+    if (m != 0ull) {
+      return i + (u32)__builtin_ctzll(m);
+    }
+  }
+  return FOL_MAX_LITS;
+}
+
+static u32 fol_set_count(const FolLitSet *s, const FolLitSet *skip) {
+  u32 n = 0u;
+  for (u32 k = 0u; k < FOL_SET_WORDS; k++) {
+    n += (u32)__builtin_popcountll(s->w[k] & ~skip->w[k]);
+  }
+  return n;
+}
+
+static u8 fol_subsume_wide(const FolClause *c1, const FolLitSet *cand, FolLitSet *left,
+                           const FolLit *c2_lits, FolLitSet *used, FolSubst *subst, u32 nvars) {
+  static const FolLitSet none = {{0ull}};
+  u32 n_left = fol_set_count(left, &none);
+  if (n_left == 0u) {
+    return 1u;
+  }
+  Term saved[FOL_MAX_VAR];
+  size_t bytes = nvars * sizeof(Term);
+  memcpy(saved, subst->bindings, bytes);
+  FolLitSet targets = none;
+  u32 pick = FOL_MAX_LITS, best = FOL_MAX_LITS + 1u;
+  for (u32 i = fol_set_next(left, &none, 0u); i < FOL_MAX_LITS && best > 1u;
+       i = fol_set_next(left, &none, i + 1u)) {
+    FolLitSet possible = cand[i];
+    u32 count = fol_set_count(&cand[i], used);
+    for (u32 j = fol_set_next(&cand[i], used, 0u); j < FOL_MAX_LITS && count > 1u;
+         j = fol_set_next(&cand[i], used, j + 1u)) {
+      if (cnf_late_tick()) {
+        return 0u;
+      }
+      u8 ok = fol_match_atom(c1->lits[i].atom, c2_lits[j].atom, subst, 0u);
+      memcpy(subst->bindings, saved, bytes);
+      if (!ok && fol_eq_swappable(c1->lits[i].atom, c2_lits[j].atom)) {
+        ok = fol_match_atom(c1->lits[i].atom, c2_lits[j].atom, subst, 1u);
+        memcpy(subst->bindings, saved, bytes);
+      }
+      if (!ok) {
+        fol_set_flip(&possible, j);
+      }
+    }
+    count = fol_set_count(&possible, used);
+    if (count == 0u) {
+      return 0u;
+    }
+    if (count < best) {
+      pick = i;
+      targets = possible;
+      best = count;
+    }
+  }
+  Term atom = c1->lits[pick].atom;
+  fol_set_flip(left, pick);
+  for (u32 j = fol_set_next(&targets, used, 0u); j < FOL_MAX_LITS; j = fol_set_next(&targets, used, j + 1u)) {
+    if (cnf_late_tick()) {
+      break;
+    }
+    u8 nsw = fol_eq_swappable(atom, c2_lits[j].atom) ? 2u : 1u;
+    fol_set_flip(used, j);
+    for (u8 sw = 0u; sw < nsw; sw++) {
+      if (fol_match_atom(atom, c2_lits[j].atom, subst, sw) &&
+          fol_subsume_wide(c1, cand, left, c2_lits, used, subst, nvars)) {
+        return 1u;
+      }
+      memcpy(subst->bindings, saved, bytes);
+    }
+    fol_set_flip(used, j);
+  }
+  fol_set_flip(left, pick);
+  return 0u;
+}
+
+// The literals of c2 that lit matches: those of its sign in same, the
+// others in opposite when given.
+static void fol_wide_candidates(FolLit lit, const FolLit *c2, u32 n2, u32 nvars,
+                                FolLitSet *same, FolLitSet *opposite) {
+  FolSubst subst;
+  *same = (FolLitSet){{0ull}};
+  if (opposite != NULL) {
+    *opposite = *same;
+  }
+  for (u32 j = 0u; j < n2; j++) {
+    FolLitSet *to = lit.sign == c2[j].sign ? same : opposite;
+    if (to != NULL && fol_may_match(lit.atom, c2[j].atom) &&
+        fol_match_atom_any(lit.atom, c2[j].atom, &subst, nvars)) {
+      fol_set_flip(to, j);
+    }
+  }
+}
+
+static u8 fol_subsumes_wide(const FolClause *c1, const FolLit *c2, u32 n2, u32 nvars) {
+  FolLitSet cand[FOL_MAX_LITS], used = {{0ull}}, left = used;
+  FolSubst  subst;
+  for (u32 i = 0u; i < c1->n_lits; i++) {
+    fol_wide_candidates(c1->lits[i], c2, n2, nvars, &cand[i], NULL);
+    if (cnf_late_tick() || fol_set_count(&cand[i], &used) == 0u) {
+      return 0u;
+    }
+    fol_set_flip(&left, i);
+  }
+  memset(subst.bindings, 0, nvars * sizeof(Term));
+  return fol_subsume_wide(c1, cand, &left, c2, &used, &subst, nvars);
+}
+
+static u32 fol_subresolve_wide(const FolClause *side, const FolLit *target, u32 n, u32 nvars) {
+  static const FolLitSet none = {{0ull}};
+  FolLitSet same[FOL_MAX_LITS], opposite[FOL_MAX_LITS], all = none;
+  FolSubst  subst;
+  u32       forced = FOL_MAX_LITS;
+  for (u32 i = 0u; i < side->n_lits; i++) {
+    fol_wide_candidates(side->lits[i], target, n, nvars, &same[i], &opposite[i]);
+    if (cnf_late_tick()) {
+      return FOL_MAX_LITS;
+    }
+    if (fol_set_count(&same[i], &none) == 0u) {
+      if (forced != FOL_MAX_LITS || fol_set_count(&opposite[i], &none) == 0u) {
+        return FOL_MAX_LITS;
+      }
+      forced = i;
+    }
+    fol_set_flip(&all, i);
+  }
+  for (u32 i = 0u; i < side->n_lits; i++) {
+    if (forced != FOL_MAX_LITS && forced != i) {
+      continue;
+    }
+    for (u32 p = fol_set_next(&opposite[i], &none, 0u); p < FOL_MAX_LITS;
+         p = fol_set_next(&opposite[i], &none, p + 1u)) {
+      u8 nsw = fol_eq_swappable(side->lits[i].atom, target[p].atom) ? 2u : 1u;
+      for (u8 sw = 0u; sw < nsw; sw++) {
+        FolLitSet left = all, used = none;
+        fol_set_flip(&left, i);
+        fol_set_flip(&used, p);
+        memset(subst.bindings, 0, nvars * sizeof(Term));
+        if (cnf_late_tick()) {
+          return FOL_MAX_LITS;
+        }
+        if (fol_match_atom(side->lits[i].atom, target[p].atom, &subst, sw) &&
+            fol_subsume_wide(side, same, &left, target, &used, &subst, nvars)) {
+          return p;
+        }
+      }
+    }
+  }
+  return FOL_MAX_LITS;
+}
+
 // Max variable id + 1 across the clause (clamped to FOL_MAX_VAR).
 // Canon clauses have dense ids, so this equals the distinct-variable
 // count.
@@ -616,45 +808,21 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
   if (c1 == NULL || (frozen == NULL && n2 != 0u)) return 0u;
   if (c1->n_lits > n2) return 0u;
   if (c1->n_lits == 0u) return 1u;   // empty subsumes everything
-  if (n2 > g_fol_lit_limit || c1->n_lits > 64u) {
+  if (n2 > g_fol_lit_limit) {
     return 0u;
   }
   FolSubst subst;
   if (nvars > FOL_MAX_VAR) nvars = FOL_MAX_VAR;
-  u64 cand[FOL_MAX_LITS];
-  u32 nt = n2 < 64u ? n2 : 64u;
+  if (n2 > 64u) {
+    return fol_subsumes_wide(c1, frozen, n2, nvars);
+  }
+  u64 cand[64];
   for (u32 i = 0; i < c1->n_lits; i++) {
     Term a = c1->lits[i].atom;
     u64  m = 0ull;
-    for (u32 j = 0; j < nt; j++) {
+    for (u32 j = 0; j < n2; j++) {
       Term b = frozen[j].atom;
-      if (frozen[j].sign != c1->lits[i].sign) continue;
-      if (term_tag(a) == TAG_CTR && term_tag(b) == TAG_CTR && !fol_eq_swappable(a, b)) {
-        u32 na = term_ctr_n(a);
-        if (term_ext(a) != term_ext(b) || na != term_ctr_n(b)) {
-          continue;
-        }
-        if (na > 0u) {
-          Term a0 = term_ctr_at(a, 0u);
-          if (term_tag(a0) == TAG_CTR) {
-            Term b0 = term_ctr_at(b, 0u);
-            if (term_tag(b0) != TAG_CTR || term_ext(a0) != term_ext(b0) ||
-                term_ctr_n(a0) != term_ctr_n(b0)) {
-              continue;
-            }
-          }
-          if (na > 1u) {
-            Term a1 = term_ctr_at(a, 1u);
-            if (term_tag(a1) == TAG_CTR) {
-              Term b1 = term_ctr_at(b, 1u);
-              if (term_tag(b1) != TAG_CTR || term_ext(a1) != term_ext(b1) ||
-                  term_ctr_n(a1) != term_ctr_n(b1)) {
-                continue;
-              }
-            }
-          }
-        }
-      }
+      if (frozen[j].sign != c1->lits[i].sign || !fol_may_match(a, b)) continue;
       if (fol_match_atom_any(a, b, &subst, nvars)) m |= 1ull << j;
     }
     if (m == 0ull) return 0u;
@@ -672,46 +840,25 @@ fn u8 fol_subsumes_frozen(const FolClause *c1, const FolLit *frozen, u32 n2) {
 
 // Find a multiset match with exactly one opposite-polarity pair. Resolving
 // that pair leaves only literals already in the target's remainder.
-// Candidate masks cover the target's first 64 literals.
 static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
                                 u32 n, u32 nvars) {
-  if (side->n_lits > n || n > g_fol_lit_limit || side->n_lits > 64u) {
+  if (side->n_lits > n || n > g_fol_lit_limit) {
     return FOL_MAX_LITS;
   }
-  u64 same[FOL_MAX_LITS], opposite[FOL_MAX_LITS];
+  if (n > 64u) {
+    return fol_subresolve_wide(side, target, n, nvars < FOL_MAX_VAR ? nvars : FOL_MAX_VAR);
+  }
+  u64 same[64], opposite[64];
   u32 forced = FOL_MAX_LITS;
   FolSubst subst;
   for (u32 i = 0; i < side->n_lits; i++) {
     FolLit lit = side->lits[i];
     Term a = lit.atom;
-    u8 a_ctr = (term_tag(a) == TAG_CTR) ? 1u : 0u;
-    u32 a_ext = a_ctr ? term_ext(a) : 0u;
-    u32 a_n = a_ctr ? term_ctr_n(a) : 0u;
-    Term a0 = (a_ctr && a_n > 0u) ? term_ctr_at(a, 0u) : 0;
-    u8 a0_ctr = (a0 != 0 && term_tag(a0) == TAG_CTR) ? 1u : 0u;
-    Term a1 = (a_ctr && a_n > 1u) ? term_ctr_at(a, 1u) : 0;
-    u8 a1_ctr = (a1 != 0 && term_tag(a1) == TAG_CTR) ? 1u : 0u;
     same[i] = opposite[i] = 0ull;
-    for (u32 j = 0; j < n && j < 64u; j++) {
+    for (u32 j = 0; j < n; j++) {
       Term b = target[j].atom;
-      if (a_ctr && term_tag(b) == TAG_CTR && !fol_eq_swappable(a, b)) {
-        if (a_ext != term_ext(b) || a_n != term_ctr_n(b)) {
-          continue;
-        }
-        if (a0_ctr) {
-          Term b0 = term_ctr_at(b, 0u);
-          if (term_tag(b0) != TAG_CTR || term_ext(a0) != term_ext(b0) ||
-              term_ctr_n(a0) != term_ctr_n(b0)) {
-            continue;
-          }
-        }
-        if (a1_ctr) {
-          Term b1 = term_ctr_at(b, 1u);
-          if (term_tag(b1) != TAG_CTR || term_ext(a1) != term_ext(b1) ||
-              term_ctr_n(a1) != term_ctr_n(b1)) {
-            continue;
-          }
-        }
+      if (!fol_may_match(a, b)) {
+        continue;
       }
       if (cnf_late_tick()) {
         return FOL_MAX_LITS;
@@ -798,6 +945,29 @@ fn u8 fol_is_tautology(const FolClause *c) {
 
 // Drop repeated literals in place: the same sign and atom, an equation
 // either way round.
+// One literal, or one equation read either way.
+static u8 fol_lit_same(const FolLit *k, const FolLit *l) {
+  if (k->sign != l->sign) {
+    return 0u;
+  }
+  return kbo_eq(k->atom, l->atom) ||
+         (fol_atom_is_eq(k->atom) && fol_atom_is_eq(l->atom) &&
+          term_ext(k->atom) == term_ext(l->atom) &&
+          kbo_eq(term_ctr_at(k->atom, 0u), term_ctr_at(l->atom, 1u)) &&
+          kbo_eq(term_ctr_at(k->atom, 1u), term_ctr_at(l->atom, 0u)));
+}
+
+static u8 fol_clause_has_dup(const FolClause *c) {
+  for (u32 i = 1u; i < c->n_lits; i++) {
+    for (u32 j = 0u; j < i; j++) {
+      if (fol_lit_same(&c->lits[j], &c->lits[i])) {
+        return 1u;
+      }
+    }
+  }
+  return 0u;
+}
+
 fn void fol_clause_dedup(FolClause *c) {
   if (c == NULL) {
     return;
@@ -807,18 +977,7 @@ fn void fol_clause_dedup(FolClause *c) {
     const FolLit *l   = &c->lits[i];
     u8            dup = 0u;
     for (u32 j = 0; j < n && !dup; j++) {
-      const FolLit *k = &c->lits[j];
-      if (k->sign != l->sign) {
-        continue;
-      }
-      if (kbo_eq(k->atom, l->atom)) {
-        dup = 1u;
-      } else if (fol_atom_is_eq(k->atom) && fol_atom_is_eq(l->atom) &&
-                 term_ext(k->atom) == term_ext(l->atom) &&
-                 kbo_eq(term_ctr_at(k->atom, 0u), term_ctr_at(l->atom, 1u)) &&
-                 kbo_eq(term_ctr_at(k->atom, 1u), term_ctr_at(l->atom, 0u))) {
-        dup = 1u;
-      }
+      dup = fol_lit_same(&c->lits[j], l);
     }
     if (!dup) {
       c->lits[n++] = *l;

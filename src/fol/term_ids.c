@@ -189,3 +189,30 @@ static u32 cnf_term_see(CnfTermIds *ids, const CnfTermWalk *w, Term t, u64 *h1, 
   }
   return id;
 }
+
+// The number of a literal, which the sharing numbers apart from the terms:
+// p and ~p are two literals, a = b and b = a are one.
+static u32 cnf_lit_see(CnfTermIds *terms, CnfTermIds *lits, const CnfTermWalk *w, Term atom, u8 sign,
+                       u64 *h1, u64 *h2) {
+  u32 n = term_ctr_n(atom);
+  u64 a = cnf_term_mix(0xABCDEFull + sign, ((u64)term_ext(atom) << 8) ^ n);
+  u64 b = cnf_term_mix(0xFEDCBAull + sign, ((u64)term_ext(atom) << 16) ^ (n * 7u));
+  u64 c[2][2];
+  u8  eq = n == 2u && fol_atom_is_eq(atom);
+  for (u32 i = 0u; i < n; i++) {
+    u64 *x = c[eq ? i : 0u];
+    cnf_term_see(terms, w, term_ctr_at(atom, i), &x[0], &x[1], 1u);
+    if (!eq) {
+      a = cnf_term_mix(a, x[0]);
+      b = cnf_term_mix(b ^ (u64)i, x[1]);
+    }
+  }
+  if (eq) {
+    u32 less = c[1][0] < c[0][0];
+    a = cnf_term_mix(cnf_term_mix(a, c[less][0]), c[1u - less][0]);
+    b = cnf_term_mix(cnf_term_mix(b, c[less][1]) ^ 1ull, c[1u - less][1]);
+  }
+  *h1 = a;
+  *h2 = b;
+  return cnf_term_ids_put(lits, a, b);
+}

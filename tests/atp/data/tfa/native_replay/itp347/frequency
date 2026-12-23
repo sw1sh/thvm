@@ -11,27 +11,27 @@ fof(sdef85, definition, (spl85 <=> ('fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$
 cnf(p1578, plain, ('fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),sF0) = 'zero$' | ~spl85), inference(avatar_component_clause, [status(thm)], [sdef85])).
 cnf(p1580, plain, ($false | ~spl84 | ~spl85), inference(resolution, [status(thm)], [p1579, p1578])).
 cnf(sct22, plain, (~spl84 | ~spl85), inference(avatar_contradiction_clause, [status(thm)], [p1580])).
-cnf(p1810, plain, int_less(sF5,sF2) | int_less(sF2,sF5) | sF5 = sF2, inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+cnf(p1818, plain, int_less(sF5,sF2) | int_less(sF2,sF5) | sF5 = sF2, inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
 fof(sdef43, definition, (spl43 <=> (~int_less(sF5,sF2))), introduced(definition, [new_symbols(naming, [spl43])], [avatar_definition])).
 cnf(p1100, plain, (~int_less(sF5,sF2) | ~spl43), inference(avatar_component_clause, [status(thm)], [sdef43])).
-cnf(p1811, plain, (int_less(sF2,sF5) | sF5 = sF2 | ~spl43), inference(resolution, [status(thm)], [p1810, p1100])).
+cnf(p1819, plain, (int_less(sF2,sF5) | sF5 = sF2 | ~spl43), inference(resolution, [status(thm)], [p1818, p1100])).
 fof(sdef41, definition, (spl41 <=> (~int_less(sF2,sF5))), introduced(definition, [new_symbols(naming, [spl41])], [avatar_definition])).
 cnf(p1079, plain, (~int_less(sF2,sF5) | ~spl41), inference(avatar_component_clause, [status(thm)], [sdef41])).
-cnf(p1812, plain, (sF5 = sF2 | ~spl41 | ~spl43), inference(resolution, [status(thm)], [p1811, p1079])).
+cnf(p1820, plain, (sF5 = sF2 | ~spl41 | ~spl43), inference(resolution, [status(thm)], [p1819, p1079])).
 fof(sdef39, definition, (spl39 <=> (sF5 != sF2)), introduced(definition, [new_symbols(naming, [spl39])], [avatar_definition])).
 cnf(p1081, plain, (sF5 != sF2 | ~spl39), inference(avatar_component_clause, [status(thm)], [sdef39])).
-cnf(p1813, plain, ($false | ~spl39 | ~spl41 | ~spl43), inference(resolution, [status(thm)], [p1812, p1081])).
-cnf(sct29, plain, (~spl39 | ~spl41 | ~spl43), inference(avatar_contradiction_clause, [status(thm)], [p1813])).
+cnf(p1821, plain, ($false | ~spl39 | ~spl41 | ~spl43), inference(resolution, [status(thm)], [p1820, p1081])).
+cnf(sct29, plain, (~spl39 | ~spl41 | ~spl43), inference(avatar_contradiction_clause, [status(thm)], [p1821])).
 fof(sdef113, definition, (spl113 <=> (sF3 = sF0)), introduced(definition, [new_symbols(naming, [spl113])], [avatar_definition])).
-cnf(p1983, plain, (sF3 = sF0 | ~spl113), inference(avatar_component_clause, [status(thm)], [sdef113])).
+cnf(p1991, plain, (sF3 = sF0 | ~spl113), inference(avatar_component_clause, [status(thm)], [sdef113])).
 fof(sdef114, definition, (spl114 <=> (sF3 != sF0)), introduced(definition, [new_symbols(naming, [spl114])], [avatar_definition])).
-cnf(p1982, plain, (sF3 != sF0 | ~spl114), inference(avatar_component_clause, [status(thm)], [sdef114])).
-cnf(p1984, plain, ($false | ~spl113 | ~spl114), inference(resolution, [status(thm)], [p1983, p1982])).
-cnf(sct31, plain, (~spl113 | ~spl114), inference(avatar_contradiction_clause, [status(thm)], [p1984])).
+cnf(p1990, plain, (sF3 != sF0 | ~spl114), inference(avatar_component_clause, [status(thm)], [sdef114])).
+cnf(p1992, plain, ($false | ~spl113 | ~spl114), inference(resolution, [status(thm)], [p1991, p1990])).
+cnf(sct31, plain, (~spl113 | ~spl114), inference(avatar_contradiction_clause, [status(thm)], [p1992])).
 fof(sdef6, definition, (spl6 <=> (! [X0] : ('fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),X0) = 'zero$'))), introduced(definition, [new_symbols(naming, [spl6])], [avatar_definition])).
 cnf(p817, plain, ('fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),X0) = 'zero$' | ~spl6), inference(avatar_component_clause, [status(thm)], [sdef6])).
-cnf(p2075, plain, ($false | ~spl6 | ~spl84), inference(resolution, [status(thm)], [p817, p1579])).
-cnf(sct35, plain, (~spl6 | ~spl84), inference(avatar_contradiction_clause, [status(thm)], [p2075])).
+cnf(p2084, plain, ($false | ~spl6 | ~spl84), inference(resolution, [status(thm)], [p817, p1579])).
+cnf(sct35, plain, (~spl6 | ~spl84), inference(avatar_contradiction_clause, [status(thm)], [p2084])).
 fof(sdef94, definition, (spl94 <=> (! [X0] : ('fun_app$'(X0,sF0)))), introduced(definition, [new_symbols(naming, [spl94])], [avatar_definition])).
 cnf(p1654, plain, ('fun_app$'(X0,sF0) | ~spl94), inference(avatar_component_clause, [status(thm)], [sdef94])).
 fof(f271, axiom, (! [A__questionmark_v0,A__questionmark_v1] : (~ ('fun_app$'('fun_app$c'('less$a',A__questionmark_v0),A__questionmark_v1)) <=> (~ ('fun_app$'('fun_app$c'('less_eq$',A__questionmark_v0),A__questionmark_v1)) | tag_sort3(A__questionmark_v0) = tag_sort3(A__questionmark_v1)))), file('input', axiom277)).
@@ -44,8 +44,8 @@ fof(f30_sk, plain, ! [A__questionmark_v0] : ('from_nat$a'('to_nat$'(A__questionm
 cnf(c69, plain, 'from_nat$a'('to_nat$'(X0)) = tag_sort3(X0), inference(cnf_transformation, [status(esa)], [f30_sk])).
 cnf(p619, plain, ~'fun_app$'('fun_app$c'('less$a',X0),X1) | 'from_nat$a'('to_nat$'(X0)) != 'from_nat$a'('to_nat$'(X1)), inference(function_definition_unfolding, [status(thm)], [c576, c69])).
 cnf(p620, plain, ~'fun_app$'('fun_app$c'('less$a',X0),X0), inference(equality_resolution, [status(thm)], [p619])).
-cnf(p2289, plain, ($false | ~spl94), inference(resolution, [status(thm)], [p1654, p620])).
-cnf(sct46, plain, (~spl94), inference(avatar_contradiction_clause, [status(thm)], [p2289])).
+cnf(p2264, plain, ($false | ~spl94), inference(resolution, [status(thm)], [p1654, p620])).
+cnf(sct45, plain, (~spl94), inference(avatar_contradiction_clause, [status(thm)], [p2264])).
 fof(f205, axiom, 'zero$' != 'one$a', file('input', axiom210)).
 fof(f205_nnf, plain, 'zero$' != 'one$a', inference(nnf_transformation, [status(thm)], [f205])).
 fof(f205_sk, plain, 'zero$' != 'one$a', inference(skolemisation, [status(esa)], [f205_nnf])).
@@ -65,9 +65,9 @@ cnf(p1563, plain, ('fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_na
 fof(f150, axiom, 'fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),'j$') = 'one$a', file('input', axiom150)).
 fof(f150_nnf, plain, 'fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),'j$') = 'one$a', inference(nnf_transformation, [status(thm)], [f150])).
 cnf(c398, plain, 'fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),'j$') = 'one$a', inference(cnf_transformation, [status(esa)], [f150_nnf])).
-cnf(p5809, plain, ('zero$' = 'one$a' | ~spl11), inference(superposition, [status(thm)], [p1563, c398])).
-cnf(p5810, plain, ($false | ~spl11), inference(resolution, [status(thm)], [c491, p5809])).
-cnf(sct95, plain, (~spl11), inference(avatar_contradiction_clause, [status(thm)], [p5810])).
+cnf(p6178, plain, ('zero$' = 'one$a' | ~spl11), inference(superposition, [status(thm)], [p1563, c398])).
+cnf(p6179, plain, ($false | ~spl11), inference(resolution, [status(thm)], [c491, p6178])).
+cnf(sct106, plain, (~spl11), inference(avatar_contradiction_clause, [status(thm)], [p6179])).
 cnf(vppi0, plain, 'least$'('uu$') = sF0, introduced(definition, [new_symbols(definition, [sF0])])).
 cnf(p731, plain, 'least$'('uu$') = sF0, inference(function_definition, [status(thm)], [vppi0])).
 fof(f119, axiom, (! [A__questionmark_v0,A__questionmark_v1] : (((? [A__questionmark_v2] : 'fun_app$'(A__questionmark_v0,A__questionmark_v2)) & (! [A__questionmark_v2] : ((tag_sort3(A__questionmark_v2) = A__questionmark_v2) => ('fun_app$'(A__questionmark_v0,A__questionmark_v2) => 'fun_app$'(A__questionmark_v1,A__questionmark_v2))))) => 'fun_app$'(A__questionmark_v1,'least$'(A__questionmark_v0)))), file('input', axiom119)).
@@ -126,11 +126,11 @@ cnf(p736, plain, 'of_nat$'(sF4) = sF5, inference(function_definition, [status(th
 cnf(p924_f0, plain, 'from_nat$a'('to_nat$'(sF3)) = 'least$'('uua$'), inference(superposition, [status(thm)], [p734, p702])).
 cnf(p924, plain, 'from_nat$a'('to_nat$'(sF3)) = sF3, inference(demodulation, [status(thm)], [p924_f0, p734])).
 cnf(p1003, plain, 'from_nat$a'(sF4) = sF3, inference(superposition, [status(thm)], [p735, p924])).
-cnf(p1981_f0, plain, 'of_nat$'(sF4) != sF2 | 'from_nat$a'('to_nat$'(sF3)) = sF0, inference(superposition, [status(thm)], [p735, p975])).
-cnf(p1981_f1, plain, 'of_nat$'(sF4) != sF2 | 'from_nat$a'(sF4) = sF0, inference(demodulation, [status(thm)], [p1981_f0, p735])).
-cnf(p1981_f2, plain, sF5 != sF2 | 'from_nat$a'(sF4) = sF0, inference(demodulation, [status(thm)], [p1981_f1, p736])).
-cnf(p1981, plain, sF5 != sF2 | sF3 = sF0, inference(demodulation, [status(thm)], [p1981_f2, p1003])).
-cnf(ssp172, plain, (spl39 | spl113), inference(avatar_split_clause, [status(thm)], [p1981, sdef39, sdef113])).
+cnf(p1989_f0, plain, 'of_nat$'(sF4) != sF2 | 'from_nat$a'('to_nat$'(sF3)) = sF0, inference(superposition, [status(thm)], [p735, p975])).
+cnf(p1989_f1, plain, 'of_nat$'(sF4) != sF2 | 'from_nat$a'(sF4) = sF0, inference(demodulation, [status(thm)], [p1989_f0, p735])).
+cnf(p1989_f2, plain, sF5 != sF2 | 'from_nat$a'(sF4) = sF0, inference(demodulation, [status(thm)], [p1989_f1, p736])).
+cnf(p1989, plain, sF5 != sF2 | sF3 = sF0, inference(demodulation, [status(thm)], [p1989_f2, p1003])).
+cnf(ssp176, plain, (spl39 | spl113), inference(avatar_split_clause, [status(thm)], [p1989, sdef39, sdef113])).
 fof(f26, conjecture, 'of_nat$'('to_nat$'('least$'('uu$'))) = 'of_nat$'('to_nat$'('least$'('uua$'))), file('input', conjecture26)).
 fof(f26_neg, negated_conjecture, ~('of_nat$'('to_nat$'('least$'('uu$'))) = 'of_nat$'('to_nat$'('least$'('uua$')))), inference(negated_conjecture, [status(cth)], [f26])).
 fof(f26_nnf, plain, 'of_nat$'('to_nat$'('least$'('uu$'))) != 'of_nat$'('to_nat$'('least$'('uua$'))), inference(nnf_transformation, [status(thm)], [f26_neg])).
@@ -143,22 +143,12 @@ cnf(p964_f0, plain, 'of_nat$'('to_nat$'(sF0)) = 'of_nat$'('to_nat$'(X0)) | 'from
 cnf(p964_f1, plain, 'of_nat$'(sF1) = 'of_nat$'('to_nat$'(X0)) | 'from_nat$a'(sF1) != 'from_nat$a'('to_nat$'(X0)), inference(demodulation, [status(thm)], [p964_f0, p732])).
 cnf(p964, plain, sF2 = 'of_nat$'('to_nat$'(X0)) | 'from_nat$a'(sF1) != 'from_nat$a'('to_nat$'(X0)), inference(demodulation, [status(thm)], [p964_f1, p733])).
 cnf(p976, plain, sF2 = 'of_nat$'('to_nat$'(X0)) | sF0 != 'from_nat$a'('to_nat$'(X0)), inference(demodulation, [status(thm)], [p973, p964])).
-cnf(p2008_f0, plain, sF2 = 'of_nat$'('to_nat$'(sF3)) | sF0 != 'from_nat$a'(sF4), inference(superposition, [status(thm)], [p735, p976])).
-cnf(p2008_f1, plain, sF2 = 'of_nat$'(sF4) | sF0 != 'from_nat$a'(sF4), inference(demodulation, [status(thm)], [p2008_f0, p735])).
-cnf(p2008_f2, plain, sF2 = sF5 | sF0 != 'from_nat$a'(sF4), inference(demodulation, [status(thm)], [p2008_f1, p736])).
-cnf(p2008, plain, sF2 = sF5 | sF0 != sF3, inference(demodulation, [status(thm)], [p2008_f2, p1003])).
-cnf(p2009, plain, sF0 != sF3, inference(resolution, [status(thm)], [p737, p2008])).
-cnf(ssp174, plain, (spl114), inference(avatar_split_clause, [status(thm)], [p2009, sdef114])).
-fof(f127, axiom, (! [A__questionmark_v0,A__questionmark_v1] : ('fun_app$'('fun_app$c'('less_eq$',A__questionmark_v0),A__questionmark_v1) => ~ (int_less('of_nat$'('to_nat$'(A__questionmark_v1)),'of_nat$'('to_nat$'(A__questionmark_v0)))))), file('input', axiom127)).
-fof(f127_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1] : ((~('fun_app$'('fun_app$c'('less_eq$',A__questionmark_v0),A__questionmark_v1)) | ~(int_less('of_nat$'('to_nat$'(A__questionmark_v1)),'of_nat$'('to_nat$'(A__questionmark_v0)))))), inference(nnf_transformation, [status(thm)], [f127])).
-fof(f127_sk, plain, ! [A__questionmark_v0,A__questionmark_v1] : ((~('fun_app$'('fun_app$c'('less_eq$',A__questionmark_v0),A__questionmark_v1)) | ~(int_less('of_nat$'('to_nat$'(A__questionmark_v1)),'of_nat$'('to_nat$'(A__questionmark_v0)))))), inference(skolemisation, [status(esa)], [f127_nnf])).
-cnf(c306, plain, ~'fun_app$'('fun_app$c'('less_eq$',X0),X1) | ~int_less('of_nat$'('to_nat$'(X1)),'of_nat$'('to_nat$'(X0))), inference(cnf_transformation, [status(esa)], [f127_sk])).
-cnf(p891, plain, ~'fun_app$'('fun_app$c'('less_eq$',sF0),X0) | ~int_less('of_nat$'('to_nat$'(X0)),'of_nat$'(sF1)), inference(superposition, [status(thm)], [p732, c306])).
-cnf(p2212_f0, plain, ~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3) | ~int_less('of_nat$'(sF4),'of_nat$'(sF1)), inference(superposition, [status(thm)], [p735, p891])).
-cnf(p2212_f1, plain, ~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3) | ~int_less('of_nat$'(sF4),sF2), inference(demodulation, [status(thm)], [p2212_f0, p733])).
-cnf(p2212, plain, ~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3) | ~int_less(sF5,sF2), inference(demodulation, [status(thm)], [p2212_f1, p736])).
-fof(sdef139, definition, (spl139 <=> (~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3))), introduced(definition, [new_symbols(naming, [spl139])], [avatar_definition])).
-cnf(ssp221, plain, (spl43 | spl139), inference(avatar_split_clause, [status(thm)], [p2212, sdef43, sdef139])).
+cnf(p2016_f0, plain, sF2 = 'of_nat$'('to_nat$'(sF3)) | sF0 != 'from_nat$a'(sF4), inference(superposition, [status(thm)], [p735, p976])).
+cnf(p2016_f1, plain, sF2 = 'of_nat$'(sF4) | sF0 != 'from_nat$a'(sF4), inference(demodulation, [status(thm)], [p2016_f0, p735])).
+cnf(p2016_f2, plain, sF2 = sF5 | sF0 != 'from_nat$a'(sF4), inference(demodulation, [status(thm)], [p2016_f1, p736])).
+cnf(p2016, plain, sF2 = sF5 | sF0 != sF3, inference(demodulation, [status(thm)], [p2016_f2, p1003])).
+cnf(p2017, plain, sF0 != sF3, inference(resolution, [status(thm)], [p737, p2016])).
+cnf(ssp178, plain, (spl114), inference(avatar_split_clause, [status(thm)], [p2017, sdef114])).
 fof(f29, axiom, 'of_nat$'('to_nat$'('j$')) = 'of_nat$'('to_nat$'('least$'('uu$'))), file('input', axiom29)).
 fof(f29_nnf, plain, 'of_nat$'('to_nat$'('j$')) = 'of_nat$'('to_nat$'('least$'('uu$'))), inference(nnf_transformation, [status(thm)], [f29])).
 cnf(c68, plain, 'of_nat$'('to_nat$'('j$')) = 'of_nat$'('to_nat$'('least$'('uu$'))), inference(cnf_transformation, [status(esa)], [f29_nnf])).
@@ -171,28 +161,38 @@ fof(f637_nnf, plain, ! [A__questionmark_v0] : ('nat$'('of_nat$'(A__questionmark_
 fof(f637_sk, plain, ! [A__questionmark_v0] : ('nat$'('of_nat$'(A__questionmark_v0)) = tag_sort9(A__questionmark_v0)), inference(skolemisation, [status(esa)], [f637_nnf])).
 cnf(c1197, plain, 'nat$'('of_nat$'(X0)) = tag_sort9(X0), inference(cnf_transformation, [status(esa)], [f637_sk])).
 cnf(p715, plain, 'nat$'('of_nat$'('to_nat$'(X0))) = 'to_nat$'(X0), inference(function_definition_unfolding, [status(thm)], [c1280, c1197])).
-cnf(p2080_f0, plain, 'nat$'('of_nat$'('to_nat$'('j$'))) = 'to_nat$'('least$'('uu$')), inference(superposition, [status(thm)], [c68, p715])).
-cnf(p2080_f1, plain, 'to_nat$'('j$') = 'to_nat$'('least$'('uu$')), inference(demodulation, [status(thm)], [p2080_f0, p715])).
-cnf(p2080_f2, plain, 'to_nat$'('j$') = 'to_nat$'(sF0), inference(demodulation, [status(thm)], [p2080_f1, p731])).
-cnf(p2080, plain, 'to_nat$'('j$') = sF1, inference(demodulation, [status(thm)], [p2080_f2, p732])).
-cnf(p2081, plain, 'of_nat$'(sF1) = 'of_nat$'('to_nat$'('least$'('uu$'))), inference(demodulation, [status(thm)], [p2080, c68])).
-cnf(p2095_f0, plain, ~'fun_app$'('fun_app$c'('less_eq$',X0),'least$'('uu$')) | ~int_less('of_nat$'(sF1),'of_nat$'('to_nat$'(X0))), inference(superposition, [status(thm)], [p2081, c306])).
-cnf(p2095_f1, plain, ~'fun_app$'('fun_app$c'('less_eq$',X0),sF0) | ~int_less('of_nat$'(sF1),'of_nat$'('to_nat$'(X0))), inference(demodulation, [status(thm)], [p2095_f0, p731])).
-cnf(p2095, plain, ~'fun_app$'('fun_app$c'('less_eq$',X0),sF0) | ~int_less(sF2,'of_nat$'('to_nat$'(X0))), inference(demodulation, [status(thm)], [p2095_f1, p733])).
+cnf(p2088_f0, plain, 'nat$'('of_nat$'('to_nat$'('j$'))) = 'to_nat$'('least$'('uu$')), inference(superposition, [status(thm)], [c68, p715])).
+cnf(p2088_f1, plain, 'to_nat$'('j$') = 'to_nat$'('least$'('uu$')), inference(demodulation, [status(thm)], [p2088_f0, p715])).
+cnf(p2088_f2, plain, 'to_nat$'('j$') = 'to_nat$'(sF0), inference(demodulation, [status(thm)], [p2088_f1, p731])).
+cnf(p2088, plain, 'to_nat$'('j$') = sF1, inference(demodulation, [status(thm)], [p2088_f2, p732])).
+cnf(p2089, plain, 'of_nat$'(sF1) = 'of_nat$'('to_nat$'('least$'('uu$'))), inference(demodulation, [status(thm)], [p2088, c68])).
+fof(f127, axiom, (! [A__questionmark_v0,A__questionmark_v1] : ('fun_app$'('fun_app$c'('less_eq$',A__questionmark_v0),A__questionmark_v1) => ~ (int_less('of_nat$'('to_nat$'(A__questionmark_v1)),'of_nat$'('to_nat$'(A__questionmark_v0)))))), file('input', axiom127)).
+fof(f127_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1] : ((~('fun_app$'('fun_app$c'('less_eq$',A__questionmark_v0),A__questionmark_v1)) | ~(int_less('of_nat$'('to_nat$'(A__questionmark_v1)),'of_nat$'('to_nat$'(A__questionmark_v0)))))), inference(nnf_transformation, [status(thm)], [f127])).
+fof(f127_sk, plain, ! [A__questionmark_v0,A__questionmark_v1] : ((~('fun_app$'('fun_app$c'('less_eq$',A__questionmark_v0),A__questionmark_v1)) | ~(int_less('of_nat$'('to_nat$'(A__questionmark_v1)),'of_nat$'('to_nat$'(A__questionmark_v0)))))), inference(skolemisation, [status(esa)], [f127_nnf])).
+cnf(c306, plain, ~'fun_app$'('fun_app$c'('less_eq$',X0),X1) | ~int_less('of_nat$'('to_nat$'(X1)),'of_nat$'('to_nat$'(X0))), inference(cnf_transformation, [status(esa)], [f127_sk])).
+cnf(p2103_f0, plain, ~'fun_app$'('fun_app$c'('less_eq$',X0),'least$'('uu$')) | ~int_less('of_nat$'(sF1),'of_nat$'('to_nat$'(X0))), inference(superposition, [status(thm)], [p2089, c306])).
+cnf(p2103_f1, plain, ~'fun_app$'('fun_app$c'('less_eq$',X0),sF0) | ~int_less('of_nat$'(sF1),'of_nat$'('to_nat$'(X0))), inference(demodulation, [status(thm)], [p2103_f0, p731])).
+cnf(p2103, plain, ~'fun_app$'('fun_app$c'('less_eq$',X0),sF0) | ~int_less(sF2,'of_nat$'('to_nat$'(X0))), inference(demodulation, [status(thm)], [p2103_f1, p733])).
 fof(f37, axiom, (! [A__questionmark_v0,A__questionmark_v1] : ('fun_app$'(A__questionmark_v0,A__questionmark_v1) => 'fun_app$'('fun_app$c'('less_eq$','least$'(A__questionmark_v0)),A__questionmark_v1))), file('input', axiom37)).
 fof(f37_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1] : ((~('fun_app$'(A__questionmark_v0,A__questionmark_v1)) | 'fun_app$'('fun_app$c'('less_eq$','least$'(A__questionmark_v0)),A__questionmark_v1))), inference(nnf_transformation, [status(thm)], [f37])).
 fof(f37_sk, plain, ! [A__questionmark_v0,A__questionmark_v1] : ((~('fun_app$'(A__questionmark_v0,A__questionmark_v1)) | 'fun_app$'('fun_app$c'('less_eq$','least$'(A__questionmark_v0)),A__questionmark_v1))), inference(skolemisation, [status(esa)], [f37_nnf])).
 cnf(c77, plain, ~'fun_app$'(X0,X1) | 'fun_app$'('fun_app$c'('less_eq$','least$'(X0)),X1), inference(cnf_transformation, [status(esa)], [f37_sk])).
-cnf(p2118, plain, ~int_less(sF2,'of_nat$'('to_nat$'('least$'(X0)))) | ~'fun_app$'(X0,sF0), inference(resolution, [status(thm)], [p2095, c77])).
-cnf(p2247_f0, plain, ~int_less(sF2,'of_nat$'('to_nat$'(sF3))) | ~'fun_app$'('uua$',sF0), inference(superposition, [status(thm)], [p734, p2118])).
-cnf(p2247_f1, plain, ~int_less(sF2,'of_nat$'(sF4)) | ~'fun_app$'('uua$',sF0), inference(demodulation, [status(thm)], [p2247_f0, p735])).
-cnf(p2247, plain, ~int_less(sF2,sF5) | ~'fun_app$'('uua$',sF0), inference(demodulation, [status(thm)], [p2247_f1, p736])).
-cnf(p2248, plain, 'fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),sF0) = 'zero$' | ~int_less(sF2,sF5), inference(resolution, [status(thm)], [c8, p2247])).
-cnf(ssp226, plain, (spl41 | spl85), inference(avatar_split_clause, [status(thm)], [p2248, sdef41, sdef85])).
-cnf(p2214, plain, (~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3) | ~spl139), inference(avatar_component_clause, [status(thm)], [sdef139])).
+cnf(p2126, plain, ~int_less(sF2,'of_nat$'('to_nat$'('least$'(X0)))) | ~'fun_app$'(X0,sF0), inference(resolution, [status(thm)], [p2103, c77])).
+cnf(p2220_f0, plain, ~int_less(sF2,'of_nat$'('to_nat$'(sF3))) | ~'fun_app$'('uua$',sF0), inference(superposition, [status(thm)], [p734, p2126])).
+cnf(p2220_f1, plain, ~int_less(sF2,'of_nat$'(sF4)) | ~'fun_app$'('uua$',sF0), inference(demodulation, [status(thm)], [p2220_f0, p735])).
+cnf(p2220, plain, ~int_less(sF2,sF5) | ~'fun_app$'('uua$',sF0), inference(demodulation, [status(thm)], [p2220_f1, p736])).
+cnf(p2221, plain, 'fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),sF0) = 'zero$' | ~int_less(sF2,sF5), inference(resolution, [status(thm)], [c8, p2220])).
+cnf(ssp224, plain, (spl41 | spl85), inference(avatar_split_clause, [status(thm)], [p2221, sdef41, sdef85])).
+cnf(p891, plain, ~'fun_app$'('fun_app$c'('less_eq$',sF0),X0) | ~int_less('of_nat$'('to_nat$'(X0)),'of_nat$'(sF1)), inference(superposition, [status(thm)], [p732, c306])).
+cnf(p2223_f0, plain, ~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3) | ~int_less('of_nat$'(sF4),'of_nat$'(sF1)), inference(superposition, [status(thm)], [p735, p891])).
+cnf(p2223_f1, plain, ~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3) | ~int_less('of_nat$'(sF4),sF2), inference(demodulation, [status(thm)], [p2223_f0, p733])).
+cnf(p2223, plain, ~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3) | ~int_less(sF5,sF2), inference(demodulation, [status(thm)], [p2223_f1, p736])).
+fof(sdef139, definition, (spl139 <=> (~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3))), introduced(definition, [new_symbols(naming, [spl139])], [avatar_definition])).
+cnf(ssp225, plain, (spl43 | spl139), inference(avatar_split_clause, [status(thm)], [p2223, sdef43, sdef139])).
+cnf(p2225, plain, (~'fun_app$'('fun_app$c'('less_eq$',sF0),sF3) | ~spl139), inference(avatar_component_clause, [status(thm)], [sdef139])).
 cnf(p865, plain, ~'fun_app$'('uu$',X0) | 'fun_app$'('fun_app$c'('less_eq$',sF0),X0), inference(superposition, [status(thm)], [p731, c77])).
-cnf(p2262, plain, (~'fun_app$'('uu$',sF3) | ~spl139), inference(resolution, [status(thm)], [p2214, p865])).
-cnf(p2263, plain, ('fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),sF3) = 'zero$' | ~spl139), inference(resolution, [status(thm)], [p1562, p2262])).
-cnf(ssp230, plain, (~spl139 | spl22), inference(avatar_split_clause, [status(thm)], [p2263, sdef22])).
-cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp14, ssp25, ssp109, ssp172, ssp174, ssp221, ssp226, ssp230, sct4, sct22, sct29, sct31, sct35, sct46, sct95])).
+cnf(p2245, plain, (~'fun_app$'('uu$',sF3) | ~spl139), inference(resolution, [status(thm)], [p2225, p865])).
+cnf(p2246, plain, ('fun_app$a'('vec_nth$'('fun_app$b'('vec_nth$a'('a$'),'from_nat$'('i$'))),sF3) = 'zero$' | ~spl139), inference(resolution, [status(thm)], [p1562, p2245])).
+cnf(ssp229, plain, (~spl139 | spl22), inference(avatar_split_clause, [status(thm)], [p2246, sdef22])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp14, ssp25, ssp109, ssp176, ssp178, ssp224, ssp225, ssp229, sct4, sct22, sct29, sct31, sct35, sct45, sct106])).
 % SZS output end Proof for input

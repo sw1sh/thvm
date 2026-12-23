@@ -54,6 +54,12 @@ static u8         g_fol_ar_fail     = 0u;
 
 // The precedence table of the running saturation (fol_arith_order).
 #define FOL_AR_PREC_BAND (1u << 20)
+// Under exact: the numerals by value below NUMS, those out of its range
+// from there, the operations from OPS and every other symbol from REST.
+#define FOL_AR_PREC_NUMS (1u << 29)
+#define FOL_AR_PREC_OPS  (3u << 28)
+#define FOL_AR_PREC_REST (1u << 30)
+static u8   g_fol_ar_prec_exact = 0u;
 static u32 *g_fol_ar_prec     = NULL;
 static u32  g_fol_ar_prec_n   = 0u;
 static u32  g_fol_ar_prec_num = 0u;   // next numeral precedence, counting up
@@ -140,7 +146,31 @@ static void fol_ar_num_index(u32 k) {
   g_fol_ar_numht[h] = k + 1u;
 }
 
+// Vampire's order of its numerals and operations (Kernel/Ordering.cpp:371-460,
+// comparePrecedence of Kernel/Theory.cpp): a numeral by its denominator, then
+// its size, then the positive one first; an operation by its age, but the
+// negations above every symbol; a predicate stays where it is.
+static void fol_ar_prec_exact(u32 lab, u8 kind) {
+  const FolArSym *op = &g_fol_ar_sym[lab];
+  if (kind != FOL_AR_K_NUM) {
+    if (op->op == FOL_AR_NEG) {
+      g_fol_ar_prec[lab] = ~0u - 1u - (u32)op->s;
+    } else if (op->op < FOL_AR_LESS) {
+      g_fol_ar_prec[lab] = g_fol_ar_prec_op++;
+    }
+    return;
+  }
+  const FolArNum *x = &g_fol_ar_num[op->num];
+  fol_ar_i128     n = x->n < 0 ? -x->n : x->n;
+  u8              small = x->d == 1 && x->s == FOL_AR_INT ? n < (1 << 26) : x->d <= 512 && n < (1 << 19);
+  g_fol_ar_prec[lab] = small ? ((u32)(x->d - 1) << 20) + 2u * (u32)n + (x->n < 0) : g_fol_ar_prec_num++;
+}
+
 static void fol_ar_prec_place(u32 lab, u8 kind) {
+  if (g_fol_ar_prec != NULL && lab < g_fol_ar_prec_n && g_fol_ar_prec_exact) {
+    fol_ar_prec_exact(lab, kind);
+    return;
+  }
   if (g_fol_ar_prec == NULL || lab >= g_fol_ar_prec_n || g_fol_ar_prec_num >= g_fol_ar_prec_op) {
     return;
   }
@@ -153,21 +183,22 @@ static void fol_ar_prec_place(u32 lab, u8 kind) {
 // (Kernel/Ordering.cpp, compareFunctionPrecedences). A recursive
 // definition f(X) = t over arithmetic then orients toward t under LPO
 // wherever its instance can, and a numeral the evaluation creates while
-// the saturation runs takes its place in the same band. prec NULL ends
-// the table's use.
-fn void fol_arith_order(u32 *prec, u32 n_labels) {
+// the saturation runs takes its place in the same band. exact ranks them
+// among themselves as Vampire does. prec NULL ends the table's use.
+fn void fol_arith_order(u32 *prec, u32 n_labels, u8 exact) {
   g_fol_ar_prec   = NULL;
   g_fol_ar_prec_n = 0u;
   if (prec == NULL || !fol_arith_on()) {
     return;
   }
   for (u32 i = 0; i < n_labels; i++) {
-    prec[i] += FOL_AR_PREC_BAND;
+    prec[i] += exact ? FOL_AR_PREC_REST : FOL_AR_PREC_BAND;
   }
-  g_fol_ar_prec     = prec;
-  g_fol_ar_prec_n   = n_labels;
-  g_fol_ar_prec_num = 0u;
-  g_fol_ar_prec_op  = FOL_AR_PREC_BAND - 1u;
+  g_fol_ar_prec       = prec;
+  g_fol_ar_prec_n     = n_labels;
+  g_fol_ar_prec_exact = exact;
+  g_fol_ar_prec_num   = exact ? FOL_AR_PREC_NUMS : 0u;
+  g_fol_ar_prec_op    = exact ? FOL_AR_PREC_OPS : FOL_AR_PREC_BAND - 1u;
   u32 n = (g_fol_ar_cap < n_labels) ? g_fol_ar_cap : n_labels;
   for (u32 lab = 0; lab < n; lab++) {
     if (g_fol_ar_sym[lab].kind != FOL_AR_K_NONE) {
@@ -931,6 +962,168 @@ static Term fol_ar_app(FolArOp op, int s, Term a, Term b) {
 
 // Vampire Kernel/InterpretedLiteralEvaluator.cpp:200-249. Only a
 // negated integer comparison can use the successor to turn positive.
+// 0 when *lit is no comparison or stands as it should.
+static u8 fol_ar_norm_lit(FolLit *lit) {
+  const FolArSym *op = fol_ar_sym_of(lit->atom);
+  if (op == NULL || op->kind != FOL_AR_K_OP || op->op != FOL_AR_LESS ||
+      op->s >= FOL_AR_NSORTS || term_ctr_n(lit->atom) != 2u) {
+    return 0u;
+  }
+  int  sort  = op->s;
+  int  shift = lit->sign && sort == FOL_AR_INT;
+  Term left  = term_ctr_at(lit->atom, 0u);
+  Term right = term_ctr_at(lit->atom, 1u);
+  const FolArNum *value = fol_ar_num_of(left);
+  if (!shift && value != NULL && value->s == sort && value->n == 0) {
+    return 0u;
+  }
+  Term zero    = fol_ar_num_term(&(FolArNum){sort, 0, 1});
+  Term addend  = right;
+  Term negated = left;
+  if (shift) {
+    Term one = fol_ar_num_term(&(FolArNum){FOL_AR_INT, 1, 1});
+    addend = fol_ar_app(FOL_AR_SUM, FOL_AR_INT, left, one);
+    negated = right;
+  }
+  Term minus      = fol_ar_app(FOL_AR_NEG, sort, negated, 0);
+  Term difference = fol_ar_app(FOL_AR_SUM, sort, addend, minus);
+  Term atom       = fol_ar_app(FOL_AR_LESS, sort, zero, difference);
+  if (atom == 0) {
+    return 0u;
+  }
+  *lit = (FolLit){.atom = atom, .sign = shift ? 0u : lit->sign};
+  return 1u;
+}
+
+// t with its interpreted subterms evaluated bottom up as TypedEvaluator
+// does (InterpretedLiteralEvaluator.cpp:415-640): operations on numerals,
+// the units 0, 1 and -1 of sum, product and division, and a double minus.
+static Term fol_ar_evaluate(Term t, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth > FOL_AR_DEPTH) {
+    return t;
+  }
+  u32 n = term_ctr_n(t);
+  if (n == 0u) {
+    return t;
+  }
+  Term  stk[REWRITE_MAX_ARITY];
+  Term *kids = (n <= REWRITE_MAX_ARITY) ? stk : (Term *)malloc((size_t)n * sizeof(Term));
+  if (kids == NULL) {
+    return t;
+  }
+  u8 changed = 0u;
+  for (u32 i = 0; i < n; i++) {
+    Term k = term_ctr_at(t, i);
+    kids[i] = fol_ar_evaluate(k, depth + 1u);
+    changed |= (kids[i] != k);
+  }
+  Term r = changed ? term_new_ctr(term_ext(t), kids, n) : t;
+  const FolArSym *y = fol_ar_sym_of(t);
+  if (y != NULL && y->kind == FOL_AR_K_OP && fol_ar_is_fun((FolArOp)y->op) && n <= 2u) {
+    const FolArNum *a = fol_ar_num_of(kids[0]);
+    const FolArNum *b = (n == 2u) ? fol_ar_num_of(kids[1]) : NULL;
+    Term e = 0;
+    if (a != NULL && (n == 1u || b != NULL)) {
+      FolArNum v, args[2] = {*a, (n == 2u) ? *b : *a};
+      if (g_fol_ar_hooks.value((FolArOp)y->op, y->s, args, &v)) {
+        e = fol_ar_num_term(&v);
+      }
+    } else if (n == 1u && y->op == FOL_AR_NEG) {
+      const FolArSym *z = fol_ar_sym_of(kids[0]);
+      if (z != NULL && z->kind == FOL_AR_K_OP && z->op == FOL_AR_NEG) {
+        e = term_ctr_at(kids[0], 0u);
+      }
+    } else if (n == 2u && (a != NULL || b != NULL)) {
+      const FolArNum *k = (a != NULL) ? a : b;
+      Term            x = (a != NULL) ? kids[1] : kids[0];
+      i64             u = (k->d == 1 && k->n >= -1 && k->n <= 1) ? (i64)k->n : 2;
+      switch ((FolArOp)y->op) {
+        case FOL_AR_SUM:
+          e = (u == 0) ? x : 0;
+          break;
+        case FOL_AR_PROD:
+          e = (u == 1) ? x : (u == -1) ? fol_ar_app(FOL_AR_NEG, y->s, x, 0)
+            : (u == 0) ? kids[(a != NULL) ? 0u : 1u] : 0;
+          break;
+        case FOL_AR_QUOT:
+        case FOL_AR_QE:
+        case FOL_AR_QT:
+        case FOL_AR_QF:
+          e = (b != NULL && u == 1) ? x : 0;
+          break;
+        default:
+          break;
+      }
+    }
+    if (e != 0) {
+      r = e;
+    }
+  }
+  if (kids != stk) {
+    free(kids);
+  }
+  return r;
+}
+
+// The value of an evaluated atom as EqualityEvaluator and tryEvaluatePred
+// read it: only identical sides and numerals decide. -1 when they do not.
+static int fol_ar_decided(Term atom) {
+  if (term_tag(atom) != TAG_CTR || term_ctr_n(atom) == 0u) {
+    return -1;
+  }
+  Term l = term_ctr_at(atom, 0u);
+  if (fol_atom_is_eq(atom)) {
+    Term r = term_ctr_at(atom, 1u);
+    if (term_eq_struct(l, r)) {
+      return 1;
+    }
+    return (fol_ar_num_of(l) != NULL && fol_ar_num_of(r) != NULL) ? 0 : -1;
+  }
+  const FolArSym *y = fol_ar_sym_of(atom);
+  if (y == NULL || y->kind != FOL_AR_K_OP || fol_ar_num_of(l) == NULL ||
+      (term_ctr_n(atom) == 2u && fol_ar_num_of(term_ctr_at(atom, 1u)) == NULL)) {
+    return -1;
+  }
+  return fol_ar_truth(atom);
+}
+
+fn FolClause *fol_arith_evaluate(const FolClause *c, u8 norm, u8 *taut) {
+  *taut = 0u;
+  if (c == NULL || !fol_arith_on()) {
+    return NULL;
+  }
+  FolLit *keep = (FolLit *)malloc(((size_t)c->n_lits + 1u) * sizeof(FolLit));
+  if (keep == NULL) {
+    return NULL;
+  }
+  u32 nk = 0u;
+  u8  changed = 0u;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    FolLit lit = c->lits[i];
+    changed |= norm && fol_ar_norm_lit(&lit);
+    Term atom = fol_ar_evaluate(lit.atom, 0u);
+    changed |= (atom != lit.atom);
+    lit.atom = atom;
+    int value = fol_ar_decided(atom);
+    if (value < 0) {
+      keep[nk++] = lit;
+      continue;
+    }
+    changed = 1u;
+    if ((value == 1) == (lit.sign == 0u)) {
+      *taut = 1u;
+      free(keep);
+      return NULL;
+    }
+  }
+  FolClause *r = changed ? fol_clause_new(nk) : NULL;
+  if (r != NULL && nk > 0u) {
+    memcpy(r->lits, keep, (size_t)nk * sizeof(FolLit));
+  }
+  free(keep);
+  return r;
+}
+
 fn FolClause *fol_arith_norm_ineq(const FolClause *c) {
   if (c == NULL || !fol_arith_on()) {
     return NULL;
@@ -938,31 +1131,7 @@ fn FolClause *fol_arith_norm_ineq(const FolClause *c) {
   FolClause *out = NULL;
   for (u32 i = 0u; i < c->n_lits; i++) {
     FolLit lit = c->lits[i];
-    const FolArSym *op = fol_ar_sym_of(lit.atom);
-    if (op == NULL || op->kind != FOL_AR_K_OP || op->op != FOL_AR_LESS ||
-        op->s >= FOL_AR_NSORTS || term_ctr_n(lit.atom) != 2u) {
-      continue;
-    }
-    int  sort  = op->s;
-    int  shift = lit.sign && sort == FOL_AR_INT;
-    Term left  = term_ctr_at(lit.atom, 0u);
-    Term right = term_ctr_at(lit.atom, 1u);
-    const FolArNum *value = fol_ar_num_of(left);
-    if (!shift && value != NULL && value->s == sort && value->n == 0) {
-      continue;
-    }
-    Term zero    = fol_ar_num_term(&(FolArNum){sort, 0, 1});
-    Term addend  = right;
-    Term negated = left;
-    if (shift) {
-      Term one = fol_ar_num_term(&(FolArNum){FOL_AR_INT, 1, 1});
-      addend = fol_ar_app(FOL_AR_SUM, FOL_AR_INT, left, one);
-      negated = right;
-    }
-    Term minus      = fol_ar_app(FOL_AR_NEG, sort, negated, 0);
-    Term difference = fol_ar_app(FOL_AR_SUM, sort, addend, minus);
-    Term atom       = fol_ar_app(FOL_AR_LESS, sort, zero, difference);
-    if (atom == 0) {
+    if (!fol_ar_norm_lit(&lit)) {
       continue;
     }
     if (out == NULL) {
@@ -972,7 +1141,7 @@ fn FolClause *fol_arith_norm_ineq(const FolClause *c) {
       }
       memcpy(out->lits, c->lits, (size_t)c->n_lits * sizeof(FolLit));
     }
-    out->lits[i] = (FolLit){.atom = atom, .sign = shift ? 0u : lit.sign};
+    out->lits[i] = lit;
   }
   return out;
 }

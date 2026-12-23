@@ -484,7 +484,7 @@ static u8 cnf_gs_selected(CnfState *s, u32 *pid) {
   // All supporting rows are valid under the target's assumptions.
   // Keep the original alone as the source of queue and goal metadata.
   if (n) {
-    fol_clause_canon_vars(d);
+    cnf_settle_vars(s, d);
   }
   if (cnf_add_aged(s, d, FOL_INF_GS, id, FOL_NO_PARENT, id) < 0) {
     free(parents);

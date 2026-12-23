@@ -215,7 +215,7 @@ done:
 // Skolemization, which builds a Skolem term at its quantifier and then the
 // literals under it. An equation is rebuilt side by side in the order it had.
 
-typedef struct { Term t; u32 var; CnfTermVal old; u8 back; } FofTermTask;
+typedef struct { Term t; u32 var; CnfTermVal old; u8 back, neg; } FofTermTask;
 
 static FofTermTask *g_ft_task = NULL;
 static u32          g_ft_task_cap = 0u;
@@ -274,7 +274,7 @@ static CnfTermVal fof_terms_variable(u32 id) {
   return (CnfTermVal){cnf_term_mix(0x1234567ull, id), cnf_term_mix(0x7654321ull, (u64)id * 31u), 0u, 1u};
 }
 
-static void fof_terms_atom(FofTerms *T, Term a) {
+static void fof_terms_atom(FofTerms *T, Term a, u8 neg) {
   if (term_tag(a) != TAG_CTR) {
     return;
   }
@@ -284,17 +284,16 @@ static void fof_terms_atom(FofTerms *T, Term a) {
     vpp_eq_sides(&T->num, a, &side[0], &side[1]);
     vpp_tid_under(&T->num, side[0], T->var, T->n_var);
     vpp_tid_under(&T->num, side[1], T->var, T->n_var);
-    return;
   }
-  for (u32 i = 0u; i < n; i++) {
-    vpp_tid_under(&T->num, term_ctr_at(a, i), T->var, T->n_var);
-  }
+  vpp_number_literal(&T->num, a, neg, T->var, T->n_var);
 }
 
-enum { FOF_TERMS_READ, FOF_TERMS_RECTIFY, FOF_TERMS_SKOLEM };
+enum { FOF_TERMS_READ, FOF_TERMS_THEORY, FOF_TERMS_RECTIFY, FOF_TERMS_ENNF, FOF_TERMS_NNF, FOF_TERMS_SKOLEM };
 
 // The atoms of f in reading order. Rectification gives every binder the next
-// number; Skolemization gives an existential one its Skolem term.
+// number; Skolemization gives an existential one its Skolem term. A literal
+// is negative under a negation, or in ENNF by its polarity, which stops at an
+// equivalence.
 static void fof_terms_walk(FofTerms *T, Term f, u8 pass) {
   u32 nt = 0u, binders = 0u, taken = 0u;
   FOL_RESERVE(g_ft_task, g_ft_task_cap, nt);
@@ -312,9 +311,12 @@ static void fof_terms_walk(FofTerms *T, Term f, u8 pass) {
     u32 lab = term_ext(k.t);
     if (!fol_is_connective(lab)) {
       if (pass == FOF_TERMS_READ) {
+        vpp_read_literal(&T->num, k.t, k.neg);
+      } else if (pass == FOF_TERMS_THEORY) {
         vpp_number_atom(&T->num, k.t);
+        vpp_number_literal(&T->num, k.t, k.neg, NULL, 0u);
       } else {
-        fof_terms_atom(T, k.t);
+        fof_terms_atom(T, k.t, k.neg);
       }
       continue;
     }
@@ -323,7 +325,7 @@ static void fof_terms_walk(FofTerms *T, Term f, u8 pass) {
     if ((lab == FOL_LAB_ALL || lab == FOL_LAB_EX) && n == 2u && term_tag(term_ctr_at(k.t, 0u)) == TAG_FVR) {
       u32 id = term_ext(term_ctr_at(k.t, 0u));
       first = 1u;
-      if (pass != FOF_TERMS_READ && fof_terms_fit(T, id)) {
+      if ((pass == FOF_TERMS_RECTIFY || pass == FOF_TERMS_SKOLEM) && fof_terms_fit(T, id)) {
         g_ft_task[nt++] = (FofTermTask){.var = id, .old = T->var[id], .back = 1u};
         T->var[id].set = 0u;
         if (pass == FOF_TERMS_RECTIFY) {
@@ -336,8 +338,11 @@ static void fof_terms_walk(FofTerms *T, Term f, u8 pass) {
         }
       }
     }
+    u8 flips = lab == FOL_LAB_NOT;
+    u8 keeps = flips || (pass == FOF_TERMS_ENNF && lab != FOL_LAB_IFF);
     for (u32 i = n; i-- > first;) {
-      g_ft_task[nt++] = (FofTermTask){.t = term_ctr_at(k.t, i)};
+      u8 turn = flips || (pass == FOF_TERMS_ENNF && lab == FOL_LAB_IMP && i == 0u);
+      g_ft_task[nt++] = (FofTermTask){.t = term_ctr_at(k.t, i), .neg = (keeps ? k.neg : 0u) ^ turn};
     }
   }
 }
@@ -349,6 +354,7 @@ static void fof_lane_unit(Term nnf, Term read) {
   if (T == NULL) {
     return;
   }
+  fof_terms_walk(T, nnf, FOF_TERMS_NNF);
   if (read != nnf) {
     fof_terms_walk(T, nnf, FOF_TERMS_RECTIFY);
   }
@@ -460,16 +466,36 @@ static int fof_lane_choose(FofLane *L, const FofPpCfg *cfg, const u8 *guessed) {
   }
   L->terms.num.npred = 1u;
   for (u32 r = 0u; r < count; r++) {
-    fof_terms_walk(&L->terms, g_oe_form[r].formula, FOF_TERMS_READ);
-  }
-  for (u32 k = 0u; k < L->n_taken; k++) {
-    Term f = g_oe_form[L->taken[k]].formula;
-    L->read[k] = fof_vpp_parsed((int)L->taken[k]) ? f : fol_rectify_reading(f);
-    if (L->read[k] != f) {
-      fof_terms_walk(&L->terms, f, FOF_TERMS_RECTIFY);
+    if (!fof_vampire_axiom(r)) {
+      fof_terms_walk(&L->terms, g_oe_form[r].formula, FOF_TERMS_READ);
     }
-    L->left[k] = L->read[k];
   }
+  // Vampire makes its theory axioms of literals, each put before the last.
+  for (u32 r = count; r-- > 0u;) {
+    if (fof_vampire_axiom(r)) {
+      fof_terms_walk(&L->terms, g_oe_form[r].formula, FOF_TERMS_THEORY);
+    }
+  }
+  u32 kept = 0u;
+  for (u32 k = 0u; k < L->n_taken; k++) {
+    u32  r = L->taken[k];
+    Term f = g_oe_form[r].formula, read = f;
+    if (!fof_vpp_parsed((int)r)) {
+      read = fol_rectify_reading(f);
+      if (read != f) {
+        fof_terms_walk(&L->terms, f, FOF_TERMS_RECTIFY);
+      }
+      // Shell/SimplifyFalseTrue.cpp, after SInE.
+      Term left = fol_simplify_true_false(read, PC_LAB_TRUE, PC_LAB_FALSE);
+      read = !g_oe_form[r].is_conj || fol_has_label(left, FOL_LAB_NOT) ? left : read;
+    }
+    if (!fol_has_label(read, PC_LAB_TRUE)) {
+      L->taken[kept] = r;
+      L->read[kept] = L->left[kept] = read;
+      kept++;
+    }
+  }
+  L->n_taken = kept;
   if (!cfg->vpp.updr) {
     return 1;
   }
@@ -553,6 +579,11 @@ static int fof_lane_open(FofLane *L, const FofPpCfg *cfg, const u8 *guessed) {
     g_fol_eq_turned = fof_terms_turned;
     if (ok && g_prov_on) {
       L->sink.cls_rec = (int *)malloc(sizeof(int));
+    }
+    for (u32 k = 0u; ok && k < L->n_taken; k++) {
+      if (L->left[k] != 0 && !fof_vpp_parsed((int)L->taken[k])) {
+        fof_terms_walk(&L->terms, L->cut[k] != 0u ? L->left[k] : L->read[k], FOF_TERMS_ENNF);
+      }
     }
     for (u32 k = 0u; ok && k < L->n_taken; k++) {
       if ((k & 63u) == 0u) {

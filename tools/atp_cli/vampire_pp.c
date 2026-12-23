@@ -66,6 +66,7 @@ typedef struct {
   u8         rule;      // VPP_RULE_* of the last step that changed it
   u32        ref_off, ref_n;
   u32        ent;       // its place in the order of entry into saturation
+  u8         theory;    // a theory clause the reader added
 } VppUnit;
 
 // A symbol a step introduces, with its definition: inequality splitting's
@@ -90,6 +91,7 @@ typedef struct {
   u32       nlab;
   u32       npred, nfun;
   CnfTermIds ids;       // every term, as Vampire's sharing numbers them
+  CnfTermIds lits;      // and every literal
   u32       fresh_next; // Signature::_nextFreshSymbolNumber
   VppHooks  hooks;
   u32       n_ins, n_erd, n_fde, n_pure, n_tgt, n_sine_out, n_entry, n_gsp;
@@ -379,9 +381,26 @@ static void vpp_number_atom(Vpp *v, Term a) {
   vpp_number_symbol(v, term_ext(a), 1u);
 }
 
+static void vpp_number_literal(Vpp *v, Term a, u8 sign, const CnfTermVal *var, u32 n_var) {
+  CnfTermWalk w = {var, n_var, vpp_number_function, v};
+  u64 h1, h2;
+  if (term_tag(a) == TAG_CTR) {
+    cnf_lit_see(&v->ids, &v->lits, &w, a, sign, &h1, &h2);
+  }
+}
+
+// An atom as it is read: ~p is made of p, but a != b at once.
+static void vpp_read_literal(Vpp *v, Term a, u8 sign) {
+  vpp_number_atom(v, a);
+  if (sign && !fol_atom_is_eq(a)) {
+    vpp_number_literal(v, a, 0u, NULL, 0u);
+  }
+  vpp_number_literal(v, a, sign, NULL, 0u);
+}
+
 static void vpp_number_clause(Vpp *v, const FolClause *c) {
   for (u32 i = 0; i < c->n_lits; i++) {
-    vpp_number_atom(v, c->lits[i].atom);
+    vpp_read_literal(v, c->lits[i].atom, c->lits[i].sign);
   }
 }
 
@@ -2316,16 +2335,24 @@ static void vpp_entry_one(Vpp *v, u32 i) {
   }
 }
 
+// The clauses that enter saturation active: under sos=on the axioms, under
+// sos=theory the theory clauses (SaturationAlgorithm::addInputClause).
+enum { VPP_SOS_OFF, VPP_SOS_AXIOMS, VPP_SOS_THEORY };
+
+static u8 vpp_in_sos(const VppUnit *u, u8 sos) {
+  return sos == VPP_SOS_THEORY ? u->theory : (u8)(sos != VPP_SOS_OFF && vpp_role_axiom(u->role));
+}
+
 static u8 vpp_entry(Vpp *v, u8 sos) {
   u32 ent = 0u;
   for (u32 i = 0; i < v->n; i++) {
-    if (sos && vpp_role_axiom(v->u[i].role)) {
+    if (vpp_in_sos(&v->u[i], sos)) {
       vpp_entry_one(v, i);
       v->u[i].ent = ent++;
     }
   }
   for (u32 i = v->n; i > 0u; i--) {
-    if (!(sos && vpp_role_axiom(v->u[i - 1u].role))) {
+    if (!vpp_in_sos(&v->u[i - 1u], sos)) {
       vpp_entry_one(v, i - 1u);
       v->u[i - 1u].ent = ent++;
     }
@@ -2344,6 +2371,7 @@ static void vpp_free(Vpp *v) {
   free(v->vpred);
   free(v->tgt_intro);
   cnf_term_ids_free(&v->ids);
+  cnf_term_ids_free(&v->lits);
   free(v->intro);
   free(v->ref);
   memset(v, 0, sizeof *v);
@@ -2384,7 +2412,7 @@ static u8 vpp_copy_numbers(Vpp *v, const Vpp *src) {
     memcpy(v->vpred, src->vpred, src->nlab);
     v->nlab = src->nlab;
   }
-  if (!cnf_term_ids_copy(&v->ids, &src->ids)) {
+  if (!cnf_term_ids_copy(&v->ids, &src->ids) || !cnf_term_ids_copy(&v->lits, &src->lits)) {
     return 0u;
   }
   v->npred = src->npred;
@@ -2559,10 +2587,10 @@ static void vpp_sort_by_number(Vpp *v) {
 // The units' entry into saturation (vpp_entry) and the order the engine
 // takes them in.  SaturationAlgorithm::init
 // adds the input clauses in list order (Saturation/SaturationAlgorithm.cpp:
-// 698-713); under sos=on an axiom is activated at once (addInputClause,
+// 698-713); one that vpp_in_sos names is activated at once (addInputClause,
 // lines 594-611), the other clauses reach the passive container, whose
-// ties go by clause number.  So with sos the axioms come first in list
-// order, then the rest by number.
+// ties go by clause number.  So the active ones come first in list order,
+// then the rest by number.
 static u8 vpp_order_for_engine(Vpp *v, u8 sos) {
   if (!vpp_entry(v, sos)) {
     return 0u;
@@ -2577,7 +2605,7 @@ static u8 vpp_order_for_engine(Vpp *v, u8 sos) {
   }
   u32 na = 0u, nr = 0u;
   for (u32 i = 0; i < v->n; i++) {
-    if (vpp_role_axiom(v->u[i].role)) {
+    if (vpp_in_sos(&v->u[i], sos)) {
       v->u[na++] = v->u[i];
     } else {
       rest[nr++] = v->u[i];

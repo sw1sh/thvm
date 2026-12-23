@@ -1050,7 +1050,7 @@ static void test_ordering_record(void) {
   CHECK(lpo_fired > 1000u);
 }
 
-// --- differential tests of the solver
+// --- differential tests of the clause tree, wide subsumption and the solver
 
 static u64 g_rnd = 88172645463325252ull;
 static u32 rnd(u32 n) {
@@ -1058,6 +1058,174 @@ static u32 rnd(u32 n) {
   g_rnd ^= g_rnd >> 7;
   g_rnd ^= g_rnd << 17;
   return (u32)((g_rnd >> 20) % n);
+}
+
+static Term rnd_term(u32 vars, u32 depth) {
+  u32 r = rnd(depth != 0u ? 6u : 4u);
+  return r < 2u && vars != 0u ? v(rnd(vars)) : r < 4u ? k(rnd(2u) ? L_a : L_b)
+                                                     : pred1(L_f, rnd_term(vars, depth - 1u));
+}
+
+static FolClause *rnd_clause(u32 n, u32 vars) {
+  FolClause *c = fol_clause_new(n);
+  for (u32 i = 0u; i < n; i++) {
+    u32  r = rnd(6u);
+    Term a = r < 2u ? pred1(P_P, rnd_term(vars, 1u))
+           : r < 4u ? pred2(P_R, rnd_term(vars, 1u), rnd_term(vars, 1u))
+                    : pred2(FOL_LAB_EQ, rnd_term(vars, 1u), rnd_term(vars, 1u));
+    c->lits[i] = (FolLit){a, (u8)rnd(2u)};
+  }
+  fol_clause_dedup(c);
+  return c;
+}
+
+// The clause tree returns the stored clauses that subsume a query or cut one
+// of its literals, each once.  One that does both may come as either.
+static void test_clause_tree(void) {
+  TEST_BEGIN("fol/clause-tree-matches-pairwise-subsumption");
+  enum { STORED = 24 };
+  u32 wrong = 0u, missed = 0u, found = 0u, cuts = 0u;
+  g_fol_eq_sym++;
+  for (u32 round = 0u; round < 60u; round++) {
+    FolCc     *x = fol_cc_new();
+    FolClause *c[STORED];
+    u8         in[STORED];
+    for (u32 i = 0u; i < STORED; i++) {
+      u32 lit[4] = {0u, 1u, 2u, 3u};
+      c[i]  = rnd_clause(1u + rnd(3u), 3u);
+      in[i] = fol_cc_insert(x, c[i]->lits, lit, c[i]->n_lits, i);
+      CHECK(in[i]);
+    }
+    for (u32 q = 0u; q < 40u; q++) {
+      if (q >= 20u && q < 20u + STORED / 2u) {
+        fol_cc_remove(x, q - 20u);
+        in[q - 20u] = 0u;
+      }
+      FolClause *t = rnd_clause(2u + rnd(4u), rnd(2u) * 2u);
+      FolLit     frozen[8];
+      fol_freeze_lits(t, frozen);
+      u8  got[STORED] = {0u}, any = 0u;
+      u32 at;
+      if (fol_cc_begin(x, t->lits, t->n_lits, 1u)) {
+        for (u32 id = fol_cc_next(x, &at); id != CT_NONE; id = fol_cc_next(x, &at)) {
+          any = 1u;
+          wrong += got[id];
+          got[id] = 1u;
+          if (at == CT_NONE) {
+            wrong += !in[id] || !fol_subsumes(c[id], t);
+            found++;
+          } else {
+            FolLit was = frozen[at];
+            frozen[at].sign ^= 1u;
+            wrong += !in[id] || !fol_subsumes_frozen(c[id], frozen, t->n_lits);
+            frozen[at] = was;
+            cuts++;
+          }
+        }
+      }
+      u8 expected = 0u;
+      for (u32 i = 0u; i < STORED; i++) {
+        u8 s = in[i] && fol_subsumes(c[i], t);
+        missed += s && !got[i];
+        expected |= s || (in[i] && fol_subresolve_pivot(c[i], frozen, t->n_lits,
+                                                        fol_clause_nvars(c[i])) != FOL_MAX_LITS);
+      }
+      missed += expected && !any;
+      fol_clause_free(t);
+    }
+    for (u32 i = 0u; i < STORED; i++) {
+      fol_clause_free(c[i]);
+    }
+    fol_cc_free(x);
+  }
+  g_fol_eq_sym--;
+  CHECK_EQ(wrong, 0u);
+  CHECK_EQ(missed, 0u);
+  CHECK(found > 100u && cuts > 100u);
+}
+
+// The search over sets of more than 64 literals agrees with the one over
+// words, on clauses both can read and with the rest of a wide clause added.
+static void test_wide_subsumption(void) {
+  TEST_BEGIN("fol/wide-subsumption-matches-narrow");
+  u32 limit = g_fol_lit_limit, differ = 0u, yes = 0u, cut = 0u;
+  g_fol_lit_limit = 200u;
+  for (u32 round = 0u; round < 4000u; round++) {
+    FolClause *a = rnd_clause(1u + rnd(3u), 3u), *b = rnd_clause(2u + rnd(5u), 0u);
+    FolLit     wide[100];
+    u32        n = b->n_lits, nv = fol_clause_nvars(a), at = 0u;
+    for (u32 i = 0u; i < 100u; i++) {
+      wide[i] = i % 10u == 3u && at < n ? b->lits[at++]
+                                        : (FolLit){pred2(P_Q, ar_num((int)(i % 50u)), k(L_c)), (u8)(i & 1u)};
+    }
+    u8 s = fol_subsumes_frozen_nv(a, b->lits, n, nv);
+    differ += s != fol_subsumes_wide(a, b->lits, n, nv);
+    differ += s != fol_subsumes_frozen_nv(a, wide, 100u, nv);
+    u8 r = fol_subresolve_pivot(a, b->lits, n, nv) != FOL_MAX_LITS;
+    differ += r != (fol_subresolve_wide(a, b->lits, n, nv) != FOL_MAX_LITS);
+    differ += r != (fol_subresolve_pivot(a, wide, 100u, nv) != FOL_MAX_LITS);
+    yes += s;
+    cut += r;
+    fol_clause_free(a);
+    fol_clause_free(b);
+  }
+  g_fol_lit_limit = limit;
+  CHECK_EQ(differ, 0u);
+  CHECK(yes > 100u && cut > 100u);
+}
+
+// The literals of a split part in the order of Vampire's union-find: the
+// first, and each later one right behind the one it was joined to.
+static void test_component_order(void) {
+  TEST_BEGIN("fol/component-order");
+  u8 of[4], order[4];
+  FolLit joined[3] = {{pred2(P_R, v(0), v(1)), 0u}, {pred1(P_P, v(0)), 0u}, {pred1(P_P, v(1)), 1u}};
+  FolClause c = {.lits = joined, .n_lits = 3u};
+  CHECK_EQ(fol_components(&c, of, order), 1u);
+  CHECK(order[0] == 0u && order[1] == 2u && order[2] == 1u);
+  FolLit two[4] = {{pred1(P_P, v(100)), 0u}, {pred1(P_P, v(200)), 1u},
+                   {pred2(P_R, v(100), k(L_a)), 0u}, {pred2(P_R, v(200), k(L_a)), 0u}};
+  c = (FolClause){.lits = two, .n_lits = 4u};
+  CHECK_EQ(fol_components(&c, of, order), 2u);
+  CHECK(of[0] == 0u && of[1] == 1u && of[2] == 0u && of[3] == 1u);
+  CHECK(order[0] == 0u && order[1] == 2u && order[2] == 1u && order[3] == 3u);
+}
+
+// A renamed and shuffled clause has the name of the original; binding one
+// variable to another, or a changed sign, gives another clause.
+static void test_component_variants(void) {
+  TEST_BEGIN("fol/component-variants");
+  u32 wrong = 0u, bound = 0u;
+  for (u32 round = 0u; round < 2000u; round++) {
+    FolClause *a = rnd_clause(1u + rnd(4u), 3u), *b = fol_clause_new(a->n_lits), *d = fol_clause_new(a->n_lits);
+    FolSubst turn = {0}, join = {0};
+    u32 shift = rnd(3u), at = rnd(a->n_lits), nv = fol_clause_nvars(a);
+    for (u32 i = 0u; i < nv; i++) {
+      turn.bindings[i] = v(40u + (i + shift) % nv);
+    }
+    join.bindings[0] = v(1u);
+    u64 had = 0u, has = 0u;
+    u8  over = 0u;
+    for (u32 i = 0u; i < a->n_lits; i++) {
+      FolLit l = a->lits[(i + at) % a->n_lits];
+      b->lits[i] = (FolLit){fol_subst_apply(l.atom, &turn), l.sign};
+      d->lits[i] = (FolLit){fol_subst_apply(a->lits[i].atom, &join), a->lits[i].sign};
+      fol_term_varmask(a->lits[i].atom, &had, &over);
+      fol_term_varmask(d->lits[i].atom, &has, &over);
+    }
+    wrong += !cnf_comp_eq(a, b) || !cnf_comp_eq(b, a) || cnf_comp_hash(a) != cnf_comp_hash(b);
+    if (__builtin_popcountll(had) != __builtin_popcountll(has)) {
+      bound++;
+      wrong += cnf_comp_eq(a, d) || cnf_comp_eq(d, a);
+    }
+    b->lits[0].sign ^= 1u;
+    wrong += a->n_lits == 1u && cnf_comp_eq(a, b);
+    fol_clause_free(a);
+    fol_clause_free(b);
+    fol_clause_free(d);
+  }
+  CHECK_EQ(wrong, 0u);
+  CHECK(bound > 100u);
 }
 
 typedef struct { int k[3], xy, c; u8 op, sign; } SmtRow;
@@ -1258,6 +1426,58 @@ static void test_smt_persistent(void) {
   fol_arith_reset();
 }
 
+// A unit whose component is named after it was active goes to the SAT solver
+// on its next turn.  Its component must be in the search then, and the unit
+// may not simplify it any more.
+static void test_unit_hand_over(void) {
+  TEST_BEGIN("fol/avatar-unit-handed-to-its-component");
+  static const u32 w[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
+  static const u32 q[16] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+  KboConfig order = {.weights = w, .precedence = q, .n_labels = 16, .var_weight = 1u};
+  for (u32 vav = 0u; vav < 2u; vav++) {
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &order);
+    cnf_set_discount(s, 1u);
+    cnf_set_avatar(s, 1u);
+    cnf_set_sac(s, 0u);
+    if (vav) {
+      cnf_set_vavatar(s, "1:aac=none");
+    }
+    Term one[] = {pred1(P_P, k(L_a)), pred1(P_Q, k(L_b))};
+    Term two[] = {pred1(P_R, k(L_a)), pred1(P_R, k(L_b))};
+    CHECK(cnf_add_clause(s, ar_clause(2u, one, (u8[]){0u, 0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(2u, two, (u8[]){0u, 0u})) >= 0);
+    CHECK_EQ(s->n_guards, 4u);
+    signed char all[] = {1, 1, 1, 1};
+    cnf_model_adopt(s, all);
+    u32 comp = s->guard_comp[0], other = s->guard_comp[2];
+    i32 unit = cnf_add_clause_traced(s, ar_clause(1u, one, (u8[]){0u}), FOL_INF_RESOLVE, other,
+                                     FOL_NO_PARENT);
+    CHECK(unit >= 0 && comp < s->n && other < s->n);
+    CHECK(term_eq_struct(s->clauses[comp]->lits[0].atom, one[0]));
+    CHECK_EQ(s->cassume[unit], s->cassume[other]);
+    s->cpicked[unit] = 1u;
+    CHECK_EQ(cnf_activate_clause(s, (u32)unit), ATP_RUNNING);
+    CHECK(cnf_park_by(s, comp, (u32)unit));
+    u32 splits = s->n_split;
+    if (vav) {
+      CHECK_EQ(cnf_vav_nonsplit(s, s->clauses[unit], FOL_INF_RESOLVE, FOL_NO_PARENT, FOL_NO_PARENT,
+                                0u, unit), unit);
+    } else {
+      CHECK_EQ(cnf_avatar_unit_link(s, (u32)unit), 1u);
+    }
+    CHECK_EQ(s->n_split, splits + 1u);
+    CHECK(!s->cstale[comp] && !s->cpicked[comp]);
+    CHECK(s->cstale[unit] && s->cpark_by[unit] == comp);
+    CnfClauseSig sig;
+    u32          by = FOL_NO_PARENT;
+    cnf_stored_sig(s, comp, &sig);
+    CHECK(!cnf_is_subsumed_ex(s, s->clauses[comp], s->cassume[comp], 1u, &by, &sig));
+    CHECK_EQ(by, FOL_NO_PARENT);
+    cnf_free(s);
+  }
+}
+
 static CnfState *lma_state(u8 on) {
   static const u32 w[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
   static const u32 p[16] = {0,1,2,3,4,5,6,7,8,9,13,10,14,11,12,15};
@@ -1426,18 +1646,26 @@ static void test_vg_given_ids(void) {
   CnfState *s  = lma_state(0u);
   CnfVgen  *vg = s->vgen;
   Term da = pred1(L_d, k(L_a)), db = pred1(L_d, k(L_b));
-  CnfTermIds ids = {0}, copy;
+  CnfTermIds ids = {0}, lits = {0}, copy;
   u64 h1, h2;
   CHECK_EQ(cnf_term_see(&ids, NULL, db, &h1, &h2, 0u), 2u);
   CHECK_EQ(cnf_term_see(&ids, NULL, da, &h1, &h2, 0u), 4u);
   CHECK(cnf_term_ids_copy(&copy, &ids));
   CHECK_EQ(cnf_term_ids_put(&copy, h1, h2), 4u);
-  cnf_vgen_take_ids(s, &ids);
+  // A literal and its complement are two, an equation read both ways is one.
+  Term ab = pred2(FOL_LAB_EQ, da, db), ba = pred2(FOL_LAB_EQ, db, da);
+  CHECK_EQ(cnf_lit_see(&ids, &lits, NULL, ab, 1u, &h1, &h2), 1u);
+  CHECK_EQ(cnf_lit_see(&ids, &lits, NULL, ab, 0u, &h1, &h2), 2u);
+  CHECK_EQ(cnf_lit_see(&ids, &lits, NULL, ba, 1u, &h1, &h2), 1u);
+  CHECK_EQ(ids.n, 4u);
+  cnf_vgen_take_ids(s, &ids, &lits);
   CHECK_EQ(ids.n, 0u);
+  CHECK_EQ(lits.n, 0u);
+  CHECK_EQ(vg->lit_ids.n, 2u);
   CHECK_EQ(vg->ids.n, 4u);
   CHECK_EQ(cnf_vg_tid(vg, db), 2u);
   // A second table is refused and stays the caller's.
-  cnf_vgen_take_ids(s, &copy);
+  cnf_vgen_take_ids(s, &copy, &lits);
   CHECK_EQ(copy.n, 4u);
   cnf_term_ids_free(&copy);
   // The input keeps the sides it came with, a conclusion gets the order.
@@ -1741,10 +1969,10 @@ static void test_ctree(void) {
   CHECK_EQ(fol_ct_next(x), 0u);
   CHECK_EQ(fol_ct_next(x), CT_NONE);
   CHECK_EQ(ct_walk(x, pred1(L_d, a), got, 32u), 0u);
-  fol_ct_remove(x, pred2(L_f, v(5), v(6)), 0u);
+  fol_ct_remove(x, 0u);
   CHECK_EQ(ct_walk(x, pred2(L_f, a, a), got, 32u), 2u);
   CHECK(got[0] == 2u && got[1] == 1u);
-  fol_ct_remove(x, pred2(L_f, a, v(0)), 1u);
+  fol_ct_remove(x, 1u);
   CHECK_EQ(ct_walk(x, pred2(L_f, a, a), got, 32u), 1u);
   CHECK(got[0] == 2u);
   CHECK_EQ(ct_walk(x, pred2(L_f, a, b), got, 32u), 0u);
@@ -1789,7 +2017,7 @@ static void test_ctree(void) {
   CHECK_EQ(x->subst.bindings[128], left);
   CHECK_EQ(x->subst.bindings[131], v(0));
   CHECK_EQ(fol_ct_next(x), CT_NONE);
-  fol_ct_remove(x, next, 11u);
+  fol_ct_remove(x, 11u);
   CHECK(fol_ct_begin(x, pred2(L_f, left, pred2(L_f, b, c))));
   CHECK_EQ(fol_ct_next(x), 9u);
   CHECK_EQ(fol_ct_next(x), 12u);
@@ -1827,7 +2055,7 @@ static void test_ctree(void) {
   CHECK_EQ(ct_walk(x, pred1(L_d, a), got, 32u), 1u);
   CHECK(got[0] == 20u);
   for (u32 i = 0; i < 9u; i++) {
-    fol_ct_remove(x, pred1(L_d, k(100u + i)), i);
+    fol_ct_remove(x, i);
     CHECK_EQ(ct_walk(x, pred1(L_d, k(100u + i)), got, 32u), 1u);
     CHECK(got[0] == 20u);
   }
@@ -2520,7 +2748,7 @@ static void test_bdem_deadline(void) {
     CHECK_EQ(cnf_add_active_axiom(s, ar_clause(1u, &target, (u8[]){0u})), 0u);
     if (mode == 2u) {
       cnf_vgen_entry(s);
-      CHECK(s->vgen->in_bd[0]);
+      CHECK(s->vgen->in_simp[0]);
     }
     CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &rule, (u8[]){0u})), 1u);
     s->cpicked[1] = 1u;
@@ -2554,26 +2782,26 @@ static void test_discount_bdem(void) {
     CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &rule, (u8[]){0u})), 3u);
     s->cage[0] = 3u;
     s->cpicked[3] = 1u;
-    CHECK(s->vgen->in_bd[0] && s->vgen->in_bd[1]);
-    CHECK(!s->vgen->in_bd[2] && !s->vgen->in_bd[3]);
+    CHECK(s->vgen->in_simp[0] && s->vgen->in_simp[1]);
+    CHECK(!s->vgen->in_simp[2] && !s->vgen->in_simp[3]);
     CHECK(cnf_park(s, 1u));
-    CHECK(!s->vgen->in_bd[1]);
+    CHECK(!s->vgen->in_simp[1]);
     cnf_model_changed(s, 1u);
-    CHECK(!s->cpicked[1] && !s->vgen->in_bd[1]);
+    CHECK(!s->cpicked[1] && !s->vgen->in_simp[1]);
     s->cpicked[1] = 1u;
     CHECK_EQ(cnf_activate_clause(s, 1u), ATP_RUNNING);
-    CHECK(s->vgen->in_bd[1]);
+    CHECK(s->vgen->in_simp[1]);
     cnf_backward_demod(s, 3u);
-    CHECK(!s->clauses[0] && !s->vgen->in_bd[0]);
+    CHECK(!s->clauses[0] && !s->vgen->in_simp[0]);
     CHECK_EQ(s->vgen->n_pend, 1u);
     CHECK_EQ(cnf_activate_clause(s, 3u), ATP_RUNNING);
-    CHECK(s->vgen->in_bd[3]);
+    CHECK(s->vgen->in_simp[3]);
     CHECK_EQ(cnf_skip_generation(s), ATP_RUNNING);
     CHECK_EQ(s->vgen->n_pend, 0u);
     CHECK_EQ(s->n, 5u);
     CHECK(s->clauses[1] && s->clauses[2]);
     if (s->n == 5u && s->clauses[4]) {
-      CHECK(!s->cpicked[4] && !s->vgen->in_bd[4]);
+      CHECK(!s->cpicked[4] && !s->vgen->in_simp[4]);
       CHECK_EQ(s->cage[4], 3u);
       CHECK_EQ(s->trace[4].parent_b, 0u);
       Term got = s->clauses[4]->lits[0].atom;
@@ -2937,7 +3165,7 @@ int main(void) {
         e[i] = (CnfVgNew){.num = i, .pa = 2u * i, .at = 5u * i, .fd = 9u * i};
       }
       CnfVgen vg = {.pend = e, .n_pend = 17u, .shuffle = state};
-      cnf_vg_queue_order(&vg, 1u);
+      cnf_vg_queue_order(NULL, &vg, 1u);
       CHECK_EQ(e[0].num, 0u);
       CHECK_EQ(e[17].num, 17u);
       u32 seen = 0u;
@@ -3751,7 +3979,7 @@ int main(void) {
         }
       }
       CHECK(fol_subsumes(pat, wide));
-      CHECK(!fol_subsumes(wide, wide));
+      CHECK(fol_subsumes(wide, wide));
       pat->lits[WIDTH - 1u].sign = 1u;
       CHECK_EQ(fol_subresolve_pivot(pat, wide->lits, wide->n_lits, 0u), WIDTH - 1u);
       CHECK_EQ(fol_subresolve_pivot(wide, wide->lits, wide->n_lits, 0u), FOL_MAX_LITS);
@@ -9170,9 +9398,6 @@ int main(void) {
   test_discrimination_tree();
   test_discrimination_tree_order();
   test_ordering_record();
-  test_smt_check();
-  test_smt_combination();
-  test_smt_persistent();
   test_vgen_prc_variables();
   test_vgen_prc_guard();
   test_vgen_equality_sorts();
@@ -9187,6 +9412,14 @@ int main(void) {
   test_vg_reuse();
   test_fdi();
   test_ctree();
+  test_clause_tree();
+  test_wide_subsumption();
+  test_component_order();
+  test_component_variants();
+  test_smt_check();
+  test_smt_combination();
+  test_smt_persistent();
+  test_unit_hand_over();
   test_lrs_selection();
 
   TEST_BEGIN("fol/vgen-entry-subsumption");
@@ -10695,7 +10928,7 @@ int main(void) {
             FolClause unit = {.n_lits = 1u, .lits = &r->lits[0]};
             CHECK_EQ(fol_subsumes(&unit, r), 1u);
             unit.lits = &r->lits[width - 1u];
-            CHECK_EQ(fol_subsumes(&unit, r), 0u);
+            CHECK_EQ(fol_subsumes(&unit, r), 1u);
           }
         }
         fol_clause_free(r);
@@ -12661,7 +12894,7 @@ int main(void) {
     for (u32 i = 0; i < 256u; i++) {
       prec[i] = i;
     }
-    fol_arith_order(prec, 256u);
+    fol_arith_order(prec, 256u, 0u);
     // Numerals, then operations, then every other symbol in its old order.
     CHECK(prec[ar_lab(7)] < prec[AR_SUM] && prec[ar_lab(0)] < prec[AR_LESS]);
     CHECK(prec[AR_SUM] < prec[P_Q] && prec[AR_LESS] < prec[L_a]);
@@ -12681,13 +12914,24 @@ int main(void) {
     }
     CHECK(distinct);
     // Once the table is released, new numerals leave it alone.
-    fol_arith_order(NULL, 0u);
+    fol_arith_order(NULL, 0u, 0u);
     u32 before = prec[ar_lab(9)];
     c = ar_clause(1u, (Term[]){pred1(P_Q, ar_sum(ar_num(2), ar_num(7)))}, (u8[]){0u});
     d = fol_arith_simplify(c, &taut);
     CHECK(d != NULL && prec[ar_lab(9)] == before);
     fol_clause_free(c);
     fol_clause_free(d);
+    // Vampire's order: 0 < 1 < -1 < 2 < operations < symbols < negation.
+    for (u32 i = 0; i < 256u; i++) {
+      prec[i] = i;
+    }
+    fol_arith_num(ar_lab(-1), &(FolArNum){FOL_AR_INT, -1, 1});
+    fol_arith_order(prec, 256u, 1u);
+    CHECK(prec[ar_lab(0)] < prec[ar_lab(1)] && prec[ar_lab(1)] < prec[ar_lab(-1)]);
+    CHECK(prec[ar_lab(-1)] < prec[ar_lab(2)] && prec[ar_lab(2)] < prec[ar_lab(7)]);
+    CHECK(prec[ar_lab(7)] < prec[AR_SUM] && prec[AR_SUM] < prec[P_Q] && prec[P_Q] < prec[L_a]);
+    CHECK(prec[AR_LESS] > prec[AR_SUM] && prec[200] < prec[AR_NEG]);
+    fol_arith_order(NULL, 0u, 0u);
   }
 
   TEST_BEGIN("fol/arith-literal-order");
@@ -14044,7 +14288,7 @@ int main(void) {
       cnf_ev_cautious(s, 0u);
       CHECK_EQ(s->n, mode == 2u ? 2u : 1u);
       CHECK(mode == 2u || s->clauses[0] != NULL);
-      cnf_set_ev(s, 4u);
+      cnf_set_ev(s, FOL_EV_OFF + 1u);
       CHECK_EQ(s->ev_mode, 0u);
       cnf_free(s);
     }

@@ -40,7 +40,7 @@ fi
 grep -Fq 'marked($sum(a,1)), inference(resolution,' "$stage/offset.proof"
 grep -Fq 'marked(k), inference(demodulation, [status(thm)], [p5_f0, c0])' "$stage/offset.proof"
 grep -Fq 'step=p5 rule=demodulation verdict=VALID' "$stage/offset.check"
-THVM_TPTP_LANE="$cfg,ev=4" timeout 9 "$solver" --proof --wall=4 "$stage/input" \
+THVM_TPTP_LANE="$cfg,ev=5" timeout 9 "$solver" --proof --wall=4 "$stage/input" \
   > "$stage/invalid.out" 2> "$stage/invalid.trace" || true
 grep -q '^% SZS status Error ' "$stage/invalid.out"
 

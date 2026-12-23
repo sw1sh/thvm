@@ -71,7 +71,7 @@ static u8 cnf_irw_finish(CnfState *s, u32 *pid, FolClause *d, u8 taut) {
       cnf_retire(s, id);
       return 1u;
     }
-    fol_clause_canon_vars(d);
+    cnf_settle_vars(s, d);
     fol_clause_dedup(d);
     i32 next = cnf_add_aged(s, d, rule, id, FOL_NO_PARENT, id);
     if (next < 0) {
@@ -88,7 +88,7 @@ static u8 cnf_irw_finish(CnfState *s, u32 *pid, FolClause *d, u8 taut) {
     u32 ti = cnf_find_trivial_ineq(d);
     if (ti != FOL_MAX_LITS && d->n_lits > 1u) {
       rule = FOL_INF_REFLEX;
-      d = cnf_drop_lit_copy(d, ti);
+      d = cnf_drop_lit_copy(s, d, ti);
     } else if (steps < CNF_DEMOD_BUDGET) {
       rule = FOL_INF_IRW;
       d = cnf_irw_once(s, d, &taut);

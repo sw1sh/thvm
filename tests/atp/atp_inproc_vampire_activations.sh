@@ -3,10 +3,12 @@
 #
 # data/inproc/vampire_activations.txt holds small clause sets, each with a
 # strategy, the lane it maps to and the clauses Vampire activated under that
-# strategy (--show_active on, shuffling off).  A stored clause has its
-# variables erased, its equations' sides and its literals sorted and its
-# AVATAR assumptions dropped, so the comparison is on the clauses' order.  A
-# refuted set's proof must also replay strictly.
+# strategy (--show_active on, shuffling off), all of them or, after "% first",
+# the first so many.  A stored clause has its variables erased, its equations'
+# sides and its literals sorted and its AVATAR assumptions dropped, so the
+# comparison is on the clauses' order; $less and the numbers of a typed set
+# have our names.  A set Vampire refutes ("% refuted") must be refuted, by a
+# proof that replays strictly.
 #
 # Usage: tests/atp/atp_inproc_vampire_activations.sh [bin/tptp_inproc] [bin/FindProof]
 set -euo pipefail
@@ -48,12 +50,16 @@ canon() {
 
 run() {
   cd "$1"
-  local lane
+  local lane first
   lane=$(sed -n 's/^% lane //p' case)
-  grep '^cnf(' case > input
+  first=$(sed -n 's/^% first //p' case)
+  grep '^cnf(\|^tff(' case > input
   sed -n 's/^= //p' case > want
+  if [ -n "$first" ]; then
+    export THVM_ATP_FOF_SAT=$((4 * first))   # a turn that splits a clause is a step too
+  fi
   THVM_TPTP_LANE=$lane timeout 9 "$solver" --proof --wall=4 input > out 2> trace || true
-  canon < trace > got
+  canon < trace | sed -n "1,${first:-\$}p" > got
   if ! cmp -s want got; then
     echo "FAIL $(sed -n 's/^% case //p' case) $(sed -n 's/^% strategy //p' case)"
     diff want got | head -5
@@ -69,6 +75,14 @@ run() {
     echo refuted
     return
   fi
+  if grep -q '^% refuted$' case; then
+    echo "FAIL $(sed -n 's/^% case //p' case): not refuted"
+    return
+  fi
+  if [ -n "$first" ]; then
+    echo followed
+    return
+  fi
   echo saturated
 }
 export -f canon run
@@ -77,10 +91,10 @@ awk -v d="$stage" '/^% case / { n++; dir = d "/" n; system("mkdir -p " dir); f =
   n { print > f }' "$root/tests/atp/data/inproc/vampire_activations.txt"
 want=$(grep -c '^% case ' "$root/tests/atp/data/inproc/vampire_activations.txt")
 printf '%s\n' "$stage"/*/ | xargs -P 8 -I{} bash -c 'run {}' > "$stage/rows"
-if grep -v '^refuted$\|^saturated$' "$stage/rows"; then
+if grep -v '^refuted$\|^saturated$\|^followed$' "$stage/rows"; then
   exit 1
 fi
-test "$(grep -c '^refuted$\|^saturated$' "$stage/rows")" = "$want"
+test "$(wc -l < "$stage/rows")" -eq "$want"
 grep -q '^refuted$' "$stage/rows"
 grep -q '^saturated$' "$stage/rows"
 echo "vampire activations: $want sets, $(grep -c '^refuted$' "$stage/rows") refuted and replayed"

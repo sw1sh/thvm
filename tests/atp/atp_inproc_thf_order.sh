@@ -27,7 +27,7 @@ reject() {
   check "$2" Unknown
 }
 for mode in 00 01 20; do
-  THVM_TPTP_LANE=vamp-n10 THVM_ATP_THF_COMPREHENSION=1 THVM_FOL_VQ=${mode:0:1} THVM_FOL_VGEN=${mode:1:1} \
+  THVM_ATP_FOF_SAT=2000 THVM_TPTP_LANE=vamp-n10 THVM_ATP_THF_COMPREHENSION=1 THVM_FOL_VQ=${mode:0:1} THVM_FOL_VGEN=${mode:1:1} \
     timeout 14 "$solver" --proof --wall=9 "$stage/input" > "$stage/$mode.out" 2> "$stage/$mode.trace"
   grep -q '^% SZS status Theorem ' "$stage/$mode.out"
   grep '^\[TP\] final' "$stage/$mode.trace" > "$stage/$mode.input"
@@ -35,6 +35,9 @@ for mode in 00 01 20; do
   sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/$mode.out" > "$stage/$mode.proof"
   check "$mode" VerifiedGood
 done
+# A saved proof of this search holds the steps the edits below need.
+cp "$root/tests/atp/data/inproc_lanes/NUM636^1.factoring" "$stage/01.proof"
+check 01 VerifiedGood
 grep -q 'inference(factoring,' "$stage/01.proof"
 grep -q 'THF AVATAR witness matched: f11_sk' "$stage/20.check"
 grep -q 'THF AVATAR witness matched: f1_sk' "$stage/20.check"

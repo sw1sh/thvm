@@ -1,0 +1,381 @@
+% SZS output start Proof for input
+fof(sdef102, definition, (spl102 <=> (int_less(sF28,sk12))), introduced(definition, [new_symbols(naming, [spl102])], [avatar_definition])).
+cnf(p330, plain, (int_less(sF28,sk12) | ~spl102), inference(avatar_component_clause, [status(thm)], [sdef102])).
+fof(sdef103, definition, (spl103 <=> (~int_less(sF28,sk12))), introduced(definition, [new_symbols(naming, [spl103])], [avatar_definition])).
+cnf(p329, plain, (~int_less(sF28,sk12) | ~spl103), inference(avatar_component_clause, [status(thm)], [sdef103])).
+cnf(p331, plain, ($false | ~spl102 | ~spl103), inference(resolution, [status(thm)], [p330, p329])).
+cnf(sct51, plain, (~spl102 | ~spl103), inference(avatar_contradiction_clause, [status(thm)], [p331])).
+cnf(p398, plain, int_less(int_0,sk7) | int_less(sk7,int_1), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef118, definition, (spl118 <=> (~int_less(int_0,sk7))), introduced(definition, [new_symbols(naming, [spl118])], [avatar_definition])).
+cnf(p391, plain, (~int_less(int_0,sk7) | ~spl118), inference(avatar_component_clause, [status(thm)], [sdef118])).
+cnf(p399, plain, (int_less(sk7,int_1) | ~spl118), inference(resolution, [status(thm)], [p398, p391])).
+fof(sdef94, definition, (spl94 <=> (~int_less(sk7,int_1))), introduced(definition, [new_symbols(naming, [spl94])], [avatar_definition])).
+cnf(p309, plain, (~int_less(sk7,int_1) | ~spl94), inference(avatar_component_clause, [status(thm)], [sdef94])).
+cnf(p400, plain, ($false | ~spl94 | ~spl118), inference(resolution, [status(thm)], [p399, p309])).
+cnf(sct62, plain, (~spl94 | ~spl118), inference(avatar_contradiction_clause, [status(thm)], [p400])).
+cnf(p973, plain, sk8 = int_0 | int_0 != sk8, inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef321, definition, (spl321 <=> (sk8 != int_0)), introduced(definition, [new_symbols(naming, [spl321])], [avatar_definition])).
+cnf(p906, plain, (sk8 != int_0 | ~spl321), inference(avatar_component_clause, [status(thm)], [sdef321])).
+cnf(p974, plain, (int_0 != sk8 | ~spl321), inference(resolution, [status(thm)], [p973, p906])).
+cnf(p895, plain, int_less(int_0,sk8) | int_less(sk8,int_0) | int_0 = sk8, inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef164, definition, (spl164 <=> (~int_less(int_0,sk8))), introduced(definition, [new_symbols(naming, [spl164])], [avatar_definition])).
+cnf(p490, plain, (~int_less(int_0,sk8) | ~spl164), inference(avatar_component_clause, [status(thm)], [sdef164])).
+cnf(p896, plain, (int_less(sk8,int_0) | int_0 = sk8 | ~spl164), inference(resolution, [status(thm)], [p895, p490])).
+fof(sdef96, definition, (spl96 <=> (~int_less(sk8,int_0))), introduced(definition, [new_symbols(naming, [spl96])], [avatar_definition])).
+cnf(p313, plain, (~int_less(sk8,int_0) | ~spl96), inference(avatar_component_clause, [status(thm)], [sdef96])).
+cnf(p897, plain, (int_0 = sk8 | ~spl96 | ~spl164), inference(resolution, [status(thm)], [p896, p313])).
+cnf(p975, plain, ($false | ~spl96 | ~spl164 | ~spl321), inference(resolution, [status(thm)], [p974, p897])).
+cnf(sct177, plain, (~spl96 | ~spl164 | ~spl321), inference(avatar_contradiction_clause, [status(thm)], [p975])).
+cnf(p1772, plain, int_less(sF21,int_0) | int_less(sF28,sF21) | ~int_less(sF28,int_0), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef499, definition, (spl499 <=> (~int_less(sF21,int_0))), introduced(definition, [new_symbols(naming, [spl499])], [avatar_definition])).
+cnf(p1767, plain, (~int_less(sF21,int_0) | ~spl499), inference(avatar_component_clause, [status(thm)], [sdef499])).
+cnf(p1773, plain, (int_less(sF28,sF21) | ~int_less(sF28,int_0) | ~spl499), inference(resolution, [status(thm)], [p1772, p1767])).
+fof(sdef114, definition, (spl114 <=> (~int_less(sF28,sF21))), introduced(definition, [new_symbols(naming, [spl114])], [avatar_definition])).
+cnf(p360, plain, (~int_less(sF28,sF21) | ~spl114), inference(avatar_component_clause, [status(thm)], [sdef114])).
+cnf(p1774, plain, (~int_less(sF28,int_0) | ~spl114 | ~spl499), inference(resolution, [status(thm)], [p1773, p360])).
+fof(sdef184, definition, (spl184 <=> (int_less(sF28,int_0))), introduced(definition, [new_symbols(naming, [spl184])], [avatar_definition])).
+cnf(p536, plain, (int_less(sF28,int_0) | ~spl184), inference(avatar_component_clause, [status(thm)], [sdef184])).
+cnf(p1775, plain, ($false | ~spl114 | ~spl184 | ~spl499), inference(resolution, [status(thm)], [p1774, p536])).
+cnf(sct256, plain, (~spl114 | ~spl184 | ~spl499), inference(avatar_contradiction_clause, [status(thm)], [p1775])).
+cnf(p1788, plain, int_less(sk7,n) | int_less(n,int_sum(sk7,int_1)), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef497, definition, (spl497 <=> (~int_less(sk7,n))), introduced(definition, [new_symbols(naming, [spl497])], [avatar_definition])).
+cnf(p1769, plain, (~int_less(sk7,n) | ~spl497), inference(avatar_component_clause, [status(thm)], [sdef497])).
+cnf(p1789, plain, (int_less(n,int_sum(sk7,int_1)) | ~spl497), inference(resolution, [status(thm)], [p1788, p1769])).
+fof(sdef473, definition, (spl473 <=> (~int_less(n,int_sum(sk7,int_1)))), introduced(definition, [new_symbols(naming, [spl473])], [avatar_definition])).
+cnf(p1583, plain, (~int_less(n,int_sum(sk7,int_1)) | ~spl473), inference(avatar_component_clause, [status(thm)], [sdef473])).
+cnf(p1790, plain, ($false | ~spl473 | ~spl497), inference(resolution, [status(thm)], [p1789, p1583])).
+cnf(sct260, plain, (~spl473 | ~spl497), inference(avatar_contradiction_clause, [status(thm)], [p1790])).
+cnf(p2038, plain, int_m1 != sF28 | int_less(sF28,int_0), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef232, definition, (spl232 <=> (tb2t(sF3) = int_m1)), introduced(definition, [new_symbols(naming, [spl232])], [avatar_definition])).
+cnf(p642, plain, (tb2t(sF3) = int_m1 | ~spl232), inference(avatar_component_clause, [status(thm)], [sdef232])).
+fof(sdef384, definition, (spl384 <=> (sF3 = sF27)), introduced(definition, [new_symbols(naming, [spl384])], [avatar_definition])).
+cnf(p1173, plain, (sF3 = sF27 | ~spl384), inference(avatar_component_clause, [status(thm)], [sdef384])).
+fof(sdef70, definition, (spl70 <=> (tb2t(sF27) = sF28)), introduced(definition, [new_symbols(naming, [spl70])], [avatar_definition])).
+cnf(p255, plain, (tb2t(sF27) = sF28 | ~spl70), inference(avatar_component_clause, [status(thm)], [sdef70])).
+cnf(p1319, plain, (tb2t(sF3) = sF28 | ~spl70 | ~spl384), inference(superposition, [status(thm)], [p1173, p255])).
+cnf(p1320, plain, (int_m1 = sF28 | ~spl70 | ~spl232 | ~spl384), inference(demodulation, [status(thm)], [p642, p1319])).
+cnf(p2039, plain, (int_less(sF28,int_0) | ~spl70 | ~spl232 | ~spl384), inference(resolution, [status(thm)], [p2038, p1320])).
+fof(sdef185, definition, (spl185 <=> (~int_less(sF28,int_0))), introduced(definition, [new_symbols(naming, [spl185])], [avatar_definition])).
+cnf(p535, plain, (~int_less(sF28,int_0) | ~spl185), inference(avatar_component_clause, [status(thm)], [sdef185])).
+cnf(p2040, plain, ($false | ~spl70 | ~spl185 | ~spl232 | ~spl384), inference(resolution, [status(thm)], [p2039, p535])).
+cnf(sct270, plain, (~spl70 | ~spl185 | ~spl232 | ~spl384), inference(avatar_contradiction_clause, [status(thm)], [p2040])).
+cnf(p3087, plain, int_less(sk12,sk8) | int_less(sk8,sk12) | sk12 = sk8, inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef673, definition, (spl673 <=> (~int_less(sk12,sk8))), introduced(definition, [new_symbols(naming, [spl673])], [avatar_definition])).
+cnf(p2964, plain, (~int_less(sk12,sk8) | ~spl673), inference(avatar_component_clause, [status(thm)], [sdef673])).
+cnf(p3088, plain, (int_less(sk8,sk12) | sk12 = sk8 | ~spl673), inference(resolution, [status(thm)], [p3087, p2964])).
+fof(sdef220, definition, (spl220 <=> (~int_less(sk8,sk12))), introduced(definition, [new_symbols(naming, [spl220])], [avatar_definition])).
+cnf(p615, plain, (~int_less(sk8,sk12) | ~spl220), inference(avatar_component_clause, [status(thm)], [sdef220])).
+cnf(p3089, plain, (sk12 = sk8 | ~spl220 | ~spl673), inference(resolution, [status(thm)], [p3088, p615])).
+cnf(p3083, plain, t2tb(sk12) != sF33 | t2tb(sk8) != sF22 | sF33 = sF22 | sk12 != sk8, inference(theory_tautology_sat_conflict, [status(thm)], [theory(equality)])).
+fof(sdef82, definition, (spl82 <=> (t2tb(sk12) = sF33)), introduced(definition, [new_symbols(naming, [spl82])], [avatar_definition])).
+cnf(p283, plain, (t2tb(sk12) = sF33 | ~spl82), inference(avatar_component_clause, [status(thm)], [sdef82])).
+cnf(p3084, plain, (t2tb(sk8) != sF22 | sF33 = sF22 | sk12 != sk8 | ~spl82), inference(resolution, [status(thm)], [p3083, p283])).
+fof(sdef62, definition, (spl62 <=> (t2tb(sk8) = sF22)), introduced(definition, [new_symbols(naming, [spl62])], [avatar_definition])).
+cnf(p231, plain, (t2tb(sk8) = sF22 | ~spl62), inference(avatar_component_clause, [status(thm)], [sdef62])).
+cnf(p3085, plain, (sF33 = sF22 | sk12 != sk8 | ~spl62 | ~spl82), inference(resolution, [status(thm)], [p3084, p231])).
+cnf(p3079, plain, get(int,int,sF9,sF33) != sF34 | get(int,int,sF9,sF22) != sF23 | sF34 = sF23 | sF33 != sF22, inference(theory_tautology_sat_conflict, [status(thm)], [theory(equality)])).
+fof(sdef84, definition, (spl84 <=> (get(int,int,sF9,sF33) = sF34)), introduced(definition, [new_symbols(naming, [spl84])], [avatar_definition])).
+cnf(p287, plain, (get(int,int,sF9,sF33) = sF34 | ~spl84), inference(avatar_component_clause, [status(thm)], [sdef84])).
+cnf(p3080, plain, (get(int,int,sF9,sF22) != sF23 | sF34 = sF23 | sF33 != sF22 | ~spl84), inference(resolution, [status(thm)], [p3079, p287])).
+fof(sdef64, definition, (spl64 <=> (get(int,int,sF9,sF22) = sF23)), introduced(definition, [new_symbols(naming, [spl64])], [avatar_definition])).
+cnf(p235, plain, (get(int,int,sF9,sF22) = sF23 | ~spl64), inference(avatar_component_clause, [status(thm)], [sdef64])).
+cnf(p3081, plain, (sF34 = sF23 | sF33 != sF22 | ~spl64 | ~spl84), inference(resolution, [status(thm)], [p3080, p235])).
+cnf(p3075, plain, tb2t(sF34) != sF35 | tb2t(sF23) != sF24 | sF35 = sF24 | sF34 != sF23, inference(theory_tautology_sat_conflict, [status(thm)], [theory(equality)])).
+fof(sdef86, definition, (spl86 <=> (tb2t(sF34) = sF35)), introduced(definition, [new_symbols(naming, [spl86])], [avatar_definition])).
+cnf(p291, plain, (tb2t(sF34) = sF35 | ~spl86), inference(avatar_component_clause, [status(thm)], [sdef86])).
+cnf(p3076, plain, (tb2t(sF23) != sF24 | sF35 = sF24 | sF34 != sF23 | ~spl86), inference(resolution, [status(thm)], [p3075, p291])).
+fof(sdef66, definition, (spl66 <=> (tb2t(sF23) = sF24)), introduced(definition, [new_symbols(naming, [spl66])], [avatar_definition])).
+cnf(p239, plain, (tb2t(sF23) = sF24 | ~spl66), inference(avatar_component_clause, [status(thm)], [sdef66])).
+cnf(p3077, plain, (sF35 = sF24 | sF34 != sF23 | ~spl66 | ~spl86), inference(resolution, [status(thm)], [p3076, p239])).
+cnf(p3072, plain, sF24 != int_sum(sF32,int_1) | int_less(sF32,sF35) | sF35 != sF24, inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef643, definition, (spl643 <=> (sF24 = int_sum(sF32,int_1))), introduced(definition, [new_symbols(naming, [spl643])], [avatar_definition])).
+cnf(p2791, plain, (sF24 = int_sum(sF32,int_1) | ~spl643), inference(avatar_component_clause, [status(thm)], [sdef643])).
+cnf(p3073, plain, (int_less(sF32,sF35) | sF35 != sF24 | ~spl643), inference(resolution, [status(thm)], [p3072, p2791])).
+fof(sdef116, definition, (spl116 <=> (~int_less(sF32,sF35))), introduced(definition, [new_symbols(naming, [spl116])], [avatar_definition])).
+cnf(p365, plain, (~int_less(sF32,sF35) | ~spl116), inference(avatar_component_clause, [status(thm)], [sdef116])).
+cnf(p3074, plain, (sF35 != sF24 | ~spl116 | ~spl643), inference(resolution, [status(thm)], [p3073, p365])).
+cnf(p3078, plain, (sF34 != sF23 | ~spl66 | ~spl86 | ~spl116 | ~spl643), inference(resolution, [status(thm)], [p3077, p3074])).
+cnf(p3082, plain, (sF33 != sF22 | ~spl64 | ~spl66 | ~spl84 | ~spl86 | ~spl116 | ~spl643), inference(resolution, [status(thm)], [p3081, p3078])).
+cnf(p3086, plain, (sk12 != sk8 | ~spl62 | ~spl64 | ~spl66 | ~spl82 | ~spl84 | ~spl86 | ~spl116 | ~spl643), inference(resolution, [status(thm)], [p3085, p3082])).
+cnf(p3090, plain, ($false | ~spl62 | ~spl64 | ~spl66 | ~spl82 | ~spl84 | ~spl86 | ~spl116 | ~spl220 | ~spl643 | ~spl673), inference(resolution, [status(thm)], [p3089, p3086])).
+cnf(sct371, plain, (~spl62 | ~spl64 | ~spl66 | ~spl82 | ~spl84 | ~spl86 | ~spl116 | ~spl220 | ~spl643 | ~spl673), inference(avatar_contradiction_clause, [status(thm)], [p3090])).
+cnf(p3108, plain, ~int_less(sF24,sF35) | sF24 != int_sum(sF32,int_1) | int_less(sF32,sF35), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef521, definition, (spl521 <=> (int_less(sF24,sF35))), introduced(definition, [new_symbols(naming, [spl521])], [avatar_definition])).
+cnf(p2094, plain, (int_less(sF24,sF35) | ~spl521), inference(avatar_component_clause, [status(thm)], [sdef521])).
+cnf(p3109, plain, (sF24 != int_sum(sF32,int_1) | int_less(sF32,sF35) | ~spl521), inference(resolution, [status(thm)], [p3108, p2094])).
+cnf(p3110, plain, (int_less(sF32,sF35) | ~spl521 | ~spl643), inference(resolution, [status(thm)], [p3109, p2791])).
+cnf(p3111, plain, ($false | ~spl116 | ~spl521 | ~spl643), inference(resolution, [status(thm)], [p3110, p365])).
+cnf(sct376, plain, (~spl116 | ~spl521 | ~spl643), inference(avatar_contradiction_clause, [status(thm)], [p3111])).
+cnf(vppi1, plain, t2tb(int_0) = sF1, introduced(definition, [new_symbols(definition, [sF1])])).
+cnf(p113, plain, t2tb(int_0) = sF1, inference(function_definition, [status(thm)], [vppi1])).
+fof(sdef18, definition, (spl18 <=> (t2tb(int_0) = sF1)), introduced(definition, [new_symbols(naming, [spl18])], [avatar_definition])).
+cnf(ssp18, plain, (spl18), inference(avatar_split_clause, [status(thm)], [p113, sdef18])).
+cnf(vppi3, plain, t2tb(int_m1) = sF3, introduced(definition, [new_symbols(definition, [sF3])])).
+cnf(p121, plain, t2tb(int_m1) = sF3, inference(function_definition, [status(thm)], [vppi3])).
+fof(sdef22, definition, (spl22 <=> (t2tb(int_m1) = sF3)), introduced(definition, [new_symbols(naming, [spl22])], [avatar_definition])).
+cnf(ssp22, plain, (spl22), inference(avatar_split_clause, [status(thm)], [p121, sdef22])).
+cnf(vppi12, plain, t2tb1(sk6) = sF12, introduced(definition, [new_symbols(definition, [sF12])])).
+cnf(vppi13, plain, get(int,int,sF12,sF1) = sF13, introduced(definition, [new_symbols(definition, [sF13])])).
+cnf(p177, plain, get(int,int,sF12,sF1) = sF13, inference(function_definition, [status(thm)], [vppi13])).
+fof(sdef48, definition, (spl48 <=> (get(int,int,sF12,sF1) = sF13)), introduced(definition, [new_symbols(naming, [spl48])], [avatar_definition])).
+cnf(ssp48, plain, (spl48), inference(avatar_split_clause, [status(thm)], [p177, sdef48])).
+cnf(vppi14, plain, tb2t(sF13) = sF14, introduced(definition, [new_symbols(definition, [sF14])])).
+cnf(p181, plain, tb2t(sF13) = sF14, inference(function_definition, [status(thm)], [vppi14])).
+fof(sdef50, definition, (spl50 <=> (tb2t(sF13) = sF14)), introduced(definition, [new_symbols(naming, [spl50])], [avatar_definition])).
+cnf(ssp50, plain, (spl50), inference(avatar_split_clause, [status(thm)], [p181, sdef50])).
+fof(f20, conjecture, (~ (int_less(n,int_0)) => (~ (int_less(n,int_0)) => (int_less(int_0,n) => (! [G] : ((tag_map_int_int(G) = G) => ((~ (int_less(n,int_0)) & G = tb2t1(set(int,int,const(int,int,t2tb(int_0)),t2tb(int_0),t2tb(int_m1)))) => (~ (int_less(n,int_0)) => (~ (int_less(n,int_0)) => (~ (int_less(n,int_2)) => (! [Count,D,G1,I] : ((tag_map_int_int(D) = D & tag_map_int_int(G1) = G1) => ((~ (int_less(I,int_1)) & ~ (int_less(n,int_sum(I,int_1)))) => ((tb2t(get(int,int,t2tb1(D),t2tb(int_0))) = int_0 & (tb2t(get(int,int,t2tb1(G1),t2tb(int_0))) = int_m1 & (~ (int_less(I,int_sum(Count,int_sum(tb2t(get(int,int,t2tb1(D),t2tb(int_sum(I,int_m1)))),int_1)))) & ((! [K] : ((int_less(int_0,K) & int_less(K,I)) => (int_less(tb2t(get(int,int,t2tb1(G1),get(int,int,t2tb1(G1),t2tb(K)))),f(K)) & (~ (int_less(tb2t(get(int,int,t2tb1(G1),t2tb(K))),f(K))) & (int_less(tb2t(get(int,int,t2tb1(G1),t2tb(K))),K) & (int_less(int_0,tb2t(get(int,int,t2tb1(D),t2tb(K)))) & (tb2t(get(int,int,t2tb1(D),t2tb(K))) = int_sum(tb2t(get(int,int,t2tb1(D),get(int,int,t2tb1(G1),t2tb(K)))),int_1) & (! [Kqt] : ((int_less(tb2t(get(int,int,t2tb1(G1),t2tb(K))),Kqt) & int_less(Kqt,K)) => int_less(tb2t(get(int,int,t2tb1(D),get(int,int,t2tb1(G1),t2tb(K)))),tb2t(get(int,int,t2tb1(D),t2tb(Kqt))))))))))))) & (! [K] : ((~ (int_less(K,int_0)) & int_less(K,I)) => path(tb2t(get(int,int,t2tb1(D),t2tb(K))),K))))))) => (! [J,Count1] : ((~ (int_less(J,f(I))) & (int_less(J,I) & (~ (int_less(I,int_sum(Count1,int_sum(tb2t(get(int,int,t2tb1(D),t2tb(J))),int_1)))) & (! [K] : ((int_less(J,K) & int_less(K,I)) => int_less(tb2t(get(int,int,t2tb1(D),t2tb(J))),tb2t(get(int,int,t2tb1(D),t2tb(K))))))))) => ((~ (int_less(n,int_0)) & (~ (int_less(J,int_0)) & int_less(J,n))) => (~ (int_less(tb2t(get(int,int,t2tb1(G1),t2tb(J))),f(I))) => (! [Count2] : (Count2 = int_sum(Count1,int_1) => ((~ (int_less(J,int_0)) & int_less(J,n)) => (! [J1] : (J1 = tb2t(get(int,int,t2tb1(G1),t2tb(J))) => (! [K] : ((int_less(J1,K) & int_less(K,I)) => int_less(tb2t(get(int,int,t2tb1(D),t2tb(J1))),tb2t(get(int,int,t2tb1(D),t2tb(K)))))))))))))))))))))))))))), inference(theory_normalization, [status(thm)], [file('input', wP_parameter_distance)])).
+fof(f20_neg, negated_conjecture, ~((~ (int_less(n,int_0)) => (~ (int_less(n,int_0)) => (int_less(int_0,n) => (! [G] : ((tag_map_int_int(G) = G) => ((~ (int_less(n,int_0)) & G = tb2t1(set(int,int,const(int,int,t2tb(int_0)),t2tb(int_0),t2tb(int_m1)))) => (~ (int_less(n,int_0)) => (~ (int_less(n,int_0)) => (~ (int_less(n,int_2)) => (! [Count,D,G1,I] : ((tag_map_int_int(D) = D & tag_map_int_int(G1) = G1) => ((~ (int_less(I,int_1)) & ~ (int_less(n,int_sum(I,int_1)))) => ((tb2t(get(int,int,t2tb1(D),t2tb(int_0))) = int_0 & (tb2t(get(int,int,t2tb1(G1),t2tb(int_0))) = int_m1 & (~ (int_less(I,int_sum(Count,int_sum(tb2t(get(int,int,t2tb1(D),t2tb(int_sum(I,int_m1)))),int_1)))) & ((! [K] : ((int_less(int_0,K) & int_less(K,I)) => (int_less(tb2t(get(int,int,t2tb1(G1),get(int,int,t2tb1(G1),t2tb(K)))),f(K)) & (~ (int_less(tb2t(get(int,int,t2tb1(G1),t2tb(K))),f(K))) & (int_less(tb2t(get(int,int,t2tb1(G1),t2tb(K))),K) & (int_less(int_0,tb2t(get(int,int,t2tb1(D),t2tb(K)))) & (tb2t(get(int,int,t2tb1(D),t2tb(K))) = int_sum(tb2t(get(int,int,t2tb1(D),get(int,int,t2tb1(G1),t2tb(K)))),int_1) & (! [Kqt] : ((int_less(tb2t(get(int,int,t2tb1(G1),t2tb(K))),Kqt) & int_less(Kqt,K)) => int_less(tb2t(get(int,int,t2tb1(D),get(int,int,t2tb1(G1),t2tb(K)))),tb2t(get(int,int,t2tb1(D),t2tb(Kqt))))))))))))) & (! [K] : ((~ (int_less(K,int_0)) & int_less(K,I)) => path(tb2t(get(int,int,t2tb1(D),t2tb(K))),K))))))) => (! [J,Count1] : ((~ (int_less(J,f(I))) & (int_less(J,I) & (~ (int_less(I,int_sum(Count1,int_sum(tb2t(get(int,int,t2tb1(D),t2tb(J))),int_1)))) & (! [K] : ((int_less(J,K) & int_less(K,I)) => int_less(tb2t(get(int,int,t2tb1(D),t2tb(J))),tb2t(get(int,int,t2tb1(D),t2tb(K))))))))) => ((~ (int_less(n,int_0)) & (~ (int_less(J,int_0)) & int_less(J,n))) => (~ (int_less(tb2t(get(int,int,t2tb1(G1),t2tb(J))),f(I))) => (! [Count2] : (Count2 = int_sum(Count1,int_1) => ((~ (int_less(J,int_0)) & int_less(J,n)) => (! [J1] : (J1 = tb2t(get(int,int,t2tb1(G1),t2tb(J))) => (! [K] : ((int_less(J1,K) & int_less(K,I)) => int_less(tb2t(get(int,int,t2tb1(D),t2tb(J1))),tb2t(get(int,int,t2tb1(D),t2tb(K))))))))))))))))))))))))))))), inference(negated_conjecture, [status(cth)], [f20])).
+fof(f20_nnf, plain, (~(int_less(n,int_0)) & (~(int_less(n,int_0)) & (int_less(int_0,n) & ? [G] : ((tag_map_int_int(G) = G & ((~(int_less(n,int_0)) & G = tb2t1(set(int,int,const(int,int,t2tb(int_0)),t2tb(int_0),t2tb(int_m1)))) & (~(int_less(n,int_0)) & (~(int_less(n,int_0)) & (~(int_less(n,int_2)) & ? [Count,D,G1,I] : (((tag_map_int_int(D) = D & tag_map_int_int(G1) = G1) & ((~(int_less(I,int_1)) & ~(int_less(n,int_sum(I,int_1)))) & ((tb2t(get(int,int,t2tb1(D),t2tb(int_0))) = int_0 & (tb2t(get(int,int,t2tb1(G1),t2tb(int_0))) = int_m1 & (~(int_less(I,int_sum(Count,int_sum(tb2t(get(int,int,t2tb1(D),t2tb(int_sum(I,int_m1)))),int_1)))) & (! [K] : (((~(int_less(int_0,K)) | ~(int_less(K,I))) | (int_less(tb2t(get(int,int,t2tb1(G1),get(int,int,t2tb1(G1),t2tb(K)))),f(K)) & (~(int_less(tb2t(get(int,int,t2tb1(G1),t2tb(K))),f(K))) & (int_less(tb2t(get(int,int,t2tb1(G1),t2tb(K))),K) & (int_less(int_0,tb2t(get(int,int,t2tb1(D),t2tb(K)))) & (tb2t(get(int,int,t2tb1(D),t2tb(K))) = int_sum(tb2t(get(int,int,t2tb1(D),get(int,int,t2tb1(G1),t2tb(K)))),int_1) & ! [Kqt] : (((~(int_less(tb2t(get(int,int,t2tb1(G1),t2tb(K))),Kqt)) | ~(int_less(Kqt,K))) | int_less(tb2t(get(int,int,t2tb1(D),get(int,int,t2tb1(G1),t2tb(K)))),tb2t(get(int,int,t2tb1(D),t2tb(Kqt))))))))))))) & ! [K] : (((int_less(K,int_0) | ~(int_less(K,I))) | path(tb2t(get(int,int,t2tb1(D),t2tb(K))),K))))))) & ? [J,Count1] : (((~(int_less(J,f(I))) & (int_less(J,I) & (~(int_less(I,int_sum(Count1,int_sum(tb2t(get(int,int,t2tb1(D),t2tb(J))),int_1)))) & ! [K] : (((~(int_less(J,K)) | ~(int_less(K,I))) | int_less(tb2t(get(int,int,t2tb1(D),t2tb(J))),tb2t(get(int,int,t2tb1(D),t2tb(K))))))))) & ((~(int_less(n,int_0)) & (~(int_less(J,int_0)) & int_less(J,n))) & (~(int_less(tb2t(get(int,int,t2tb1(G1),t2tb(J))),f(I))) & ? [Count2] : ((Count2 = int_sum(Count1,int_1) & ((~(int_less(J,int_0)) & int_less(J,n)) & ? [J1] : ((J1 = tb2t(get(int,int,t2tb1(G1),t2tb(J))) & ? [K] : (((int_less(J1,K) & int_less(K,I)) & ~(int_less(tb2t(get(int,int,t2tb1(D),t2tb(J1))),tb2t(get(int,int,t2tb1(D),t2tb(K))))))))))))))))))))))))))))), inference(nnf_transformation, [status(thm)], [f20_neg])).
+fof(f20_sk, plain, ! [K,Kqt,X11,X12] : ((~(int_less(n,int_0)) & (~(int_less(n,int_0)) & (int_less(int_0,n) & (tag_map_int_int(sk3) = sk3 & ((~(int_less(n,int_0)) & sk3 = tb2t1(set(int,int,const(int,int,t2tb(int_0)),t2tb(int_0),t2tb(int_m1)))) & (~(int_less(n,int_0)) & (~(int_less(n,int_0)) & (~(int_less(n,int_2)) & ((tag_map_int_int(sk5) = sk5 & tag_map_int_int(sk6) = sk6) & ((~(int_less(sk7,int_1)) & ~(int_less(n,int_sum(sk7,int_1)))) & ((tb2t(get(int,int,t2tb1(sk5),t2tb(int_0))) = int_0 & (tb2t(get(int,int,t2tb1(sk6),t2tb(int_0))) = int_m1 & (~(int_less(sk7,int_sum(sk4,int_sum(tb2t(get(int,int,t2tb1(sk5),t2tb(int_sum(sk7,int_m1)))),int_1)))) & (((~(int_less(int_0,K)) | ~(int_less(K,sk7))) | (int_less(tb2t(get(int,int,t2tb1(sk6),get(int,int,t2tb1(sk6),t2tb(K)))),f(K)) & (~(int_less(tb2t(get(int,int,t2tb1(sk6),t2tb(K))),f(K))) & (int_less(tb2t(get(int,int,t2tb1(sk6),t2tb(K))),K) & (int_less(int_0,tb2t(get(int,int,t2tb1(sk5),t2tb(K)))) & (tb2t(get(int,int,t2tb1(sk5),t2tb(K))) = int_sum(tb2t(get(int,int,t2tb1(sk5),get(int,int,t2tb1(sk6),t2tb(K)))),int_1) & ((~(int_less(tb2t(get(int,int,t2tb1(sk6),t2tb(K))),Kqt)) | ~(int_less(Kqt,K))) | int_less(tb2t(get(int,int,t2tb1(sk5),get(int,int,t2tb1(sk6),t2tb(K)))),tb2t(get(int,int,t2tb1(sk5),t2tb(Kqt))))))))))) & ((int_less(X11,int_0) | ~(int_less(X11,sk7))) | path(tb2t(get(int,int,t2tb1(sk5),t2tb(X11))),X11)))))) & ((~(int_less(sk8,f(sk7))) & (int_less(sk8,sk7) & (~(int_less(sk7,int_sum(sk9,int_sum(tb2t(get(int,int,t2tb1(sk5),t2tb(sk8))),int_1)))) & ((~(int_less(sk8,X12)) | ~(int_less(X12,sk7))) | int_less(tb2t(get(int,int,t2tb1(sk5),t2tb(sk8))),tb2t(get(int,int,t2tb1(sk5),t2tb(X12)))))))) & ((~(int_less(n,int_0)) & (~(int_less(sk8,int_0)) & int_less(sk8,n))) & (~(int_less(tb2t(get(int,int,t2tb1(sk6),t2tb(sk8))),f(sk7))) & (sk10 = int_sum(sk9,int_1) & ((~(int_less(sk8,int_0)) & int_less(sk8,n)) & (sk11 = tb2t(get(int,int,t2tb1(sk6),t2tb(sk8))) & ((int_less(sk11,sk12) & int_less(sk12,sk7)) & ~(int_less(tb2t(get(int,int,t2tb1(sk5),t2tb(sk11))),tb2t(get(int,int,t2tb1(sk5),t2tb(sk12)))))))))))))))))))))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk3,sk4,sk5,sk6,sk7,sk8,sk9,sk10,sk11,sk12])], [f20_nnf])).
+cnf(c43, plain, tb2t(get(int,int,t2tb1(sk6),t2tb(int_0))) = int_m1, inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p185, plain, sF14 = int_m1, inference(definition_folding, [status(thm)], [c43, vppi12, vppi1, vppi13, vppi14])).
+fof(sdef52, definition, (spl52 <=> (sF14 = int_m1)), introduced(definition, [new_symbols(naming, [spl52])], [avatar_definition])).
+cnf(ssp52, plain, (spl52), inference(avatar_split_clause, [status(thm)], [p185, sdef52])).
+cnf(vppi21, plain, f(sk7) = sF21, introduced(definition, [new_symbols(definition, [sF21])])).
+cnf(p223, plain, f(sk7) = sF21, inference(function_definition, [status(thm)], [vppi21])).
+fof(sdef60, definition, (spl60 <=> (f(sk7) = sF21)), introduced(definition, [new_symbols(naming, [spl60])], [avatar_definition])).
+cnf(ssp60, plain, (spl60), inference(avatar_split_clause, [status(thm)], [p223, sdef60])).
+cnf(vppi22, plain, t2tb(sk8) = sF22, introduced(definition, [new_symbols(definition, [sF22])])).
+cnf(p229, plain, t2tb(sk8) = sF22, inference(function_definition, [status(thm)], [vppi22])).
+cnf(ssp62, plain, (spl62), inference(avatar_split_clause, [status(thm)], [p229, sdef62])).
+cnf(vppi9, plain, t2tb1(sk5) = sF9, introduced(definition, [new_symbols(definition, [sF9])])).
+cnf(vppi23, plain, get(int,int,sF9,sF22) = sF23, introduced(definition, [new_symbols(definition, [sF23])])).
+cnf(p233, plain, get(int,int,sF9,sF22) = sF23, inference(function_definition, [status(thm)], [vppi23])).
+cnf(ssp64, plain, (spl64), inference(avatar_split_clause, [status(thm)], [p233, sdef64])).
+cnf(vppi24, plain, tb2t(sF23) = sF24, introduced(definition, [new_symbols(definition, [sF24])])).
+cnf(p237, plain, tb2t(sF23) = sF24, inference(function_definition, [status(thm)], [vppi24])).
+cnf(ssp66, plain, (spl66), inference(avatar_split_clause, [status(thm)], [p237, sdef66])).
+cnf(vppi27, plain, get(int,int,sF12,sF22) = sF27, introduced(definition, [new_symbols(definition, [sF27])])).
+cnf(p249, plain, get(int,int,sF12,sF22) = sF27, inference(function_definition, [status(thm)], [vppi27])).
+fof(sdef68, definition, (spl68 <=> (get(int,int,sF12,sF22) = sF27)), introduced(definition, [new_symbols(naming, [spl68])], [avatar_definition])).
+cnf(ssp68, plain, (spl68), inference(avatar_split_clause, [status(thm)], [p249, sdef68])).
+cnf(vppi28, plain, tb2t(sF27) = sF28, introduced(definition, [new_symbols(definition, [sF28])])).
+cnf(p253, plain, tb2t(sF27) = sF28, inference(function_definition, [status(thm)], [vppi28])).
+cnf(ssp70, plain, (spl70), inference(avatar_split_clause, [status(thm)], [p253, sdef70])).
+cnf(c63, plain, sk11 = tb2t(get(int,int,t2tb1(sk6),t2tb(sk8))), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p265, plain, sk11 = sF28, inference(definition_folding, [status(thm)], [c63, vppi12, vppi22, vppi27, vppi28])).
+fof(sdef74, definition, (spl74 <=> (sk11 = sF28)), introduced(definition, [new_symbols(naming, [spl74])], [avatar_definition])).
+cnf(ssp74, plain, (spl74), inference(avatar_split_clause, [status(thm)], [p265, sdef74])).
+cnf(vppi30, plain, t2tb(sk11) = sF30, introduced(definition, [new_symbols(definition, [sF30])])).
+cnf(p269, plain, t2tb(sk11) = sF30, inference(function_definition, [status(thm)], [vppi30])).
+fof(sdef76, definition, (spl76 <=> (t2tb(sk11) = sF30)), introduced(definition, [new_symbols(naming, [spl76])], [avatar_definition])).
+cnf(ssp76, plain, (spl76), inference(avatar_split_clause, [status(thm)], [p269, sdef76])).
+cnf(vppi31, plain, get(int,int,sF9,sF30) = sF31, introduced(definition, [new_symbols(definition, [sF31])])).
+cnf(p273, plain, get(int,int,sF9,sF30) = sF31, inference(function_definition, [status(thm)], [vppi31])).
+fof(sdef78, definition, (spl78 <=> (get(int,int,sF9,sF30) = sF31)), introduced(definition, [new_symbols(naming, [spl78])], [avatar_definition])).
+cnf(ssp78, plain, (spl78), inference(avatar_split_clause, [status(thm)], [p273, sdef78])).
+cnf(vppi32, plain, tb2t(sF31) = sF32, introduced(definition, [new_symbols(definition, [sF32])])).
+cnf(p277, plain, tb2t(sF31) = sF32, inference(function_definition, [status(thm)], [vppi32])).
+fof(sdef80, definition, (spl80 <=> (tb2t(sF31) = sF32)), introduced(definition, [new_symbols(naming, [spl80])], [avatar_definition])).
+cnf(ssp80, plain, (spl80), inference(avatar_split_clause, [status(thm)], [p277, sdef80])).
+cnf(vppi33, plain, t2tb(sk12) = sF33, introduced(definition, [new_symbols(definition, [sF33])])).
+cnf(p281, plain, t2tb(sk12) = sF33, inference(function_definition, [status(thm)], [vppi33])).
+cnf(ssp82, plain, (spl82), inference(avatar_split_clause, [status(thm)], [p281, sdef82])).
+cnf(vppi34, plain, get(int,int,sF9,sF33) = sF34, introduced(definition, [new_symbols(definition, [sF34])])).
+cnf(p285, plain, get(int,int,sF9,sF33) = sF34, inference(function_definition, [status(thm)], [vppi34])).
+cnf(ssp84, plain, (spl84), inference(avatar_split_clause, [status(thm)], [p285, sdef84])).
+cnf(vppi35, plain, tb2t(sF34) = sF35, introduced(definition, [new_symbols(definition, [sF35])])).
+cnf(p289, plain, tb2t(sF34) = sF35, inference(function_definition, [status(thm)], [vppi35])).
+cnf(ssp86, plain, (spl86), inference(avatar_split_clause, [status(thm)], [p289, sdef86])).
+cnf(c40, plain, ~int_less(sk7,int_1), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p56, plain, ~int_less(X0,int_1) | sk7 != X0, inference(theory_flattening, [status(thm)], [c40, theory(arithmetic)])).
+cnf(p307, plain, ~int_less(sk7,int_1), inference(gaussian_variable_elimination, [status(thm)], [p56, theory(arithmetic)])).
+cnf(ssp94, plain, (spl94), inference(avatar_split_clause, [status(thm)], [p307, sdef94])).
+cnf(c57, plain, ~int_less(sk8,int_0), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p62, plain, ~int_less(X0,int_0) | sk8 != X0, inference(theory_flattening, [status(thm)], [c57, theory(arithmetic)])).
+cnf(p311, plain, ~int_less(sk8,int_0), inference(gaussian_variable_elimination, [status(thm)], [p62, theory(arithmetic)])).
+cnf(ssp96, plain, (spl96), inference(avatar_split_clause, [status(thm)], [p311, sdef96])).
+cnf(p267, plain, (sk11 = sF28 | ~spl74), inference(avatar_component_clause, [status(thm)], [sdef74])).
+cnf(c64, plain, int_less(sk11,sk12), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p70, plain, int_less(X0,X1) | sk11 != X0 | sk12 != X1, inference(theory_flattening, [status(thm)], [c64, theory(arithmetic)])).
+cnf(p326, plain, int_less(sk11,X0) | sk12 != X0, inference(gaussian_variable_elimination, [status(thm)], [p70, theory(arithmetic)])).
+cnf(p327, plain, (int_less(sF28,X0) | sk12 != X0 | ~spl74), inference(demodulation, [status(thm)], [p267, p326])).
+cnf(p328, plain, (int_less(sF28,sk12) | ~spl74), inference(equality_resolution, [status(thm)], [p327])).
+cnf(ssp102, plain, (~spl74 | spl102), inference(avatar_split_clause, [status(thm)], [p328, sdef102])).
+cnf(c41, plain, ~int_less(n,int_sum(sk7,int_1)), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(vppi8, plain, int_sum(sk7,int_1) = sF8, introduced(definition, [new_symbols(definition, [sF8])])).
+cnf(p155, plain, ~int_less(n,sF8), inference(definition_folding, [status(thm)], [c41, vppi8])).
+cnf(p156, plain, ~int_less(X0,X1) | n != X0 | sF8 != X1, inference(theory_flattening, [status(thm)], [p155, theory(arithmetic)])).
+cnf(p337, plain, ~int_less(n,X0) | sF8 != X0, inference(gaussian_variable_elimination, [status(thm)], [p156, theory(arithmetic)])).
+cnf(p338, plain, ~int_less(n,sF8), inference(gaussian_variable_elimination, [status(thm)], [p337, theory(arithmetic)])).
+fof(sdef106, definition, (spl106 <=> (~int_less(n,sF8))), introduced(definition, [new_symbols(naming, [spl106])], [avatar_definition])).
+cnf(ssp106, plain, (spl106), inference(avatar_split_clause, [status(thm)], [p338, sdef106])).
+cnf(c59, plain, ~int_less(tb2t(get(int,int,t2tb1(sk6),t2tb(sk8))),f(sk7)), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p257, plain, ~int_less(sF28,sF21), inference(definition_folding, [status(thm)], [c59, vppi12, vppi22, vppi27, vppi28, vppi21])).
+cnf(p258, plain, ~int_less(X0,X1) | sF28 != X0 | sF21 != X1, inference(theory_flattening, [status(thm)], [p257, theory(arithmetic)])).
+cnf(p357, plain, ~int_less(sF28,X0) | sF21 != X0, inference(gaussian_variable_elimination, [status(thm)], [p258, theory(arithmetic)])).
+cnf(p358, plain, ~int_less(sF28,sF21), inference(gaussian_variable_elimination, [status(thm)], [p357, theory(arithmetic)])).
+cnf(ssp114, plain, (spl114), inference(avatar_split_clause, [status(thm)], [p358, sdef114])).
+cnf(c66, plain, ~int_less(tb2t(get(int,int,t2tb1(sk5),t2tb(sk11))),tb2t(get(int,int,t2tb1(sk5),t2tb(sk12)))), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p293, plain, ~int_less(sF32,sF35), inference(definition_folding, [status(thm)], [c66, vppi9, vppi30, vppi31, vppi32, vppi33, vppi34, vppi35])).
+cnf(p294, plain, ~int_less(X0,X1) | sF32 != X0 | sF35 != X1, inference(theory_flattening, [status(thm)], [p293, theory(arithmetic)])).
+cnf(p362, plain, ~int_less(sF32,X0) | sF35 != X0, inference(gaussian_variable_elimination, [status(thm)], [p294, theory(arithmetic)])).
+cnf(p363, plain, ~int_less(sF32,sF35), inference(gaussian_variable_elimination, [status(thm)], [p362, theory(arithmetic)])).
+cnf(ssp116, plain, (spl116), inference(avatar_split_clause, [status(thm)], [p363, sdef116])).
+cnf(c53, plain, int_less(sk8,sk7), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p58, plain, int_less(X0,X1) | sk8 != X0 | sk7 != X1, inference(theory_flattening, [status(thm)], [c53, theory(arithmetic)])).
+cnf(p315, plain, int_less(sk8,X0) | sk7 != X0, inference(gaussian_variable_elimination, [status(thm)], [p58, theory(arithmetic)])).
+cnf(p316, plain, int_less(sk8,sk7), inference(gaussian_variable_elimination, [status(thm)], [p315, theory(arithmetic)])).
+cnf(c49, plain, ~int_less(int_0,X5) | ~int_less(X5,sk7) | tb2t(get(int,int,t2tb1(sk5),t2tb(X5))) = int_sum(tb2t(get(int,int,t2tb1(sk5),get(int,int,t2tb1(sk6),t2tb(X5)))),int_1), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p217, plain, ~int_less(int_0,X0) | ~int_less(X0,sk7) | tb2t(get(int,int,sF9,t2tb(X0))) = int_sum(tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))),int_1), inference(definition_folding, [status(thm)], [c49, vppi9, vppi12])).
+cnf(p218, plain, ~int_less(int_0,X0) | ~int_less(X0,X1) | sk7 != X1 | X2 = int_sum(X3,int_1) | tb2t(get(int,int,sF9,t2tb(X0))) != X2 | tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))) != X3, inference(theory_flattening, [status(thm)], [p217, theory(arithmetic)])).
+cnf(p382, plain, ~int_less(int_0,X0) | ~int_less(X0,sk7) | X1 = int_sum(X2,int_1) | tb2t(get(int,int,sF9,t2tb(X0))) != X1 | tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))) != X2, inference(gaussian_variable_elimination, [status(thm)], [p218, theory(arithmetic)])).
+cnf(p383, plain, ~int_less(int_0,X0) | ~int_less(X0,sk7) | tb2t(get(int,int,sF9,t2tb(X0))) = int_sum(X1,int_1) | tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))) != X1, inference(gaussian_variable_elimination, [status(thm)], [p382, theory(arithmetic)])).
+cnf(p384, plain, ~int_less(int_0,X0) | ~int_less(X0,sk7) | tb2t(get(int,int,sF9,t2tb(X0))) = int_sum(tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))),int_1), inference(gaussian_variable_elimination, [status(thm)], [p383, theory(arithmetic)])).
+cnf(p520_f0, plain, (~int_less(int_0,sk8) | ~int_less(sk8,sk7) | tb2t(get(int,int,sF9,t2tb(sk8))) = int_sum(tb2t(get(int,int,sF9,get(int,int,sF12,sF22))),int_1) | ~spl62), inference(superposition, [status(thm)], [p231, p384])).
+cnf(p520, plain, (~int_less(int_0,sk8) | ~int_less(sk8,sk7) | tb2t(get(int,int,sF9,sF22)) = int_sum(tb2t(get(int,int,sF9,get(int,int,sF12,sF22))),int_1) | ~spl62), inference(demodulation, [status(thm)], [p520_f0, p231])).
+cnf(p521, plain, (~int_less(int_0,sk8) | tb2t(get(int,int,sF9,sF22)) = int_sum(tb2t(get(int,int,sF9,get(int,int,sF12,sF22))),int_1) | ~spl62), inference(resolution, [status(thm)], [p316, p520])).
+fof(sdef180, definition, (spl180 <=> (tb2t(get(int,int,sF9,sF22)) = int_sum(tb2t(get(int,int,sF9,get(int,int,sF12,sF22))),int_1))), introduced(definition, [new_symbols(naming, [spl180])], [avatar_definition])).
+cnf(ssp170, plain, (~spl62 | spl164 | spl180), inference(avatar_split_clause, [status(thm)], [p521, sdef164, sdef180])).
+cnf(p271, plain, (t2tb(sk11) = sF30 | ~spl76), inference(avatar_component_clause, [status(thm)], [sdef76])).
+cnf(p525, plain, (t2tb(sF28) = sF30 | ~spl74 | ~spl76), inference(superposition, [status(thm)], [p267, p271])).
+fof(sdef182, definition, (spl182 <=> (t2tb(sF28) = sF30)), introduced(definition, [new_symbols(naming, [spl182])], [avatar_definition])).
+cnf(ssp172, plain, (~spl74 | ~spl76 | spl182), inference(avatar_split_clause, [status(thm)], [p525, sdef182])).
+cnf(ssp175, plain, (spl184 | spl185), inference(avatar_split_clause, [status(thm)], [p536, sdef184, sdef185])).
+cnf(p123, plain, (t2tb(int_m1) = sF3 | ~spl22), inference(avatar_component_clause, [status(thm)], [sdef22])).
+fof(f10, axiom, (! [I] : tb2t(t2tb(I)) = I), file('input', bridgeL)).
+fof(f10_nnf, plain, ! [I] : (tb2t(t2tb(I)) = I), inference(nnf_transformation, [status(thm)], [f10])).
+fof(f10_sk, plain, ! [I] : (tb2t(t2tb(I)) = I), inference(skolemisation, [status(esa)], [f10_nnf])).
+cnf(c10, plain, tb2t(t2tb(X0)) = X0, inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p640, plain, (tb2t(sF3) = int_m1 | ~spl22), inference(superposition, [status(thm)], [p123, c10])).
+cnf(ssp215, plain, (~spl22 | spl232), inference(avatar_split_clause, [status(thm)], [p640, sdef232])).
+cnf(p657, plain, (tb2t(sF33) = sk12 | ~spl82), inference(superposition, [status(thm)], [p283, c10])).
+fof(sdef240, definition, (spl240 <=> (tb2t(sF33) = sk12)), introduced(definition, [new_symbols(naming, [spl240])], [avatar_definition])).
+cnf(ssp223, plain, (~spl82 | spl240), inference(avatar_split_clause, [status(thm)], [p657, sdef240])).
+cnf(p187, plain, (sF14 = int_m1 | ~spl52), inference(avatar_component_clause, [status(thm)], [sdef52])).
+cnf(p183, plain, (tb2t(sF13) = sF14 | ~spl50), inference(avatar_component_clause, [status(thm)], [sdef50])).
+fof(f11, axiom, (! [J] : t2tb(tb2t(J)) = tag_uni(J)), file('input', bridgeR)).
+fof(f11_nnf, plain, ! [J] : (t2tb(tb2t(J)) = tag_uni(J)), inference(nnf_transformation, [status(thm)], [f11])).
+fof(f11_sk, plain, ! [J] : (t2tb(tb2t(J)) = tag_uni(J)), inference(skolemisation, [status(esa)], [f11_nnf])).
+cnf(c11, plain, t2tb(tb2t(X0)) = tag_uni(X0), inference(cnf_transformation, [status(esa)], [f11_sk])).
+cnf(p684, plain, (t2tb(sF14) = tag_uni(sF13) | ~spl50), inference(superposition, [status(thm)], [p183, c11])).
+cnf(p685, plain, (t2tb(int_m1) = tag_uni(sF13) | ~spl50 | ~spl52), inference(demodulation, [status(thm)], [p187, p684])).
+cnf(p686, plain, (sF3 = tag_uni(sF13) | ~spl22 | ~spl50 | ~spl52), inference(demodulation, [status(thm)], [p123, p685])).
+fof(sdef244, definition, (spl244 <=> (sF3 = tag_uni(sF13))), introduced(definition, [new_symbols(naming, [spl244])], [avatar_definition])).
+cnf(ssp236, plain, (~spl22 | ~spl50 | ~spl52 | spl244), inference(avatar_split_clause, [status(thm)], [p686, sdef244])).
+cnf(p527, plain, (t2tb(sF28) = sF30 | ~spl182), inference(avatar_component_clause, [status(thm)], [sdef182])).
+cnf(p698, plain, (t2tb(sF28) = tag_uni(sF27) | ~spl70), inference(superposition, [status(thm)], [p255, c11])).
+cnf(p699, plain, (sF30 = tag_uni(sF27) | ~spl70 | ~spl182), inference(demodulation, [status(thm)], [p527, p698])).
+fof(sdef250, definition, (spl250 <=> (sF30 = tag_uni(sF27))), introduced(definition, [new_symbols(naming, [spl250])], [avatar_definition])).
+cnf(ssp242, plain, (~spl70 | ~spl182 | spl250), inference(avatar_split_clause, [status(thm)], [p699, sdef250])).
+fof(f32, axiom, ! [X1] : tag_uni(t2tb(X1)) = t2tb(X1), introduced(definition, [new_symbols(definition, [tag_uni])])).
+fof(f32_nnf, plain, ! [X1] : (tag_uni(t2tb(X1)) = t2tb(X1)), inference(nnf_transformation, [status(thm)], [f32])).
+fof(f32_sk, plain, ! [X1] : (tag_uni(t2tb(X1)) = t2tb(X1)), inference(skolemisation, [status(esa)], [f32_nnf])).
+cnf(c78, plain, tag_uni(t2tb(X0)) = t2tb(X0), inference(cnf_transformation, [status(esa)], [f32_sk])).
+cnf(p768_f0, plain, (tag_uni(sF33) = t2tb(sk12) | ~spl82), inference(superposition, [status(thm)], [p283, c78])).
+cnf(p768, plain, (tag_uni(sF33) = sF33 | ~spl82), inference(demodulation, [status(thm)], [p768_f0, p283])).
+fof(sdef278, definition, (spl278 <=> (tag_uni(sF33) = sF33)), introduced(definition, [new_symbols(naming, [spl278])], [avatar_definition])).
+cnf(ssp271, plain, (~spl82 | spl278), inference(avatar_split_clause, [status(thm)], [p768, sdef278])).
+fof(sdef320, definition, (spl320 <=> (sk8 = int_0)), introduced(definition, [new_symbols(naming, [spl320])], [avatar_definition])).
+cnf(p907, plain, (sk8 = int_0 | ~spl320), inference(avatar_component_clause, [status(thm)], [sdef320])).
+cnf(ssp322, plain, (spl320 | spl321), inference(avatar_split_clause, [status(thm)], [p907, sdef320, sdef321])).
+cnf(p153, plain, int_sum(sk7,int_1) = sF8, inference(function_definition, [status(thm)], [vppi8])).
+cnf(p154, plain, int_sum(X0,int_1) = X1 | sk7 != X0 | sF8 != X1, inference(theory_flattening, [status(thm)], [p153, theory(arithmetic)])).
+cnf(p930, plain, int_sum(sk7,int_1) = X0 | sF8 != X0, inference(gaussian_variable_elimination, [status(thm)], [p154, theory(arithmetic)])).
+cnf(p931, plain, int_sum(sk7,int_1) = sF8, inference(gaussian_variable_elimination, [status(thm)], [p930, theory(arithmetic)])).
+fof(sdef330, definition, (spl330 <=> (int_sum(sk7,int_1) = sF8)), introduced(definition, [new_symbols(naming, [spl330])], [avatar_definition])).
+cnf(ssp332, plain, (spl330), inference(avatar_split_clause, [status(thm)], [p931, sdef330])).
+cnf(p688, plain, (sF3 = tag_uni(sF13) | ~spl244), inference(avatar_component_clause, [status(thm)], [sdef244])).
+cnf(p179, plain, (get(int,int,sF12,sF1) = sF13 | ~spl48), inference(avatar_component_clause, [status(thm)], [sdef48])).
+fof(f27, axiom, ! [X1,X2,X3,X4] : tag_uni(get(X1,X2,X3,X4)) = get(X1,X2,X3,X4), introduced(definition, [new_symbols(definition, [tag_uni])])).
+fof(f27_nnf, plain, ! [X1,X2,X3,X4] : (tag_uni(get(X1,X2,X3,X4)) = get(X1,X2,X3,X4)), inference(nnf_transformation, [status(thm)], [f27])).
+fof(f27_sk, plain, ! [X1,X2,X3,X4] : (tag_uni(get(X1,X2,X3,X4)) = get(X1,X2,X3,X4)), inference(skolemisation, [status(esa)], [f27_nnf])).
+cnf(c73, plain, tag_uni(get(X0,X1,X2,X3)) = get(X0,X1,X2,X3), inference(cnf_transformation, [status(esa)], [f27_sk])).
+cnf(p981_f0, plain, (tag_uni(sF13) = get(int,int,sF12,sF1) | ~spl48), inference(superposition, [status(thm)], [p179, c73])).
+cnf(p981, plain, (tag_uni(sF13) = sF13 | ~spl48), inference(demodulation, [status(thm)], [p981_f0, p179])).
+cnf(p982, plain, (sF3 = sF13 | ~spl48 | ~spl244), inference(demodulation, [status(thm)], [p688, p981])).
+fof(sdef342, definition, (spl342 <=> (sF3 = sF13)), introduced(definition, [new_symbols(naming, [spl342])], [avatar_definition])).
+cnf(ssp345, plain, (~spl48 | ~spl244 | spl342), inference(avatar_split_clause, [status(thm)], [p982, sdef342])).
+cnf(p251, plain, (get(int,int,sF12,sF22) = sF27 | ~spl68), inference(avatar_component_clause, [status(thm)], [sdef68])).
+cnf(p994_f0, plain, (tag_uni(sF27) = get(int,int,sF12,sF22) | ~spl68), inference(superposition, [status(thm)], [p251, c73])).
+cnf(p994, plain, (tag_uni(sF27) = sF27 | ~spl68), inference(demodulation, [status(thm)], [p994_f0, p251])).
+fof(sdef348, definition, (spl348 <=> (tag_uni(sF27) = sF27)), introduced(definition, [new_symbols(naming, [spl348])], [avatar_definition])).
+cnf(ssp351, plain, (~spl68 | spl348), inference(avatar_split_clause, [status(thm)], [p994, sdef348])).
+cnf(p115, plain, (t2tb(int_0) = sF1 | ~spl18), inference(avatar_component_clause, [status(thm)], [sdef18])).
+cnf(p1050, plain, (t2tb(int_0) = sF22 | ~spl62 | ~spl320), inference(superposition, [status(thm)], [p907, p231])).
+cnf(p1051, plain, (sF1 = sF22 | ~spl18 | ~spl62 | ~spl320), inference(demodulation, [status(thm)], [p115, p1050])).
+fof(sdef357, definition, (spl357 <=> (sF1 = sF22)), introduced(definition, [new_symbols(naming, [spl357])], [avatar_definition])).
+cnf(ssp365, plain, (~spl18 | ~spl62 | ~spl320 | spl357), inference(avatar_split_clause, [status(thm)], [p1051, sdef357])).
+cnf(p984, plain, (sF3 = sF13 | ~spl342), inference(avatar_component_clause, [status(thm)], [sdef342])).
+cnf(p1053, plain, (sF1 = sF22 | ~spl357), inference(avatar_component_clause, [status(thm)], [sdef357])).
+cnf(p1169, plain, (get(int,int,sF12,sF1) = sF27 | ~spl68 | ~spl357), inference(superposition, [status(thm)], [p1053, p251])).
+cnf(p1170, plain, (sF13 = sF27 | ~spl48 | ~spl68 | ~spl357), inference(demodulation, [status(thm)], [p179, p1169])).
+cnf(p1171, plain, (sF3 = sF27 | ~spl48 | ~spl68 | ~spl342 | ~spl357), inference(demodulation, [status(thm)], [p984, p1170])).
+cnf(ssp403, plain, (~spl48 | ~spl68 | ~spl342 | ~spl357 | spl384), inference(avatar_split_clause, [status(thm)], [p1171, sdef384])).
+cnf(c50, plain, ~int_less(int_0,X5) | ~int_less(X5,sk7) | ~int_less(tb2t(get(int,int,t2tb1(sk6),t2tb(X5))),X6) | ~int_less(X6,X5) | int_less(tb2t(get(int,int,t2tb1(sk5),get(int,int,t2tb1(sk6),t2tb(X5)))),tb2t(get(int,int,t2tb1(sk5),t2tb(X6)))), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p219, plain, ~int_less(int_0,X0) | ~int_less(X0,sk7) | ~int_less(tb2t(get(int,int,sF12,t2tb(X0))),X1) | ~int_less(X1,X0) | int_less(tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))),tb2t(get(int,int,sF9,t2tb(X1)))), inference(definition_folding, [status(thm)], [c50, vppi12, vppi9])).
+cnf(p220, plain, ~int_less(int_0,X0) | ~int_less(X0,X1) | sk7 != X1 | ~int_less(X2,X3) | tb2t(get(int,int,sF12,t2tb(X0))) != X2 | ~int_less(X3,X0) | int_less(X4,X5) | tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))) != X4 | tb2t(get(int,int,sF9,t2tb(X3))) != X5, inference(theory_flattening, [status(thm)], [p219, theory(arithmetic)])).
+cnf(p632, plain, ~int_less(int_0,X0) | ~int_less(X0,sk7) | ~int_less(X1,X2) | tb2t(get(int,int,sF12,t2tb(X0))) != X1 | ~int_less(X2,X0) | int_less(X3,X4) | tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))) != X3 | tb2t(get(int,int,sF9,t2tb(X2))) != X4, inference(gaussian_variable_elimination, [status(thm)], [p220, theory(arithmetic)])).
+cnf(p633, plain, ~int_less(int_0,X0) | ~int_less(X0,sk7) | ~int_less(tb2t(get(int,int,sF12,t2tb(X0))),X1) | ~int_less(X1,X0) | int_less(X2,X3) | tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))) != X2 | tb2t(get(int,int,sF9,t2tb(X1))) != X3, inference(gaussian_variable_elimination, [status(thm)], [p632, theory(arithmetic)])).
+cnf(p634, plain, ~int_less(int_0,X0) | ~int_less(X0,sk7) | ~int_less(tb2t(get(int,int,sF12,t2tb(X0))),X1) | ~int_less(X1,X0) | int_less(tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))),X2) | tb2t(get(int,int,sF9,t2tb(X1))) != X2, inference(gaussian_variable_elimination, [status(thm)], [p633, theory(arithmetic)])).
+cnf(p635, plain, ~int_less(int_0,X0) | ~int_less(X0,sk7) | ~int_less(tb2t(get(int,int,sF12,t2tb(X0))),X1) | ~int_less(X1,X0) | int_less(tb2t(get(int,int,sF9,get(int,int,sF12,t2tb(X0)))),tb2t(get(int,int,sF9,t2tb(X1)))), inference(gaussian_variable_elimination, [status(thm)], [p634, theory(arithmetic)])).
+cnf(p1194_f0, plain, (~int_less(int_0,sk8) | ~int_less(sk8,sk7) | ~int_less(tb2t(get(int,int,sF12,t2tb(sk8))),X0) | ~int_less(X0,sk8) | int_less(tb2t(get(int,int,sF9,get(int,int,sF12,sF22))),tb2t(get(int,int,sF9,t2tb(X0)))) | ~spl62), inference(superposition, [status(thm)], [p231, p635])).
+cnf(p1194, plain, (~int_less(int_0,sk8) | ~int_less(sk8,sk7) | ~int_less(tb2t(get(int,int,sF12,sF22)),X0) | ~int_less(X0,sk8) | int_less(tb2t(get(int,int,sF9,get(int,int,sF12,sF22))),tb2t(get(int,int,sF9,t2tb(X0)))) | ~spl62), inference(demodulation, [status(thm)], [p1194_f0, p231])).
+cnf(p1195, plain, (~int_less(int_0,sk8) | ~int_less(sk8,sk7) | ~int_less(tb2t(sF27),X0) | ~int_less(X0,sk8) | int_less(tb2t(get(int,int,sF9,sF27)),tb2t(get(int,int,sF9,t2tb(X0)))) | ~spl62 | ~spl68), inference(demodulation, [status(thm)], [p251, p1194])).
+cnf(p1196, plain, (~int_less(int_0,sk8) | ~int_less(sk8,sk7) | ~int_less(sF28,X0) | ~int_less(X0,sk8) | int_less(tb2t(get(int,int,sF9,sF27)),tb2t(get(int,int,sF9,t2tb(X0)))) | ~spl62 | ~spl68 | ~spl70), inference(demodulation, [status(thm)], [p255, p1195])).
+cnf(p1197, plain, (~int_less(int_0,sk8) | ~int_less(sF28,X0) | ~int_less(X0,sk8) | int_less(tb2t(get(int,int,sF9,sF27)),tb2t(get(int,int,sF9,t2tb(X0)))) | ~spl62 | ~spl68 | ~spl70), inference(resolution, [status(thm)], [p316, p1196])).
+fof(sdef387, definition, (spl387 <=> (! [X0] : (~int_less(sF28,X0) | ~int_less(X0,sk8) | int_less(tb2t(get(int,int,sF9,sF27)),tb2t(get(int,int,sF9,t2tb(X0))))))), introduced(definition, [new_symbols(naming, [spl387])], [avatar_definition])).
+cnf(ssp407, plain, (~spl62 | ~spl68 | ~spl70 | spl164 | spl387), inference(avatar_split_clause, [status(thm)], [p1197, sdef164, sdef387])).
+cnf(p996, plain, (tag_uni(sF27) = sF27 | ~spl348), inference(avatar_component_clause, [status(thm)], [sdef348])).
+cnf(p701, plain, (sF30 = tag_uni(sF27) | ~spl250), inference(avatar_component_clause, [status(thm)], [sdef250])).
+cnf(p1301, plain, (sF30 = sF27 | ~spl250 | ~spl348), inference(superposition, [status(thm)], [p996, p701])).
+fof(sdef396, definition, (spl396 <=> (sF30 = sF27)), introduced(definition, [new_symbols(naming, [spl396])], [avatar_definition])).
+cnf(ssp439, plain, (~spl250 | ~spl348 | spl396), inference(avatar_split_clause, [status(thm)], [p1301, sdef396])).
+cnf(p1303, plain, (sF30 = sF27 | ~spl396), inference(avatar_component_clause, [status(thm)], [sdef396])).
+cnf(p275, plain, (get(int,int,sF9,sF30) = sF31 | ~spl78), inference(avatar_component_clause, [status(thm)], [sdef78])).
+cnf(p1308, plain, (get(int,int,sF9,sF27) = sF31 | ~spl78 | ~spl396), inference(superposition, [status(thm)], [p1303, p275])).
+fof(sdef398, definition, (spl398 <=> (get(int,int,sF9,sF27) = sF31)), introduced(definition, [new_symbols(naming, [spl398])], [avatar_definition])).
+cnf(ssp443, plain, (~spl78 | ~spl396 | spl398), inference(avatar_split_clause, [status(thm)], [p1308, sdef398])).
+cnf(p933, plain, (int_sum(sk7,int_1) = sF8 | ~spl330), inference(avatar_component_clause, [status(thm)], [sdef330])).
+cnf(p340, plain, (~int_less(n,sF8) | ~spl106), inference(avatar_component_clause, [status(thm)], [sdef106])).
+cnf(p1581, plain, (~int_less(n,int_sum(sk7,int_1)) | ~spl106 | ~spl330), inference(superposition, [status(thm)], [p933, p340])).
+cnf(ssp520, plain, (~spl106 | ~spl330 | spl473), inference(avatar_split_clause, [status(thm)], [p1581, sdef473])).
+cnf(p225, plain, (f(sk7) = sF21 | ~spl60), inference(avatar_component_clause, [status(thm)], [sdef60])).
+fof(f13, axiom, (! [K] : ((int_less(int_0,K) & int_less(K,n)) => (~ (int_less(f(K),int_0)) & int_less(f(K),K)))), file('input', f_prop)).
+fof(f13_nnf, plain, ! [K] : (((~(int_less(int_0,K)) | ~(int_less(K,n))) | (~(int_less(f(K),int_0)) & int_less(f(K),K)))), inference(nnf_transformation, [status(thm)], [f13])).
+fof(f13_sk, plain, ! [K] : (((~(int_less(int_0,K)) | ~(int_less(K,n))) | (~(int_less(f(K),int_0)) & int_less(f(K),K)))), inference(skolemisation, [status(esa)], [f13_nnf])).
+cnf(c13, plain, ~int_less(int_0,X0) | ~int_less(X0,n) | ~int_less(f(X0),int_0), inference(cnf_transformation, [status(esa)], [f13_sk])).
+cnf(p15, plain, ~int_less(int_0,X0) | ~int_less(X0,X1) | n != X1 | ~int_less(X2,int_0) | f(X0) != X2, inference(theory_flattening, [status(thm)], [c13, theory(arithmetic)])).
+cnf(p1095, plain, ~int_less(int_0,X0) | ~int_less(X0,n) | ~int_less(X1,int_0) | f(X0) != X1, inference(gaussian_variable_elimination, [status(thm)], [p15, theory(arithmetic)])).
+cnf(p1096, plain, ~int_less(int_0,X0) | ~int_less(X0,n) | ~int_less(f(X0),int_0), inference(gaussian_variable_elimination, [status(thm)], [p1095, theory(arithmetic)])).
+cnf(p1765, plain, (~int_less(int_0,sk7) | ~int_less(sk7,n) | ~int_less(sF21,int_0) | ~spl60), inference(superposition, [status(thm)], [p225, p1096])).
+cnf(ssp574, plain, (~spl60 | spl118 | spl497 | spl499), inference(avatar_split_clause, [status(thm)], [p1765, sdef118, sdef497, sdef499])).
+cnf(c65, plain, int_less(sk12,sk7), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p72, plain, int_less(X0,X1) | sk12 != X0 | sk7 != X1, inference(theory_flattening, [status(thm)], [c65, theory(arithmetic)])).
+cnf(p332, plain, int_less(sk12,X0) | sk7 != X0, inference(gaussian_variable_elimination, [status(thm)], [p72, theory(arithmetic)])).
+cnf(p333, plain, int_less(sk12,sk7), inference(gaussian_variable_elimination, [status(thm)], [p332, theory(arithmetic)])).
+cnf(p659, plain, (tb2t(sF33) = sk12 | ~spl240), inference(avatar_component_clause, [status(thm)], [sdef240])).
+cnf(p770, plain, (tag_uni(sF33) = sF33 | ~spl278), inference(avatar_component_clause, [status(thm)], [sdef278])).
+cnf(c55, plain, ~int_less(sk8,X12) | ~int_less(X12,sk7) | int_less(tb2t(get(int,int,t2tb1(sk5),t2tb(sk8))),tb2t(get(int,int,t2tb1(sk5),t2tb(X12)))), inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p247, plain, ~int_less(sk8,X0) | ~int_less(X0,sk7) | int_less(sF24,tb2t(get(int,int,sF9,t2tb(X0)))), inference(definition_folding, [status(thm)], [c55, vppi9, vppi22, vppi23, vppi24])).
+cnf(p248, plain, ~int_less(X0,X1) | sk8 != X0 | ~int_less(X1,X2) | sk7 != X2 | int_less(X3,X4) | sF24 != X3 | tb2t(get(int,int,sF9,t2tb(X1))) != X4, inference(theory_flattening, [status(thm)], [p247, theory(arithmetic)])).
+cnf(p375, plain, ~int_less(sk8,X0) | ~int_less(X0,X1) | sk7 != X1 | int_less(X2,X3) | sF24 != X2 | tb2t(get(int,int,sF9,t2tb(X0))) != X3, inference(gaussian_variable_elimination, [status(thm)], [p248, theory(arithmetic)])).
+cnf(p376, plain, ~int_less(sk8,X0) | ~int_less(X0,sk7) | int_less(X1,X2) | sF24 != X1 | tb2t(get(int,int,sF9,t2tb(X0))) != X2, inference(gaussian_variable_elimination, [status(thm)], [p375, theory(arithmetic)])).
+cnf(p377, plain, ~int_less(sk8,X0) | ~int_less(X0,sk7) | int_less(sF24,X1) | tb2t(get(int,int,sF9,t2tb(X0))) != X1, inference(gaussian_variable_elimination, [status(thm)], [p376, theory(arithmetic)])).
+cnf(p378, plain, ~int_less(sk8,X0) | ~int_less(X0,sk7) | int_less(sF24,tb2t(get(int,int,sF9,t2tb(X0)))), inference(gaussian_variable_elimination, [status(thm)], [p377, theory(arithmetic)])).
+cnf(p674, plain, ~int_less(sk8,tb2t(X0)) | ~int_less(tb2t(X0),sk7) | int_less(sF24,tb2t(get(int,int,sF9,tag_uni(X0)))), inference(superposition, [status(thm)], [c11, p378])).
+cnf(p2494, plain, (~int_less(sk8,tb2t(sF33)) | ~int_less(tb2t(sF33),sk7) | int_less(sF24,tb2t(get(int,int,sF9,sF33))) | ~spl278), inference(superposition, [status(thm)], [p770, p674])).
+cnf(p2495, plain, (~int_less(sk8,tb2t(sF33)) | ~int_less(tb2t(sF33),sk7) | int_less(sF24,tb2t(sF34)) | ~spl84 | ~spl278), inference(demodulation, [status(thm)], [p287, p2494])).
+cnf(p2496, plain, (~int_less(sk8,tb2t(sF33)) | ~int_less(tb2t(sF33),sk7) | int_less(sF24,sF35) | ~spl84 | ~spl86 | ~spl278), inference(demodulation, [status(thm)], [p291, p2495])).
+cnf(p2497, plain, (~int_less(sk8,sk12) | ~int_less(sk12,sk7) | int_less(sF24,sF35) | ~spl84 | ~spl86 | ~spl240 | ~spl278), inference(demodulation, [status(thm)], [p659, p2496])).
+cnf(p2498, plain, (~int_less(sk8,sk12) | int_less(sF24,sF35) | ~spl84 | ~spl86 | ~spl240 | ~spl278), inference(resolution, [status(thm)], [p333, p2497])).
+cnf(ssp696, plain, (~spl84 | ~spl86 | ~spl240 | ~spl278 | spl220 | spl521), inference(avatar_split_clause, [status(thm)], [p2498, sdef220, sdef521])).
+cnf(p279, plain, (tb2t(sF31) = sF32 | ~spl80), inference(avatar_component_clause, [status(thm)], [sdef80])).
+cnf(p1310, plain, (get(int,int,sF9,sF27) = sF31 | ~spl398), inference(avatar_component_clause, [status(thm)], [sdef398])).
+cnf(p523, plain, (tb2t(get(int,int,sF9,sF22)) = int_sum(tb2t(get(int,int,sF9,get(int,int,sF12,sF22))),int_1) | ~spl180), inference(avatar_component_clause, [status(thm)], [sdef180])).
+cnf(p2785, plain, (tb2t(get(int,int,sF9,sF22)) = int_sum(tb2t(get(int,int,sF9,sF27)),int_1) | ~spl68 | ~spl180), inference(superposition, [status(thm)], [p251, p523])).
+cnf(p2786, plain, (tb2t(sF23) = int_sum(tb2t(get(int,int,sF9,sF27)),int_1) | ~spl64 | ~spl68 | ~spl180), inference(demodulation, [status(thm)], [p235, p2785])).
+cnf(p2787, plain, (sF24 = int_sum(tb2t(get(int,int,sF9,sF27)),int_1) | ~spl64 | ~spl66 | ~spl68 | ~spl180), inference(demodulation, [status(thm)], [p239, p2786])).
+cnf(p2788, plain, (sF24 = int_sum(tb2t(sF31),int_1) | ~spl64 | ~spl66 | ~spl68 | ~spl180 | ~spl398), inference(demodulation, [status(thm)], [p1310, p2787])).
+cnf(p2789, plain, (sF24 = int_sum(sF32,int_1) | ~spl64 | ~spl66 | ~spl68 | ~spl80 | ~spl180 | ~spl398), inference(demodulation, [status(thm)], [p279, p2788])).
+cnf(ssp761, plain, (~spl64 | ~spl66 | ~spl68 | ~spl80 | ~spl180 | ~spl398 | spl643), inference(avatar_split_clause, [status(thm)], [p2789, sdef643])).
+cnf(p1198, plain, (~int_less(sF28,X0) | ~int_less(X0,sk8) | int_less(tb2t(get(int,int,sF9,sF27)),tb2t(get(int,int,sF9,t2tb(X0)))) | ~spl387), inference(avatar_component_clause, [status(thm)], [sdef387])).
+cnf(p2957, plain, (~int_less(sF28,sk12) | ~int_less(sk12,sk8) | int_less(tb2t(get(int,int,sF9,sF27)),tb2t(get(int,int,sF9,sF33))) | ~spl82 | ~spl387), inference(superposition, [status(thm)], [p283, p1198])).
+cnf(p2958, plain, (~int_less(sF28,sk12) | ~int_less(sk12,sk8) | int_less(tb2t(get(int,int,sF9,sF27)),tb2t(sF34)) | ~spl82 | ~spl84 | ~spl387), inference(demodulation, [status(thm)], [p287, p2957])).
+cnf(p2959, plain, (~int_less(sF28,sk12) | ~int_less(sk12,sk8) | int_less(tb2t(get(int,int,sF9,sF27)),sF35) | ~spl82 | ~spl84 | ~spl86 | ~spl387), inference(demodulation, [status(thm)], [p291, p2958])).
+cnf(p2960, plain, (~int_less(sF28,sk12) | ~int_less(sk12,sk8) | int_less(tb2t(sF31),sF35) | ~spl82 | ~spl84 | ~spl86 | ~spl387 | ~spl398), inference(demodulation, [status(thm)], [p1310, p2959])).
+cnf(p2961, plain, (~int_less(sF28,sk12) | ~int_less(sk12,sk8) | int_less(sF32,sF35) | ~spl80 | ~spl82 | ~spl84 | ~spl86 | ~spl387 | ~spl398), inference(demodulation, [status(thm)], [p279, p2960])).
+cnf(p2962, plain, (~int_less(sF28,sk12) | ~int_less(sk12,sk8) | ~spl80 | ~spl82 | ~spl84 | ~spl86 | ~spl387 | ~spl398), inference(resolution, [status(thm)], [p363, p2961])).
+cnf(ssp798, plain, (~spl80 | ~spl82 | ~spl84 | ~spl86 | ~spl387 | ~spl398 | spl103 | spl673), inference(avatar_split_clause, [status(thm)], [p2962, sdef103, sdef673])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp18, ssp22, ssp48, ssp50, ssp52, ssp60, ssp62, ssp64, ssp66, ssp68, ssp70, ssp74, ssp76, ssp78, ssp80, ssp82, ssp84, ssp86, ssp94, ssp96, ssp102, ssp106, ssp114, ssp116, ssp170, ssp172, ssp175, ssp215, ssp223, ssp236, ssp242, ssp271, ssp322, ssp332, ssp345, ssp351, ssp365, ssp403, ssp407, ssp439, ssp443, ssp520, ssp574, ssp696, ssp761, ssp798, sct51, sct62, sct177, sct256, sct260, sct270, sct371, sct376])).
+% SZS output end Proof for input

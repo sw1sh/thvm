@@ -2912,7 +2912,7 @@ fn void       fol_arith_truncate(u32 end);
 fn void       fol_arith_num(u32 lab, const FolArNum *x);
 fn void       fol_arith_op(u32 lab, int s, FolArOp op);
 fn void       fol_arith_set_hooks(const FolArHooks *hooks);
-fn void       fol_arith_order(u32 *prec, u32 n_labels);
+fn void       fol_arith_order(u32 *prec, u32 n_labels, u8 exact);
 fn u8         fol_arith_pred(Term atom);
 fn u8         fol_arith_on(void);
 // The clause with interpreted subterms evaluated and decided literals
@@ -2924,6 +2924,9 @@ fn FolClause *fol_arith_simplify(const FolClause *c, u8 *taut);
 fn FolClause *fol_arith_gve(const FolClause *c);
 fn FolClause *fol_arith_polyeval(const FolClause *c);
 fn FolClause *fol_arith_norm_ineq(const FolClause *c);
+// Vampire's evaluation=simple in one step, after its inequality
+// normalization when norm is set; NULL and *taut as fol_arith_simplify.
+fn FolClause *fol_arith_evaluate(const FolClause *c, u8 norm, u8 *taut);
 // Whether fol_arith_refute reads ground literal l: 2 for a comparison or
 // an equation of arithmetic, 1 for an equation of two other terms (read
 // only with arithmetic that holds them), 0 otherwise.
@@ -3621,6 +3624,8 @@ typedef struct {
   u32         n_split, cap_split;
   u32        *split_slot;    // (pos, neg) -> split event + 1
   u32         split_slot_cap;
+  u8         *vav_seen;      // by set id, SAT clauses that need no repeat (cnf_vav_seen)
+  u32         cap_vav_seen;
   u32        *refut_mask;    // SAT refutation clauses ~(/\A), set ids,
   u32        *refut_id;      //   one per conditional empty clause (its id)
   u32         n_refut, cap_refut;
@@ -3684,13 +3689,15 @@ typedef struct {
   u32        *ar_units;
   u32         n_ar_units, cap_ar_units;
   u8          thi_mode;
-  u8          ev_mode;      // 0 simple, 1 force, 2 cautious, 3 cautious with reduction
+  u8          ev_mode;      // 0 simple, 1 force, 2 cautious, 3 cautious with reduction, FOL_EV_OFF
   u8          theory_flattening;
   u8          canc;         // 0 off, 1 force, 2 cautious
   u8          gve;          // 0 native, 1 force, 2 cautious, 3 off
   u8          ev_offset;
   u8          ev_keep;
   u8          norm_ineq;    // 1 normalize, 2 also fold normalized input comparisons
+  u8          ev_exact;     // arithmetic simplifies as Vampire's options say and no further
+  u8          keep_vars;    // a simplification leaves the variables' numbers alone (cnf_settle_vars)
   u8          uwa_unit;
   u8          uwa_sup;
   u8          smt_on;        // 1 arithmetic of model units, 2 fol_smt_check on each model
@@ -3707,8 +3714,11 @@ typedef struct {
   u32         smt_conflicts;
 } CnfState;
 
-// The goal marks of cgoal, and the mark that is none.
-enum { CNF_GOAL = 3u, CNF_MAIN_AXIOM = 4u };
+// The goal marks of cgoal, and the marks that are none: an axiom of the
+// problem file itself, and an input clause that a theory translation added.
+enum { CNF_GOAL = 3u, CNF_MAIN_AXIOM = 4u, CNF_THEORY_AXIOM = 8u };
+enum { FOL_EV_OFF = 4u };
+
 
 static inline u8 cnf_goal(const CnfState *s, u32 id) {
   return s->cgoal[id] & CNF_GOAL;
@@ -3808,9 +3818,10 @@ fn void      cnf_set_vavatar (CnfState *s, const char *spec);
 // literals connect iff they share a variable; ground literals are
 // singleton components).  Fills comp_of[i] (when non-NULL, size
 // n_lits) with dense component labels in first-occurrence order and
-// returns the component count.  Unsplittable shapes (>= 64 distinct
-// variables) report 1.
-fn u32       fol_components  (const FolClause *c, u8 *comp_of);
+// returns the component count.  Terms too deep, or variables past
+// FOL_MAX_VAR, report 1.  order (when non-NULL) gets the literals group
+// by group as Vampire lists them.
+fn u32       fol_components  (const FolClause *c, u8 *comp_of, u8 *order);
 
 // Retain backward-subsumed / backward-demodulated clauses in a
 // corpse[] array (keyed by clause id) instead of freeing them, so a

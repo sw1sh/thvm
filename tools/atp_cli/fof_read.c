@@ -116,7 +116,18 @@ static void pc_sym_reset(void) {
 static char **g_te_native_eq = NULL;
 static int    g_te_native_neq = 0;
 
+// The symbols of a typed problem in Vampire's order, for the lanes that
+// read it as Vampire does: tp_fof_load numbers them first.
+static char **g_te_order = NULL;
+static int    g_te_norder = 0;
+
 static void tff_native_reset(void) {
+  for (int i = 0; i < g_te_norder; i++) {
+    free(g_te_order[i]);
+  }
+  free(g_te_order);
+  g_te_order = NULL;
+  g_te_norder = 0;
   for (int i = 0; i < g_te_native_neq; i++) {
     free(g_te_native_eq[i]);
   }

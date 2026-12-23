@@ -108,6 +108,24 @@ class Follow(unittest.TestCase):
             self.assertIn("sos=3", keys(options))
         self.assertFalse([k for k in keys("sosts=on") if k.startswith("sos=") and k != "sos=0"])
 
+    def test_arithmetic(self):
+        def keys(options):
+            return vstrat.spec(vstrat.follow(decode(f"dis+10_1_{options}_10"))).split(",")
+
+        self.assertIn("smt=2", keys("sas=z3"))
+        self.assertFalse([k for k in keys("sas=minisat") if k.startswith("smt=")])
+        self.assertIn("ev=4", keys("ev=off"))
+        self.assertIn("ev=1", keys("ev=force"))
+        self.assertIn("sos=4", keys("sos=theory"))
+        self.assertIn("sos=5", keys("sos=theory:sosts=on"))
+        self.assertNotIn("smt=2", vstrat.spec(decode("dis+10_1_sas=z3_10")).split(","))
+
+    def test_no_literal_limit(self):
+        strategy = decode("dis+10_1_10")
+        self.assertIn("max_lits=255", vstrat.spec(vstrat.follow(strategy)).split(","))
+        self.assertNotIn("max_lits", vstrat.spec(strategy))
+        self.assertIn(".max_lits = 255", vstrat.cinit("check", vstrat.follow(strategy)))
+
     def test_inputs_split_on_their_entry_turn(self):
         for strategy in ("dis+10_1024_10", "lrs+10_1_10", "lrs+10_1_sac=on_10", "ott+10_1_av=off_10"):
             self.assertIn("split_entry=1", vstrat.spec(vstrat.follow(decode(strategy))).split(","))

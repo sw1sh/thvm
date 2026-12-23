@@ -222,7 +222,7 @@ static u64 cnf_fsd_key(const FolClause *c) {
 }
 
 static void cnf_fsd_activate(CnfState *s, u32 id) {
-  if (!s->fsd || !s->idx_on) {
+  if (!s->fsd || !s->idx_on || s->clauses[id] == NULL) {
     return;
   }
   u64 key = cnf_fsd_key(s->clauses[id]);

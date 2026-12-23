@@ -421,8 +421,13 @@ static I10Form *ta_conn(int conn, I10Form *a, I10Form *b) {
   }
 }
 
+// Set while the input is read for a lane that follows Vampire's search:
+// ta_rw then only spells the operations as Shell/InterpretedNormalizer.cpp
+// does, and leaves every value to the search's evaluation.
+static int g_ta_as_written = 0;
+
 static I10Form *ta_lit(I10Term *l, int neg, I10Term *r) {
-  if (ta_num_of(l) != NULL && ta_num_of(r) != NULL) {
+  if (!g_ta_as_written && ta_num_of(l) != NULL && ta_num_of(r) != NULL) {
     return ta_truth((l->fun == r->fun) != neg);
   }
   return i10_flit(i10_lit(neg, i10_atom(1, l, r)));
@@ -464,7 +469,7 @@ static const char *ta_rw_args(const I10Term *t, I10Term ***args, int *ground) {
 
 static I10Term *ta_apply_function(int op, int s, I10Term **args, int n, int ground) {
   TaNum v[2], r;
-  if (ground) {
+  if (ground && !g_ta_as_written) {
     for (int i = 0; i < n; i++) {
       v[i] = *ta_num_of(args[i]);
     }
@@ -475,7 +480,7 @@ static I10Term *ta_apply_function(int op, int s, I10Term **args, int n, int grou
   int res = ta_op_res(op, s);
   switch (op) {
     case TA_DIFF: {
-      const TaNum *b = ta_num_of(args[1]);
+      const TaNum *b = g_ta_as_written ? NULL : ta_num_of(args[1]);
       TaNum nb;
       I10Term *k[2] = {args[0], NULL};
       k[1] = (b != NULL && ta_eval(TA_NEG, s, b, &nb)) ? ta_num_term(&nb)
@@ -488,6 +493,13 @@ static I10Term *ta_apply_function(int op, int s, I10Term **args, int n, int grou
     case TA_ROUND:
       // Rounding an integer is the identity.
       return (s == TA_INT) ? args[0] : ta_op_term(s, op, args, 1);
+    case TA_QT:
+    case TA_QF:
+      if (g_ta_as_written && s != TA_INT) {
+        I10Term *q = ta_op_term(s, TA_QUOT, args, 2);
+        return ta_op_term(s, (op == TA_QT) ? TA_TRUNC : TA_FLOOR, &q, 1);
+      }
+      return ta_op_term(s, op, args, n);
     case TA_TOINT:
     case TA_TORAT:
     case TA_TOREAL:
@@ -536,7 +548,7 @@ static I10Form *ta_apply_predicate(int op, int s, I10Term **args, int n, int gro
     return (ks.n == 0) ? i10_ftrue() : (ks.n == 1) ? (I10Form *)ks.v[0]
                                                   : i10_flist(I10F_AND, (I10Form **)ks.v, ks.n);
   }
-  if (ground) {
+  if (ground && !g_ta_as_written) {
     TaNum v[2];
     for (int i = 0; i < n; i++) {
       v[i] = *ta_num_of(args[i]);
@@ -592,6 +604,23 @@ static I10Form *ta_rw_lit(const I10Form *lf) {
 
 // f rewritten, sharing the subformulas that do not change.
 static I10Form *ta_rw(const I10Form *f) {
+  if (g_ta_as_written && f->kind != I10F_LIT) {
+    // Vampire folds truth constants after SInE has counted the symbols.
+    I10Form *g = NULL;
+    for (int i = 0; i < f->n; i++) {
+      I10Form *k = ta_rw(f->k[i]);
+      if (k != f->k[i] && g == NULL) {
+        g = (I10Form *)i10_alloc(sizeof *g);
+        *g = *f;
+        g->k = (I10Form **)i10_alloc((size_t)f->n * sizeof *g->k);
+        memcpy(g->k, f->k, (size_t)f->n * sizeof *g->k);
+      }
+      if (g != NULL) {
+        g->k[i] = k;
+      }
+    }
+    return g != NULL ? g : (I10Form *)f;
+  }
   switch (f->kind) {
     case I10F_LIT:
       return ta_rw_lit(f);
@@ -1510,15 +1539,19 @@ static const char *ta_guard_schema(TpBuf *body, const char *text, const char *ta
 }
 
 // Arithmetic theory axiom mode: 0 = all (default), 1 = order/successor only,
-// 2 = none (ground evaluation only, Vampire -tha off).
+// 2 = none (ground evaluation only, Vampire -tha off). From TFA_AS_WRITTEN
+// on, the input is read as Vampire reads it, with its theory clauses under
+// theory_axioms=on, some and off.
+enum { TFA_AS_WRITTEN = 3, TFA_AS_WRITTEN_SOME, TFA_AS_WRITTEN_NONE };
 static int g_tfa_axiom_mode = 0;
+static int g_ta_mode = 0;   // the mode of the translation under way (te_run)
 
 static int ta_axiom_mode(void) {
 #ifndef THVM_TPTP_EMBEDDED
   const char *e = getenv("THVM_TFA_AXIOMS");
   if (e != NULL && e[0] != '\0') {
     int v = atoi(e);
-    if (v >= 0 && v <= 2) {
+    if (v >= 0 && v <= TFA_AS_WRITTEN_NONE) {
       return v;
     }
   }
@@ -1526,8 +1559,73 @@ static int ta_axiom_mode(void) {
   return g_tfa_axiom_mode;
 }
 
+// The text of theory axiom ax over sort s, its symbols filled in.
+static void ta_put_axiom(TpBuf *b, int s, const TaAxiom *ax, const TeArithmeticDomains *domains) {
+  TpBuf body = {0};
+  tp_buf_put(&body, "", 0);
+  const char *text = ax->text;
+  if (domains != NULL && domains->tag != NULL) {
+    text = ta_guard_schema(&body, text, domains->tag, domains->type[s]);
+  }
+  for (const char *p = text; *p != '\0';) {
+    if (*p != '{') {
+      tp_buf_put(&body, p, 1);
+      p++;
+      continue;
+    }
+    const char *e = strchr(p, '}');
+    size_t kl = (size_t)(e - p - 1);
+    const char *nm = NULL;
+    if (kl == 1 && (p[1] == '0' || p[1] == '1')) {
+      nm = ta_name_num(s, p[1] - '0');
+    }
+    for (size_t k = 0; nm == NULL && k < sizeof k_ta_keys / sizeof k_ta_keys[0]; k++) {
+      if (strlen(k_ta_keys[k].key) == kl && strncmp(k_ta_keys[k].key, p + 1, kl) == 0) {
+        nm = ta_name_op(s, k_ta_keys[k].op);
+      }
+    }
+    tp_buf_put(&body, nm, strlen(nm));
+    p = e + 1;
+  }
+  if (domains != NULL && domains->tag != NULL) {
+    tp_buf_put(&body, "))", 2);
+  }
+  ta_put_record(b, i10_fmt("%s_%s", k_ta_word[s], ax->name), body.s);
+  free(body.s);
+}
+
+// Vampire pushes each theory clause in front of the units, so the last one
+// added is the first unit of the problem.
+static void ta_put_vampire_axioms(TpBuf *b) {
+  int mode = g_ta_mode;
+  for (int s = TA_NSORTS - 1; s >= 0 && mode != TFA_AS_WRITTEN_NONE; s--) {
+    const int *h = g_ta_has[s];
+    int integer = s == TA_INT;
+    int div = integer && (h[TA_QE] || h[TA_RE] || h[TA_ABS]);
+    int quot = !integer && h[TA_QUOT];
+    int rounds = !integer && (h[TA_FLOOR] || h[TA_CEIL] || h[TA_TRUNC] || h[TA_ROUND]);
+    int need[TA_VNEED_COUNT] = {
+      [TA_VNEED_GROUP] = h[TA_SUM] || h[TA_NEG] || h[TA_LESS] || h[TA_PROD] || quot || rounds || div,
+      [TA_VNEED_MUL] = h[TA_PROD] || quot || div || (s == TA_RAT && h[TA_ROUND]),
+      [TA_VNEED_ABS] = div,
+      [TA_VNEED_DIV] = div,
+      [TA_VNEED_QUOT] = quot,
+      [TA_VNEED_FLOOR] = !integer && (h[TA_FLOOR] || h[TA_ROUND]),
+      [TA_VNEED_CEIL] = !integer && (h[TA_CEIL] || h[TA_ROUND]),
+      [TA_VNEED_TRUNC] = !integer && h[TA_TRUNC],
+    };
+    need[TA_VNEED_INT] = integer && need[TA_VNEED_GROUP];
+    for (int i = (int)(sizeof k_ta_vampire_axioms / sizeof k_ta_vampire_axioms[0]) - 1; i >= 0; i--) {
+      const TaVampireAxiom *ax = &k_ta_vampire_axioms[i];
+      if (need[ax->axiom.need] && (mode == TFA_AS_WRITTEN || ax->cheap)) {
+        ta_put_axiom(b, s, &ax->axiom, NULL);
+      }
+    }
+  }
+}
+
 static void ta_put_axioms(TpBuf *b, int s, const TeArithmeticDomains *domains) {
-  int mode = ta_axiom_mode();
+  int mode = g_ta_mode;
   if (mode == 2) {
     return;
   }
@@ -1554,37 +1652,7 @@ static void ta_put_axioms(TpBuf *b, int s, const TeArithmeticDomains *domains) {
     if (!need[ax->need]) {
       continue;
     }
-    TpBuf body = {0};
-    tp_buf_put(&body, "", 0);
-    const char *text = ax->text;
-    if (domains->tag != NULL) {
-      text = ta_guard_schema(&body, text, domains->tag, domains->type[s]);
-    }
-    for (const char *p = text; *p != '\0';) {
-      if (*p != '{') {
-        tp_buf_put(&body, p, 1);
-        p++;
-        continue;
-      }
-      const char *e = strchr(p, '}');
-      size_t kl = (size_t)(e - p - 1);
-      const char *nm = NULL;
-      if (kl == 1 && (p[1] == '0' || p[1] == '1')) {
-        nm = ta_name_num(s, p[1] - '0');
-      }
-      for (size_t k = 0; nm == NULL && k < sizeof k_ta_keys / sizeof k_ta_keys[0]; k++) {
-        if (strlen(k_ta_keys[k].key) == kl && strncmp(k_ta_keys[k].key, p + 1, kl) == 0) {
-          nm = ta_name_op(s, k_ta_keys[k].op);
-        }
-      }
-      tp_buf_put(&body, nm, strlen(nm));
-      p = e + 1;
-    }
-    if (domains->tag != NULL) {
-      tp_buf_put(&body, "))", 2);
-    }
-    ta_put_record(b, i10_fmt("%s_%s", k_ta_word[s], ax->name), body.s);
-    free(body.s);
+    ta_put_axiom(b, s, ax, domains);
   }
 }
 
@@ -2587,6 +2655,13 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   // Keep abstract subterms available to demodulation with simple evaluation
   // (Vampire Shell/Options.cpp:1417-1425). Ground folding still runs.
   int simple = relevance.tfa_simple && !g_cli_tf1 && !g_cli_thf;
+  if (g_ta_as_written && g_cli_tfa) {
+    for (int i = 0; i < g_i10_inputs.n; i++) {
+      I10Input *in = (I10Input *)g_i10_inputs.v[i];
+      in->f = ta_rw(in->f);
+    }
+    return;
+  }
   if (g_cli_tfa && !g_cli_tf1 && !g_cli_thf && !g_cli_relevance_pruned && keep == NULL) {
     g_cli_tfa_trivial_sat = ta_find_countermodel();
   }
@@ -2616,12 +2691,33 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   }
 }
 
+// Vampire numbers a symbol at its declaration, a numeral or operation where
+// the parser first builds it (Parse/TPTP.cpp), as ta_scan_form meets them.
+static void te_symbol_order(void) {
+  g_te_order = (char **)calloc((size_t)g_te_syms.n + 1u, sizeof(char *));
+  for (int i = 0; g_te_order != NULL && i < g_te_syms.n; i++) {
+    TpBuf b = {0};
+    te_put_name(&b, ((const TeSym *)g_te_syms.v[i])->name, 0);
+    char *name = strndup(b.s, b.n);
+    free(b.s);
+    if (name == NULL) {
+      return;
+    }
+    g_te_order[g_te_norder++] = name;
+  }
+}
+
 // Out of line, so that none of its locals lives in tff_erase's frame across
 // the setjmp there.
 __attribute__((noinline)) static void te_run(const char *text, FofRelevance relevance,
                                             int *projection_count) {
   g_te_text = tp_name_hash(text, strlen(text));
   i10_parse_text(text, g_cli_probpath, NULL, 0);
+  g_ta_mode = ta_axiom_mode();
+  if (g_ta_mode >= TFA_AS_WRITTEN && (g_i10_tf1 || g_cli_thf)) {
+    g_ta_mode -= TFA_AS_WRITTEN;
+  }
+  g_ta_as_written = g_ta_mode >= TFA_AS_WRITTEN;
   TeArithmeticDomains domains = {0};
   if (g_i10_tf1) {
     tf1_run(relevance, &domains);
@@ -2673,12 +2769,16 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   }
   tp_buf_put(&g_te_out, "", 0);
   w.out = &g_te_out;
+  if (g_ta_as_written) {
+    te_symbol_order();
+    ta_put_vampire_axioms(&g_te_out);
+  }
   int iff = g_cli_tf1 || g_cli_thf ? 0 : relevance.tfa_iff;
   I10StrMap uses = iff == 2 ? te_iff_uses() : (I10StrMap){0};
   u32 emitted = 0;
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
-    if (!in->conj && i10_is_true(in->f)) {
+    if (!in->conj && i10_is_true(in->f) && !g_ta_as_written) {
       continue;
     }
     emitted++;
@@ -2702,10 +2802,10 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
     te_walk(&w, te_iff_form(in, iff, &uses));
     tp_buf_put(&g_te_out, ").\n", 3);
   }
-  for (int s = 0; s < TA_NSORTS; s++) {
+  for (int s = 0; s < TA_NSORTS && !g_ta_as_written; s++) {
     if (g_ta_theory[s] || domains.type[s] != NULL) {
       ta_put_axioms(&g_te_out, s, &domains);
-      if (ta_axiom_mode() == 0) {
+      if (g_ta_mode == 0) {
         ta_put_facts(&g_te_out, s);
       } else {
         ta_put_distinct_facts(&g_te_out, s);

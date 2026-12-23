@@ -169,6 +169,9 @@ def h_sos(v, c):
     if v == "all":
         c["sos"] = 3
         return "ok", ""
+    if v == "theory":
+        c["sos"] = 4
+        return "ok", ""
     if v == "off":
         return "same", ""
     return "unsup", "set of support " + v
@@ -616,7 +619,7 @@ def h_tha(v, c):
 
 
 def h_ev(v, c):
-    modes = {"force": 1, "cautious": 2}
+    modes = {"force": 1, "cautious": 2, "off": 4}
     if v == "simple":
         c.pop("ev", None)
         return "same", ""
@@ -940,8 +943,8 @@ def to_cfg(st, opts):
         else:
             c.pop("_fsine_params")
         c.pop("fsine_param", None)
-    if c.pop("_sosts", 0) and c["sos"] == 2:
-        c["sos"] = 3
+    if c.pop("_sosts", 0) and c["sos"] in (2, 4):
+        c["sos"] += 1
     return c, rows
 
 
@@ -964,7 +967,7 @@ def spec(c):
     keys = ["select", "lsd", "lma", "avatar", "sac", "lrs", "lftc", "lrs_joint", "lrs_weight_only", "lrs_admission",
             "lrs_retroactive", "sp", "spb", "s2a", "s2a_formula", "s2pl", "s2agt",
             "slsq", "sup", "discount", "cnf", "nm",
-            "goal_tier", "sine", "lpo", "fsr", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
+            "goal_tier", "sine", "lpo", "max_lits", "fsr", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
             "rev_pol", "kws", "kmz", "age_depth", "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10",
             "input_eq_resolution", "sos", "unfold_defs", "updr_off", "tgt", "vq", "vorder", "hyp_assume", "otter_fd",
             "otter_fsr", "split_entry", "lcm", "drc", "prc", "doe", "bs_off",
@@ -1012,6 +1015,8 @@ def follow(c):
     # Vampire's clausifier in Vampire's order, naming=8 unless set.
     c["cnf"] = c.get("cnf", 2) + 2
     c.setdefault("nm", 8)
+    # Vampire's clauses have no literal limit.
+    c.setdefault("max_lits", 255)
     if c.get("unfold_defs"):
         c["unfold_defs"], c["vpp.fde"] = 0, 1
     if not c.get("updr_off"):
@@ -1211,7 +1216,8 @@ def cinit(name, c):
           "REVERSE_WEIGHTED_FREQUENCY"]
     kws = ["CONSTANT", "ARITY", "INV_ARITY", "ARITY_SQUARED", "PRECEDENCE", "INV_PRECEDENCE",
            "FREQUENCY", "INV_FREQUENCY", "INV_ARITY_SQUARED"]
-    sos = {2: "FOF_SOS_ACTIVE_AXIOMS", 3: "FOF_SOS_ACTIVE_ALL"}
+    sos = {2: "FOF_SOS_ACTIVE_AXIOMS", 3: "FOF_SOS_ACTIVE_ALL",
+           4: "FOF_SOS_ACTIVE_THEORY", 5: "FOF_SOS_ACTIVE_THEORY_ALL"}
     f = ['.name = "%s"' % name, ".select = CNF_SELECT_%s" % sel[c["select"]],
          ".avatar = %d" % c["avatar"], ".sup = %d" % c.get("sup", 1),
          ".discount = %d" % c["discount"]]
@@ -1240,7 +1246,7 @@ def cinit(name, c):
             f.append(".%s = %d" % (k, c[k]))
     if c.get("gtgl") == 0:
         f.append(".gtgl_explicit = 1")
-    for k in ("cnf", "nm"):
+    for k in ("cnf", "nm", "max_lits"):
         if k in c:
             f.append(".%s = %d" % (k, c[k]))
     vpp = [".%s = %d" % (k, c["vpp." + k]) for k in ("tgt", "gsp", "ins", "fde", "updr", "erd", "ss", "sd", "sgt")

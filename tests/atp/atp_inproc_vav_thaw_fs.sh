@@ -38,8 +38,8 @@ run disabled ',vav_thaw_fs=0'
 cmp "$stage/ordinary.search" "$stage/disabled.search"
 cmp "$stage/ordinary.proof" "$stage/disabled.proof"
 run enabled ',vav_thaw_fs=1'
-grep -Fq '[TG] fsr-park: id:13 side:6 step:1' "$stage/enabled.search"
-grep -Fq '[TG] fsr-park: id:15 side:6 step:1' "$stage/enabled.search"
+grep -Fq '[TG] park: id:13 side:6 step:1' "$stage/enabled.search"
+grep -Fq '[TG] park: id:15 side:6 step:1' "$stage/enabled.search"
 grep -Fq '[TG] thaw-subsumed: id:15 side:13 step:2' "$stage/enabled.search"
 grep -Fv '[TG] thaw-subsumed:' "$stage/enabled.search" | cmp - "$stage/ordinary.search"
 cmp "$stage/ordinary.proof" "$stage/enabled.proof"

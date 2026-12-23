@@ -100,17 +100,17 @@ cnf(p1327_f0, plain, int_less(int_0,int_0) | sum2(X0,X1,int_sum(X1,int_1)) = int
 cnf(p1327_f1, plain, int_less(int_0,int_0) | sum2(X0,X1,int_sum(X1,int_1)) = int_sum(tb2t(get(int,int,t2tb1(X0),t2tb(X1))),int_0), inference(demodulation, [status(thm)], [p1327_f0, p392])).
 cnf(p1327, plain, int_less(int_0,int_0) | sum2(X0,X1,int_sum(X1,int_1)) = int_sum(int_0,tb2t(get(int,int,t2tb1(X0),t2tb(X1)))), inference(demodulation, [status(thm)], [p1327_f1, c121])).
 cnf(p1328, plain, sum2(X0,X1,int_sum(X1,int_1)) = tb2t(get(int,int,t2tb1(X0),t2tb(X1))), inference(evaluation, [status(thm)], [p1327, theory(arithmetic)])).
-cnf(p3229_f0, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(int_sum(sk12,int_neg(sk13)),sk12)),int_sum(int_1,sk12)), inference(superposition, [status(thm)], [p368, p357])).
-cnf(p3229_f1, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3229_f0, c121])).
-cnf(p3229_f2, plain, sum2(sk17,sk12,int_sum(sk12,int_1)) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3229_f1, p1328])).
-cnf(p3229, plain, sum2(sk17,sk12,int_sum(int_1,sk12)) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3229_f2, c121])).
-cnf(p2998, plain, get2(int,mk_array1(int,X0,t2tb1(X1)),X2) = get(int,int,t2tb1(X1),t2tb(X2)), inference(superposition, [status(thm)], [p439, c52])).
-cnf(p3230_f0, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) != tb2t(get2(int,mk_array1(int,sk16,t2tb1(sk17)),sk12)) | ~spl7), inference(demodulation, [status(thm)], [p1578, p3229])).
-cnf(p3230_f1, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) != tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) | ~spl7), inference(demodulation, [status(thm)], [p3230_f0, p2998])).
-cnf(p3230_f2, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) != sum2(sk17,sk12,int_sum(sk12,int_1)) | ~spl7), inference(demodulation, [status(thm)], [p3230_f1, p1328])).
-cnf(p3230, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) != sum2(sk17,sk12,int_sum(int_1,sk12)) | ~spl7), inference(demodulation, [status(thm)], [p3230_f2, c121])).
-cnf(p3231, plain, ($false | ~spl7), inference(equality_resolution, [status(thm)], [p3230])).
-cnf(sct35, plain, (~spl7), inference(avatar_contradiction_clause, [status(thm)], [p3231])).
+cnf(p3238_f0, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(int_sum(sk12,int_neg(sk13)),sk12)),int_sum(int_1,sk12)), inference(superposition, [status(thm)], [p368, p357])).
+cnf(p3238_f1, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3238_f0, c121])).
+cnf(p3238_f2, plain, sum2(sk17,sk12,int_sum(sk12,int_1)) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3238_f1, p1328])).
+cnf(p3238, plain, sum2(sk17,sk12,int_sum(int_1,sk12)) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3238_f2, c121])).
+cnf(p2994, plain, get2(int,mk_array1(int,X0,t2tb1(X1)),X2) = get(int,int,t2tb1(X1),t2tb(X2)), inference(superposition, [status(thm)], [p439, c52])).
+cnf(p3239_f0, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) != tb2t(get2(int,mk_array1(int,sk16,t2tb1(sk17)),sk12)) | ~spl7), inference(demodulation, [status(thm)], [p1578, p3238])).
+cnf(p3239_f1, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) != tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) | ~spl7), inference(demodulation, [status(thm)], [p3239_f0, p2994])).
+cnf(p3239_f2, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) != sum2(sk17,sk12,int_sum(sk12,int_1)) | ~spl7), inference(demodulation, [status(thm)], [p3239_f1, p1328])).
+cnf(p3239, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) != sum2(sk17,sk12,int_sum(int_1,sk12)) | ~spl7), inference(demodulation, [status(thm)], [p3239_f2, c121])).
+cnf(p3240, plain, ($false | ~spl7), inference(equality_resolution, [status(thm)], [p3239])).
+cnf(sct36, plain, (~spl7), inference(avatar_contradiction_clause, [status(thm)], [p3240])).
 fof(sdef15, definition, (spl15 <=> (sk13 = int_sum(int_1,sk12))), introduced(definition, [new_symbols(naming, [spl15])], [avatar_definition])).
 cnf(p895, plain, (sk13 = int_sum(int_1,sk12) | ~spl15), inference(avatar_component_clause, [status(thm)], [sdef15])).
 fof(sdef11, definition, (spl11 <=> (tb2t2(mk_array1(int,sk14,t2tb1(sk15))) = sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17)))))), introduced(definition, [new_symbols(naming, [spl11])], [avatar_definition])).
@@ -119,37 +119,37 @@ fof(sdef13, definition, (spl13 <=> (tb2t2(mk_array1(int,sk16,t2tb1(sk17))) = sk4
 cnf(p715, plain, (tb2t2(mk_array1(int,sk16,t2tb1(sk17))) = sk4(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17)))) | ~spl13), inference(avatar_component_clause, [status(thm)], [sdef13])).
 fof(sdef39, definition, (spl39 <=> (tb2t(get2(int,t2tb2(sk4(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)))), introduced(definition, [new_symbols(naming, [spl39])], [avatar_definition])).
 cnf(p1526, plain, (tb2t(get2(int,t2tb2(sk4(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl39), inference(avatar_component_clause, [status(thm)], [sdef39])).
-cnf(p3471_f0, plain, (tb2t(get2(int,t2tb2(tb2t2(mk_array1(int,sk16,t2tb1(sk17)))),sk12)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(superposition, [status(thm)], [p715, p1526])).
-cnf(p3471_f1, plain, (tb2t(get2(int,mk_array1(int,sk16,t2tb1(sk17)),sk12)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3471_f0, c69])).
-cnf(p3471_f2, plain, (tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3471_f1, p2998])).
-cnf(p3471_f3, plain, (sum2(sk17,sk12,int_sum(sk12,int_1)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3471_f2, p1328])).
-cnf(p3471, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3471_f3, c121])).
-cnf(p3472_f0, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = tb2t(get2(int,t2tb2(tb2t2(mk_array1(int,sk14,t2tb1(sk15)))),sk12)) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p707, p3471])).
-cnf(p3472_f1, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = tb2t(get2(int,mk_array1(int,sk14,t2tb1(sk15)),sk12)) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3472_f0, c69])).
-cnf(p3472_f2, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = tb2t(get(int,int,t2tb1(sk15),t2tb(sk12))) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3472_f1, p2998])).
-cnf(p3472_f3, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = sum2(sk15,sk12,int_sum(sk12,int_1)) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3472_f2, p1328])).
-cnf(p3472, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = sum2(sk15,sk12,int_sum(int_1,sk12)) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3472_f3, c121])).
-cnf(p3473, plain, (sum2(sk17,sk12,sk13) = sum2(sk15,sk12,sk13) | ~spl11 | ~spl13 | ~spl15 | ~spl39), inference(demodulation, [status(thm)], [p895, p3472])).
+cnf(p3480_f0, plain, (tb2t(get2(int,t2tb2(tb2t2(mk_array1(int,sk16,t2tb1(sk17)))),sk12)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(superposition, [status(thm)], [p715, p1526])).
+cnf(p3480_f1, plain, (tb2t(get2(int,mk_array1(int,sk16,t2tb1(sk17)),sk12)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3480_f0, c69])).
+cnf(p3480_f2, plain, (tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3480_f1, p2994])).
+cnf(p3480_f3, plain, (sum2(sk17,sk12,int_sum(sk12,int_1)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3480_f2, p1328])).
+cnf(p3480, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3480_f3, c121])).
+cnf(p3481_f0, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = tb2t(get2(int,t2tb2(tb2t2(mk_array1(int,sk14,t2tb1(sk15)))),sk12)) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p707, p3480])).
+cnf(p3481_f1, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = tb2t(get2(int,mk_array1(int,sk14,t2tb1(sk15)),sk12)) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3481_f0, c69])).
+cnf(p3481_f2, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = tb2t(get(int,int,t2tb1(sk15),t2tb(sk12))) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3481_f1, p2994])).
+cnf(p3481_f3, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = sum2(sk15,sk12,int_sum(sk12,int_1)) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3481_f2, p1328])).
+cnf(p3481, plain, (sum2(sk17,sk12,int_sum(int_1,sk12)) = sum2(sk15,sk12,int_sum(int_1,sk12)) | ~spl11 | ~spl13 | ~spl39), inference(demodulation, [status(thm)], [p3481_f3, c121])).
+cnf(p3482, plain, (sum2(sk17,sk12,sk13) = sum2(sk15,sk12,sk13) | ~spl11 | ~spl13 | ~spl15 | ~spl39), inference(demodulation, [status(thm)], [p895, p3481])).
 cnf(p370, plain, int_sum(int_sum(X0,X1),X2) = int_sum(X1,int_sum(X0,X2)), inference(superposition, [status(thm)], [c121, c122])).
-cnf(p3530_f0, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_neg(int_sum(sk13,int_neg(sk12))),int_sum(sk12,int_1)),int_sum(sk12,int_1)), inference(superposition, [status(thm)], [p370, c116])).
-cnf(p3530_f1, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_sum(sk12,int_1),int_neg(int_sum(sk13,int_neg(sk12)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3530_f0, c121])).
-cnf(p3530_f2, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_sum(int_1,sk12),int_neg(int_sum(sk13,int_neg(sk12)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3530_f1, c121])).
-cnf(p3530_f3, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_neg(int_sum(sk13,int_neg(sk12))))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3530_f2, c122])).
-cnf(p3530_f4, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(int_neg(sk13),sk12))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3530_f3, p335])).
-cnf(p3530_f5, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3530_f4, c121])).
-cnf(p3530_f6, plain, sum2(sk17,sk12,int_sum(sk12,int_1)) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3530_f5, p1328])).
-cnf(p3530, plain, sum2(sk17,sk12,int_sum(int_1,sk12)) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3530_f6, c121])).
-cnf(p3389, plain, (int_sum(sk13,X0) = int_sum(int_1,int_sum(sk12,X0)) | ~spl15), inference(superposition, [status(thm)], [p895, c122])).
-cnf(p3531_f0, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),sk13) | ~spl15), inference(demodulation, [status(thm)], [p895, p3530])).
-cnf(p3531_f1, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(sk13,int_sum(sk12,int_neg(sk13))),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3531_f0, p3389])).
-cnf(p3531_f2, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(sk12,int_sum(int_neg(sk13),sk13)),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3531_f1, p368])).
-cnf(p3531_f3, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(sk12,int_sum(sk13,int_neg(sk13))),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3531_f2, c121])).
-cnf(p3531_f4, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(sk12,int_0),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3531_f3, c124])).
-cnf(p3531, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(int_0,sk12),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3531_f4, c121])).
-cnf(p3532, plain, (sum2(sk15,sk12,sk13) != sum2(sk15,int_sum(int_0,sk12),sk13) | ~spl11 | ~spl13 | ~spl15 | ~spl39), inference(demodulation, [status(thm)], [p3473, p3531])).
-cnf(p3533, plain, (sum2(sk15,sk12,sk13) != sum2(sk15,sk12,sk13) | ~spl11 | ~spl13 | ~spl15 | ~spl39), inference(evaluation, [status(thm)], [p3532, theory(arithmetic)])).
-cnf(p3534, plain, ($false | ~spl11 | ~spl13 | ~spl15 | ~spl39), inference(equality_resolution, [status(thm)], [p3533])).
-cnf(sct40, plain, (~spl11 | ~spl13 | ~spl15 | ~spl39), inference(avatar_contradiction_clause, [status(thm)], [p3534])).
+cnf(p3539_f0, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_neg(int_sum(sk13,int_neg(sk12))),int_sum(sk12,int_1)),int_sum(sk12,int_1)), inference(superposition, [status(thm)], [p370, c116])).
+cnf(p3539_f1, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_sum(sk12,int_1),int_neg(int_sum(sk13,int_neg(sk12)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3539_f0, c121])).
+cnf(p3539_f2, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_sum(int_1,sk12),int_neg(int_sum(sk13,int_neg(sk12)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3539_f1, c121])).
+cnf(p3539_f3, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_neg(int_sum(sk13,int_neg(sk12))))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3539_f2, c122])).
+cnf(p3539_f4, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(int_neg(sk13),sk12))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3539_f3, p335])).
+cnf(p3539_f5, plain, tb2t(get(int,int,t2tb1(sk17),t2tb(sk12))) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3539_f4, c121])).
+cnf(p3539_f6, plain, sum2(sk17,sk12,int_sum(sk12,int_1)) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3539_f5, p1328])).
+cnf(p3539, plain, sum2(sk17,sk12,int_sum(int_1,sk12)) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),int_sum(int_1,sk12)), inference(demodulation, [status(thm)], [p3539_f6, c121])).
+cnf(p3398, plain, (int_sum(sk13,X0) = int_sum(int_1,int_sum(sk12,X0)) | ~spl15), inference(superposition, [status(thm)], [p895, c122])).
+cnf(p3540_f0, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(int_1,int_sum(sk12,int_sum(sk12,int_neg(sk13)))),sk13) | ~spl15), inference(demodulation, [status(thm)], [p895, p3539])).
+cnf(p3540_f1, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(sk13,int_sum(sk12,int_neg(sk13))),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3540_f0, p3398])).
+cnf(p3540_f2, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(sk12,int_sum(int_neg(sk13),sk13)),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3540_f1, p368])).
+cnf(p3540_f3, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(sk12,int_sum(sk13,int_neg(sk13))),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3540_f2, c121])).
+cnf(p3540_f4, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(sk12,int_0),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3540_f3, c124])).
+cnf(p3540, plain, (sum2(sk17,sk12,sk13) != sum2(sk15,int_sum(int_0,sk12),sk13) | ~spl15), inference(demodulation, [status(thm)], [p3540_f4, c121])).
+cnf(p3541, plain, (sum2(sk15,sk12,sk13) != sum2(sk15,int_sum(int_0,sk12),sk13) | ~spl11 | ~spl13 | ~spl15 | ~spl39), inference(demodulation, [status(thm)], [p3482, p3540])).
+cnf(p3542, plain, (sum2(sk15,sk12,sk13) != sum2(sk15,sk12,sk13) | ~spl11 | ~spl13 | ~spl15 | ~spl39), inference(evaluation, [status(thm)], [p3541, theory(arithmetic)])).
+cnf(p3543, plain, ($false | ~spl11 | ~spl13 | ~spl15 | ~spl39), inference(equality_resolution, [status(thm)], [p3542])).
+cnf(sct41, plain, (~spl11 | ~spl13 | ~spl15 | ~spl39), inference(avatar_contradiction_clause, [status(thm)], [p3543])).
 cnf(c82, plain, ~phase11(X0,X1,X2,X3) | def0(X0,X1,X2,X3) | X0 = sk2(X0,X1,X2,X3), inference(cnf_transformation, [status(esa)], [f71_sk])).
 cnf(c112, plain, phase11(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17)))), inference(cnf_transformation, [status(esa)], [f75_sk])).
 cnf(p697, plain, def0(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17)))) | sk12 = sk2(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17)))), inference(resolution, [status(thm)], [c82, c112])).
@@ -173,5 +173,5 @@ cnf(p1523_f0, plain, def0(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2
 cnf(p1523, plain, def0(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17)))) | tb2t(get2(int,t2tb2(sk4(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk2(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17)))))) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk2(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17)))))), inference(demodulation, [status(thm)], [p1523_f0, c52])).
 cnf(p1524, plain, (def0(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17)))) | tb2t(get2(int,t2tb2(sk4(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) = tb2t(get2(int,t2tb2(sk3(sk12,sk13,tb2t2(mk_array1(int,sk14,t2tb1(sk15))),tb2t2(mk_array1(int,sk16,t2tb1(sk17))))),sk12)) | ~spl9), inference(demodulation, [status(thm)], [p699, p1523])).
 cnf(ssp30, plain, (~spl9 | spl7 | spl39), inference(avatar_split_clause, [status(thm)], [p1524, sdef7, sdef39])).
-cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp5, ssp8, ssp10, ssp12, ssp30, sct35, sct40])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp5, ssp8, ssp10, ssp12, ssp30, sct36, sct41])).
 % SZS output end Proof for input

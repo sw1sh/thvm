@@ -71,6 +71,7 @@ fn void cnf_set_fdi(CnfState *s, u32 threshold, u32 (*fresh)(void *ctx, u32 arit
   f->fresh     = fresh;
   f->ctx       = ctx;
   s->fdi       = f;
+  s->keep_vars = 1u;
 }
 
 fn void cnf_fdi_definition(CnfState *s, u32 id) {

@@ -270,8 +270,8 @@ static void test_vgen_startup(void) {
   cnf_set_vgen(s, 1u);
   size_t total = stop_fault();
   CHECK(s->vgen != NULL);
-  // State, substitution tree, code tree and seven per-clause arrays.
-  CHECK_EQ(total, 10u);
+  // State, substitution tree, code tree and eight per-clause arrays.
+  CHECK_EQ(total, 11u);
   CHECK_EQ(live_allocs, total);
   cnf_set_vgen(s, 0u);
   CHECK_EQ(live_allocs, 0u);

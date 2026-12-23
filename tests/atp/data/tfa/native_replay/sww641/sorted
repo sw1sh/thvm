@@ -80,14 +80,14 @@ cnf(p847_f0, plain, (tag_string2(sF40) = tag_string2(app2(sF38,sF20)) | ~spl50),
 cnf(p847_f1, plain, (tag_string2(sF40) = app2(sF38,sF20) | ~spl50), inference(demodulation, [status(thm)], [p847_f0, c154])).
 cnf(p847, plain, (sF40 = app2(sF38,sF20) | ~spl50), inference(demodulation, [status(thm)], [p847_f1, p201])).
 fof(sdef258, definition, (spl258 <=> (infix_eqeq1(sF6,app2(sF38,sF21)))), introduced(definition, [new_symbols(naming, [spl258])], [avatar_definition])).
-cnf(p1046, plain, (infix_eqeq1(sF6,app2(sF38,sF21)) | ~spl258), inference(avatar_component_clause, [status(thm)], [sdef258])).
+cnf(p1040, plain, (infix_eqeq1(sF6,app2(sF38,sF21)) | ~spl258), inference(avatar_component_clause, [status(thm)], [sdef258])).
 cnf(p84, plain, string_of_array1(sF5,sk6,sF0) = sF6, inference(function_definition, [status(thm)], [vppi6])).
 cnf(p164, plain, string_of_array1(sF5,sk6,sk4) = sF6, inference(demodulation, [status(thm)], [p77, p84])).
 cnf(p198_f0, plain, tag_string2(sF6) = string_of_array1(sF5,sk6,sk4), inference(superposition, [status(thm)], [p164, c158])).
 cnf(p198, plain, tag_string2(sF6) = sF6, inference(demodulation, [status(thm)], [p198_f0, p164])).
-cnf(p1060_f0, plain, (tag_string2(sF6) = tag_string2(app2(sF38,sF21)) | ~spl258), inference(resolution, [status(thm)], [p1046, c15])).
-cnf(p1060_f1, plain, (tag_string2(sF6) = app2(sF38,sF21) | ~spl258), inference(demodulation, [status(thm)], [p1060_f0, c154])).
-cnf(p1060, plain, (sF6 = app2(sF38,sF21) | ~spl258), inference(demodulation, [status(thm)], [p1060_f1, p198])).
+cnf(p1054_f0, plain, (tag_string2(sF6) = tag_string2(app2(sF38,sF21)) | ~spl258), inference(resolution, [status(thm)], [p1040, c15])).
+cnf(p1054_f1, plain, (tag_string2(sF6) = app2(sF38,sF21) | ~spl258), inference(demodulation, [status(thm)], [p1054_f0, c154])).
+cnf(p1054, plain, (sF6 = app2(sF38,sF21) | ~spl258), inference(demodulation, [status(thm)], [p1054_f1, p198])).
 cnf(vppi18, plain, get(rope,int,sF1,sF17) = sF18, introduced(definition, [new_symbols(definition, [sF18])])).
 cnf(vppi19, plain, tb2t2(sF18) = sF19, introduced(definition, [new_symbols(definition, [sF19])])).
 cnf(vppi21, plain, string3(sF19) = sF21, introduced(definition, [new_symbols(definition, [sF21])])).
@@ -113,11 +113,11 @@ cnf(p180, plain, sF20 = sF23, inference(demodulation, [status(thm)], [p180_f1, p
 cnf(p202_f0, plain, infix_eqeq1(app2(X0,sF23),app2(app2(X0,sF21),sF22)), inference(superposition, [status(thm)], [p103, c19])).
 cnf(p202, plain, infix_eqeq1(app2(X0,sF20),app2(app2(X0,sF21),sF22)), inference(demodulation, [status(thm)], [p202_f0, p180])).
 cnf(p125, plain, app2(sF6,sF22) = sF41, inference(function_definition, [status(thm)], [vppi41])).
-cnf(p1103_f0, plain, (infix_eqeq1(app2(sF38,sF20),app2(sF6,sF22)) | ~spl258), inference(superposition, [status(thm)], [p1060, p202])).
-cnf(p1103, plain, (infix_eqeq1(app2(sF38,sF20),sF41) | ~spl258), inference(demodulation, [status(thm)], [p1103_f0, p125])).
-cnf(p1104, plain, (infix_eqeq1(sF40,sF41) | ~spl50 | ~spl258), inference(demodulation, [status(thm)], [p847, p1103])).
-cnf(p1105, plain, ($false | ~spl50 | ~spl258), inference(resolution, [status(thm)], [p126, p1104])).
-cnf(sct111, plain, (~spl50 | ~spl258), inference(avatar_contradiction_clause, [status(thm)], [p1105])).
+cnf(p1097_f0, plain, (infix_eqeq1(app2(sF38,sF20),app2(sF6,sF22)) | ~spl258), inference(superposition, [status(thm)], [p1054, p202])).
+cnf(p1097, plain, (infix_eqeq1(app2(sF38,sF20),sF41) | ~spl258), inference(demodulation, [status(thm)], [p1097_f0, p125])).
+cnf(p1098, plain, (infix_eqeq1(sF40,sF41) | ~spl50 | ~spl258), inference(demodulation, [status(thm)], [p847, p1097])).
+cnf(p1099, plain, ($false | ~spl50 | ~spl258), inference(resolution, [status(thm)], [p126, p1098])).
+cnf(sct111, plain, (~spl50 | ~spl258), inference(avatar_contradiction_clause, [status(thm)], [p1099])).
 cnf(c134, plain, ~int_less(sk6,int_0), inference(cnf_transformation, [status(esa)], [f92_sk])).
 cnf(c135, plain, int_less(sk6,sk4), inference(cnf_transformation, [status(esa)], [f92_sk])).
 fof(f81, axiom, (! [Q,L,U] : ((~ (int_less(L,int_0)) & (int_less(L,U) & ~ (int_less(length5(rope,t2tb1(Q)),U)))) => infix_eqeq1(string_of_array1(Q,L,U),app2(string_of_array1(Q,int_sum(L,int_1),U),string3(tb2t2(get2(rope,t2tb1(Q),L))))))), file('input', string_of_array_concat_left)).
@@ -200,19 +200,19 @@ cnf(p211, plain, elts(rope,sF4) = sF1, inference(resolution, [status(thm)], [p15
 cnf(p97, plain, get(rope,int,sF1,sF17) = sF18, inference(function_definition, [status(thm)], [vppi18])).
 cnf(p98, plain, tb2t2(sF18) = sF19, inference(function_definition, [status(thm)], [vppi19])).
 cnf(p101, plain, string3(sF19) = sF21, inference(function_definition, [status(thm)], [vppi21])).
-cnf(p1042_f0, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,t2tb1(sF5)),sk4) | infix_eqeq1(sF6,app2(string_of_array1(sF5,int_sum(int_1,sk6),sk4),string3(tb2t2(get(rope,int,elts(rope,t2tb1(sF5)),t2tb(sk6)))))), inference(superposition, [status(thm)], [p164, p280])).
-cnf(p1042_f1, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,t2tb1(sF5)),sk4) | infix_eqeq1(sF6,app2(string_of_array1(sF5,int_sum(int_1,sk6),sk4),string3(tb2t2(get(rope,int,elts(rope,t2tb1(sF5)),sF17))))), inference(demodulation, [status(thm)], [p1042_f0, p96])).
-cnf(p1042_f2, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,sF4),sk4) | infix_eqeq1(sF6,app2(string_of_array1(sF5,int_sum(int_1,sk6),sk4),string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1042_f1, p146])).
-cnf(p1042_f3, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,sF4),sk4) | infix_eqeq1(sF6,app2(string_of_array1(sF5,sF30,sk4),string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1042_f2, p156])).
-cnf(p1042_f4, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,sF4),sk4) | infix_eqeq1(sF6,app2(sF39,string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1042_f3, p173])).
-cnf(p1042_f5, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,sF4),sk4) | infix_eqeq1(sF6,app2(sF38,string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1042_f4, p207])).
-cnf(p1042_f6, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1042_f5, p177])).
-cnf(p1042_f7, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,string3(tb2t2(get(rope,int,sF1,sF17))))), inference(demodulation, [status(thm)], [p1042_f6, p211])).
-cnf(p1042_f8, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,string3(tb2t2(sF18)))), inference(demodulation, [status(thm)], [p1042_f7, p97])).
-cnf(p1042_f9, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,string3(sF19))), inference(demodulation, [status(thm)], [p1042_f8, p98])).
-cnf(p1042, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,sF21)), inference(demodulation, [status(thm)], [p1042_f9, p101])).
-cnf(p1043, plain, int_less(sk6,int_0) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,sF21)), inference(resolution, [status(thm)], [c135, p1042])).
-cnf(p1044, plain, int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,sF21)), inference(resolution, [status(thm)], [c134, p1043])).
-cnf(ssp241, plain, (spl12 | spl258), inference(avatar_split_clause, [status(thm)], [p1044, sdef12, sdef258])).
+cnf(p1036_f0, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,t2tb1(sF5)),sk4) | infix_eqeq1(sF6,app2(string_of_array1(sF5,int_sum(int_1,sk6),sk4),string3(tb2t2(get(rope,int,elts(rope,t2tb1(sF5)),t2tb(sk6)))))), inference(superposition, [status(thm)], [p164, p280])).
+cnf(p1036_f1, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,t2tb1(sF5)),sk4) | infix_eqeq1(sF6,app2(string_of_array1(sF5,int_sum(int_1,sk6),sk4),string3(tb2t2(get(rope,int,elts(rope,t2tb1(sF5)),sF17))))), inference(demodulation, [status(thm)], [p1036_f0, p96])).
+cnf(p1036_f2, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,sF4),sk4) | infix_eqeq1(sF6,app2(string_of_array1(sF5,int_sum(int_1,sk6),sk4),string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1036_f1, p146])).
+cnf(p1036_f3, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,sF4),sk4) | infix_eqeq1(sF6,app2(string_of_array1(sF5,sF30,sk4),string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1036_f2, p156])).
+cnf(p1036_f4, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,sF4),sk4) | infix_eqeq1(sF6,app2(sF39,string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1036_f3, p173])).
+cnf(p1036_f5, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(length5(rope,sF4),sk4) | infix_eqeq1(sF6,app2(sF38,string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1036_f4, p207])).
+cnf(p1036_f6, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,string3(tb2t2(get(rope,int,elts(rope,sF4),sF17))))), inference(demodulation, [status(thm)], [p1036_f5, p177])).
+cnf(p1036_f7, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,string3(tb2t2(get(rope,int,sF1,sF17))))), inference(demodulation, [status(thm)], [p1036_f6, p211])).
+cnf(p1036_f8, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,string3(tb2t2(sF18)))), inference(demodulation, [status(thm)], [p1036_f7, p97])).
+cnf(p1036_f9, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,string3(sF19))), inference(demodulation, [status(thm)], [p1036_f8, p98])).
+cnf(p1036, plain, int_less(sk6,int_0) | ~int_less(sk6,sk4) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,sF21)), inference(demodulation, [status(thm)], [p1036_f9, p101])).
+cnf(p1037, plain, int_less(sk6,int_0) | int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,sF21)), inference(resolution, [status(thm)], [c135, p1036])).
+cnf(p1038, plain, int_less(sk4,sk4) | infix_eqeq1(sF6,app2(sF38,sF21)), inference(resolution, [status(thm)], [c134, p1037])).
+cnf(ssp241, plain, (spl12 | spl258), inference(avatar_split_clause, [status(thm)], [p1038, sdef12, sdef258])).
 cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp37, ssp241, sct16, sct111])).
 % SZS output end Proof for input

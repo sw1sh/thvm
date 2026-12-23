@@ -1,0 +1,346 @@
+% SZS output start Proof for input
+tff(proof_witness_0,type,sk0:($int*$int*$int)>$int).
+tff(proof_witness_1,type,sk1:($int*$int*$int)>$int).
+tff(proof_witness_2,type,sk2:($int*$int*$int)>$int).
+tff(proof_witness_3,type,sk3:$int).
+tff(proof_witness_4,type,sk4:$int).
+tff(proof_witness_5,type,sk5:$int).
+tff(proof_guard_0,type,spl2:$o).
+tff(proof_guard_2,type,spl3:$o).
+tff(proof_guard_6,type,spl54:$o).
+tff(proof_guard_8,type,spl55:$o).
+tff(proof_guard_13,type,spl182:$o).
+tff(proof_guard_20,type,spl32:$o).
+tff(proof_guard_35,type,spl99:$o).
+tff(proof_guard_38,type,spl42:$o).
+tff(proof_guard_47,type,spl492:$o).
+tff(proof_guard_57,type,spl493:$o).
+tff(proof_guard_60,type,spl180:$o).
+tff(proof_guard_66,type,spl234:$o).
+tff(proof_guard_69,type,spl86:$o).
+tff(proof_guard_74,type,spl232:$o).
+tff(proof_guard_77,type,spl365:$o).
+tff(proof_guard_81,type,spl84:$o).
+tff(proof_guard_86,type,spl1209:$o).
+tff(proof_guard_89,type,spl1053:$o).
+tff(proof_guard_92,type,spl1049:$o).
+tff(proof_guard_97,type,spl1225:$o).
+tff(proof_guard_100,type,spl1199:$o).
+tff(proof_guard_104,type,spl1013:$o).
+tff(proof_guard_114,type,spl0:$o).
+tff(proof_guard_117,type,spl1:$o).
+tff(proof_guard_127,type,spl6:$o).
+tff(proof_guard_131,type,spl18:$o).
+tff(proof_guard_140,type,spl20:$o).
+tff(proof_guard_143,type,spl34:$o).
+tff(proof_guard_155,type,spl58:$o).
+tff(proof_guard_156,type,spl60:$o).
+tff(proof_guard_159,type,spl59:$o).
+tff(proof_guard_161,type,spl22:$o).
+tff(proof_guard_164,type,spl62:$o).
+tff(proof_guard_168,type,spl72:$o).
+tff(proof_guard_173,type,spl74:$o).
+tff(proof_guard_180,type,spl98:$o).
+tff(proof_guard_200,type,spl120:$o).
+tff(proof_guard_211,type,spl235:$o).
+tff(proof_guard_223,type,spl56:$o).
+tff(proof_guard_252,type,spl77:$o).
+tff(proof_guard_256,type,spl239:$o).
+tff(proof_guard_266,type,spl1015:$o).
+tff(proof_guard_284,type,spl1055:$o).
+tff(proof_guard_287,type,spl1057:$o).
+tff(f6, axiom, (! [X:$int,Y:$int,N:$int] : (minsol_model_max(X,Y,N) <=> (model_max(X,Y,N) & (! [Z:$int] : (model_max(X,Y,Z) => ~ ($less(Z,N))))))), file('input', minsol_model_max)).
+tff(f6_nnf, plain, (! [X:$int,Y:$int,N:$int] : ((~ (minsol_model_max(X,Y,N)) | (model_max(X,Y,N) & (! [Z:$int] : (~ (model_max(X,Y,Z)) | ~ ($less(Z,N)))))) & (minsol_model_max(X,Y,N) | (~ (model_max(X,Y,N)) | (? [Z:$int] : (model_max(X,Y,Z) & $less(Z,N))))))), inference(nnf_transformation, [status(thm)], [f6])).
+tff(f6_sk, plain, (! [X:$int,Y:$int,N:$int,Z:$int] : ((~ (minsol_model_max(X,Y,N)) | (model_max(X,Y,N) & (~ (model_max(X,Y,Z)) | ~ ($less(Z,N))))) & (minsol_model_max(X,Y,N) | (~ (model_max(X,Y,N)) | (model_max(X,Y,sk1(X,Y,N)) & $less(sk1(X,Y,N),N)))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk1]), bind(Z,sk1(X,Y,N))], [f6_nnf])).
+tff(f8, conjecture, (! [X:$int,Y:$int,Z:$int] : (minsol_model_ub(X,Y,Z) <=> minsol_model_max(X,Y,Z))), file('input', max_is_ub_1)).
+tff(f8_neg, negated_conjecture, ~ ((! [X:$int,Y:$int,Z:$int] : (minsol_model_ub(X,Y,Z) <=> minsol_model_max(X,Y,Z)))), inference(negated_conjecture, [status(cth)], [f8])).
+tff(f8_sk, plain, ((minsol_model_ub(sk3,sk4,sk5) & ~ (minsol_model_max(sk3,sk4,sk5))) | (~ (minsol_model_ub(sk3,sk4,sk5)) & minsol_model_max(sk3,sk4,sk5))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk3,sk4,sk5]), bind(X,sk3), bind(Y,sk4), bind(Z,sk5)], [f8_neg])).
+tff(f7, axiom, (! [X:$int,Y:$int,N:$int] : (minsol_model_ub(X,Y,N) <=> (model_ub(X,Y,N) & (! [Z:$int] : (model_ub(X,Y,Z) => ~ ($less(Z,N))))))), file('input', minsol_model_ub)).
+tff(f7_nnf, plain, (! [X:$int,Y:$int,N:$int] : ((~ (minsol_model_ub(X,Y,N)) | (model_ub(X,Y,N) & (! [Z:$int] : (~ (model_ub(X,Y,Z)) | ~ ($less(Z,N)))))) & (minsol_model_ub(X,Y,N) | (~ (model_ub(X,Y,N)) | (? [Z:$int] : (model_ub(X,Y,Z) & $less(Z,N))))))), inference(nnf_transformation, [status(thm)], [f7])).
+tff(f7_sk, plain, (! [X:$int,Y:$int,N:$int,Z:$int] : ((~ (minsol_model_ub(X,Y,N)) | (model_ub(X,Y,N) & (~ (model_ub(X,Y,Z)) | ~ ($less(Z,N))))) & (minsol_model_ub(X,Y,N) | (~ (model_ub(X,Y,N)) | (model_ub(X,Y,sk2(X,Y,N)) & $less(sk2(X,Y,N),N)))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk2]), bind(Z,sk2(X,Y,N))], [f7_nnf])).
+tff(sdef2, definition, (spl2 <=> minsol_model_max(sk3,sk4,sk5)), introduced(definition, [new_symbols(naming, [spl2])], [avatar_definition])).
+tff(p22, plain, (minsol_model_max(sk3,sk4,sk5) | ~ (spl2)), inference(avatar_component_clause, [status(thm)], [sdef2])).
+tff(sdef3, definition, (spl3 <=> ~ (minsol_model_max(sk3,sk4,sk5))), introduced(definition, [new_symbols(naming, [spl3])], [avatar_definition])).
+tff(p21, plain, (~ (minsol_model_max(sk3,sk4,sk5)) | ~ (spl3)), inference(avatar_component_clause, [status(thm)], [sdef3])).
+tff(p26, plain, (~ (spl2) | ~ (spl3)), inference(resolution, [status(thm)], [p22, p21])).
+tff(sct1, plain, (~ (spl2) | ~ (spl3)), inference(avatar_contradiction_clause, [status(thm)], [p26])).
+tff(sdef54, definition, (spl54 <=> $less(sk3,sk4)), introduced(definition, [new_symbols(naming, [spl54])], [avatar_definition])).
+tff(p185, plain, ($less(sk3,sk4) | ~ (spl54)), inference(avatar_component_clause, [status(thm)], [sdef54])).
+tff(sdef55, definition, (spl55 <=> ~ ($less(sk3,sk4))), introduced(definition, [new_symbols(naming, [spl55])], [avatar_definition])).
+tff(p184, plain, (~ ($less(sk3,sk4)) | ~ (spl55)), inference(avatar_component_clause, [status(thm)], [sdef55])).
+tff(p186, plain, (~ (spl54) | ~ (spl55)), inference(resolution, [status(thm)], [p185, p184])).
+tff(sct27, plain, (~ (spl54) | ~ (spl55)), inference(avatar_contradiction_clause, [status(thm)], [p186])).
+tff(p856, plain, ($less(sk1(sk3,sk4,sk5),summation(max(sk3,sk4))) | (~ ($less(sk1(sk3,sk4,sk5),sk5)) | summation(max(sk3,sk4)) != sk5)), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+tff(sdef182, definition, (spl182 <=> ~ ($less(sk1(sk3,sk4,sk5),summation(max(sk3,sk4))))), introduced(definition, [new_symbols(naming, [spl182])], [avatar_definition])).
+tff(p610, plain, (~ ($less(sk1(sk3,sk4,sk5),summation(max(sk3,sk4)))) | ~ (spl182)), inference(avatar_component_clause, [status(thm)], [sdef182])).
+tff(p857, plain, (~ ($less(sk1(sk3,sk4,sk5),sk5)) | (summation(max(sk3,sk4)) != sk5 | ~ (spl182))), inference(resolution, [status(thm)], [p856, p610])).
+tff(c15, plain, (! [X0:$int,X1:$int,X2:$int] : (minsol_model_max(X0,X1,X2) | (~ (model_max(X0,X1,X2)) | $less(sk1(X0,X1,X2),X2)))), inference(cnf_transformation, [status(esa)], [f6_sk])).
+tff(sdef32, definition, (spl32 <=> model_max(sk3,sk4,sk5)), introduced(definition, [new_symbols(naming, [spl32])], [avatar_definition])).
+tff(p249, plain, (model_max(sk3,sk4,sk5) | ~ (spl32)), inference(avatar_component_clause, [status(thm)], [sdef32])).
+tff(p262, plain, (minsol_model_max(sk3,sk4,sk5) | ($less(sk1(sk3,sk4,sk5),sk5) | ~ (spl32))), inference(resolution, [status(thm)], [c15, p249])).
+tff(p196, plain, (~ (minsol_model_max(sk3,sk4,sk5)) | ~ (spl3)), inference(avatar_component_clause, [status(thm)], [sdef3])).
+tff(p263, plain, ($less(sk1(sk3,sk4,sk5),sk5) | (~ (spl3) | ~ (spl32))), inference(resolution, [status(thm)], [p262, p196])).
+tff(p858, plain, (summation(max(sk3,sk4)) != sk5 | (~ (spl3) | (~ (spl32) | ~ (spl182)))), inference(resolution, [status(thm)], [p857, p263])).
+tff(f2, axiom, (! [X:$int,Y:$int] : (max(X,Y) = Y | ~ (~ ($less(Y,X))))), file('input', max_2)).
+tff(c3, plain, (! [X0:$int,X1:$int] : (max(X0,X1) = X1 | $less(X1,X0))), inference(cnf_transformation, [status(thm)], [f2])).
+tff(f1, axiom, (! [X:$int,Y:$int] : (max(X,Y) = X | ~ (~ ($less(X,Y))))), file('input', max_1)).
+tff(c2, plain, (! [X0:$int,X1:$int] : (max(X0,X1) = X0 | $less(X0,X1))), inference(cnf_transformation, [status(thm)], [f1])).
+tff(p53, plain, (! [X0:$int,X1:$int] : ($less(X0,X1) | (X0 = X1 | $less(X1,X0)))), inference(superposition, [status(thm)], [c3, c2])).
+tff(sdef99, definition, (spl99 <=> ~ ($less(summation(max(sk3,sk4)),sk5))), introduced(definition, [new_symbols(naming, [spl99])], [avatar_definition])).
+tff(p812, plain, (~ ($less(summation(max(sk3,sk4)),sk5)) | ~ (spl99)), inference(avatar_component_clause, [status(thm)], [sdef99])).
+tff(p832, plain, (summation(max(sk3,sk4)) = sk5 | ($less(sk5,summation(max(sk3,sk4))) | ~ (spl99))), inference(resolution, [status(thm)], [p53, p812])).
+tff(sdef42, definition, (spl42 <=> ~ ($less(sk5,summation(max(sk3,sk4))))), introduced(definition, [new_symbols(naming, [spl42])], [avatar_definition])).
+tff(p250, plain, (~ ($less(sk5,summation(max(sk3,sk4)))) | ~ (spl42)), inference(avatar_component_clause, [status(thm)], [sdef42])).
+tff(p833, plain, (summation(max(sk3,sk4)) = sk5 | (~ (spl42) | ~ (spl99))), inference(resolution, [status(thm)], [p832, p250])).
+tff(p859, plain, (~ (spl3) | (~ (spl32) | (~ (spl42) | (~ (spl99) | ~ (spl182))))), inference(resolution, [status(thm)], [p858, p833])).
+tff(sct136, plain, (~ (spl3) | (~ (spl32) | (~ (spl42) | (~ (spl99) | ~ (spl182))))), inference(avatar_contradiction_clause, [status(thm)], [p859])).
+tff(f3, axiom, (! [X:$int,Y:$int,Z:$int] : (ub(X,Y,Z) <=> (~ ($less(Z,X)) & ~ ($less(Z,Y))))), file('input', ub)).
+tff(c6, plain, (! [X0:$int,X1:$int,X2:$int] : (ub(X0,X1,X2) | ($less(X2,X0) | $less(X2,X1)))), inference(cnf_transformation, [status(thm)], [f3])).
+tff(sdef492, definition, (spl492 <=> ~ (ub(sk3,sk4,sk3))), introduced(definition, [new_symbols(naming, [spl492])], [avatar_definition])).
+tff(p1751, plain, (~ (ub(sk3,sk4,sk3)) | ~ (spl492)), inference(avatar_component_clause, [status(thm)], [sdef492])).
+tff(p2451, plain, ($less(sk3,sk3) | ($less(sk3,sk4) | ~ (spl492))), inference(resolution, [status(thm)], [c6, p1751])).
+tff(p2452, plain, ($less(sk3,sk3) | (~ (spl55) | ~ (spl492))), inference(resolution, [status(thm)], [p2451, p184])).
+tff(p2453, plain, (~ (spl55) | ~ (spl492)), inference(evaluation, [status(thm)], [p2452, theory(arithmetic)])).
+tff(sct339, plain, (~ (spl55) | ~ (spl492)), inference(avatar_contradiction_clause, [status(thm)], [p2453])).
+tff(f5, axiom, (! [X:$int,Y:$int,N:$int] : (model_ub(X,Y,N) <=> (? [Z:$int] : (ub(X,Y,Z) & ~ ($less(N,summation(Z))))))), file('input', model_ub_3)).
+tff(f5_nnf, plain, (! [X:$int,Y:$int,N:$int] : ((~ (model_ub(X,Y,N)) | (? [Z:$int] : (ub(X,Y,Z) & ~ ($less(N,summation(Z)))))) & (model_ub(X,Y,N) | (! [Z:$int] : (~ (ub(X,Y,Z)) | $less(N,summation(Z))))))), inference(nnf_transformation, [status(thm)], [f5])).
+tff(f5_sk, plain, (! [X:$int,Y:$int,N:$int,X4:$int] : ((~ (model_ub(X,Y,N)) | (ub(X,Y,sk0(X,Y,N)) & ~ ($less(N,summation(sk0(X,Y,N)))))) & (model_ub(X,Y,N) | (~ (ub(X,Y,X4)) | $less(N,summation(X4)))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk0]), bind(Z,sk0(X,Y,N))], [f5_nnf])).
+tff(c11, plain, (! [X0:$int,X1:$int,X2:$int,X4:$int] : (model_ub(X0,X1,X2) | (~ (ub(X0,X1,X4)) | $less(X2,summation(X4))))), inference(cnf_transformation, [status(esa)], [f5_sk])).
+tff(sdef493, definition, (spl493 <=> ub(sk3,sk4,sk3)), introduced(definition, [new_symbols(naming, [spl493])], [avatar_definition])).
+tff(p1750, plain, (ub(sk3,sk4,sk3) | ~ (spl493)), inference(avatar_component_clause, [status(thm)], [sdef493])).
+tff(p2470, plain, (! [X0:$int] : (model_ub(sk3,sk4,X0) | ($less(X0,summation(sk3)) | ~ (spl493)))), inference(resolution, [status(thm)], [c11, p1750])).
+tff(sdef180, definition, (spl180 <=> ~ (model_ub(sk3,sk4,summation(sk3)))), introduced(definition, [new_symbols(naming, [spl180])], [avatar_definition])).
+tff(p603, plain, (~ (model_ub(sk3,sk4,summation(sk3))) | ~ (spl180)), inference(avatar_component_clause, [status(thm)], [sdef180])).
+tff(p2471, plain, ($less(summation(sk3),summation(sk3)) | (~ (spl180) | ~ (spl493))), inference(resolution, [status(thm)], [p2470, p603])).
+tff(p2472, plain, (~ (spl180) | ~ (spl493)), inference(evaluation, [status(thm)], [p2471, theory(arithmetic)])).
+tff(sct341, plain, (~ (spl180) | ~ (spl493)), inference(avatar_contradiction_clause, [status(thm)], [p2472])).
+tff(p3684, plain, (~ ($less(max(sk3,sk4),sk4)) | max(sk3,sk4) != sk4), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+tff(sdef234, definition, (spl234 <=> $less(max(sk3,sk4),sk4)), introduced(definition, [new_symbols(naming, [spl234])], [avatar_definition])).
+tff(p780, plain, ($less(max(sk3,sk4),sk4) | ~ (spl234)), inference(avatar_component_clause, [status(thm)], [sdef234])).
+tff(p3685, plain, (max(sk3,sk4) != sk4 | ~ (spl234)), inference(resolution, [status(thm)], [p3684, p780])).
+tff(sdef86, definition, (spl86 <=> max(sk3,sk4) = sk4), introduced(definition, [new_symbols(naming, [spl86])], [avatar_definition])).
+tff(p2481, plain, (max(sk3,sk4) = sk4 | ~ (spl86)), inference(avatar_component_clause, [status(thm)], [sdef86])).
+tff(p3686, plain, (~ (spl86) | ~ (spl234)), inference(resolution, [status(thm)], [p3685, p2481])).
+tff(sct528, plain, (~ (spl86) | ~ (spl234)), inference(avatar_contradiction_clause, [status(thm)], [p3686])).
+tff(p3757, plain, (~ ($less(max(sk3,sk4),sk3)) | (~ ($less(sk3,max(sk4,sk3))) | (max(sk3,sk4) != sk4 | max(sk4,sk3) != sk4))), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+tff(sdef232, definition, (spl232 <=> $less(max(sk3,sk4),sk3)), introduced(definition, [new_symbols(naming, [spl232])], [avatar_definition])).
+tff(p782, plain, ($less(max(sk3,sk4),sk3) | ~ (spl232)), inference(avatar_component_clause, [status(thm)], [sdef232])).
+tff(p3758, plain, (~ ($less(sk3,max(sk4,sk3))) | (max(sk3,sk4) != sk4 | (max(sk4,sk3) != sk4 | ~ (spl232)))), inference(resolution, [status(thm)], [p3757, p782])).
+tff(sdef365, definition, (spl365 <=> $less(sk3,max(sk4,sk3))), introduced(definition, [new_symbols(naming, [spl365])], [avatar_definition])).
+tff(p2484, plain, ($less(sk3,max(sk4,sk3)) | ~ (spl365)), inference(avatar_component_clause, [status(thm)], [sdef365])).
+tff(p3759, plain, (max(sk3,sk4) != sk4 | (max(sk4,sk3) != sk4 | (~ (spl232) | ~ (spl365)))), inference(resolution, [status(thm)], [p3758, p2484])).
+tff(p3760, plain, (max(sk4,sk3) != sk4 | (~ (spl86) | (~ (spl232) | ~ (spl365)))), inference(resolution, [status(thm)], [p3759, p2481])).
+tff(sdef84, definition, (spl84 <=> max(sk4,sk3) = sk4), introduced(definition, [new_symbols(naming, [spl84])], [avatar_definition])).
+tff(p2480, plain, (max(sk4,sk3) = sk4 | ~ (spl84)), inference(avatar_component_clause, [status(thm)], [sdef84])).
+tff(p3761, plain, (~ (spl84) | (~ (spl86) | (~ (spl232) | ~ (spl365)))), inference(resolution, [status(thm)], [p3760, p2480])).
+tff(sct540, plain, (~ (spl84) | (~ (spl86) | (~ (spl232) | ~ (spl365)))), inference(avatar_contradiction_clause, [status(thm)], [p3761])).
+tff(p4685, plain, ($less(summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))),summation(sk4)) | ($less(sk2(sk3,sk4,sk5),summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5)))) | ~ ($less(sk2(sk3,sk4,sk5),summation(sk4))))), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+tff(sdef1209, definition, (spl1209 <=> ~ ($less(summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))),summation(sk4)))), introduced(definition, [new_symbols(naming, [spl1209])], [avatar_definition])).
+tff(p4652, plain, (~ ($less(summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))),summation(sk4))) | ~ (spl1209)), inference(avatar_component_clause, [status(thm)], [sdef1209])).
+tff(p4686, plain, ($less(sk2(sk3,sk4,sk5),summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5)))) | (~ ($less(sk2(sk3,sk4,sk5),summation(sk4))) | ~ (spl1209))), inference(resolution, [status(thm)], [p4685, p4652])).
+tff(sdef1053, definition, (spl1053 <=> ~ ($less(sk2(sk3,sk4,sk5),summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5)))))), introduced(definition, [new_symbols(naming, [spl1053])], [avatar_definition])).
+tff(p3928, plain, (~ ($less(sk2(sk3,sk4,sk5),summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))))) | ~ (spl1053)), inference(avatar_component_clause, [status(thm)], [sdef1053])).
+tff(p4687, plain, (~ ($less(sk2(sk3,sk4,sk5),summation(sk4))) | (~ (spl1053) | ~ (spl1209))), inference(resolution, [status(thm)], [p4686, p3928])).
+tff(sdef1049, definition, (spl1049 <=> $less(sk2(sk3,sk4,sk5),summation(sk4))), introduced(definition, [new_symbols(naming, [spl1049])], [avatar_definition])).
+tff(p3916, plain, ($less(sk2(sk3,sk4,sk5),summation(sk4)) | ~ (spl1049)), inference(avatar_component_clause, [status(thm)], [sdef1049])).
+tff(p4688, plain, (~ (spl1049) | (~ (spl1053) | ~ (spl1209))), inference(resolution, [status(thm)], [p4687, p3916])).
+tff(sct662, plain, (~ (spl1049) | (~ (spl1053) | ~ (spl1209))), inference(avatar_contradiction_clause, [status(thm)], [p4688])).
+tff(p4818, plain, (~ ($less(sk2(sk3,sk4,sk5),summation(sk3))) | ($less(summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))),summation(sk3)) | $less(sk2(sk3,sk4,sk5),summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5)))))), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+tff(sdef1225, definition, (spl1225 <=> $less(sk2(sk3,sk4,sk5),summation(sk3))), introduced(definition, [new_symbols(naming, [spl1225])], [avatar_definition])).
+tff(p4766, plain, ($less(sk2(sk3,sk4,sk5),summation(sk3)) | ~ (spl1225)), inference(avatar_component_clause, [status(thm)], [sdef1225])).
+tff(p4819, plain, ($less(summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))),summation(sk3)) | ($less(sk2(sk3,sk4,sk5),summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5)))) | ~ (spl1225))), inference(resolution, [status(thm)], [p4818, p4766])).
+tff(sdef1199, definition, (spl1199 <=> ~ ($less(summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))),summation(sk3)))), introduced(definition, [new_symbols(naming, [spl1199])], [avatar_definition])).
+tff(p4625, plain, (~ ($less(summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))),summation(sk3))) | ~ (spl1199)), inference(avatar_component_clause, [status(thm)], [sdef1199])).
+tff(p4820, plain, ($less(sk2(sk3,sk4,sk5),summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5)))) | (~ (spl1199) | ~ (spl1225))), inference(resolution, [status(thm)], [p4819, p4625])).
+tff(c10, plain, (! [X0:$int,X1:$int,X2:$int] : (~ (model_ub(X0,X1,X2)) | ~ ($less(X2,summation(sk0(X0,X1,X2)))))), inference(cnf_transformation, [status(esa)], [f5_sk])).
+tff(sdef1013, definition, (spl1013 <=> model_ub(sk3,sk4,sk2(sk3,sk4,sk5))), introduced(definition, [new_symbols(naming, [spl1013])], [avatar_definition])).
+tff(p3750, plain, (model_ub(sk3,sk4,sk2(sk3,sk4,sk5)) | ~ (spl1013)), inference(avatar_component_clause, [status(thm)], [sdef1013])).
+tff(p3926, plain, (~ ($less(sk2(sk3,sk4,sk5),summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))))) | ~ (spl1013)), inference(resolution, [status(thm)], [c10, p3750])).
+tff(p4821, plain, (~ (spl1013) | (~ (spl1199) | ~ (spl1225))), inference(resolution, [status(thm)], [p4820, p3926])).
+tff(sct668, plain, (~ (spl1013) | (~ (spl1199) | ~ (spl1225))), inference(avatar_contradiction_clause, [status(thm)], [p4821])).
+tff(c21, plain, (minsol_model_ub(sk3,sk4,sk5) | minsol_model_max(sk3,sk4,sk5)), inference(cnf_transformation, [status(esa)], [f8_sk])).
+tff(sdef0, definition, (spl0 <=> minsol_model_ub(sk3,sk4,sk5)), introduced(definition, [new_symbols(naming, [spl0])], [avatar_definition])).
+tff(ssp0, plain, (spl0 | spl2), inference(avatar_split_clause, [status(thm)], [c21, sdef0, sdef2])).
+tff(p24, plain, (minsol_model_ub(sk3,sk4,sk5) | ~ (spl0)), inference(avatar_component_clause, [status(thm)], [sdef0])).
+tff(sdef1, definition, (spl1 <=> ~ (minsol_model_ub(sk3,sk4,sk5))), introduced(definition, [new_symbols(naming, [spl1])], [avatar_definition])).
+tff(ssp1, plain, (spl0 | spl1), inference(avatar_split_clause, [status(thm)], [p24, sdef0, sdef1])).
+tff(c22, plain, (~ (minsol_model_max(sk3,sk4,sk5)) | ~ (minsol_model_ub(sk3,sk4,sk5))), inference(cnf_transformation, [status(esa)], [f8_sk])).
+tff(p33, plain, (~ (minsol_model_max(sk3,sk4,sk5)) | ~ (spl0)), inference(resolution, [status(thm)], [c22, p24])).
+tff(ssp7, plain, (~ (spl0) | spl3), inference(avatar_split_clause, [status(thm)], [p33, sdef3])).
+tff(c16, plain, (! [X0:$int,X1:$int,X2:$int] : (~ (minsol_model_ub(X0,X1,X2)) | model_ub(X0,X1,X2))), inference(cnf_transformation, [status(esa)], [f7_sk])).
+tff(p34, plain, (model_ub(sk3,sk4,sk5) | ~ (spl0)), inference(resolution, [status(thm)], [c16, p24])).
+tff(sdef6, definition, (spl6 <=> model_ub(sk3,sk4,sk5)), introduced(definition, [new_symbols(naming, [spl6])], [avatar_definition])).
+tff(ssp8, plain, (~ (spl0) | spl6), inference(avatar_split_clause, [status(thm)], [p34, sdef6])).
+tff(p36, plain, (model_ub(sk3,sk4,sk5) | ~ (spl6)), inference(avatar_component_clause, [status(thm)], [sdef6])).
+tff(p78, plain, (~ ($less(sk5,summation(sk0(sk3,sk4,sk5)))) | ~ (spl6)), inference(resolution, [status(thm)], [c10, p36])).
+tff(sdef18, definition, (spl18 <=> ~ ($less(sk5,summation(sk0(sk3,sk4,sk5))))), introduced(definition, [new_symbols(naming, [spl18])], [avatar_definition])).
+tff(ssp20, plain, (~ (spl6) | spl18), inference(avatar_split_clause, [status(thm)], [p78, sdef18])).
+tff(c12, plain, (! [X0:$int,X1:$int,X2:$int] : (~ (minsol_model_max(X0,X1,X2)) | model_max(X0,X1,X2))), inference(cnf_transformation, [status(esa)], [f6_sk])).
+tff(p114, plain, (model_max(sk3,sk4,sk5) | ~ (spl2)), inference(resolution, [status(thm)], [c12, p22])).
+tff(ssp35, plain, (~ (spl2) | spl32), inference(avatar_split_clause, [status(thm)], [p114, sdef32])).
+tff(f0, axiom, (! [X:$int,Y:$int] : (~ ($less(Y,X)) <=> ~ ($less(summation(Y),summation(X))))), file('input', summation_monotone)).
+tff(c0, plain, (! [X1:$int,X0:$int] : ($less(X1,X0) | ~ ($less(summation(X1),summation(X0))))), inference(cnf_transformation, [status(thm)], [f0])).
+tff(sdef20, definition, (spl20 <=> ~ ($less(sk0(sk3,sk4,sk5),sk3))), introduced(definition, [new_symbols(naming, [spl20])], [avatar_definition])).
+tff(p85, plain, (~ ($less(sk0(sk3,sk4,sk5),sk3)) | ~ (spl20)), inference(avatar_component_clause, [status(thm)], [sdef20])).
+tff(p127, plain, (~ ($less(summation(sk0(sk3,sk4,sk5)),summation(sk3))) | ~ (spl20)), inference(resolution, [status(thm)], [c0, p85])).
+tff(sdef34, definition, (spl34 <=> ~ ($less(summation(sk0(sk3,sk4,sk5)),summation(sk3)))), introduced(definition, [new_symbols(naming, [spl34])], [avatar_definition])).
+tff(ssp38, plain, (~ (spl20) | spl34), inference(avatar_split_clause, [status(thm)], [p127, sdef34])).
+tff(f4, axiom, (! [X:$int,Y:$int,N:$int] : (model_max(X,Y,N) <=> ~ ($less(N,summation(max(X,Y)))))), file('input', model_max_3)).
+tff(c7, plain, (! [X0:$int,X1:$int,X2:$int] : (~ (model_max(X0,X1,X2)) | ~ ($less(X2,summation(max(X0,X1)))))), inference(cnf_transformation, [status(thm)], [f4])).
+tff(p116, plain, (model_max(sk3,sk4,sk5) | ~ (spl32)), inference(avatar_component_clause, [status(thm)], [sdef32])).
+tff(p150, plain, (~ ($less(sk5,summation(max(sk3,sk4)))) | ~ (spl32)), inference(resolution, [status(thm)], [c7, p116])).
+tff(ssp47, plain, (~ (spl32) | spl42), inference(avatar_split_clause, [status(thm)], [p150, sdef42])).
+tff(ssp62, plain, (spl54 | spl55), inference(avatar_split_clause, [status(thm)], [p185, sdef54, sdef55])).
+tff(p152, plain, (~ ($less(sk5,summation(max(sk3,sk4)))) | ~ (spl42)), inference(avatar_component_clause, [status(thm)], [sdef42])).
+tff(p188, plain, ($less(sk4,sk3) | (~ ($less(sk5,summation(sk4))) | ~ (spl42))), inference(superposition, [status(thm)], [c3, p152])).
+tff(sdef58, definition, (spl58 <=> $less(sk4,sk3)), introduced(definition, [new_symbols(naming, [spl58])], [avatar_definition])).
+tff(sdef60, definition, (spl60 <=> ~ ($less(sk5,summation(sk4)))), introduced(definition, [new_symbols(naming, [spl60])], [avatar_definition])).
+tff(ssp64, plain, (~ (spl42) | (spl58 | spl60)), inference(avatar_split_clause, [status(thm)], [p188, sdef58, sdef60])).
+tff(p192, plain, ($less(sk4,sk3) | ~ (spl58)), inference(avatar_component_clause, [status(thm)], [sdef58])).
+tff(sdef59, definition, (spl59 <=> ~ ($less(sk4,sk3))), introduced(definition, [new_symbols(naming, [spl59])], [avatar_definition])).
+tff(ssp65, plain, (spl58 | spl59), inference(avatar_split_clause, [status(thm)], [p192, sdef58, sdef59])).
+tff(sdef22, definition, (spl22 <=> ~ ($less(sk0(sk3,sk4,sk5),sk4))), introduced(definition, [new_symbols(naming, [spl22])], [avatar_definition])).
+tff(p89, plain, (~ ($less(sk0(sk3,sk4,sk5),sk4)) | ~ (spl22)), inference(avatar_component_clause, [status(thm)], [sdef22])).
+tff(p205, plain, (~ ($less(summation(sk0(sk3,sk4,sk5)),summation(sk4))) | ~ (spl22)), inference(resolution, [status(thm)], [c0, p89])).
+tff(sdef62, definition, (spl62 <=> ~ ($less(summation(sk0(sk3,sk4,sk5)),summation(sk4)))), introduced(definition, [new_symbols(naming, [spl62])], [avatar_definition])).
+tff(ssp69, plain, (~ (spl22) | spl62), inference(avatar_split_clause, [status(thm)], [p205, sdef62])).
+tff(c1, plain, (! [X1:$int,X0:$int] : (~ ($less(X1,X0)) | $less(summation(X1),summation(X0)))), inference(cnf_transformation, [status(thm)], [f0])).
+tff(p251, plain, ($less(summation(sk3),summation(sk4)) | ~ (spl54)), inference(resolution, [status(thm)], [c1, p185])).
+tff(sdef72, definition, (spl72 <=> $less(summation(sk3),summation(sk4))), introduced(definition, [new_symbols(naming, [spl72])], [avatar_definition])).
+tff(ssp83, plain, (~ (spl54) | spl72), inference(avatar_split_clause, [status(thm)], [p251, sdef72])).
+tff(c14, plain, (! [X0:$int,X1:$int,X2:$int] : (minsol_model_max(X0,X1,X2) | (~ (model_max(X0,X1,X2)) | model_max(X0,X1,sk1(X0,X1,X2))))), inference(cnf_transformation, [status(esa)], [f6_sk])).
+tff(p257, plain, (minsol_model_max(sk3,sk4,sk5) | (model_max(sk3,sk4,sk1(sk3,sk4,sk5)) | ~ (spl32))), inference(resolution, [status(thm)], [c14, p249])).
+tff(p258, plain, (model_max(sk3,sk4,sk1(sk3,sk4,sk5)) | (~ (spl3) | ~ (spl32))), inference(resolution, [status(thm)], [p257, p196])).
+tff(sdef74, definition, (spl74 <=> model_max(sk3,sk4,sk1(sk3,sk4,sk5))), introduced(definition, [new_symbols(naming, [spl74])], [avatar_definition])).
+tff(ssp85, plain, (~ (spl3) | (~ (spl32) | spl74)), inference(avatar_split_clause, [status(thm)], [p258, sdef74])).
+tff(p191, plain, (~ ($less(sk4,sk3)) | ~ (spl59)), inference(avatar_component_clause, [status(thm)], [sdef59])).
+tff(p283, plain, (max(sk4,sk3) = sk4 | ~ (spl59)), inference(resolution, [status(thm)], [c2, p191])).
+tff(ssp95, plain, (~ (spl59) | spl84), inference(avatar_split_clause, [status(thm)], [p283, sdef84])).
+tff(p287, plain, (max(sk3,sk4) = sk4 | ~ (spl59)), inference(resolution, [status(thm)], [c3, p191])).
+tff(ssp97, plain, (~ (spl59) | spl86), inference(avatar_split_clause, [status(thm)], [p287, sdef86])).
+tff(sdef98, definition, (spl98 <=> $less(summation(max(sk3,sk4)),sk5)), introduced(definition, [new_symbols(naming, [spl98])], [avatar_definition])).
+tff(p322, plain, ($less(summation(max(sk3,sk4)),sk5) | ~ (spl98)), inference(avatar_component_clause, [status(thm)], [sdef98])).
+tff(ssp109, plain, (spl98 | spl99), inference(avatar_split_clause, [status(thm)], [p322, sdef98, sdef99])).
+tff(c9, plain, (! [X0:$int,X1:$int,X2:$int] : (~ (model_ub(X0,X1,X2)) | ub(X0,X1,sk0(X0,X1,X2)))), inference(cnf_transformation, [status(esa)], [f5_sk])).
+tff(c4, plain, (! [X0:$int,X1:$int,X2:$int] : (~ (ub(X0,X1,X2)) | ~ ($less(X2,X0)))), inference(cnf_transformation, [status(thm)], [f3])).
+tff(p76, plain, (! [X0:$int,X1:$int,X2:$int] : (~ (model_ub(X0,X1,X2)) | ~ ($less(sk0(X0,X1,X2),X0)))), inference(resolution, [status(thm)], [c9, c4])).
+tff(p197, plain, (model_ub(sk3,sk4,sk5) | ~ (spl6)), inference(avatar_component_clause, [status(thm)], [sdef6])).
+tff(p379, plain, (~ ($less(sk0(sk3,sk4,sk5),sk3)) | ~ (spl6)), inference(resolution, [status(thm)], [p76, p197])).
+tff(ssp132, plain, (~ (spl6) | spl20), inference(avatar_split_clause, [status(thm)], [p379, sdef20])).
+tff(c5, plain, (! [X0:$int,X1:$int,X2:$int] : (~ (ub(X0,X1,X2)) | ~ ($less(X2,X1)))), inference(cnf_transformation, [status(thm)], [f3])).
+tff(p77, plain, (! [X0:$int,X1:$int,X2:$int] : (~ (model_ub(X0,X1,X2)) | ~ ($less(sk0(X0,X1,X2),X1)))), inference(resolution, [status(thm)], [c9, c5])).
+tff(p437, plain, (~ ($less(sk0(sk3,sk4,sk5),sk4)) | ~ (spl6)), inference(resolution, [status(thm)], [p77, p197])).
+tff(ssp156, plain, (~ (spl6) | spl22), inference(avatar_split_clause, [status(thm)], [p437, sdef22])).
+tff(c8, plain, (! [X0:$int,X1:$int,X2:$int] : (model_max(X0,X1,X2) | $less(X2,summation(max(X0,X1))))), inference(cnf_transformation, [status(thm)], [f4])).
+tff(p61, plain, (! [X0:$int,X1:$int,X2:$int] : ($less(X0,X1) | (model_max(X1,X0,X2) | $less(X2,summation(X0))))), inference(superposition, [status(thm)], [c3, c8])).
+tff(p468, plain, (! [X0:$int] : (model_max(sk3,sk4,X0) | ($less(X0,summation(sk4)) | ~ (spl59)))), inference(resolution, [status(thm)], [p61, p191])).
+tff(p190, plain, (~ ($less(sk5,summation(sk4))) | ~ (spl60)), inference(avatar_component_clause, [status(thm)], [sdef60])).
+tff(p469, plain, (model_max(sk3,sk4,sk5) | (~ (spl59) | ~ (spl60))), inference(resolution, [status(thm)], [p468, p190])).
+tff(ssp166, plain, (~ (spl59) | (~ (spl60) | spl32)), inference(avatar_split_clause, [status(thm)], [p469, sdef32])).
+tff(p574, plain, ($less(sk3,sk4) | ($less(summation(sk3),sk5) | ~ (spl98))), inference(superposition, [status(thm)], [c2, p322])).
+tff(sdef120, definition, (spl120 <=> $less(summation(sk3),sk5)), introduced(definition, [new_symbols(naming, [spl120])], [avatar_definition])).
+tff(ssp196, plain, (~ (spl98) | (spl54 | spl120)), inference(avatar_split_clause, [status(thm)], [p574, sdef54, sdef120])).
+tff(c17, plain, (! [X0:$int,X1:$int,X2:$int,X3:$int] : (~ (minsol_model_ub(X0,X1,X2)) | (~ (model_ub(X0,X1,X3)) | ~ ($less(X3,X2))))), inference(cnf_transformation, [status(esa)], [f7_sk])).
+tff(p372, plain, ($less(summation(sk3),sk5) | ~ (spl120)), inference(avatar_component_clause, [status(thm)], [sdef120])).
+tff(p600, plain, (! [X0:$int,X1:$int] : (~ (minsol_model_ub(X0,X1,sk5)) | (~ (model_ub(X0,X1,summation(sk3))) | ~ (spl120)))), inference(resolution, [status(thm)], [c17, p372])).
+tff(p195, plain, (minsol_model_ub(sk3,sk4,sk5) | ~ (spl0)), inference(avatar_component_clause, [status(thm)], [sdef0])).
+tff(p601, plain, (~ (model_ub(sk3,sk4,summation(sk3))) | (~ (spl0) | ~ (spl120))), inference(resolution, [status(thm)], [p600, p195])).
+tff(ssp205, plain, (~ (spl0) | (~ (spl120) | spl180)), inference(avatar_split_clause, [status(thm)], [p601, sdef180])).
+tff(p260, plain, (model_max(sk3,sk4,sk1(sk3,sk4,sk5)) | ~ (spl74)), inference(avatar_component_clause, [status(thm)], [sdef74])).
+tff(p608, plain, (~ ($less(sk1(sk3,sk4,sk5),summation(max(sk3,sk4)))) | ~ (spl74)), inference(resolution, [status(thm)], [c7, p260])).
+tff(ssp207, plain, (~ (spl74) | spl182), inference(avatar_split_clause, [status(thm)], [p608, sdef182])).
+tff(sdef235, definition, (spl235 <=> ~ ($less(max(sk3,sk4),sk4))), introduced(definition, [new_symbols(naming, [spl235])], [avatar_definition])).
+tff(ssp277, plain, (spl234 | spl235), inference(avatar_split_clause, [status(thm)], [p780, sdef234, sdef235])).
+tff(p57, plain, (! [X0:$int,X1:$int,X2:$int] : ($less(X0,X1) | (~ (model_max(X0,X1,X2)) | ~ ($less(X2,summation(X0)))))), inference(superposition, [status(thm)], [c2, c7])).
+tff(p59, plain, (! [X0:$int,X1:$int,X2:$int] : (model_max(X0,X1,summation(X2)) | $less(X2,max(X0,X1)))), inference(resolution, [status(thm)], [c8, c0])).
+tff(p442, plain, (! [X0:$int,X1:$int,X2:$int] : ($less(X0,X1) | (~ ($less(summation(X2),summation(X0))) | $less(X2,max(X0,X1))))), inference(resolution, [status(thm)], [p57, p59])).
+tff(p253, plain, ($less(summation(sk3),summation(sk4)) | ~ (spl72)), inference(avatar_component_clause, [status(thm)], [sdef72])).
+tff(p1336, plain, (! [X0:$int] : ($less(sk4,X0) | ($less(sk3,max(sk4,X0)) | ~ (spl72)))), inference(resolution, [status(thm)], [p442, p253])).
+tff(p1337, plain, ($less(sk3,max(sk4,sk3)) | (~ (spl59) | ~ (spl72))), inference(resolution, [status(thm)], [p1336, p191])).
+tff(ssp432, plain, (~ (spl59) | (~ (spl72) | spl365)), inference(avatar_split_clause, [status(thm)], [p1337, sdef365])).
+tff(ssp589, plain, (spl492 | spl493), inference(avatar_split_clause, [status(thm)], [p1751, sdef492, sdef493])).
+tff(p1888, plain, (! [X0:$int] : (~ (model_max(sk3,sk4,X0)) | (~ ($less(X0,summation(sk3))) | ~ (spl55)))), inference(resolution, [status(thm)], [p57, p184])).
+tff(p1889, plain, (~ ($less(sk5,summation(sk3))) | (~ (spl32) | ~ (spl55))), inference(resolution, [status(thm)], [p1888, p249])).
+tff(sdef56, definition, (spl56 <=> ~ ($less(sk5,summation(sk3)))), introduced(definition, [new_symbols(naming, [spl56])], [avatar_definition])).
+tff(ssp637, plain, (~ (spl32) | (~ (spl55) | spl56)), inference(avatar_split_clause, [status(thm)], [p1889, sdef56])).
+tff(p60, plain, (! [X0:$int,X1:$int,X2:$int] : ($less(X0,X1) | (model_max(X0,X1,X2) | $less(X2,summation(X0))))), inference(superposition, [status(thm)], [c2, c8])).
+tff(p1894, plain, (! [X0:$int] : (model_max(sk3,sk4,X0) | ($less(X0,summation(sk3)) | ~ (spl55)))), inference(resolution, [status(thm)], [p60, p184])).
+tff(p183, plain, (~ ($less(sk5,summation(sk3))) | ~ (spl56)), inference(avatar_component_clause, [status(thm)], [sdef56])).
+tff(p1895, plain, (model_max(sk3,sk4,sk5) | (~ (spl55) | ~ (spl56))), inference(resolution, [status(thm)], [p1894, p183])).
+tff(ssp640, plain, (~ (spl55) | (~ (spl56) | spl32)), inference(avatar_split_clause, [status(thm)], [p1895, sdef32])).
+tff(p246, plain, (~ ($less(sk3,sk4)) | ~ ($less(sk4,sk3))), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+tff(p1870, plain, ($less(sk4,sk3) | ~ (spl58)), inference(avatar_component_clause, [status(thm)], [sdef58])).
+tff(p2034, plain, (~ ($less(sk3,sk4)) | ~ (spl58)), inference(resolution, [status(thm)], [p246, p1870])).
+tff(ssp714, plain, (~ (spl58) | spl55), inference(avatar_split_clause, [status(thm)], [p2034, sdef55])).
+tff(p2473, plain, (! [X0:$int] : (model_ub(sk3,sk4,X0) | ($less(X0,summation(sk3)) | ~ (spl493)))), inference(resolution, [status(thm)], [c11, p1750])).
+tff(p2474, plain, (model_ub(sk3,sk4,sk5) | (~ (spl56) | ~ (spl493))), inference(resolution, [status(thm)], [p2473, p183])).
+tff(ssp847, plain, (~ (spl56) | (~ (spl493) | spl6)), inference(avatar_split_clause, [status(thm)], [p2474, sdef6])).
+tff(p240, plain, (~ ($less(sk5,summation(sk3))) | ($less(sk5,summation(sk0(sk3,sk4,sk5))) | $less(summation(sk0(sk3,sk4,sk5)),summation(sk3)))), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+tff(p129, plain, (~ ($less(summation(sk0(sk3,sk4,sk5)),summation(sk3))) | ~ (spl34)), inference(avatar_component_clause, [status(thm)], [sdef34])).
+tff(p2802, plain, (~ ($less(sk5,summation(sk3))) | ($less(sk5,summation(sk0(sk3,sk4,sk5))) | ~ (spl34))), inference(resolution, [status(thm)], [p240, p129])).
+tff(p123, plain, (~ ($less(sk5,summation(sk0(sk3,sk4,sk5)))) | ~ (spl18)), inference(avatar_component_clause, [status(thm)], [sdef18])).
+tff(p2803, plain, (~ ($less(sk5,summation(sk3))) | (~ (spl18) | ~ (spl34))), inference(resolution, [status(thm)], [p2802, p123])).
+tff(ssp947, plain, (~ (spl18) | (~ (spl34) | spl56)), inference(avatar_split_clause, [status(thm)], [p2803, sdef56])).
+tff(p234, plain, (~ ($less(sk5,summation(sk4))) | ($less(summation(sk0(sk3,sk4,sk5)),summation(sk4)) | $less(sk5,summation(sk0(sk3,sk4,sk5))))), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+tff(p207, plain, (~ ($less(summation(sk0(sk3,sk4,sk5)),summation(sk4))) | ~ (spl62)), inference(avatar_component_clause, [status(thm)], [sdef62])).
+tff(p2946, plain, (~ ($less(sk5,summation(sk4))) | ($less(sk5,summation(sk0(sk3,sk4,sk5))) | ~ (spl62))), inference(resolution, [status(thm)], [p234, p207])).
+tff(p2947, plain, (~ ($less(sk5,summation(sk4))) | (~ (spl18) | ~ (spl62))), inference(resolution, [status(thm)], [p2946, p123])).
+tff(ssp1004, plain, (~ (spl18) | (~ (spl62) | spl60)), inference(avatar_split_clause, [status(thm)], [p2947, sdef60])).
+tff(p91, plain, (! [X0:$int,X1:$int,X2:$int,X3:$int] : (model_ub(X0,X1,X2) | ($less(X2,summation(X3)) | ($less(X3,X0) | $less(X3,X1))))), inference(resolution, [status(thm)], [c11, c6])).
+tff(p200, plain, (! [X0:$int] : (~ (model_ub(sk3,sk4,X0)) | (~ ($less(X0,sk5)) | ~ (spl0)))), inference(resolution, [status(thm)], [p195, c17])).
+tff(p485, plain, (! [X0:$int,X1:$int] : ($less(X0,summation(X1)) | ($less(X1,sk3) | ($less(X1,sk4) | (~ ($less(X0,sk5)) | ~ (spl0)))))), inference(resolution, [status(thm)], [p91, p200])).
+tff(p3676, plain, ($less(max(sk3,sk4),sk3) | ($less(max(sk3,sk4),sk4) | (~ ($less(sk1(sk3,sk4,sk5),sk5)) | (~ (spl0) | ~ (spl182))))), inference(resolution, [status(thm)], [p610, p485])).
+tff(sdef77, definition, (spl77 <=> ~ ($less(sk1(sk3,sk4,sk5),sk5))), introduced(definition, [new_symbols(naming, [spl77])], [avatar_definition])).
+tff(ssp1273, plain, (~ (spl0) | (~ (spl182) | (spl77 | (spl232 | spl234)))), inference(avatar_split_clause, [status(thm)], [p3676, sdef77, sdef232, sdef234])).
+tff(p779, plain, (~ ($less(max(sk3,sk4),sk4)) | ~ (spl235)), inference(avatar_component_clause, [status(thm)], [sdef235])).
+tff(p3740, plain, ($less(sk4,sk3) | (~ ($less(sk4,sk4)) | ~ (spl235))), inference(superposition, [status(thm)], [c3, p779])).
+tff(sdef239, definition, (spl239 <=> ~ ($less(sk4,sk4))), introduced(definition, [new_symbols(naming, [spl239])], [avatar_definition])).
+tff(ssp1294, plain, (~ (spl235) | (spl58 | spl239)), inference(avatar_split_clause, [status(thm)], [p3740, sdef58, sdef239])).
+tff(c18, plain, (! [X0:$int,X1:$int,X2:$int] : (minsol_model_ub(X0,X1,X2) | (~ (model_ub(X0,X1,X2)) | model_ub(X0,X1,sk2(X0,X1,X2))))), inference(cnf_transformation, [status(esa)], [f7_sk])).
+tff(p3745, plain, (~ (minsol_model_ub(sk3,sk4,sk5)) | ~ (spl1)), inference(avatar_component_clause, [status(thm)], [sdef1])).
+tff(p3747, plain, (~ (model_ub(sk3,sk4,sk5)) | (model_ub(sk3,sk4,sk2(sk3,sk4,sk5)) | ~ (spl1))), inference(resolution, [status(thm)], [c18, p3745])).
+tff(p3748, plain, (model_ub(sk3,sk4,sk2(sk3,sk4,sk5)) | (~ (spl1) | ~ (spl6))), inference(resolution, [status(thm)], [p3747, p197])).
+tff(ssp1295, plain, (~ (spl1) | (~ (spl6) | spl1013)), inference(avatar_split_clause, [status(thm)], [p3748, sdef1013])).
+tff(c19, plain, (! [X0:$int,X1:$int,X2:$int] : (minsol_model_ub(X0,X1,X2) | (~ (model_ub(X0,X1,X2)) | $less(sk2(X0,X1,X2),X2)))), inference(cnf_transformation, [status(esa)], [f7_sk])).
+tff(p3752, plain, (~ (model_ub(sk3,sk4,sk5)) | ($less(sk2(sk3,sk4,sk5),sk5) | ~ (spl1))), inference(resolution, [status(thm)], [c19, p3745])).
+tff(p3753, plain, ($less(sk2(sk3,sk4,sk5),sk5) | (~ (spl1) | ~ (spl6))), inference(resolution, [status(thm)], [p3752, p197])).
+tff(sdef1015, definition, (spl1015 <=> $less(sk2(sk3,sk4,sk5),sk5)), introduced(definition, [new_symbols(naming, [spl1015])], [avatar_definition])).
+tff(ssp1297, plain, (~ (spl1) | (~ (spl6) | spl1015)), inference(avatar_split_clause, [status(thm)], [p3753, sdef1015])).
+tff(p791, plain, (~ ($less(sk4,sk4)) | ~ (spl239)), inference(avatar_component_clause, [status(thm)], [sdef239])).
+tff(p3844, plain, (! [X0:$int,X1:$int] : (model_ub(X0,sk4,X1) | ($less(X1,summation(sk4)) | ($less(sk4,X0) | ~ (spl239))))), inference(resolution, [status(thm)], [p91, p791])).
+tff(p3845, plain, (! [X0:$int] : (model_ub(X0,sk4,sk5) | ($less(sk4,X0) | (~ (spl60) | ~ (spl239))))), inference(resolution, [status(thm)], [p3844, p190])).
+tff(p2477, plain, (~ ($less(sk4,sk3)) | ~ (spl59)), inference(avatar_component_clause, [status(thm)], [sdef59])).
+tff(p3846, plain, (model_ub(sk3,sk4,sk5) | (~ (spl59) | (~ (spl60) | ~ (spl239)))), inference(resolution, [status(thm)], [p3845, p2477])).
+tff(ssp1327, plain, (~ (spl59) | (~ (spl60) | (~ (spl239) | spl6))), inference(avatar_split_clause, [status(thm)], [p3846, sdef6])).
+tff(p3746, plain, (minsol_model_max(sk3,sk4,sk5) | ~ (spl2)), inference(avatar_component_clause, [status(thm)], [sdef2])).
+tff(c13, plain, (! [X0:$int,X1:$int,X2:$int,X3:$int] : (~ (minsol_model_max(X0,X1,X2)) | (~ (model_max(X0,X1,X3)) | ~ ($less(X3,X2))))), inference(cnf_transformation, [status(esa)], [f6_sk])).
+tff(p3784, plain, (! [X0:$int] : (~ (model_max(sk3,sk4,X0)) | (~ ($less(X0,sk5)) | ~ (spl2)))), inference(resolution, [status(thm)], [p3746, c13])).
+tff(p3886, plain, (! [X0:$int] : (~ ($less(X0,sk5)) | ($less(sk4,sk3) | ($less(X0,summation(sk4)) | ~ (spl2))))), inference(resolution, [status(thm)], [p3784, p61])).
+tff(p3755, plain, ($less(sk2(sk3,sk4,sk5),sk5) | ~ (spl1015)), inference(avatar_component_clause, [status(thm)], [sdef1015])).
+tff(p3913, plain, ($less(sk4,sk3) | ($less(sk2(sk3,sk4,sk5),summation(sk4)) | (~ (spl2) | ~ (spl1015)))), inference(resolution, [status(thm)], [p3886, p3755])).
+tff(p3914, plain, ($less(sk2(sk3,sk4,sk5),summation(sk4)) | (~ (spl2) | (~ (spl59) | ~ (spl1015)))), inference(resolution, [status(thm)], [p3913, p2477])).
+tff(ssp1342, plain, (~ (spl2) | (~ (spl59) | (~ (spl1015) | spl1049))), inference(avatar_split_clause, [status(thm)], [p3914, sdef1049])).
+tff(ssp1346, plain, (~ (spl1013) | spl1053), inference(avatar_split_clause, [status(thm)], [p3926, sdef1053])).
+tff(p3932, plain, (~ ($less(sk0(sk3,sk4,sk2(sk3,sk4,sk5)),sk3)) | ~ (spl1013)), inference(resolution, [status(thm)], [p76, p3750])).
+tff(sdef1055, definition, (spl1055 <=> ~ ($less(sk0(sk3,sk4,sk2(sk3,sk4,sk5)),sk3))), introduced(definition, [new_symbols(naming, [spl1055])], [avatar_definition])).
+tff(ssp1349, plain, (~ (spl1013) | spl1055), inference(avatar_split_clause, [status(thm)], [p3932, sdef1055])).
+tff(p3936, plain, (~ ($less(sk0(sk3,sk4,sk2(sk3,sk4,sk5)),sk4)) | ~ (spl1013)), inference(resolution, [status(thm)], [p77, p3750])).
+tff(sdef1057, definition, (spl1057 <=> ~ ($less(sk0(sk3,sk4,sk2(sk3,sk4,sk5)),sk4))), introduced(definition, [new_symbols(naming, [spl1057])], [avatar_definition])).
+tff(ssp1351, plain, (~ (spl1013) | spl1057), inference(avatar_split_clause, [status(thm)], [p3936, sdef1057])).
+tff(p264, plain, (~ ($less(sk1(sk3,sk4,sk5),sk5)) | ~ (spl77)), inference(avatar_component_clause, [status(thm)], [sdef77])).
+tff(p4154, plain, (minsol_model_max(sk3,sk4,sk5) | (~ (model_max(sk3,sk4,sk5)) | ~ (spl77))), inference(resolution, [status(thm)], [c15, p264])).
+tff(p4155, plain, (minsol_model_max(sk3,sk4,sk5) | (~ (spl32) | ~ (spl77))), inference(resolution, [status(thm)], [p4154, p249])).
+tff(ssp1431, plain, (~ (spl32) | (~ (spl77) | spl2)), inference(avatar_split_clause, [status(thm)], [p4155, sdef2])).
+tff(p3934, plain, (~ ($less(sk0(sk3,sk4,sk2(sk3,sk4,sk5)),sk3)) | ~ (spl1055)), inference(avatar_component_clause, [status(thm)], [sdef1055])).
+tff(p4623, plain, (~ ($less(summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))),summation(sk3))) | ~ (spl1055)), inference(resolution, [status(thm)], [c0, p3934])).
+tff(ssp1548, plain, (~ (spl1055) | spl1199), inference(avatar_split_clause, [status(thm)], [p4623, sdef1199])).
+tff(p3938, plain, (~ ($less(sk0(sk3,sk4,sk2(sk3,sk4,sk5)),sk4)) | ~ (spl1057)), inference(avatar_component_clause, [status(thm)], [sdef1057])).
+tff(p4650, plain, (~ ($less(summation(sk0(sk3,sk4,sk2(sk3,sk4,sk5))),summation(sk4))) | ~ (spl1057)), inference(resolution, [status(thm)], [c0, p3938])).
+tff(ssp1558, plain, (~ (spl1057) | spl1209), inference(avatar_split_clause, [status(thm)], [p4650, sdef1209])).
+tff(p3884, plain, (! [X0:$int] : (~ ($less(X0,sk5)) | ($less(sk3,sk4) | ($less(X0,summation(sk3)) | ~ (spl2))))), inference(resolution, [status(thm)], [p3784, p60])).
+tff(p4689, plain, (~ ($less(sk3,sk4)) | ~ (spl55)), inference(avatar_component_clause, [status(thm)], [sdef55])).
+tff(p4763, plain, (! [X0:$int] : (~ ($less(X0,sk5)) | ($less(X0,summation(sk3)) | (~ (spl2) | ~ (spl55))))), inference(resolution, [status(thm)], [p3884, p4689])).
+tff(p4764, plain, ($less(sk2(sk3,sk4,sk5),summation(sk3)) | (~ (spl2) | (~ (spl55) | ~ (spl1015)))), inference(resolution, [status(thm)], [p4763, p3755])).
+tff(ssp1592, plain, (~ (spl2) | (~ (spl55) | (~ (spl1015) | spl1225))), inference(avatar_split_clause, [status(thm)], [p4764, sdef1225])).
+tff(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp0, ssp1, ssp7, ssp8, ssp20, ssp35, ssp38, ssp47, ssp62, ssp64, ssp65, ssp69, ssp83, ssp85, ssp95, ssp97, ssp109, ssp132, ssp156, ssp166, ssp196, ssp205, ssp207, ssp277, ssp432, ssp589, ssp637, ssp640, ssp714, ssp847, ssp947, ssp1004, ssp1273, ssp1294, ssp1295, ssp1297, ssp1327, ssp1342, ssp1346, ssp1349, ssp1351, ssp1431, ssp1548, ssp1558, ssp1592, sct1, sct27, sct136, sct339, sct341, sct528, sct540, sct662, sct668])).
+% SZS output end Proof for input

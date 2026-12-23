@@ -51,8 +51,9 @@ typedef struct {
 typedef struct {
   u64  num;     // the clause's Vampire number (leaf order)
   u32  id;      // clause id
-  u32  lit;     // literal index
-  u32  sub;     // which term of the literal (term trees)
+  u32  made;    // leaf order inside one clause: the literal's number, 0 unknown
+  u32  lit : 8; // literal index
+  u32  sub : 24;  // which term of the literal (term trees)
   u32  age;     // leaf order inside one clause and literal: the term's age
 } VtEnt;
 
@@ -565,6 +566,9 @@ static void vt_inter_eff(FolVt *x, u32 node) {
 static int vt_ent_cmp(const VtEnt *a, const VtEnt *b) {
   if (a->num != b->num) {
     return (a->num < b->num) ? -1 : 1;
+  }
+  if (a->made != b->made) {
+    return (a->made < b->made) ? -1 : 1;
   }
   if (a->lit != b->lit) {
     return (a->lit < b->lit) ? -1 : 1;

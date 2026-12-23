@@ -37,7 +37,7 @@ cmp "$stage/ordinary.search" "$stage/disabled.search"
 cmp "$stage/ordinary.proof" "$stage/disabled.proof"
 grep -Fq '[TG] non-splittable: 1' "$stage/ordinary.search"
 run enabled ',vav_fsr=1'
-grep -Fq '[TG] fsr-park: id:14 side:5 step:1' "$stage/enabled.search"
+grep -Fq '[TG] park: id:14 side:5 step:1' "$stage/enabled.search"
 grep -Fq '[TG] proved: ~1' "$stage/enabled.search"
 grep -Fq 'cnf(p5, plain, (~q(a) | ~spl2), inference(avatar_component_clause,' "$stage/enabled.proof"
 grep -Fq 'cnf(p15, plain, ($false | ~spl2), inference(resolution, [status(thm)], [p5, p14]))' "$stage/enabled.proof"

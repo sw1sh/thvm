@@ -18,6 +18,6 @@ sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for inpu
 cmp "$root/tests/atp/data/tfa/native_replay/sww664/proof" "$stage/target.proof"
 timeout 14 "$checker" --check --szs "$stage/target.proof" > "$stage/target.check" 2>&1
 grep -Fq 'step=p335 rule=superposition verdict=VALID' "$stage/target.check"
-grep -Fq 'step=p3530_f4 rule=demodulation verdict=VALID' "$stage/target.check"
+grep -Fq 'step=p1578_f4 rule=demodulation verdict=VALID' "$stage/target.check"
 grep -Fq 'erased TFF verified: 175 records' "$stage/target.check"
 grep -Fxq '% SZS status VerifiedGood for target.proof' "$stage/target.check"

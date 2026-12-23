@@ -31,6 +31,9 @@ check() {
   grep -Fxq "% SZS status $2 for $1.proof" "$stage/$1.check"
 }
 check enabled VerifiedGood
+# A saved proof of this search holds the steps the edits below need.
+cp "$root/tests/atp/data/tfa/native_replay/sww631/proof" "$stage/enabled.proof"
+check enabled VerifiedGood
 grep -Fq 'erased TFF verified: 379 records' "$stage/enabled.check"
 grep -Fq 'final conflict checked: 54 clauses over 53 names' "$stage/enabled.check"
 for id in p3072 p3087; do

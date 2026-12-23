@@ -27,6 +27,7 @@ cnf(c11,axiom,(p(f(X0)))).
 % case 3
 % strategy lrs+10_1_bs=unit_only
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=0,bs_unit=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c1,axiom,(f(X1) = f(a))).
 cnf(c6,axiom,(q(b))).
 cnf(c9,negated_conjecture,(~q(f(b)))).
@@ -66,6 +67,7 @@ cnf(c6,axiom,(f(X0) = f(X0) | ~p(f(b)))).
 % case 7
 % strategy dis+10_1
 % lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c2,axiom,(~s(a,X0))).
 cnf(c4,negated_conjecture,(f(c) = a)).
 cnf(c5,axiom,(s(c,X0))).
@@ -92,6 +94,7 @@ cnf(c9,axiom,(s(X0,X0))).
 % case 10
 % strategy dis+10_1_urr=on
 % lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c2,axiom,(~s(a,X0))).
 cnf(c4,negated_conjecture,(f(c) = a)).
 cnf(c5,axiom,(s(c,X0))).
@@ -102,6 +105,7 @@ cnf(c10,axiom,(~p(X0))).
 % case 11
 % strategy lrs+10_1
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c8,axiom,(p(X1))).
 cnf(c11,axiom,(~p(b))).
 = p(X)
@@ -109,6 +113,7 @@ cnf(c11,axiom,(~p(b))).
 % case 12
 % strategy ott+10_1
 % lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c8,axiom,(p(X1))).
 cnf(c11,axiom,(~p(b))).
 = p(X)
@@ -116,6 +121,7 @@ cnf(c11,axiom,(~p(b))).
 % case 13
 % strategy lrs+10_1_add=large
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c10,axiom,(p(X0))).
 cnf(c12,negated_conjecture,(~p(g(b,X1)))).
 = ~p(g(b,X))
@@ -123,6 +129,7 @@ cnf(c12,negated_conjecture,(~p(g(b,X1)))).
 % case 14
 % strategy lrs+10_1_urr=ec_only
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=1,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c10,axiom,(p(X0))).
 cnf(c12,negated_conjecture,(~p(g(b,X1)))).
 = ~p(g(b,X))
@@ -130,6 +137,7 @@ cnf(c12,negated_conjecture,(~p(g(b,X1)))).
 % case 15
 % strategy lrs+10_1_urr=on:br=off
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=1,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c10,axiom,(p(X0))).
 cnf(c12,negated_conjecture,(~p(g(b,X1)))).
 = ~p(g(b,X))
@@ -137,6 +145,7 @@ cnf(c12,negated_conjecture,(~p(g(b,X1)))).
 % case 16
 % strategy lrs+10_1_prc=on
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,prc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c8,axiom,(p(X1))).
 cnf(c11,axiom,(~p(b))).
 = p(X)
@@ -168,6 +177,7 @@ cnf(c9,axiom,(p(X0) | s(X0,X0) | s(a,X0))).
 % case 19
 % strategy lrs+10_1_sos=on
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=2,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c3,axiom,(q(X0) | f(X1) != f(f(a)))).
 cnf(c5,negated_conjecture,(~q(c))).
 cnf(c6,axiom,(q(X0) | f(X2) = f(f(X1)) | c = X2)).
@@ -183,6 +193,7 @@ cnf(c6,axiom,(q(X0) | f(X2) = f(f(X1)) | c = X2)).
 % case 20
 % strategy lrs+10_1_bs=unit_only
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=0,bs_unit=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c1,negated_conjecture,(g(X0,X0) = X1)).
 cnf(c2,axiom,(p(f(X0)))).
 cnf(c3,axiom,(f(b) = g(X0,X0) | q(b))).
@@ -231,6 +242,7 @@ cnf(c11,axiom,(X0 = f(X1))).
 % case 23
 % strategy dis+10_1
 % lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c1,axiom,(q(X0))).
 cnf(c6,axiom,(p(X1) | ~q(X2))).
 cnf(c7,negated_conjecture,(~p(X1) | ~p(X0))).
@@ -239,6 +251,7 @@ cnf(c7,negated_conjecture,(~p(X1) | ~p(X0))).
 % case 24
 % strategy dis+10_1_urr=full
 % lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=2,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c1,axiom,(q(X0))).
 cnf(c6,axiom,(p(X1) | ~q(X2))).
 cnf(c7,negated_conjecture,(~p(X1) | ~p(X0))).
@@ -255,6 +268,7 @@ cnf(c7,axiom,(X1 = g(b,X2))).
 % case 26
 % strategy dis+10_1
 % lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c3,axiom,(~s(b,X1))).
 cnf(c4,axiom,(X0 != a | s(d,X1))).
 cnf(c5,axiom,(~p(f(X0)))).
@@ -264,6 +278,7 @@ cnf(c7,axiom,(p(f(a)))).
 % case 27
 % strategy dis+10_1_urr=on
 % lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c3,axiom,(~s(b,X1))).
 cnf(c4,axiom,(X0 != a | s(d,X1))).
 cnf(c5,axiom,(~p(f(X0)))).
@@ -280,6 +295,7 @@ cnf(c7,axiom,(X1 = g(b,X2))).
 % case 29
 % strategy dis+10_1_flr=on
 % lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,flr=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c3,axiom,(~s(b,X1))).
 cnf(c4,axiom,(X0 != a | s(d,X1))).
 cnf(c5,axiom,(~p(f(X0)))).
@@ -289,6 +305,7 @@ cnf(c7,axiom,(p(f(a)))).
 % case 30
 % strategy dis+10_1_sac=on
 % lane cfg:select=28,avatar=1,sac=1,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c2,axiom,(p(f(a)))).
 cnf(c3,axiom,(~q(f(a)))).
 cnf(c4,negated_conjecture,(~p(a))).
@@ -342,6 +359,7 @@ cnf(c5,axiom,(d = f(c))).
 % case 37
 % strategy lrs+10_1_anc=all
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,anc=3,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c6,axiom,(X0 = f(b))).
 cnf(c12,axiom,(f(b) != X0 | a != X0)).
 = a!=f(b)
@@ -402,6 +420,7 @@ cnf(c7,axiom,(f(X2) != X2)).
 % case 45
 % strategy lrs+10_1_urr=ec_only
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=1,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c5,negated_conjecture,(p(X0) | p(f(X1)))).
 cnf(c10,axiom,(~p(f(b)))).
 = p(X)
@@ -410,6 +429,7 @@ cnf(c10,axiom,(~p(f(b)))).
 % case 46
 % strategy lrs+10_1_urr=on:br=off
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=1,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c5,negated_conjecture,(p(X0) | p(f(X1)))).
 cnf(c10,axiom,(~p(f(b)))).
 = p(X)
@@ -549,6 +569,7 @@ cnf(c3,negated_conjecture,(~q(f(a)) | q(g(X1,X2)))).
 % case 59
 % strategy lrs+10_1_prc=on
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,prc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
 cnf(c3,axiom,(~p(f(X0)))).
 cnf(c8,axiom,(p(g(c,a)))).
 cnf(c11,negated_conjecture,(f(X1) = g(X1,c))).
@@ -592,6 +613,7 @@ cnf(c8,axiom,(a = X2 | f(b) != X2 | ~w)).
 % case 63
 % strategy lrs+10_1_slsq=on
 % lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,slsq=on,vq=1,lma=1
+% refuted
 cnf(c1,negated_conjecture,(~q(g(X1,X1)) | ~p(f(X1)))).
 cnf(c2,negated_conjecture,(c = d)).
 cnf(c6,axiom,(p(X0))).
@@ -715,3 +737,459 @@ cnf(c11,negated_conjecture,(b = f(b) | ~p(c) | ~s(a,c))).
 = ~s(X,c)
 = a=c
 = a=f(a)
+% case 70
+% strategy dis+10_1_tha=some
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,max_lits=255,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,tha=2,awr=1:1,vq=1,lma=1
+% first 54
+tff(ta,type,a:$int).
+tff(tb,type,b:$int).
+tff(tc,type,c:$int).
+tff(tf,type,f:$int>$int).
+tff(tg,type,g:($int*$int)>$int).
+tff(tq,type,q:$int>$o).
+tff(c1,axiom,(~ $less(f(a),$sum(b,2)) | ~ q(0))).
+tff(c3,axiom,(q(b) | q(2) | $less(a,$sum(b,-1)))).
+tff(c6,axiom,($less($sum(b,a),-2) | $less(a,g(b,-2)) | $less(f(a),f(a)))).
+= ~int_less(X,X)
+= int_less(a,g(b,int_m2))
+= int_less(a,int_sum(b,int_m1))
+= ~int_less(f(a),int_sum(b,int_2))
+= int_less(X,X)|~int_less(X,X)|~int_less(X,X)
+= X=X|int_less(X,X)|int_less(X,X)
+= int_less(X,g(b,int_m2))|~int_less(X,a)
+= int_less(X,int_sum(b,int_m1))|~int_less(X,a)
+= ~int_less(g(b,int_m2),a)
+= X=X|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= ~int_less(int_sum(b,int_m1),a)
+= int_less(X,g(b,int_m2))|~int_less(X,X)|~int_less(X,a)
+= int_less(X,int_sum(b,int_m1))|~int_less(X,X)|~int_less(X,a)
+= X=g(b,int_m2)|int_less(X,g(b,int_m2))|int_less(a,X)
+= X=int_sum(b,int_m1)|int_less(X,int_sum(b,int_m1))|int_less(a,X)
+= X=X|int_less(X,X)|int_less(X,g(b,int_m2))|~int_less(X,a)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= q(int_2)
+= ~q(int_0)
+= ~int_less(a,int_sum(b,int_m1))
+= int_less(f(a),int_sum(b,int_2))
+= a=g(b,int_m2)
+= int_less(X,int_sum(b,int_2))|~int_less(X,f(a))
+= a!=g(b,int_m2)
+= ~int_less(int_sum(b,int_2),f(a))
+= ~int_less(int_sum(b,int_2),a)
+= int_less(X,int_sum(b,int_2))|~int_less(X,X)|~int_less(X,f(a))
+= int_less(a,int_sum(b,int_2))
+= f(a)=int_sum(b,int_2)
+= ~int_less(f(a),a)
+= X=g(b,int_m2)|int_less(X,X)|int_less(X,g(b,int_m2))|~int_less(X,a)
+= X=a|int_less(X,g(b,int_m2))|int_less(a,X)
+= int_less(a,f(a))
+= int_less(X,f(a))|~int_less(X,a)
+= X=g(b,int_m2)|int_less(X,g(b,int_m2))|int_less(a,X)|~int_less(X,X)
+= X=a|int_less(X,f(a))|int_less(a,X)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= int_less(X,f(a))|~int_less(X,X)|~int_less(X,a)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=f(a)|int_less(X,f(a))|int_less(a,X)
+= X=a|X=g(b,int_m2)|int_less(X,X)|int_less(X,g(b,int_m2))|int_less(a,X)
+= X=a|int_less(X,f(a))|int_less(a,X)|~int_less(X,X)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,g(b,int_m2))|~int_less(X,a)
+= X=X|int_less(X,X)|int_less(X,f(a))|~int_less(X,a)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,g(b,int_m2))|~int_less(X,a)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,g(b,int_m2))|~int_less(X,a)
+= X=a|int_less(X,g(b,int_m2))|int_less(a,X)|~int_less(X,X)
+= X=g(b,int_m2)|X=g(b,int_m2)|int_less(X,X)|int_less(X,g(b,int_m2))|int_less(a,X)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= X=f(a)|int_less(X,f(a))|int_less(a,X)|~int_less(X,X)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= X=f(a)|int_less(X,X)|int_less(X,f(a))|~int_less(X,a)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+% case 71
+% strategy dis+10_1_tha=some
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,max_lits=255,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,tha=2,awr=1:1,vq=1,lma=1
+% first 62
+tff(ta,type,a:$int).
+tff(tb,type,b:$int).
+tff(tc,type,c:$int).
+tff(tf,type,f:$int>$int).
+tff(tg,type,g:($int*$int)>$int).
+tff(c1,axiom,($less(f(-1),a))).
+tff(c4,axiom,($less(f(a),$sum(b,a)))).
+tff(c5,axiom,($less(1,g(b,a)) | ~ $less(b,b) | a != f(b))).
+= ~int_less(X,X)
+= int_less(f(int_m1),a)
+= a!=f(b)
+= int_less(f(a),int_sum(b,a))
+= int_less(X,X)|~int_less(X,X)|~int_less(X,X)
+= X=X|int_less(X,X)|int_less(X,X)
+= int_less(X,a)|~int_less(X,f(int_m1))
+= int_less(X,int_sum(b,a))|~int_less(X,f(a))
+= ~int_less(int_sum(b,a),f(a))
+= X=X|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=a|int_less(X,a)|int_less(f(int_m1),X)
+= X=f(int_m1)|int_less(X,a)|int_less(f(int_m1),X)
+= int_less(X,int_sum(b,a))|~int_less(X,X)|~int_less(X,f(a))
+= X=int_sum(b,a)|int_less(X,int_sum(b,a))|int_less(f(a),X)
+= int_less(f(a),a)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= f(a)=int_sum(b,a)
+= f(a)!=int_sum(b,a)
+= X=int_sum(b,a)|int_less(X,X)|int_less(X,int_sum(b,a))|~int_less(X,f(a))
+= int_less(X,a)|~int_less(X,f(a))
+= X=a|int_less(X,X)|int_less(X,a)|~int_less(X,f(int_m1))
+= X=a|int_less(X,a)|int_less(f(a),X)
+= X=f(a)|int_less(X,int_sum(b,a))|int_less(f(a),X)
+= X=f(a)|int_less(X,a)|int_less(f(a),X)
+= X=f(int_m1)|int_less(X,X)|int_less(X,a)|~int_less(X,f(int_m1))
+= X=X|X=a|int_less(X,X)|int_less(X,a)|int_less(f(int_m1),X)
+= X=a|int_less(X,X)|int_less(X,a)|~int_less(X,f(a))
+= X=f(a)|int_less(X,int_sum(b,a))|int_less(f(a),X)|~int_less(X,X)
+= X=f(a)|int_less(X,X)|int_less(X,a)|~int_less(X,f(a))
+= X=X|X=f(int_m1)|int_less(X,X)|int_less(X,a)|int_less(f(int_m1),X)
+= int_less(f(int_m1),int_sum(b,a))
+= int_less(X,int_sum(b,a))|~int_less(X,f(int_m1))
+= ~int_less(int_sum(b,a),f(int_m1))
+= X=int_sum(b,a)|int_less(X,int_sum(b,a))|int_less(f(a),X)|~int_less(X,X)
+= int_less(f(int_m1),int_sum(b,a))
+= int_less(X,int_sum(b,a))|~int_less(X,f(int_m1))
+= ~int_less(int_sum(b,a),f(int_m1))
+= X=X|X=f(int_m1)|int_less(X,X)|int_less(X,a)|int_less(f(int_m1),X)
+= f(int_m1)=int_sum(b,a)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= f(int_m1)!=int_sum(b,a)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= int_less(X,int_sum(b,a))|~int_less(X,X)|~int_less(X,f(int_m1))
+= X=f(int_m1)|X=f(int_m1)|int_less(X,X)|int_less(X,a)|int_less(f(int_m1),X)
+= int_less(f(a),a)
+= f(a)=f(int_m1)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= f(a)!=f(int_m1)
+= int_less(X,int_sum(b,a))|~int_less(X,f(int_m1))
+= int_less(f(int_m1),int_sum(b,a))
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= ~int_less(int_sum(b,a),f(int_m1))
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= X=f(a)|X=int_sum(b,a)|int_less(X,X)|int_less(X,int_sum(b,a))|int_less(f(a),X)
+= int_less(X,a)|~int_less(X,f(a))
+= ~int_less(f(a),a)
+= a=f(a)
+= a=f(int_m1)
+= a!=f(a)
+= int_less(f(a),a)
+= f(a)=f(int_m1)
+% case 72
+% strategy dis+10_1_tha=some
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,max_lits=255,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,tha=2,awr=1:1,vq=1,lma=1
+% first 59
+tff(ta,type,a:$int).
+tff(tb,type,b:$int).
+tff(tc,type,c:$int).
+tff(td,type,d:$int).
+tff(tf,type,f:$int>$int).
+tff(tg,type,g:($int*$int)>$int).
+tff(c2,axiom,($less(b,$sum(b,a)))).
+tff(c3,axiom,! [X0:$int] : ($less(f(X0),g(X0,-2)) | $less(d,g(X0,b)))).
+tff(c6,axiom,(f(0) = b)).
+= ~int_less(X,X)
+= b=f(int_0)
+= int_less(b,int_sum(b,a))
+= int_less(X,X)|~int_less(X,X)|~int_less(X,X)
+= int_less(X,int_sum(b,a))|~int_less(X,b)
+= X=X|int_less(X,X)|int_less(X,X)
+= ~int_less(int_sum(b,a),b)
+= int_less(d,g(X,b))|int_less(f(X),g(X,int_m2))
+= int_less(b,g(int_0,int_m2))
+= X=X|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= int_less(X,g(int_0,int_m2))|~int_less(X,b)
+= ~int_less(g(int_0,int_m2),b)
+= int_less(X,g(X,int_m2))|int_less(d,g(X,b))|~int_less(X,f(X))
+= int_less(X,int_sum(b,a))|~int_less(X,X)|~int_less(X,b)
+= int_less(d,g(X,b))|~int_less(g(X,int_m2),f(X))
+= int_less(d,int_sum(b,a))
+= X=int_sum(b,a)|int_less(X,int_sum(b,a))|int_less(b,X)
+= int_less(X,int_sum(b,a))|~int_less(X,d)
+= X=g(int_0,int_m2)|int_less(X,g(int_0,int_m2))|int_less(b,X)
+= ~int_less(int_sum(b,a),d)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= ~int_less(d,int_sum(b,a))
+= ~int_less(d,b)
+= X=int_sum(b,a)|int_less(X,X)|int_less(X,int_sum(b,a))|~int_less(X,b)
+= b=d
+= int_less(X,g(X,b))|int_less(X,g(X,int_m2))|~int_less(X,d)|~int_less(X,f(X))
+= int_less(d,int_sum(b,a))
+= int_less(X,g(X,int_m2))|int_less(d,g(X,b))|~int_less(X,X)|~int_less(X,f(X))
+= b=int_sum(b,a)
+= X=g(X,int_m2)|int_less(X,g(X,int_m2))|int_less(d,g(X,b))|int_less(f(X),X)
+= b!=int_sum(b,a)
+= X=g(X,b)|int_less(X,g(X,b))|int_less(X,g(X,int_m2))|int_less(d,X)|~int_less(X,f(X))
+= b=g(int_0,int_m2)
+= int_less(d,g(int_0,b))
+= ~int_less(b,g(int_0,int_m2))
+= int_less(X,g(int_0,b))|~int_less(X,d)
+= ~int_less(g(int_0,b),d)
+= d=g(int_0,b)
+= X=g(X,int_m2)|int_less(X,X)|int_less(X,g(X,int_m2))|int_less(d,g(X,b))|~int_less(X,f(X))
+= d!=g(int_0,b)
+= int_less(X,int_sum(b,a))|~int_less(X,d)
+= ~int_less(int_sum(b,a),d)
+= X=b|int_less(X,int_sum(b,a))|int_less(b,X)
+= int_less(X,g(int_0,int_m2))|~int_less(X,X)|~int_less(X,b)
+= d=int_sum(b,a)
+= int_less(X,g(int_0,b))|~int_less(X,X)|~int_less(X,d)
+= d!=int_sum(b,a)
+= X=X|int_less(X,X)|int_less(X,int_sum(b,a))|~int_less(X,b)
+= X=d|int_less(X,g(int_0,b))|int_less(d,X)
+= int_less(X,int_sum(b,a))|~int_less(X,X)|~int_less(X,d)
+= int_less(X,g(X,int_m2))|~int_less(X,f(X))|~int_less(g(X,b),b)
+= X=d|int_less(X,int_sum(b,a))|int_less(d,X)
+= int_less(X,g(X,int_m2))|~int_less(X,f(X))|~int_less(g(X,b),d)
+= X=g(int_0,b)|int_less(X,g(int_0,b))|int_less(d,X)
+= ~int_less(g(int_0,b),b)
+= int_less(b,g(int_0,b))
+= int_less(X,g(X,b))|~int_less(X,d)|~int_less(g(X,int_m2),f(X))
+= int_less(X,g(int_0,b))|~int_less(X,b)
+= int_less(d,g(X,b))|int_less(f(X),int_sum(b,a))|~int_less(g(X,int_m2),b)
+% case 73
+% strategy dis+10_1_tha=some
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,max_lits=255,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,tha=2,awr=1:1,vq=1,lma=1
+% first 102
+tff(ta,type,a:$int).
+tff(tc,type,c:$int).
+tff(tf,type,f:$int>$int).
+tff(tw,type,w:$o).
+tff(c2,axiom,($less(a,-1) | ~ w | $less($sum(-2,a),f(3)))).
+tff(c4,axiom,(~ $less($sum(-2,a),-2))).
+tff(c6,axiom,(w)).
+= w
+= ~int_less(X,X)
+= int_less(a,int_m1)
+= ~int_less(int_sum(int_m2,a),int_m2)
+= int_less(X,X)|~int_less(X,X)|~int_less(X,X)
+= int_less(X,int_m1)|~int_less(X,a)
+= X=X|int_less(X,X)|int_less(X,X)
+= int_m2=int_sum(int_m2,a)
+= X=X|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=a|int_less(X,int_m1)|int_less(a,X)
+= X=int_m1|int_less(X,int_m1)|int_less(a,X)
+= X=a|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= X=a|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=int_m1|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=int_m1|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=X|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=a|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=int_m1|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=a|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= X=X|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=a|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=X|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=X|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=a|X=int_m1|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=a|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=a|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=X|X=int_m1|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=X|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=X|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=int_m1|X=int_m1|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=int_m1|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=int_m1|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=X|X=a|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=X|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=X|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=a|X=a|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=a|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=a|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=X|X=int_m1|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=X|X=a|X=a|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=a|X=a|X=a|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=int_m1|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=X|X=a|X=a|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=X|X=a|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=X|X=a|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=X|X=a|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=a|X=int_m1|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=a|X=a|X=int_m1|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=a|X=int_m1|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=X|X=X|X=int_m1|int_less(X,X)|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= ~int_less(a,int_m1)
+= int_less(a,int_m1)
+= int_less(int_sum(int_m2,a),f(int_3))
+= int_m2=int_sum(int_m2,a)
+= int_less(int_m2,f(int_3))
+= int_less(X,int_m1)|~int_less(X,a)
+= ~int_less(a,int_m2)
+= int_less(X,f(int_3))|~int_less(X,int_m2)
+= a=int_m2
+= int_m2!=int_sum(int_m2,a)
+= int_less(a,int_m2)
+= int_less(int_m2,int_sum(int_m2,a))
+= a!=int_m2
+= int_less(X,f(int_3))|~int_less(X,int_sum(int_m2,a))
+= int_less(int_m2,f(int_3))
+= int_less(X,int_sum(int_m2,a))|~int_less(X,int_m2)
+= a=int_sum(int_m2,a)
+= X=int_m1|int_less(X,int_m1)|int_less(a,X)
+= ~int_less(a,int_m2)
+= X=a|int_less(X,int_m1)|int_less(a,X)
+= int_less(int_m2,a)
+= int_less(a,f(int_3))
+= X=f(int_3)|int_less(X,f(int_3))|int_less(a,X)
+= int_less(X,a)|~int_less(X,int_m2)
+= X=a|int_less(X,f(int_3))|int_less(a,X)
+= int_less(X,f(int_3))|~int_less(X,int_m2)
+= ~int_less(f(int_3),int_m2)
+= ~int_less(a,f(int_3))
+= X=int_m2|int_less(X,int_m1)|int_less(int_m2,X)
+= X=a|int_less(X,int_m1)|int_less(int_m2,X)
+= int_less(X,a)|~int_less(X,X)|~int_less(X,int_m2)
+= X=int_m1|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=int_m1|int_less(X,int_m1)|~int_less(X,int_m2)
+= X=int_m1|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= int_less(X,int_m1)|~int_less(X,int_m2)
+= X=a|int_less(X,X)|int_less(X,int_m1)|~int_less(X,a)
+= X=a|int_less(X,int_m1)|int_less(a,X)|~int_less(X,X)
+= X=int_m1|int_less(X,int_m1)|int_less(int_m2,X)
+= X=int_m2|int_less(X,a)|int_less(int_m2,X)
+= X=X|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+= X=a|int_less(X,a)|int_less(int_m2,X)
+= X=a|X=a|int_less(X,X)|int_less(X,int_m1)|int_less(a,X)
+% case 74
+% strategy dis+10_1_tha=some
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,max_lits=255,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,tha=2,awr=1:1,vq=1,lma=1
+% first 92
+tff(ta,type,a:$int).
+tff(tb,type,b:$int).
+tff(tc,type,c:$int).
+tff(tf,type,f:$int>$int).
+tff(tg,type,g:($int*$int)>$int).
+tff(tp,type,p:$int>$o).
+tff(c1,axiom,($less(a,0))).
+tff(c3,axiom,! [X0:$int,X1:$int] : (p($sum(a,X0)) | $less($sum(b,1),g(X1,b)) | $less(f(0),b) | $less(b,g(X0,X0)))).
+tff(c4,axiom,! [X0:$int] : (~ $less($sum(X0,a),b) | ~ p(f(1)))).
+= ~int_less(X,X)
+= int_less(a,int_0)
+= ~p(f(int_1))
+= int_less(f(int_0),b)
+= int_less(X,X)|~int_less(X,X)|~int_less(X,X)
+= X=X|int_less(X,X)|int_less(X,X)
+= int_less(X,int_0)|~int_less(X,a)
+= int_less(X,b)|~int_less(X,f(int_0))
+= X=a|int_less(X,int_0)|int_less(a,X)
+= X=X|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=int_0|int_less(X,int_0)|int_less(a,X)
+= X=b|int_less(X,b)|int_less(f(int_0),X)
+= ~int_less(f(int_0),b)
+= int_less(f(int_0),b)
+= int_less(f(int_0),int_0)
+= int_less(int_sum(b,int_1),g(X,b))
+= int_less(X,b)|~int_less(X,f(int_0))
+= int_less(X,g(X,b))|~int_less(X,int_sum(b,int_1))
+= int_less(X,int_0)|~int_less(X,f(int_0))
+= X=b|int_less(X,b)|int_less(f(int_0),X)
+= ~int_less(f(int_0),b)
+= b=f(int_0)
+= int_less(b,int_0)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= int_less(X,int_0)|~int_less(X,b)
+= X=g(X,b)|int_less(X,g(X,b))|int_less(int_sum(b,int_1),X)
+= int_less(f(int_0),b)
+= b!=f(int_0)
+= int_less(X,b)|~int_less(X,f(int_0))
+= X=b|int_less(X,b)|int_less(f(int_0),X)
+= X=int_0|int_less(X,int_0)|int_less(f(int_0),X)
+= X=f(int_0)|int_less(X,b)|int_less(f(int_0),X)
+= X=a|int_less(X,X)|int_less(X,int_0)|~int_less(X,a)
+= ~int_less(f(int_0),b)
+= int_less(b,g(X,X))|p(int_sum(a,X))
+= int_less(b,f(int_0))
+= int_less(X,f(int_0))|~int_less(X,b)
+= ~int_less(f(int_0),int_0)
+= int_less(f(int_0),b)
+= int_less(a,b)
+= ~int_less(b,f(int_0))
+= int_less(f(int_0),int_0)
+= int_less(X,b)|~int_less(X,f(int_0))
+= int_less(X,b)|~int_less(X,a)
+= X=b|int_less(X,b)|int_less(f(int_0),X)
+= int_less(X,int_0)|~int_less(X,f(int_0))
+= X=f(int_0)|int_less(X,b)|int_less(f(int_0),X)
+= X=b|int_less(X,b)|int_less(a,X)
+= X=a|int_less(X,b)|int_less(a,X)
+= X=a|int_less(X,int_0)|int_less(a,X)|~int_less(X,X)
+= X=int_0|int_less(X,X)|int_less(X,int_0)|~int_less(X,a)
+= X=int_0|int_less(X,int_0)|int_less(f(int_0),X)
+= X=int_0|int_less(X,int_0)|int_less(a,X)|~int_less(X,X)
+= X=f(int_0)|int_less(X,int_0)|int_less(f(int_0),X)
+= X=b|int_less(X,X)|int_less(X,b)|~int_less(X,f(int_0))
+= X=f(int_0)|int_less(X,X)|int_less(X,b)|~int_less(X,f(int_0))
+= X=b|int_less(X,X)|int_less(X,b)|~int_less(X,a)
+= X=X|X=a|int_less(X,X)|int_less(X,int_0)|int_less(a,X)
+= X=b|int_less(X,b)|int_less(a,X)|~int_less(X,X)
+= X=a|X=int_0|int_less(X,X)|int_less(X,int_0)|int_less(a,X)
+= X=a|int_less(X,X)|int_less(X,b)|~int_less(X,a)
+= X=X|X=int_0|int_less(X,X)|int_less(X,int_0)|int_less(a,X)
+= X=a|int_less(X,b)|int_less(a,X)|~int_less(X,X)
+= X=int_0|X=int_0|int_less(X,X)|int_less(X,int_0)|int_less(a,X)
+= X=int_0|int_less(X,X)|int_less(X,int_0)|~int_less(X,f(int_0))
+= X=X|X=a|int_less(X,X)|int_less(X,int_0)|int_less(a,X)
+= X=f(int_0)|int_less(X,X)|int_less(X,int_0)|~int_less(X,f(int_0))
+= X=a|X=a|int_less(X,X)|int_less(X,int_0)|int_less(a,X)
+= X=X|X=b|int_less(X,X)|int_less(X,b)|int_less(f(int_0),X)
+= X=X|X=f(int_0)|int_less(X,X)|int_less(X,b)|int_less(f(int_0),X)
+= X=X|X=f(int_0)|int_less(X,X)|int_less(X,b)|int_less(f(int_0),X)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|~int_less(X,X)
+= X=X|X=int_0|int_less(X,X)|int_less(X,int_0)|int_less(a,X)
+= X=f(int_0)|X=f(int_0)|int_less(X,X)|int_less(X,b)|int_less(f(int_0),X)
+= int_less(a,b)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= a=f(int_0)
+= a=b
+= a!=b
+= ~int_less(a,b)
+= int_less(b,a)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= X=X|X=X|X=X|int_less(X,X)|int_less(X,X)|int_less(X,X)|int_less(X,X)
+= b=int_0
+= a!=f(int_0)
+= b!=int_0
+= X=b|int_less(X,a)|int_less(b,X)
+= int_less(b,int_0)
+= X=a|int_less(X,a)|int_less(b,X)
+= int_less(X,a)|~int_less(X,b)
+% case 75
+% strategy ott+10_1_tha=off:fsd=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,max_lits=255,fsr=1,bsr=0,fsd=1,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,tha=1,awr=1:1,vq=1,lma=1
+% refuted
+tff(p_type,type,p: $int > $o).
+tff(q_type,type,q: $int > $o).
+tff(f_type,type,f: $int > $int).
+tff(evaluated,axiom,! [X:$int] : (p($sum(1,1)) | f(X) = X | ~ q(X))).
+tff(fact,axiom,q(3)).
+tff(other,axiom,~ p(2)).
+tff(goal,axiom,f(3) != 3).
+= q(int_3)
+= ~p(int_2)
+= f(int_3)!=int_3
+= X=f(X)|~q(X)
+% case 76
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,max_lits=255,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=2,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+% refuted
+cnf(c1,axiom,(p(h(X0,X1,X2,X3,X4,X5,X6,X7),h(X8,X9,X10,X11,X12,X13,X14,X15),h(X16,X17,X18,X19,X20,X21,X22,X23),h(X24,X25,X26,X27,X28,X29,X30,X31),h(X32,X33,X34,X35,X36,X37,X38,X39),h(X40,X41,X42,X43,X44,X45,X46,X47),h(X48,X49,X50,X51,X52,X53,X54,X55),h(X56,X57,X58,X59,X60,X61,X62,X63)) | q(X64))).
+cnf(c2,axiom,(~p(X0,X1,X2,X3,X4,X5,X6,X7))).
+cnf(c3,axiom,(~q(a))).
+= ~q(a)
+= ~p(X,X,X,X,X,X,X,X)
+= q(X)

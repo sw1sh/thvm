@@ -309,6 +309,9 @@ static void tptp_lane_want(const FofPpCfg *c, int *nm, int *cnf) {
 }
 
 static int tptp_lane_tfa_axioms(const FofPpCfg *lane, int is_tfa, int phase_mode) {
+  if (is_tfa && lane != NULL && lane->vorder == FOF_VORDER_INPUT) {
+    return lane->tha == 0u ? TFA_AS_WRITTEN : lane->tha == 1u ? TFA_AS_WRITTEN_NONE : TFA_AS_WRITTEN_SOME;
+  }
   if (!is_tfa || lane == NULL || lane->tha == 0u) {
     return phase_mode;
   }
@@ -2102,7 +2105,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "bound_res") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "ac_cancel") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "tha") == 0 && (v < 0 || v > 2)) ||
-      (strcmp(key, "ev") == 0 && (v < 0 || v > 3)) ||
+      (strcmp(key, "ev") == 0 && (v < 0 || v > (int)FOL_EV_OFF)) ||
       (strcmp(key, "int_bijection") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "sel_untag") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "urr_sym") == 0 && (v < 0 || v > 1)) ||
