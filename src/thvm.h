@@ -1648,25 +1648,18 @@ extern u32      CMAP_LL_LEN;
 #define BUFFERIZE_REASON_ROOT          (1u << 0)
 #define BUFFERIZE_REASON_REDUCE        (1u << 1)
 #define BUFFERIZE_REASON_MATMUL        (1u << 2)
-// The activation a REDUCE_MAX reduces: the window max and the backward argmax mask
-// (CMPEQ) must read one buffer, or a tie counts 0 and RECIP(0) is NaN.
-#define BUFFERIZE_REASON_MAXPOOL_INPUT (1u << 3)
-// The argmax mask CMPEQ(a, lift(MAX(a))) and its mask_norm (mask * RECIP(count)):
-// fused into a conv weight's gradient at batch 1, the walker reads the count over the
-// size-1 batch axis, the mask matches nothing, and the gradient is zero.
-#define BUFFERIZE_REASON_MAXPOOL_MASK  (1u << 4)
 // An fp8 weight's cast to bf16 under a matmul (bufferize_fp8_cast_feeds_matmul):
 // fused, the matmul decodes each weight once per row.  Emit records the buffer in
 // FP8_TRANSIENT_TIDS and the end of the realize frees it, as the matmul is its only
 // reader; without that Metal keeps it for good.
-#define BUFFERIZE_REASON_FP8_TRANSIENT (1u << 5)
+#define BUFFERIZE_REASON_FP8_TRANSIENT (1u << 3)
 // A storage operand of an indexed op (GATHER slot 0, SCATTER slots 1 and 2), read at
 // an address the op computes (ru_index_leaf): a leaf under views
 // (uop_indexed_operand_is_structural) or a buffer.
-#define BUFFERIZE_REASON_INDEXED_SRC   (1u << 6)
+#define BUFFERIZE_REASON_INDEXED_SRC   (1u << 4)
 // A SCATTER, its own kernel: a serial read-modify-write of its output
 // (ru_lower_scatter).
-#define BUFFERIZE_REASON_SCATTER       (1u << 7)
+#define BUFFERIZE_REASON_SCATTER       (1u << 5)
 
 // Leaf utilities other compilation units (realize_classify,
 // gc_mark, wnf/redex, interact/uop_kernel) reference.

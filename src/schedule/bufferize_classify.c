@@ -379,10 +379,7 @@ static int bufferize_uop_is_matmul(u64 reduce_loc) {
       && !bufferize_chain_has_pool_merge(ab[1]);
 }
 
-// The first compute node under loc's movement chain (the activation a window
-// view reads), or 0 at a leaf, KERNEL or TEN.  Realizing it, not the view,
-// lets every view (the maxpool MAX and its backward CMPEQ) index one buffer,
-// so argmax ties stay bit-exact.
+// The first compute node under loc's movement chain, or 0 at a leaf, KERNEL or TEN.
 static u64 bufferize_movement_compute_source(u64 loc, u32 depth) {
   if (depth > 16 || loc >= HEAP_NEXT) return 0;
   Term src = term_resolve(heap_read(loc + 0));
@@ -396,8 +393,8 @@ static u64 bufferize_movement_compute_source(u64 loc, u32 depth) {
 
 // Realize what an indexed op's storage operand `t` reads (see
 // BUFFERIZE_REASON_INDEXED_SRC): nothing when the operand is structural,
-// else the compute source under its view chain; never the view itself, as
-// the MAXPOOL_INPUT seed; or, when the chain holds a PAD, the operand node.
+// else the compute source under its view chain, never the view itself; or, when
+// the chain holds a PAD, the operand node.
 static void bufferize_seed_indexed_operand(Term t) {
   Term r = term_resolve(t);
   if (term_tag(r) != TAG_UOP || uop_indexed_operand_is_structural(r)) {
@@ -436,70 +433,6 @@ static void bufferize_seed_indexed_operands(void) {
       bufferize_seed_indexed_operand(heap_read(info->loc + 2));
     }
   }
-}
-
-// True iff t is a REDUCE_MAX behind movement ops: the lift(MAX(a)) operand of
-// the maxpool backward mask CMPEQ(a, lift(MAX(a))) (tinygrad
-// mixin/gradient.py:10-13).
-static int bufferize_term_is_reduce_max(Term t, u32 depth) {
-  if (depth > 16) return 0;
-  t = term_resolve(t);
-  if (term_tag(t) != TAG_UOP) return 0;
-  u8 op = term_ext(t);
-  if (op == UOP_KERNEL) return 0;
-  u64 tloc = term_val(t);
-  if (op == UOP_REDUCE)
-    return (u32)term_val(heap_read(tloc + 1)) == REDUCE_MAX;
-  if (uop_is_movement(op))
-    return bufferize_term_is_reduce_max(heap_read(tloc + 0), depth + 1);
-  return 0;
-}
-
-// True iff the node is the maxpool backward argmax mask CMPEQ(a, lift(MAX(a))).
-// It realizes so its SUM count and RECIP get their own kernel: fused into an
-// N=1 conv-weight backward reduce, the count is read over the size-1 axis as 0.
-static int bufferize_node_is_maxpool_mask(u64 loc, u8 op) {
-  if (op != UOP_CMPEQ) return 0;
-  if (bufferize_term_is_reduce_max(heap_read(loc + 0), 0)) return 1;
-  if (bufferize_term_is_reduce_max(heap_read(loc + 1), 0)) return 1;
-  return 0;
-}
-
-// True iff t is the maxpool argmax mask behind movement ops.
-static int bufferize_term_is_maxpool_mask(Term t, u32 depth) {
-  if (depth > 16) return 0;
-  t = term_resolve(t);
-  if (term_tag(t) != TAG_UOP) return 0;
-  u8 op = term_ext(t);
-  if (op == UOP_KERNEL) return 0;
-  u64 tloc = term_val(t);
-  if (op == UOP_CMPEQ) return bufferize_node_is_maxpool_mask(tloc, op);
-  if (uop_is_movement(op))
-    return bufferize_term_is_maxpool_mask(heap_read(tloc + 0), depth + 1);
-  return 0;
-}
-
-// True iff the node is the normalized mask MUL(mask, RECIP(SUM(mask))) of the
-// maxpool gradient (tinygrad mixin/gradient.py:10-13), which realizes for the
-// same reason as the mask.
-static int bufferize_node_is_maxpool_mask_norm(u64 loc, u8 op) {
-  if (op != UOP_MUL) return 0;
-  Term a = term_resolve(heap_read(loc + 0));
-  Term b = term_resolve(heap_read(loc + 1));
-  int a_mask = bufferize_term_is_maxpool_mask(a, 0);
-  int b_mask = bufferize_term_is_maxpool_mask(b, 0);
-  if (!a_mask && !b_mask) return 0;
-  // The other operand is the broadcast 1/count, RECIP(SUM(...)).
-  Term other = a_mask ? b : a;
-  other = term_resolve(other);
-  while (term_tag(other) == TAG_UOP && uop_is_movement(term_ext(other)))
-    other = term_resolve(heap_read(term_val(other) + 0));
-  if (term_tag(other) != TAG_UOP || term_ext(other) != UOP_RECIP) return 0;
-  Term rsrc = term_resolve(heap_read(term_val(other) + 0));
-  while (term_tag(rsrc) == TAG_UOP && uop_is_movement(term_ext(rsrc)))
-    rsrc = term_resolve(heap_read(term_val(rsrc) + 0));
-  return term_tag(rsrc) == TAG_UOP && term_ext(rsrc) == UOP_REDUCE
-      && (u32)term_val(heap_read(term_val(rsrc) + 1)) == REDUCE_SUM;
 }
 
 // Accept and decline counts of bufferize_fp8_matmul_tiled_eligible, printed by
@@ -823,26 +756,6 @@ fn void bufferize_classify(Term root) {
       }
       // For a contraction REDUCE, its RMSNorm operands realize.
       (void)bufferize_rmsnorm_feeds_matmul(info);
-      // Each REDUCE_MAX realizes the activation under its window view: the
-      // forward max and the backward argmax mask both read it, and two fused
-      // recomputes can disagree at a tie (count 0, then RECIP(0) is NaN).
-      // MAXPOOL_INPUT makes the unified walk keep it.
-      if (info->op == UOP_REDUCE
-          && (u32)term_val(heap_read(info->loc + 1)) == REDUCE_MAX) {
-        Term wsrc = term_resolve(heap_read(info->loc + 0));
-        if (term_tag(wsrc) == TAG_UOP && term_ext(wsrc) != UOP_KERNEL) {
-          u64 wloc = term_val(wsrc);
-          u64 act_loc = uop_is_movement(term_ext(wsrc))
-              ? bufferize_movement_compute_source(wloc, 0)
-              : wloc;
-          if (act_loc != 0) {
-            u32 aidx = bufferize_info_find(act_loc);
-            if (aidx != 0xFFFFFFFFu) {
-              bufferize_node_mark(&BUFFERIZE_NODES[aidx], BUFFERIZE_REASON_MAXPOOL_INPUT);
-            }
-          }
-        }
-      }
       // tinygrad seeds no REDUCE: one is a buffer only where ranges end or its
       // consumers' ranges differ (schedule/indexing.py:217-276).  Two are buffers
       // here whatever the walk finds: a contraction for the GEMM paths and the
@@ -853,13 +766,6 @@ fn void bufferize_classify(Term root) {
         if (bufferize_uop_is_matmul(info->loc)) {
           bufferize_node_mark(info, BUFFERIZE_REASON_MATMUL);
         }
-      }
-      // The maxpool argmax mask and its normalized form realize whatever
-      // their consumer count (bufferize_node_is_maxpool_mask); MAXPOOL_MASK
-      // makes the unified walk keep them.
-      if (bufferize_node_is_maxpool_mask(info->loc, info->op)
-          || bufferize_node_is_maxpool_mask_norm(info->loc, info->op)) {
-        bufferize_node_mark(info, BUFFERIZE_REASON_MAXPOOL_MASK);
       }
     }
     bufferize_rule_bufferless();

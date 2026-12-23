@@ -104,8 +104,7 @@ int main(void) {
 
   // Two REDUCEs of different kinds, a max then a sum, are not merged into one
   // but share a kernel, as in tinygrad: the max has one consumer and no range of
-  // its own ends.  The max reads a stored tensor: over an elementwise value it
-  // would realize that value (the maxpool-input rule).
+  // its own ends.
   TEST_BEGIN("materialize-v2/reduces-of-two-kinds-share-a-kernel");
   Term inner_red = uop_reduce(REDUCE_MAX, 1, term_new(0, TAG_TEN, DT_FP32, tx));
   Term outer_red = uop_reduce(REDUCE_SUM, 0, inner_red);

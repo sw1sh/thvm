@@ -2875,10 +2875,8 @@ static Term emit_kernel_for_boundary(u32 bi) {
 
   // A boundary an earlier materialize emitted (an earlier fixpoint iteration,
   // or an earlier CTR child sharing the loc) reuses that buffer, so every
-  // consumer reads one copy: the maxpool input that the forward window MAX and
-  // the backward argmax mask read must be one buffer, or the copies disagree at
-  // a tie.  Only inside a realize; a rolled-back tid misses.  tinygrad rewrites
-  // a realized UOp to its buffer (tensor.py:204-208).
+  // consumer reads one copy.  Only inside a realize; a rolled-back tid misses.
+  // tinygrad rewrites a realized UOp to its buffer (tensor.py:204-208).
   if (materialized_loc_scope_depth() > 0) {
     u32 cached_tid = materialized_loc_lookup(boundary_loc);
     if (cached_tid != 0) {

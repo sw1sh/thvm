@@ -23,8 +23,7 @@ import helpers
 # (src/schedule/bufferize_classify.c).
 KNOWN = {
     "matmul_bias_relu":  (2, 1, "the matmul has a kernel of its own, for BLAS"),
-    "attention":         (6, 4, "so has the first one here, and the softmax the second reads is stored"),
-    "maxpool_bwd":       (5, 3, "the pooled values and the mask of the maxima are stored"),
+    "attention":         (5, 4, "so has the first one here"),
     "matmul_bwd":        (4, 3, "the matmul has a kernel of its own, for BLAS"),
 }
 

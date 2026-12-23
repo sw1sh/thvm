@@ -93,8 +93,7 @@ nodes get a backing buffer (kernel boundaries).  ROOT (the value the
 user asked to realize) is a seed, and so are a few values that need a
 buffer whatever reads them: the contraction of a matmul or a convolution
 (BLAS and the GPU tile kernels run it), the first half of a split reduce,
-a maxpool's input and mask, and the operands an indexed op reads as
-storage.  No other reduce is one, as in tinygrad.  A convolution's data
+and the operands an indexed op reads as storage.  No other reduce is one, as in tinygrad.  A convolution's data
 gradient is one only on the CPU: elsewhere its contraction fuses into the
 sum that scatters it, where alone it would store every window's gradient.
 
