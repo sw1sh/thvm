@@ -873,11 +873,24 @@ On most inputs, [opening probes](finite_models.md#where-it-runs)
 can refute the clauses before the first model search resumes. The
 next searches depend on the input. For instance, a short Horn problem
 without equality can try unit-resulting resolution, while a mixed
-problem with equality can try extensionality. A short saturation pass
-can also report a model when the ordinary completeness checks succeed.
-The two competition strategy lists keep time for their discount
-searches even when every opening probe uses its full slice. All slices
-share the original deadline.
+problem with equality can try extensionality. A set of at most 2,000
+clauses with equality and no more than two non-unit clauses first gets
+two short saturations with complete strategies (`vamp-x-s10` and
+`vamp-lpo-av`), because a set that saturates has a model and the later
+lanes are mostly incomplete. All slices share the original deadline.
+
+The remaining clausal lanes and their slots come from three tables in
+`tools/atp_cli/tptp_portfolio.c`: `TPTP_CNF_SMALL_SLOTS` up to 64
+clauses, `TPTP_CNF_SLOTS` up to 512 and `TPTP_CNF_LARGE_SLOTS` above.
+They were fitted as the [first-order slots](#first-order-inputs-fitted-slots)
+were: 90 of Vampire's casc strategies and 87 lanes of the portfolio each
+ran alone on 406 problems that the portfolio missed or proved late, none
+of them in the comparison sample. On that sample (CNF problems outside
+the unit equality division, one core, 15 s) the tables prove 866 of
+1,009 where the earlier clausal lists prove 846. On its 279 satisfiable
+problems they find 266 models against 268, in two thirds of the time.
+Typed problems, effectively propositional ones and large first-order ones
+keep the clausal lists.
 
 [Effectively propositional problems](epr.md) skip these additional
 queues except for a short `cnf-age` attempt before grounding when
