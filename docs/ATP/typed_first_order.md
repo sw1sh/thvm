@@ -525,9 +525,11 @@ not apply, `tools/atp_cli/pc_tf0_ground.c` checks each record on its own:
 - A leaf must be a formula of the original problem, up to the names of bound
   variables and arithmetic normalization. An axiom that is an equivalence may
   also be cited as one of its two directions, a conjecture may not.
-- A normal form must have the parts of the formula it cites, in any order.
+- A normal form must have the parts of the formula it cites, in any order,
+  after `$true` and `$false` are folded away on both sides.
 - A clause or an instance must follow from the formula it cites, read
-  literal by literal. A witness for an existential variable must be a new
+  literal by literal, where an existential variable of that formula is an
+  element the clause cannot name. A witness for an existential variable must be a new
   symbol applied to the variables in scope, and only a step of status `esa`
   may introduce one.
 - A clause that holds names of the clausification also cites their

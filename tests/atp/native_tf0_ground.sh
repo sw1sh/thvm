@@ -128,6 +128,89 @@ tff(end, plain, $false, inference(sat_refutation, [status(thm)], [g0, g1])).
 P
 verdict scope Unknown
 
+# A normal form has no $true and no $false.
+mkdir "$stage/constants"
+cat > "$stage/constants/input" <<'P'
+tff(color_type, type, color: $tType).
+tff(red_type, type, red: color).
+tff(p_type, type, p: color > $o).
+tff(q_type, type, q: color > $o).
+tff(both, axiom, (! [X: color] : (p(X) => (q(X) => $true)) => ~ (~ ((p(red) <=> $true)) | ~ (((q(red) & p(red)) => $true))))).
+tff(neither, axiom, ! [X: color] : (((p(X) <~> $true) | $false) & ($false => q(X)) & ((q(X) | $true) <= p(X)))).
+P
+cat > "$stage/constants/proof" <<'P'
+% SZS output start Proof for input
+tff(f0, axiom, (! [X: color] : (p(X) => (q(X) => $true)) => ~ (~ ((p(red) <=> $true)) | ~ (((q(red) & p(red)) => $true)))), file('input', both)).
+tff(f0_nnf, plain, p(red), inference(ennf_transformation, [status(thm)], [f0])).
+tff(f1, axiom, ! [X: color] : (((p(X) <~> $true) | $false) & ($false => q(X)) & ((q(X) | $true) <= p(X))), file('input', neither)).
+tff(f1_nnf, plain, ! [X: color] : ~ p(X), inference(nnf_transformation, [status(thm)], [f1])).
+tff(g1, plain, ~ p(red), inference(instantiate, [status(thm)], [f1_nnf])).
+tff(end, plain, $false, inference(sat_refutation, [status(thm)], [f0_nnf, g1])).
+% SZS output end Proof for input
+P
+verdict constants VerifiedGood
+
+# A clause may cite the formula itself.
+mkdir "$stage/clauses"
+cp "$stage/constants/input" "$stage/clauses/input"
+sed 's/inference(nnf_transformation/inference(cnf_transformation/' "$stage/constants/proof" > "$stage/clauses/proof"
+verdict clauses VerifiedGood
+
+# The same shapes over satisfiable axioms: every fold below is wrong.
+folded() {
+  local shape
+  for shape in constants clauses; do
+    mkdir "$stage/$1.$shape"
+    sed "s/^tff(neither, .*/tff(neither, axiom, $2)./" "$stage/$shape/input" > "$stage/$1.$shape/input"
+    sed "s/^tff(f1, .*/tff(f1, axiom, $2, file('input', neither))./" "$stage/$shape/proof" > "$stage/$1.$shape/proof"
+    verdict "$1.$shape" Unknown
+  done
+}
+folded fold_or       '! [X: color] : (~ p(X) | $true)'
+folded fold_implies  '! [X: color] : (p(X) => $true)'
+folded fold_follows  '! [X: color] : ($true <= p(X))'
+folded fold_premise  '! [X: color] : ($false => ~ p(X))'
+folded fold_iff      '! [X: color] : (p(X) <=> $true)'
+folded fold_xor      '! [X: color] : (p(X) <~> $false)'
+folded fold_nor      '! [X: color] : (~ p(X) ~| $false)'
+folded fold_nand     '! [X: color] : (p(X) ~\& $false)'
+folded fold_exists   '? [X: color] : (~ p(X) | $false)'
+folded fold_dropped  '! [X: color] : (~ p(X) | (q(X) \& $true))'
+
+# A clause under an existential quantifier follows when it does not depend on
+# the witness.
+inside() {
+  mkdir "$stage/$1"
+  cat > "$stage/$1/input" <<P
+tff(color_type, type, color: \$tType).
+tff(red_type, type, red: color).
+tff(p_type, type, p: color > \$o).
+tff(q_type, type, q: color > \$o).
+tff(r_type, type, r: (color * color) > \$o).
+tff(some, axiom, $3).
+tff(none, axiom, ~ $5).
+P
+  cat > "$stage/$1/proof" <<P
+% SZS output start Proof for input
+tff(f0, axiom, $3, file('input', some)).
+tff(c0, plain, $4, inference(cnf_transformation, [status(thm)], [f0])).
+tff(g0, plain, $5, inference(instantiate, [status(thm)], [c0])).
+tff(f1, axiom, ~ $5, file('input', none)).
+tff(end, plain, \$false, inference(sat_refutation, [status(thm)], [g0, f1])).
+% SZS output end Proof for input
+P
+  verdict "$1" "$2"
+}
+inside exists_apart    VerifiedGood '? [X: color] : (p(X) & ! [Y: color] : q(Y))' '! [Y: color] : q(Y)' 'q(red)'
+inside exists_nested   VerifiedGood '! [Y: color] : ? [X: color] : (r(X,Y) & (q(Y) | q(red)))' '! [Y: color] : (q(Y) | q(red))' '(q(red) | q(red))'
+inside exists_negated  VerifiedGood '~ (! [X: color] : (p(X) => ~ q(red)))' 'q(red)' 'q(red)'
+inside exists_constant Unknown '? [X: color] : p(X)' 'p(red)' 'p(red)'
+inside exists_variable Unknown '? [X: color] : p(X)' '! [X: color] : p(X)' 'p(red)'
+inside exists_outer    Unknown '? [X: color] : ! [Y: color] : r(X,Y)' '! [Y: color] : r(red,Y)' 'r(red,red)'
+inside exists_inner    Unknown '! [Y: color] : ? [X: color] : r(X,Y)' '! [X: color] : r(X,X)' 'r(red,red)'
+inside exists_shadow   Unknown '? [X: color] : (! [X: color] : (q(X) | ~ q(X)) & p(X))' '! [X: color] : p(X)' 'p(red)'
+inside exists_retry    Unknown '(? [X: color] : (r(X,red) & r(red,X)) | ? [X: color] : r(red,X))' 'r(red,red)' 'r(red,red)'
+
 # One element of a sort says nothing about another sort.
 mkdir "$stage/sorts"
 cat > "$stage/sorts/input" <<'P'

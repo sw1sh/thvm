@@ -129,6 +129,59 @@ static int pc_ground_sign(const I10Form *f, int neg, int i) {
   return neg ^ flip;
 }
 
+static I10Form *pc_ground_not(I10Form *f) {
+  int c = pc_ground_const(f, 0);
+  return c < 0 ? i10_f1(I10F_NOT, f) : c ? i10_ffalse() : i10_ftrue();
+}
+
+// f without $true and $false below a connective or a quantifier (no domain is
+// empty). A form that holds neither comes back as it is.
+static I10Form *pc_ground_fold(const I10Form *f, int depth) {
+  if (f->kind == I10F_LIT || f->n == 0 || depth > PC_GROUND_DEPTH) {
+    return (I10Form *)f;
+  }
+  I10Form **k = i10_alloc((size_t)f->n * sizeof *k);
+  int changed = 0, constant = -1;
+  for (int i = 0; i < f->n; i++) {
+    k[i] = pc_ground_fold(f->k[i], depth + 1);
+    changed |= k[i] != f->k[i];
+    constant = pc_ground_const(k[i], 0) >= 0 ? i : constant;
+  }
+  if (constant < 0) {
+    I10Form *g = (I10Form *)f;
+    if (changed) {
+      g = i10_alloc(sizeof *g);
+      *g = *f;
+      g->k = k;
+    }
+    return g;
+  }
+  int value = pc_ground_const(k[constant], 0);
+  if (f->kind == I10F_NOT) {
+    return pc_ground_not(k[0]);
+  }
+  if (f->kind == I10F_ALL || f->kind == I10F_EX) {
+    return value ? i10_ftrue() : i10_ffalse();
+  }
+  int xor = f->kind == I10F_CONN && f->conn == I10C_XOR;
+  if (xor || f->kind == I10F_EQUIV) {
+    return value != xor ? k[1 - constant] : pc_ground_not(k[1 - constant]);
+  }
+  int all = f->kind == I10F_AND || (f->kind == I10F_CONN && f->conn == I10C_NOR);
+  int n = 0;
+  for (int i = 0; i < f->n; i++) {
+    I10Form *part = pc_ground_sign(f, 0, i) ? pc_ground_not(k[i]) : k[i];
+    int c = pc_ground_const(part, 0);
+    if (c == !all) {
+      return all ? i10_ffalse() : i10_ftrue();
+    }
+    if (c < 0) {
+      k[n++] = part;
+    }
+  }
+  return n == 1 ? k[0] : i10_flist(all ? I10F_AND : I10F_OR, k, n);
+}
+
 // --- copies -------------------------------------------------------------------
 
 typedef struct PcGroundMap {
@@ -689,6 +742,11 @@ static void pc_ground_reset(PcGround *s, int mode) {
 }
 
 static int pc_ground_equal(PcGround *s, const I10Form *a, int na, const I10Form *b) {
+  a = pc_ground_fold(a, 0);
+  b = pc_ground_fold(b, 0);
+  if (pc_ground_const(a, na) >= 0) {
+    return pc_ground_const(a, na) == pc_ground_const(b, 0);
+  }
   for (int iff = -1; iff < 8; iff++) {
     pc_ground_reset(s, PC_GROUND_EXACT);
     s->iff = iff;
@@ -796,6 +854,28 @@ static int pc_ground_implies(PcGround *s, const PcGroundGoal *goal, int depth) {
     case I10F_ALL: {
       PcGroundGoal body = {f->k[0], neg, 0, goal->next};
       return pc_ground_implies(s, &body, depth + 1);
+    }
+    case I10F_EX: {
+      // An unknown element: its new name equals no term of the clause, and
+      // the binding is not on the trail, so no undo frees it.
+      int mark = s->ntrail, bound = s->nbind;
+      for (int i = 0; i < f->vs.n; i++) {
+        PcGroundBind *bind = pc_ground_bind(s, f->vs.v[i], NULL);
+        if (!bind) {
+          return 0;
+        }
+        I10Name *name = i10_alloc(sizeof *name);
+        *name = *f->vs.v[i];
+        name->id = ++pc_ground_names;
+        bind->value = i10_var_term(name);
+      }
+      PcGroundGoal body = {f->k[0], neg, 0, goal->next};
+      if (pc_ground_implies(s, &body, depth + 1)) {
+        return 1;
+      }
+      pc_ground_undo(s, mark);
+      s->nbind = bound;
+      return 0;
     }
     case I10F_AND: {
       int mark = s->ntrail;
