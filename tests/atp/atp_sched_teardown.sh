@@ -7,8 +7,8 @@
 #   tests/atp/atp_sched_teardown.sh FINDPROOF TPTP_ROOT [teardown]
 #   tests/atp/atp_sched_teardown.sh FINDPROOF TPTP_ROOT dryrun LIST WALL
 #
-# teardown (the default) runs LAT071-1 (Problems/LAT/LAT071-1.p under
-# TPTP_ROOT), a TRAIN problem of the pool whose TPTP status is Open, so no
+# teardown (the default) runs LCL418-1 (Problems/LCL/LCL418-1.p under
+# TPTP_ROOT), whose TPTP status is Open, so no
 # lane proves it, with every lane racing (THVM_ATP_SCHED_MAX_PAR = the
 # --list-lanes count).  Each signal case starts a --wall=60 run and
 # signals it 5 s in:
@@ -22,6 +22,9 @@
 #               then ends the run;
 #   lane slice  the same in a --lane run of the last lane, whose parent
 #               must then end by itself;
+#   workers     SIGTERM to the parent of a --schedule run of LAT071-1, an open
+#               unit equality problem, which runs in forked workers of the
+#               in-process portfolio and not in slices;
 #   pkill       the lane matrix runner's stop for a stuck worker, pkill
 #               -TERM -f "^BIN --lane=", on a --lane run of the last lane: it
 #               matches the parent and its slice, which share a command line.
@@ -69,7 +72,8 @@ set -u
 export LC_ALL=C
 
 DRY_N=20
-PROBLEM=Problems/LAT/LAT071-1.p
+PROBLEM=Problems/LCL/LCL418-1.p
+WORKERS=Problems/LAT/LAT071-1.p
 
 usage() {
   echo "usage: $0 FINDPROOF TPTP_ROOT [teardown]" >&2
@@ -596,6 +600,29 @@ end_how() {
   fi
 }
 
+# SIGTERM to the parent of a run of forked workers 5 s after launch.
+case_workers() {
+  local label="workers of --schedule, SIGTERM" n
+  start_run 60 --schedule
+  sleep 5
+  n=$(count_lines "$(run_procs)")
+  if ! alive "$PARENT"; then
+    ended_early "$label"
+    return
+  fi
+  kill -TERM "$PARENT" 2> /dev/null
+  if ! settled "$label"; then
+    return
+  fi
+  if [ "$RC" -ne 143 ] || [ "$n" -lt 3 ]; then
+    echo "  INCONCLUSIVE: $label: $n processes at 5 s, exit $RC"
+    INCONC=1
+  else
+    echo "  ok: $label at 5 s: the teardown ended the run (exit $RC) and" \
+         "nothing of its $n processes was left 3 s later"
+  fi
+}
+
 # One --wall=10 run left alone: it must end by 20 s and leave nothing.
 case_wall() {
   local w=10 el
@@ -742,7 +769,12 @@ case $MODE in
                                                       print c }')
     fi
     describe
-    echo "teardown: $PROB"
+    echo "teardown: $PROB, and $WORKERS for the workers"
+    problem_file "$WORKERS"
+    PROB=$PFILE
+    case_workers
+    problem_file "$PROBLEM"
+    PROB=$PFILE
     case_signal SIGTERM TERM --schedule
     case_signal SIGINT INT --schedule
     case_signal SIGALRM ALRM --schedule
