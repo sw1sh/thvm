@@ -219,8 +219,10 @@ static int bufferize_chain_has_pool_merge(Term t) {
 // True iff the REDUCE's output reaches a non-matmul REDUCE through movement
 // and elementwise hops that cross a PAD or SHRINK: a conv-backward
 // contraction feeding the `_pool` overlap-add scatter, which fuses into that
-// scatter-reduce.  A Linear's GEMM crosses no PAD / SHRINK.  hop_cap bounds
-// the BFS, whose entries record whether their path crossed one.
+// scatter-reduce.  A Linear's GEMM crosses no PAD / SHRINK.  An EXPAND ends a
+// path: the overlap-add has none, a `_pool` unfold (a max pool's or the next
+// convolution's, over a forward one) starts with one.  hop_cap bounds the BFS,
+// whose entries record whether their path crossed a PAD or SHRINK.
 static int bufferize_reduce_feeds_scatter_reduce(u64 reduce_loc, u32 hop_cap) {
   u64 q_loc[128];
   u8  q_saw[128];
@@ -251,8 +253,8 @@ static int bufferize_reduce_feeds_scatter_reduce(u64 reduce_loc, u32 hop_cap) {
     }
     if (walk_op == UOP_PAD || walk_op == UOP_SHRINK) saw = 1;
     int is_movement = (walk_op == UOP_RESHAPE || walk_op == UOP_PERMUTE
-                    || walk_op == UOP_EXPAND  || walk_op == UOP_SHRINK
-                    || walk_op == UOP_PAD     || walk_op == UOP_FLIP);
+                    || walk_op == UOP_SHRINK  || walk_op == UOP_PAD
+                    || walk_op == UOP_FLIP);
     int is_elementwise = uop_is_unary_elementwise(walk_op)
                       || uop_is_binary_elementwise(walk_op)
                       || uop_is_ternary_elementwise(walk_op);

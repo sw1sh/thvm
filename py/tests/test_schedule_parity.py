@@ -23,6 +23,7 @@ import helpers
 # (src/schedule/bufferize_classify.c).
 KNOWN = {
     "matmul_bias_relu":  (2, 1, "the matmul has a kernel of its own, for BLAS"),
+    "conv_relu_conv":    (3, 2, "so has the first convolution"),
     "attention":         (5, 4, "so has the first one here"),
     "matmul_bwd":        (4, 3, "the matmul has a kernel of its own, for BLAS"),
 }
@@ -43,6 +44,8 @@ def _layernorm(x):                return x.layernorm()
 def _matmul(a, b):                return a @ b
 def _matmul_bias_relu(a, b, c):   return (a @ b + c).relu()
 def _conv2d(x, w):                return x.conv2d(w)
+def _conv_relu_conv(x, w, v):     return x.conv2d(w).relu().conv2d(v)
+def _conv_relu_maxpool(x, w):     return x.conv2d(w).relu().max_pool2d()
 def _maxpool(x):                  return x.max_pool2d()
 def _attention(q, k, v):          return (q @ k.transpose(-1, -2) * 0.25).softmax(-1) @ v
 def _getitem(x):                  return x[1:3, :, 2:] + 1.0
@@ -92,6 +95,9 @@ CASES = [
     ("matmul_bias_relu", _matmul_bias_relu, [_f(8, 16), _f(16, 4), _f(4)]),
     ("conv2d", _conv2d, [_f(2, 3, 8, 8), _f(4, 3, 3, 3)]),
     ("maxpool", _maxpool, [_f(2, 3, 8, 8)]),
+    # A forward convolution read by an unfold keeps its kernel.
+    ("conv_relu_conv", _conv_relu_conv, [_f(2, 3, 8, 8), _f(4, 3, 3, 3), _f(5, 4, 3, 3)]),
+    ("conv_relu_maxpool", _conv_relu_maxpool, [_f(2, 3, 8, 8), _f(4, 3, 3, 3)]),
     ("attention", _attention, [_f(2, 6, 8), _f(2, 6, 8), _f(2, 6, 8)]),
     ("getitem", _getitem, [_f(4, 3, 5)]),
     ("permute", _permute, [_f(4, 3, 5)]),
