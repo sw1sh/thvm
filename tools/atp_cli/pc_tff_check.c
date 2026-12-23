@@ -1424,14 +1424,22 @@ static int pc_tff_check_profiles(int descent) {
   return closed && check.pending_count == check.introduced_count;
 }
 
+static void pc_tff_fof_reset_erasure(void);
+
 static int pc_tff_check_steps(int debug) {
   if (setjmp(g_i10_jb) != 0) {
     if (debug) {
       fprintf(stderr, "PCDBG ground TF0 stopped: %s\n", g_i10_msg);
     }
+    pc_tff_fof_reset_erasure();
     return 0;
   }
-  return pc_tf0_ground(debug);
+  if (pc_tf0_ground(debug)) {
+    return 1;
+  }
+  // The profiles after this one start without declarations.
+  pc_tff_fof_reset_erasure();
+  return 0;
 }
 
 // The profiles for particular proof shapes, then every step on its own. The
