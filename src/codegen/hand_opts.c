@@ -258,49 +258,99 @@ static int hand_opt_match_matvec(Term root, u32 *out_red_aid,
   return 1;
 }
 
+// Appends the axis ids of the RANGEs `w` reaches to out[0..cap); frees `w`.
+static u32 hand_opt_collect_ranges(UOpWalk *w, u32 *out, u32 cap) {
+  u32  n = 0;
+  Term t;
+  while ((t = uop_walk_pop(w)) != 0) {
+    if (term_ext(t) == UOP_RANGE) {
+      if (n < cap) out[n++] = uop_range_axis_id(t);
+      continue;
+    }
+    u32 ns = uop_src_count(t);
+    for (u32 i = 0; i < ns; i++) uop_walk_push(w, uop_src_at(t, i));
+  }
+  uop_walk_free(w);
+  return n;
+}
+
+// The kernel's distinct addresses, tinygrad's k.bufs, each with the axes it holds.
+typedef struct {
+  u32  n;
+  Term idx [64];
+  u32  n_held[64];
+  u32  held[64][MAX_AXES];
+} HandOptAddrs;
+
+static int hand_opt_addr_holds(HandOptAddrs const *as, u32 i, u32 axis_id) {
+  for (u32 j = 0; j < as->n_held[i]; j++) {
+    if (as->held[i][j] == axis_id) return 1;
+  }
+  return 0;
+}
+
+// An address drops its outer validity gate, tinygrad's get_idx (uop/ops.py:668).
+// It holds the axes of its backward_slice (uop/ops.py:278): whatever the
+// arithmetic around them, and none for a bare RANGE, as the slice excludes the
+// address itself.
+static void hand_opt_collect_addrs(Term root, HandOptAddrs *out) {
+  out->n = uop_dag_collect_buf_addrs(root, out->idx, 64);
+  for (u32 i = 0; i < out->n; i++) {
+    Term t = out->idx[i];
+    out->n_held[i] = 0;
+    if (term_tag(t) != TAG_UOP) continue;
+    if (term_ext(t) == UOP_IWHERE) {
+      Term other = heap_read(term_val(t) + 2);
+      if (term_tag(other) == TAG_UOP && term_ext(other) == UOP_INVALID) {
+        t = out->idx[i] = heap_read(term_val(t) + 1);
+      }
+    }
+    if (term_tag(t) != TAG_UOP || term_ext(t) == UOP_RANGE) continue;
+    UOpWalk w = {0};
+    uop_walk_push(&w, t);
+    out->n_held[i] = hand_opt_collect_ranges(&w, out->held[i], MAX_AXES);
+  }
+}
+
+// The stride of axis_id `rng` over the terms of the address that are plain
+// multiples of it (heuristic.py:127-130).
+static u32 hand_opt_addr_stride(Term idx, u32 rng) {
+  if (term_tag(idx) == TAG_UOP && term_ext(idx) == UOP_IADD) {
+    u64 loc = term_val(idx);
+    return hand_opt_addr_stride(heap_read(loc + 0), rng)
+         + hand_opt_addr_stride(heap_read(loc + 1), rng);
+  }
+  UopDagAddrCoeffsView cv;
+  uop_dag_decode_addr_coeffs(idx, &cv);
+  return cv.ok ? uop_dag_addr_coeff_lookup(&cv, rng) : 0;
+}
+
 // The stride test of heuristic.py:121-132 for axis_id `rng`: 1 iff an address
 // lacks rng but holds every UPCAST/UNROLL axis.  *out_num_strides counts the
 // addresses using rng, *out_sum_strides sums its coefficients over them.
-static int hand_opt_upcast_buf_stride(Term root, u32 rng,
+static int hand_opt_upcast_buf_stride(HandOptAddrs const *as, u32 rng,
                                       u32 const *upcast_unroll_aids,
                                       u32 n_uu,
                                       u32 *out_num_strides,
                                       u32 *out_sum_strides) {
-  Term addrs[64];
-  u32 n_bufs = uop_dag_collect_buf_addrs(root, addrs, 64);
   int any_strideless = 0;
-  u32 num_strides = 0;
-  u32 sum_strides = 0;
-  for (u32 i = 0; i < n_bufs; i++) {
-    UopDagAddrCoeffsView cv;
-    uop_dag_decode_addr_coeffs(addrs[i], &cv);
-    if (!cv.ok) {
+  *out_num_strides = 0;
+  *out_sum_strides = 0;
+  for (u32 i = 0; i < as->n; i++) {
+    int holds = hand_opt_addr_holds(as, i, rng);
+    if (holds || term_ext(as->idx[i]) == UOP_RANGE) {
+      *out_sum_strides += hand_opt_addr_stride(as->idx[i], rng);
+    }
+    if (holds) {
+      *out_num_strides += 1;
       continue;
     }
-    // tinygrad tests `rng in idx.backward_slice`, which excludes idx itself
-    // (uop/ops.py:265-268): a bare RANGE address, a 1-D output's, holds no
-    // axis there, while its split_uop(ADD) term still adds 1 to sum_strides.
-    int bare  = term_tag(addrs[i]) == TAG_UOP && term_ext(addrs[i]) == UOP_RANGE;
-    u32 coeff = uop_dag_addr_coeff_lookup(&cv, rng);
-    if (bare) {
-      sum_strides += coeff;
-      if (n_uu == 0) any_strideless = 1;
-    } else if (coeff != 0) {
-      num_strides += 1;
-      sum_strides += coeff;
-    } else {
-      int all_uu_present = 1;
-      for (u32 j = 0; j < n_uu; j++) {
-        u32 uuc = uop_dag_addr_coeff_lookup(&cv, upcast_unroll_aids[j]);
-        if (uuc == 0) {
-          all_uu_present = 0; break;
-        }
-      }
-      if (all_uu_present) any_strideless = 1;
+    int all_uu = 1;
+    for (u32 j = 0; j < n_uu && all_uu; j++) {
+      all_uu = hand_opt_addr_holds(as, i, upcast_unroll_aids[j]);
     }
+    if (all_uu) any_strideless = 1;
   }
-  *out_num_strides = num_strides;
-  *out_sum_strides = sum_strides;
   return any_strideless;
 }
 
@@ -310,24 +360,14 @@ static u32 hand_opt_where_gate_axes(Term root, u32 *out, u32 cap) {
   UOpWalk w = {0};
   uop_walk_push(&w, root);
   UOpWalk c = {0};
-  u32  n = 0;
   Term t;
   while ((t = uop_walk_pop(&w)) != 0) {
     if (term_ext(t) == UOP_IWHERE) uop_walk_push(&c, heap_read(term_val(t) + 0));
     u32 ns = uop_src_count(t);
     for (u32 i = 0; i < ns; i++) uop_walk_push(&w, uop_src_at(t, i));
   }
-  while ((t = uop_walk_pop(&c)) != 0) {
-    if (term_ext(t) == UOP_RANGE) {
-      if (n < cap) out[n++] = uop_range_axis_id(t);
-      continue;
-    }
-    u32 ns = uop_src_count(t);
-    for (u32 i = 0; i < ns; i++) uop_walk_push(&c, uop_src_at(t, i));
-  }
   uop_walk_free(&w);
-  uop_walk_free(&c);
-  return n;
+  return hand_opt_collect_ranges(&c, out, cap);
 }
 
 // The CUDA floor, set by the first CUDA kernel; -1 before.
@@ -367,7 +407,8 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
   }
 
   u32 n_applied = 0;
-  HandOptAxes ax;
+  HandOptAxes  ax;
+  HandOptAddrs addrs;
 
   // Tensor cores (heuristic.py:27-44), then return: KOP_TC wraps the REDUCE and,
   // in place of tinygrad's M/N upcasts, every 8-multiple LOOP axis goes GLOBAL
@@ -589,6 +630,7 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
       u32 dims[MAX_AXES];
       u32 n_dims = hand_opt_upcastable_dims(&ax, dims);
 
+      hand_opt_collect_addrs(ke->cached_lift.store_root, &addrs);
       // Least (num_strides, sum_strides, axis, amount): sorted(xb_choices)[0].
       int have_best = 0;
       u32 best_num = 0, best_sum = 0, best_axis = 0, best_amt = 0;
@@ -599,16 +641,14 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
           if (upcasted_set[i] == axis) { already = 1; break; }
         }
         if (already) continue;
-        static const u32 amounts[] = { 3, 4 };
-        for (u32 ai = 0; ai < 2; ai++) {
-          u32 amt = amounts[ai];
+        if (ax.extent[axis] % 3 != 0 && ax.extent[axis] % 4 != 0) continue;
+        u32 num, sum;
+        if (!hand_opt_upcast_buf_stride(&addrs, ax.axis_id[axis], uu_aids, n_uu,
+                                        &num, &sum)) {
+          continue;   // no buf strideless on this axis
+        }
+        for (u32 amt = 3; amt <= 4; amt++) {
           if (ax.extent[axis] % amt != 0) continue;
-          u32 num = 0, sum = 0;
-          if (!hand_opt_upcast_buf_stride(ke->cached_lift.store_root,
-                                          ax.axis_id[axis], uu_aids, n_uu,
-                                          &num, &sum)) {
-            continue;   // no buf strideless on this axis
-          }
           if (!have_best
               || num < best_num
               || (num == best_num && sum < best_sum)
@@ -718,15 +758,7 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
     } else {
       if (hand_opt_snapshot_axes(ke, &ax)) {
         // expand: some address does not use the axis (heuristic.py:179).
-        Term addrs[64];
-        u32 n_bufs = uop_dag_collect_buf_addrs(ke->cached_lift.store_root,
-                                                   addrs, 64);
-        UopDagAddrCoeffsView decoded[64];
-        u32 n_decoded = 0;
-        for (u32 i = 0; i < n_bufs; i++) {
-          uop_dag_decode_addr_coeffs(addrs[i], &decoded[n_decoded]);
-          if (decoded[n_decoded].ok) n_decoded++;
-        }
+        hand_opt_collect_addrs(ke->cached_lift.store_root, &addrs);
 
         typedef struct { u32 axis; int expand; } LocalCand;
         LocalCand cands[MAX_AXES];
@@ -736,8 +768,8 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
           if (t != KAX_LOOP && t != KAX_GLOBAL) continue;
           // tinygrad skips non-CONST extents; a kvar one fails at the split.
           int expand = 0;
-          for (u32 j = 0; j < n_decoded; j++) {
-            if (uop_dag_addr_coeff_lookup(&decoded[j], i) == 0) { expand = 1; break; }
+          for (u32 j = 0; j < addrs.n && !expand; j++) {
+            expand = !hand_opt_addr_holds(&addrs, j, ax.axis_id[i]);
           }
           cands[n_cands].axis   = i;
           cands[n_cands].expand = expand;

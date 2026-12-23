@@ -129,7 +129,14 @@ static void test_swap_and_renumber_move_the_ids(void) {
   Term to  [2] = { uop_range(7, KAX_REDUCE, NJ), uop_range(9, KAX_REDUCE, NK) };
   Term sparse = uop_substitute(nested_root(), from, to, 2);
   CHECK_EQ(uop_reduce_axis(max_of(sparse), 0), 9);
-  CHECK(uop_dag_renumber_axes(sparse) == nested_root());
+  // The inner REDUCE's axis comes before the outer one's, as renumber_range
+  // numbers a tinygrad kernel's, whatever the ids were.
+  Term dense = uop_dag_renumber_axes(sparse);
+  CHECK_EQ(uop_reduce_axis(max_of(dense), 0), 1);
+  CHECK_EQ(uop_reduce_axis(sum_of(dense), 0), 2);
+  CHECK(slots_match_leaves(dense));
+  CHECK(uop_dag_renumber_axes(nested_root()) == dense);
+  CHECK(uop_dag_renumber_axes(dense) == dense);
 }
 
 // out[i] = sum_j (max_k y[i,j,k] * max_k y[NI-1-i,j,k]): one MAX inlined at two
@@ -151,13 +158,13 @@ static void test_each_reduce_owns_its_axes(void) {
   Term own  = uop_dag_renumber_axes(uop_dag_own_reduce_axes(twin_root()));
   Term body = uop_reduce_src(sum_of(own));
   Term a = heap_read(term_val(body) + 0), b = heap_read(term_val(body) + 1);
-  CHECK_EQ(uop_reduce_axis(sum_of(own), 0), 1);
-  CHECK_EQ(uop_reduce_axis(a, 0) + uop_reduce_axis(b, 0), 2 + 3);
+  CHECK_EQ(uop_reduce_axis(sum_of(own), 0), 3);
+  CHECK_EQ(uop_reduce_axis(a, 0) + uop_reduce_axis(b, 0), 1 + 2);
   for (u32 t = 0; t < 2; t++) {
     Term red = t == 0 ? a : b;
     Term rng = uop_reduce_range(red, 0);
     CHECK(ru_find_axis_range(uop_reduce_src(red), uop_range_axis_id(rng)) == rng);
-    CHECK(ru_find_axis_range(uop_reduce_src(red), 5 - uop_range_axis_id(rng)) == 0);
+    CHECK(ru_find_axis_range(uop_reduce_src(red), 3 - uop_range_axis_id(rng)) == 0);
   }
   // An AFTER root keeps its stores, each with axes of its own.
   Term after = uop_after(twin_root(), nested_root());

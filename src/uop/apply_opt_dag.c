@@ -473,28 +473,55 @@ fn Term uop_dag_own_reduce_axes(Term root) {
   return uop_root_map_stores(root, apply_opt_dag_own_axes_store, NULL);
 }
 
-// Renumber a kernel's RANGE ids to 0..n-1 in their order, as
-// each tinygrad kernel's axes start fresh; identical kernels then render
-// byte-identical source.  Returns `root` when the ids are already dense, or
-// when there are too many ranges to renumber them all.
+static int apply_opt_dag_has_id(u32 const *ids, u32 n, u32 id) {
+  for (u32 i = 0; i < n; i++) {
+    if (ids[i] == id) return 1;
+  }
+  return 0;
+}
+
+// Renumber a kernel's RANGE ids to 0..n-1, as each tinygrad kernel's axes start
+// fresh, so identical kernels render byte-identical source.  The axes no REDUCE
+// loops come first, in their order; then each REDUCE's, after those of the
+// REDUCEs in its body, as renumber_range visits them (schedule/rangeify.py:299:
+// graph_rewrite queues a node's sources together and descends into the first).
+// Returns `root` when the ids are already so, or when there are too many ranges
+// to renumber them all.
 fn Term uop_dag_renumber_axes(Term root) {
   if (root == 0 || term_tag(root) != TAG_UOP) return root;
-  Term ranges[APPLY_OPT_DAG_SPLIT_MAP_CAP];
-  u32 n_ranges = apply_opt_dag_collect_ranges(root, ranges,
-                                              APPLY_OPT_DAG_SPLIT_MAP_CAP);
-  if (n_ranges == 0 || n_ranges > APPLY_OPT_DAG_SPLIT_MAP_CAP) return root;
-  u32 ids[APPLY_OPT_DAG_SPLIT_MAP_CAP]; u32 n_ids = 0;
-  for (u32 i = 0; i < n_ranges; i++) {
-    u32 a = uop_range_axis_id(ranges[i]);
-    int seen = 0;
-    for (u32 j = 0; j < n_ids; j++) if (ids[j] == a) { seen = 1; break; }
-    if (!seen && n_ids < APPLY_OPT_DAG_SPLIT_MAP_CAP) ids[n_ids++] = a;
+  // ids[]: the old ids in their new order, the first n_out of them not reduced;
+  // reduced[]: the axes of the REDUCEs met so far, each queued before its body.
+  Term ranges [APPLY_OPT_DAG_SPLIT_MAP_CAP];
+  u32  ids    [APPLY_OPT_DAG_SPLIT_MAP_CAP];
+  u32  reduced[APPLY_OPT_DAG_SPLIT_MAP_CAP + MAX_DIM];
+  u32  n_ranges = 0, n_ids = 0, n_out = 0, n_reduced = 0;
+  UOpWalk w = {0};
+  uop_walk_push(&w, root);
+  for (Term t = uop_walk_pop(&w); t != 0; t = uop_walk_pop(&w)) {
+    if (term_ext(t) == UOP_RANGE) {
+      if (n_ranges == APPLY_OPT_DAG_SPLIT_MAP_CAP) {
+        uop_walk_free(&w);
+        return root;
+      }
+      ranges[n_ranges++] = t;
+      u32 id = uop_range_axis_id(t);
+      if (apply_opt_dag_has_id(ids, n_ids, id)) continue;
+      u32 at = n_ids++;
+      if (!apply_opt_dag_has_id(reduced, n_reduced, id)) {
+        at = n_out++;
+        while (at > 0 && ids[at - 1] > id) at--;
+      }
+      memmove(ids + at + 1, ids + at, (n_ids - 1 - at) * sizeof(u32));
+      ids[at] = id;
+      continue;
+    }
+    if (term_ext(t) == UOP_REDUCE && uop_reduce_is_ranged(t)
+        && n_reduced <= APPLY_OPT_DAG_SPLIT_MAP_CAP) {
+      for (u32 i = 0; i < uop_reduce_n_axes(t); i++) reduced[n_reduced++] = uop_reduce_axis(t, i);
+    }
+    for (u32 i = uop_src_count(t); i-- > 0;) uop_walk_push(&w, uop_src_at(t, i));
   }
-  for (u32 i = 1; i < n_ids; i++) {
-    u32 v = ids[i]; i32 j = (i32)i - 1;
-    while (j >= 0 && ids[j] > v) { ids[j + 1] = ids[j]; j--; }
-    ids[j + 1] = v;
-  }
+  uop_walk_free(&w);
   ApplyOptDagMap m = {0};
   for (u32 i = 0; i < n_ranges; i++) {
     Term r     = ranges[i];

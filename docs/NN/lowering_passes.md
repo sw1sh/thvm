@@ -238,7 +238,8 @@ the arange collapse and the binding of the inputs with its REDUCE repair each
 see every store; `uop_dag_own_reduce_axes` gives each
 REDUCE of a store ranges of its own, since a value inlined at two readers'
 indices leaves two copies of its REDUCE over one range;
-`uop_dag_renumber_axes` gives all stores one dense axis-id space;
+`uop_dag_renumber_axes` gives all stores one dense axis-id space, the axes no
+REDUCE loops first, then each REDUCE's after those of the REDUCEs in its body;
 and `out_buf` is the buffer the stores write (`uop_root_store_buf`).
 Emit sets `KernelEntry.no_opts` for such a root, and for any kernel whose
 address holds a load (`uop_dag_has_dynamic_index`, a gather or scatter
