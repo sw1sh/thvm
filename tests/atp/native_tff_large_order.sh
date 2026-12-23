@@ -3,10 +3,10 @@
 set -euo pipefail
 
 checker=$1
-pairs=$2
+pairs=${2:-$(cd "$(dirname "$0")" && pwd)/data/replay}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-export THVM_PROOFCHECK_STRICT=native THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=13
+export THVM_PROOFCHECK_STRICT=native THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=13
 
 check() {
   timeout 18 "$checker" --check --szs "$stage/proof.p" > "$stage/$1.log" 2>&1

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Usage: bash native_tff_instances.sh CHECKER NEW_PROOF_DIR TPTP_ROOT PRIOR_PROOF_DIR
+# Usage: bash native_tff_instances.sh CHECKER [NEW_PROOF_DIR] [TPTP_ROOT] [PRIOR_PROOF_DIR]
 set -euo pipefail
 checker=$1
-saved=$2
+data=$(cd "$(dirname "$0")" && pwd)/data/replay
+saved=${2:-$data/DAT033_1}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=5
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=5
 
 check() {
   local name=$1 status=$2
@@ -18,8 +19,8 @@ check() {
 }
 
 
-corpus=$3
-prior=$4
+corpus=${3:-${TPTP:?supply the TPTP root as argument 3 or set TPTP}}
+prior=${4:-$data/DAT033_1.prior}
 export TPTP="$stage"
 mkdir "$stage/Axioms"
 cp "$corpus/Axioms/DAT002_0.ax" "$corpus/Axioms/DAT002=1.ax" "$stage/Axioms/"

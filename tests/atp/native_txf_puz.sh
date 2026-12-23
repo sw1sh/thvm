@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Usage: bash native_txf_puz.sh CHECKER SAVED_REPLAY_DIRECTORY
+# Usage: bash native_txf_puz.sh CHECKER [SAVED_REPLAY_DIRECTORY]
 set -euo pipefail
 checker=$1
-saved=$2
+saved=${2:-$(cd "$(dirname "$0")" && pwd)/data/replay}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=5

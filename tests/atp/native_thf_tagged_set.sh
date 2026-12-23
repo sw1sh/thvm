@@ -2,7 +2,7 @@
 set -euo pipefail
 
 checker=$1
-fixture=$2
+fixture=${2:-$(cd "$(dirname "$0")" && pwd)/data/replay/SEU515^1}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 export THVM_PROOFCHECK_STRICT=native THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1

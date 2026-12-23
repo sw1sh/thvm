@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Captured mixed integer arithmetic and predicate certificate.
-# CHECKER DIR (input + proof.p) TPTP-ROOT
+# CHECKER [DIR (input + proof.p)] [TPTP-ROOT]
 set -euo pipefail
 checker=$1
+pair=${2:-$(cd "$(dirname "$0")" && pwd)/data/replay/SWX100_1}
+corpus=${3:-${TPTP:?supply the TPTP root as argument 3 or set TPTP}}
 case "$checker" in /*) ;; *) checker="$PWD/$checker" ;; esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/Axioms"
-cp "$2/input" "$stage/input.orig"
-cp "$2/proof.p" "$stage/proof.p.orig"
-cp "$3/Axioms/SWV014_0.ax" "$stage/Axioms/SWV014_0.ax.orig"
+cp "$pair/input" "$stage/input.orig"
+cp "$pair/proof.p" "$stage/proof.p.orig"
+cp "$corpus/Axioms/SWV014_0.ax" "$stage/Axioms/SWV014_0.ax.orig"
 cd "$stage"
-export THVM_PROOFCHECK_STRICT=native THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1
+export THVM_PROOFCHECK_STRICT=native THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_DBG=1
 export THVM_PROOFCHECK_WALL=8 TPTP="$stage"
 check() {
   cp input.orig input

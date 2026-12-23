@@ -581,7 +581,13 @@ printed instead.
 The profiles also compare the form of a step (rule names, bindings, weights)
 and refuse some correct derivations that are written in another way. Their
 tests set `THVM_PROOFCHECK_STEPS=0`, since the general checker accepts
-those.
+those. The search no longer prints most of these shapes, so the tests read
+saved proofs from `tests/atp/data/replay`, one directory per problem with
+its `input` and `proof.p`. Commit `8ca50cafb` printed them, for SWW068_1
+with the newer reader of long conjunctions. The proof of ITP267_4 is newer,
+and the parent of that commit printed `DAT033_1.prior`.
+When a checker refuses a problem it resets the symbol tables it filled, so
+the next one starts from the text.
 
 ## Why it is sound and complete
 
@@ -1022,8 +1028,8 @@ AVATAR hands to an SMT solver, a decision procedure):
    `file` citations. Ground equality conflicts are checked by closing
    the complements of their literals under congruence. Replay still
    requires checked component assumptions and a final contradiction.
-   `tests/atp/native_tx1_erased.sh` takes the checker and a directory
-   with the ITP267_4 support proof and its full input.
+   `tests/atp/native_tx1_erased.sh` takes the checker and the TPTP root,
+   and replays a saved proof of ITP267_4 against its full input.
 
    The fields give tolerance, depth,
    generality and a required zero for include filtering because the

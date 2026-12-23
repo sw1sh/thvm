@@ -7,7 +7,7 @@ case "$checker" in
 esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
-pair=$2
+pair=${2:-$(cd "$(dirname "$0")" && pwd)/data/replay/SEU615^1}
 run() {
   (cd "$stage" && env THVM_PROOFCHECK_STRICT=native THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 \
     timeout 15 "$checker" --check --szs "$1") > "$stage/$2" 2>&1
