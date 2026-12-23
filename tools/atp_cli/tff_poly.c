@@ -741,14 +741,23 @@ static I10Form *tn_one_point(I10Form *f) {
   return f;
 }
 
-// f normalized, sharing the subformulas that do not change.
+// f normalized, sharing the subformulas that do not change. Those are marked:
+// the one-point rule normalizes the rest of a formula once for each variable it
+// removes, and program verifiers nest hundreds of such quantifiers.
 static I10Form *tn_form(const I10Form *f) {
+  if (f->normal) {
+    return (I10Form *)f;
+  }
   if (f->kind == I10F_LIT) {
-    return tn_lit(f);
+    I10Form *g = tn_lit(f);
+    g->normal = g == f;
+    return g;
   }
   I10Form **ks = NULL;
+  int normal = 1;
   for (int i = 0; i < f->n; i++) {
     I10Form *k = tn_form(f->k[i]);
+    normal &= k->normal;
     if (k != f->k[i] && ks == NULL) {
       ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
       memcpy(ks, f->k, sizeof(I10Form *) * (size_t)i);
@@ -763,7 +772,11 @@ static I10Form *tn_form(const I10Form *f) {
     g->conn = f->conn;
     g->vs = f->vs;
   }
-  return (g->kind == I10F_EX) ? tn_one_point(g) : g;
+  I10Form *r = (g->kind == I10F_EX) ? tn_one_point(g) : g;
+  if (r == g) {
+    g->normal = normal;
+  }
+  return r;
 }
 
 // The record in normalized: 1 when that changes it.

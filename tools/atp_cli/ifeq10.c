@@ -440,6 +440,7 @@ struct I10Form {
   int n;
   I10VSet vs;
   int fv_ok;
+  int normal;   // tn_form (tff_poly.c) returns the node itself
   I10VSet fv;
 };
 
