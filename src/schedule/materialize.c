@@ -1238,15 +1238,19 @@ static u32 BOUNDARY_FIRE_SEQ [BUFFERIZE_NODES_CAP];
 // which the caller reads, or a preserved orphan, never recycled.
 static u32 BOUNDARY_LAST_USE_POS [BUFFERIZE_NODES_CAP];
 
-// Per-pass freelist planner, the freelist analogue of tinygrad's
+// Per-pass freelist planner on Metal, the freelist analogue of tinygrad's
 // memory_plan_rewrite: before each kernel allocates its output, every recorded
-// output whose last reader has been emitted goes onto its backend's free-list,
-// and the next same-size tensor_alloc pops it.  Safe on Metal: the pass
-// dispatches nothing while it emits (wnf fires the kernels afterwards), so
+// output whose last reader has been emitted goes onto the free-list, and the next
+// same-size tensor_alloc pops the same buffer, which both kernels then write.  The
+// pass dispatches nothing while it emits (wnf fires the kernels afterwards), so
 // metal_buf_freelist_try_pop's memset races no GPU work.  mem_plan_drain pulls
 // the leftovers back before anything runs: a launch allocates too (an output
 // whose refcount is 0, a temporary) and would take a buffer that a planned
 // kernel still writes.
+//
+// The CPU and CUDA free-lists cannot plan ahead: they move a popped block to a
+// fresh buffer id (cpu_buf_freelist_try_pop), so the kernel that had it finds its
+// output gone when it launches and allocates a second block.
 
 #define MEM_PLAN_CAP BOUNDARY_ORDER_CAP
 // last_use of a cross-pass shared buffer in its producing sub-pass: above any
@@ -1268,7 +1272,7 @@ typedef struct {
 static MemPlanEntry MEM_PLAN[MEM_PLAN_CAP];
 static u32          MEM_PLAN_LEN = 0;
 
-// Metal: default on; THVM_METAL_REUSE_BUFS=0 opts out.  Read on every call, not
+// On by default; THVM_METAL_REUSE_BUFS=0 opts out.  Read on every call, not
 // latched, so a caller that sets it after earlier plans ran (FluxGenerate's
 // fxBoundMemory) still takes effect.
 static int mem_plan_metal_enabled(void) {
@@ -1276,25 +1280,8 @@ static int mem_plan_metal_enabled(void) {
   return (e == NULL || e[0] == '\0') ? 1 : (e[0] != '0');
 }
 
-// CUDA: default on; THVM_CUDA_REUSE_BUFS=0 opts out.  Kernels run in fire order
-// on one stream, so a recycled buffer's next writer runs after its last reader.
-static int mem_plan_cuda_enabled(void) {
-  static int known = 0, enabled = 0;
-  if (!known) {
-    char const *e = getenv("THVM_CUDA_REUSE_BUFS");
-    enabled       = (e == NULL || e[0] == '\0') ? 1 : (e[0] != '0');
-    known         = 1;
-  }
-  return enabled;
-}
-
-// The gate a recorded buffer obeys, by backend id (1 CPU, 2 Metal, 3 CUDA).
 static int mem_plan_backend_enabled(Backend const *b) {
-  if (b == NULL) return 0;
-  if (b->id == 1) return 1;
-  if (b->id == 2) return mem_plan_metal_enabled();
-  if (b->id == 3) return mem_plan_cuda_enabled();
-  return 0;
+  return b != NULL && b->id == 2 && mem_plan_metal_enabled();
 }
 
 // Start a sub-pass's plan, keeping the shared frees of the bundle's earlier
@@ -2750,7 +2737,7 @@ static int boundary_refs_tid_rec(u64 loc, u32 tid, u8 *visited, u64 cap) {
 static void xpass_shared_input_plan(void) {
   if (XPASS_SHARED_TID_LEN == 0)   return;
   if (BOUNDARY_ORDER_LEN == 0)     return;
-  if (CURRENT_BACKEND == NULL)     return;
+  if (!mem_plan_backend_enabled(CURRENT_BACKEND)) return;
   u64 cap = HEAP_NEXT > 0 ? HEAP_NEXT : 1;
   u8 *visited = (u8 *)calloc(cap, 1);
   if (visited == NULL)             return;

@@ -46,19 +46,23 @@ This rollback is intentionally conservative.  It preserves buffers
 reachable from heap roots and result chains, then releases only what is
 proven unreachable.  That keeps correctness ahead of memory savings.
 
-The schedule planner also recycles whole buffers within a realize, on every
-backend (`mem_plan_*` in
+On Metal the schedule planner also recycles whole buffers within a realize
+(`mem_plan_*` in
 [src/schedule/materialize.c](../../src/schedule/materialize.c)): before it
 allocates a kernel's output, each planned output whose last reader fires
-earlier goes onto the freelist.  On the CPU and CUDA, and on Metal with
-`THVM_METAL_ARENA=1`, the outputs that one node reads share one arena instead,
-each at an offset it holds until its last reader has fired (`arena_compute`).
-Outputs and readers are the kernels the pass emits
-(`rangeify_unified_bufferize_at`), whichever rule gave a value its buffer.  What no later output took is pulled back
-before anything runs: a pass's own outputs when the pass ends, and the
-buffers that several results share once every result is planned.  A launch
-allocates from the same freelist, and would hand out storage that a planned
-kernel still writes.
+earlier goes onto the freelist, and a later kernel writes the same buffer.  What
+no later output took is pulled back before anything runs: a pass's own outputs
+when the pass ends, and the buffers that several results share once every result
+is planned.  A launch allocates from the same freelist, and would hand out storage
+that a planned kernel still writes.
+
+On the CPU and CUDA, and on Metal with `THVM_METAL_ARENA=1`, the outputs that one
+node reads share one arena instead, each at an offset it holds until its last
+reader has fired (`arena_compute`).  Outputs and readers are the kernels the pass
+emits (`rangeify_unified_bufferize_at`), whichever rule gave a value its buffer.
+The CPU and CUDA freelists cannot plan ahead: they move a block to a new buffer id,
+so one handed on before its first kernel launched would be allocated twice.  A
+JIT-captured step there gives each output a buffer of its own.
 
 The rollback covers only the buffers of the realize that just ran. The
 buffer of an older result whose `TTerm` wrapper the Wolfram Language has
@@ -347,9 +351,8 @@ That points to three separate memory jobs:
 
 Current policy:
 
-- Schedule reuse is on for the CPU, Metal and CUDA; unused freelist pushes
-  are pulled back before a kernel runs.  `THVM_METAL_REUSE_BUFS=0` and
-  `THVM_CUDA_REUSE_BUFS=0` turn it off.
+- Schedule reuse through the freelist is on for Metal only; unused pushes are
+  pulled back before a kernel runs.  `THVM_METAL_REUSE_BUFS=0` turns it off.
 - A buffer is reused after its last reader in firing order, not in graph
   depth: a shallow kernel can fire after a deeper one.
 - Every backend also reuses a buffer after its last real decref.

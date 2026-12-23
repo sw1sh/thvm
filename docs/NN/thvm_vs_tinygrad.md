@@ -216,7 +216,7 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
 |---|---|---|
 | `THVM_MAX_BUF_BYTES` | Per-buffer ceiling (0 = unlimited) | 1 GiB |
 | `THVM_MAX_LIVE_BYTES` | Total live backend buffer ceiling | 8 GiB |
-| `THVM_METAL_REUSE_BUFS` / `THVM_CUDA_REUSE_BUFS` | Per-backend buffer reuse (CPU reuse always runs) | backend / backend |
+| `THVM_METAL_REUSE_BUFS` | Buffer reuse within a realize on Metal (the CPU and CUDA plan an arena instead) | 1 |
 | `THVM_GC_KB` / `THVM_HEAP_CELLS` | Heap GC threshold / cell pool | auto / built-in |
 
 **Backend / codegen**

@@ -34,6 +34,13 @@ static Term wide(Term t) {
   return uop_expand(uop_reshape(t, 2, r), 2, e);
 }
 
+// One value per column, repeated down the column.
+static Term tall(Term t) {
+  u32 r[2] = { 1, D };
+  u32 e[2] = { N, D };
+  return uop_expand(uop_reshape(t, 2, r), 2, e);
+}
+
 static u8 *out_data(KernelEntry const *ke) {
   return (u8 *)CPU_BUFS[TENS[ke->output_tid].buf_id].data;
 }
@@ -194,6 +201,40 @@ int main(void) {
     CHECK_EQ(p.lost, 0);
     read_again_host(want);
     check_values(read_again(), want);
+  }
+
+  // Inside a JIT capture each kernel has a buffer of its own: N row sums, then D
+  // column sums three times.  A smaller output must not take the block of the row
+  // sums, whose kernel has yet to launch and would allocate a second one.
+  TEST_BEGIN("mem-plan/a-captured-step-allocates-each-output-once");
+  {
+    Term t = add(wide(rows(mat())), mat());
+    for (u32 s = 0; s < 3; s++) {
+      t = add(tall(uop_reduce(REDUCE_SUM, 0, t)), mat());
+    }
+    for (u32 i = 0; i < N * D; i++) {
+      want[i] = X[i];
+    }
+    for (u32 s = 0; s < 4; s++) {
+      static f32 next[N * D];
+      for (u32 i = 0; i < N * D; i++) {
+        f32 sum = 0.0f;
+        for (u32 k = 0; k < (s == 0 ? D : N); k++) {
+          sum += s == 0 ? want[i / D * D + k] : want[k * D + i % D];
+        }
+        next[i] = sum + X[i];
+      }
+      memcpy(want, next, sizeof next);
+    }
+    CPU_FREELIST_LEN = 0;
+    cpu_buf_peak_reset();
+    u64 before = cpu_buf_live_bytes();
+    u32 k0     = KERNELS_NEXT;
+    materialized_loc_jit_span_begin();
+    check_values(t, want);
+    materialized_loc_jit_span_end();
+    CHECK_EQ(KERNELS_NEXT - k0, 5);
+    CHECK_EQ(cpu_buf_peak_bytes() - before, (N + 3 * D + N * D) * sizeof(f32));
   }
 
   TEST_REPORT();
