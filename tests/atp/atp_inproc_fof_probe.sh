@@ -28,7 +28,7 @@ PROBLEM
 timeout 20 "$solver" --proof --wall=10 "$stage/input" > "$stage/proof.p" 2> "$stage/log"
 grep -q '^% SZS status Unsatisfiable ' "$stage/proof.p"
 grep -Eq '^tptp lane fmb-small .* r=0$' "$stage/log"
-grep -Eq '^tptp lane vamp-lrg .* r=1$' "$stage/log"
+grep -Eq '^tptp lane vs-ott\+10_1c .* r=1$' "$stage/log"
 if grep -q '^tptp lane fmb ' "$stage/log"; then
   exit 1
 fi

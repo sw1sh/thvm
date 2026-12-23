@@ -668,7 +668,7 @@ cores: 130 against 135 by use, 124 against 137 by weight). Publishing and import
 its seconds spent sharing (`tptp lane ... shared`), and the log's size per lane (`cores shared`).
 
 On other untyped input (FOF, and CNF beyond unit equality) the portfolio runs the finite-model
-finder's first slot, then the EPR branch or the clausal lists in order, each for a fraction of the
+finder's first slot and two short opening slots (`TPTP_OPEN_SLOTS`), then the EPR branch or the clausal lists in order, each for a fraction of the
 time left: `FOF_SUP_VAMP`, `TPTP_VCASC_LANES`, `TPTP_VCASC2_LANES`, `TPTP_VORDER_DUAL_LANES`, the
 SInE, unfolding and reverse-polarity lanes, `FOF_SUP_VAMP_XTRA` and `sup-av`; then the finite-model
 finder resumes, the UEQ lanes run, and FOF input is clausified again with naming for a last pass.

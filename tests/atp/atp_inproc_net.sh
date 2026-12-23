@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# The lane under the learned clause priority runs on a first-order problem outside EPR,
-# before the model search and the other clausal lanes, and on no other problem.  Its
-# proof passes the strict checker, and an open problem is not refuted.  Its time does
-# not come out of the model search, which keeps 0.12 of the wall for its last slot: on
-# SWW875+1 of TPTP (16 formulas, countersatisfiable) that decides it at --wall=15.
+# The lane under the learned clause priority opens a first-order problem outside EPR,
+# after one probe for a small model and a short saturation, and runs on no other problem.
+# Its proof passes the strict checker, and an open problem is not refuted.  The model
+# search keeps 0.12 of the wall for its last slot: on SWW875+1 of TPTP (16 formulas,
+# countersatisfiable) that decides it at --wall=15.  The saturation decides a problem
+# with no finite model at once.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 solver=${1:-bin/tptp_inproc}
@@ -13,7 +14,7 @@ trap 'rm -rf "$stage"' EXIT
 unset THVM_TPTP_LANE
 export TPTP="$stage" THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_PROOFCHECK_STRICT=native THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10
-cat > "$stage/input" <<'PROBLEM'
+cat > "$stage/open" <<'PROBLEM'
 fof(left_unit,axiom,![X]: m(e,X) = X).
 fof(left_inverse,axiom,![X]: m(i(X),X) = e).
 fof(assoc,axiom,![X,Y,Z]: m(m(X,Y),Z) = m(X,m(Y,Z))).
@@ -22,23 +23,24 @@ fof(sub_m,axiom,![X,Y]: ((s(X) & s(Y)) => s(m(X,i(Y))))).
 fof(either,axiom,![X]: (s(X) | t(X) | t(i(X)))).
 fof(in,axiom,~t(a)).
 fof(in_i,axiom,(t(i(a)) => s(a))).
-fof(goal,conjecture,s(i(a))).
+fof(goal,conjecture,s(m(a,b))).
 PROBLEM
-sed 's/s(i(a)))/s(m(a,b)))/' "$stage/input" > "$stage/open"
 cat > "$stage/cnf" <<'PROBLEM'
 cnf(a1,axiom,(p(X) | q(f(X)))).
 cnf(a2,axiom,(~p(X) | q(f(X)))).
 cnf(a3,axiom,(~q(X) | r(X,f(X)))).
 cnf(goal,negated_conjecture,~r(f(a),f(f(a)))).
 PROBLEM
-# The first lane after the structural passes, which take no slot.
+# The first three lanes after the structural passes, which take no slot.
 first() {
-  sed -n 's/^tptp lane \([^ :]*\).*/\1/p' "$1" |
-    awk '!/^(horn-detachment|ground-join|isolated)$/ && !n++'
+  sed -n 's/^tptp lane \([^ :]*\) *[0-9.]*\.\. .*/\1/p' "$1" |
+    awk '!/^(horn-detachment|ground-join|isolated)$/ && !s[$1]++ && n++ < 3' | tr '\n' ' '
 }
+opening='fmb-small vs-ott+10_1c vamp-x-tgt-net '
 
-timeout -k 2 20 "$solver" --proof --wall=5 "$stage/input" > "$stage/proof" 2> "$stage/log"
-[ "$(first "$stage/log")" = vamp-x-tgt-net ]
+cp "$root/tests/atp/data/fof/SEU058+1.p" "$stage/input"
+timeout -k 2 20 "$solver" --proof --wall=15 "$stage/input" > "$stage/proof" 2> "$stage/log"
+[ "$(first "$stage/log")" = "$opening" ]
 grep '^tptp lane vamp-x-tgt-net ' "$stage/log" | grep -q ' r=1$'
 grep -q '^% SZS status Theorem ' "$stage/proof"
 timeout 14 "$checker" --check --szs "$stage/proof" > "$stage/verdict"
@@ -49,11 +51,20 @@ grep -q '^% SZS status Unsatisfiable ' "$stage/out"
 if grep -q '^tptp lane vamp-x-tgt-net ' "$stage/log"; then exit 1; fi
 
 timeout -k 2 20 "$solver" --wall=5 "$stage/open" > "$stage/out" 2> "$stage/log"
-[ "$(first "$stage/log")" = vamp-x-tgt-net ]
+[ "$(first "$stage/log")" = "$opening" ]
 if grep -Eq '^% SZS status (Unsatisfiable|Theorem) ' "$stage/out"; then exit 1; fi
 
 timeout -k 2 20 "$solver" --wall=5 "$root/tests/atp/data/fof/SWW875+1.p" > "$stage/out" 2> "$stage/log"
 grep -q '^tptp lane vamp-x-tgt-net ' "$stage/log"
 grep -E '^tptp lane fmb-resume +[0-9]' "$stage/log" |
   awk '{if ($5 - $4 >= 0.5 || $NF == "r=1") ok = 1} END {exit !ok}'
+printf '%s\n' 'fof(step,axiom,! [X] : ( p(X) => p(f(X)) )).' 'fof(one,axiom,! [X,Y] : ( f(X) = f(Y) => X = Y )).' \
+  'fof(start,axiom,! [X] : f(X) != d).' 'fof(d,axiom,p(d)).' 'fof(goal,conjecture,p(e)).' > "$stage/infinite"
+# With a proof asked for, the model search still gets its chance and the status stays.
+for flag in --wall=5 --proof; do
+  timeout -k 2 20 "$solver" --wall=5 "$flag" "$stage/infinite" > "$stage/out" 2> "$stage/log"
+  grep -q '^% SZS status CounterSatisfiable ' "$stage/out"
+  grep '^tptp lane vs-ott+10_1c ' "$stage/log" | grep -q ' r=2$'
+done
+grep -Eq '^tptp lane fmb(-resume)? .* r=0$' "$stage/log"
 echo 'The lane under the learned clause priority: place, replay, open goal and last model slot passed'

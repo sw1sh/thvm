@@ -7,10 +7,12 @@ Literal selection, ordering, simplifications and the age queue stay as they are.
 
 One lane uses it: `vamp-x-tgt-net`, `vamp-x-tgt` with ten selections by the net to
 one by age. On first-order (FOF) input outside the effectively propositional
-fragment it runs for 3 s of a 15 s wall, before the model search and the other
-clausal lanes (`TPTP_NET_SLOTS`, `tools/atp_cli/tptp_portfolio.c`). On inputs that take
-the fitted slots its time comes out of the end of that table: a model search that
-waits to go on keeps the last 1.8 s.
+fragment it runs twice (`tools/atp_cli/tptp_portfolio.c`, seconds of a 15 s wall): for
+0.25 s right after the first probe of the model search (`TPTP_OPEN_SLOTS`, up to 2,000
+clauses), and later for longer. The later slot is 3 s in the table for small
+inputs, 2 s in the one for large inputs
+([casc_strategy.md](casc_strategy.md#first-order-inputs-fitted-slots)), and 3 s
+after the model search below 12 clauses (`TPTP_NET_SLOTS`).
 
 ## The net
 
@@ -33,7 +35,7 @@ replaces.
 ## What it gains
 
 Against the same portfolio without the lane, at a 15 s wall on one core, both on the
-same machine. No version of any of the first-order theorems was used in training:
+same machine, with the lane for 3 s before everything else. No version of any of the first-order theorems was used in training:
 
 | Problems | Without | With the lane |
 | --- | --- | --- |
@@ -43,7 +45,9 @@ same machine. No version of any of the first-order theorems was used in training
 | 130 clausal problems, answered | 96 | 96 |
 
 The strict checker accepts 689 of the 690 proofs and leaves SWX040+1 undecided. The
-price is time: 46 of the 667 problems that both prove take over 2 s longer.
+price is time: 46 of the 667 problems that both prove take over 2 s longer. That is
+why the lane now opens for 0.25 s only; what the split changes is measured in
+[casc_strategy.md](casc_strategy.md#first-order-inputs-fitted-slots).
 
 The gain comes from the net and not from one more lane. On the same 987 theorems, in an
 earlier build, the lane for 3 s proves:

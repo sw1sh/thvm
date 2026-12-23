@@ -824,11 +824,18 @@ axiom set, replays its proof and changes the conjecture to an open goal.
 First-order inputs of 12 to 511 clauses outside the effectively
 propositional fragment take their lanes and slots from one table,
 `TPTP_SMALL_SLOTS` (`tools/atp_cli/tptp_portfolio.c`), in seconds of a
-15 s wall. The slots add up to about 11 s; the model search, the unit
-equality lanes and the reload with naming get the rest. Before them, on
-first-order input of any size, one lane runs under a
-[learned clause priority](clause_net.md) for 3 s; the last slots of the
-table then find no time left, and the model search keeps 1.8 s after them.
+15 s wall. The slots add up to 14.7 s, so the last ones run only when
+earlier ones end before their time; the model search keeps 1.8 s after them.
+
+Two slots open every first-order input of up to 2,000 clauses outside the
+effectively propositional fragment, right after the first probe of the model
+search (`TPTP_OPEN_SLOTS`). `vs-ott+10_1c` (0.05 s) saturates without
+splitting: of 418 satisfiable problems the probe leaves open it settles 49,
+in 3 ms at the median. Clausal input takes this slot too. When a proof is
+asked for, the model search then gets up to a quarter of the wall to replace
+the saturation by a finite model, which can be checked.
+`vamp-x-tgt-net` (0.25 s) runs under a
+[learned clause priority](clause_net.md) and has a longer slot in both tables.
 
 The table was fitted. 87 lanes of the portfolio and 74 of Vampire's casc
 strategies (`TPTP_VS_LANES`, the `vs-` lanes, which make their own
@@ -839,10 +846,28 @@ spent, and puts the pairs in the order of their gain per second. In
 ten-fold cross-validation, with the versions of one problem in one fold,
 the fit proves 318 of the 354 where the earlier schedule proves 280.
 
+Both tables were fitted again with the lane under the net and nine more
+strategies among the candidates, on 503 small and 299 large inputs that
+neither the net's training nor any test set holds. Then the tables were changed
+by hand, after their first version lost 11 and gained 4 of 1,185 further
+theorems: a slot of 3 s for `vamp-x-tgt-net` in the small table, one of 0.5 s
+for `vs-lrs+10_1` in the large one, and fewer short slots at the end of both.
+Against the net lane for 3 s in front of the earlier tables, one core at 15 s:
+
+| Problems | Before | After | Both solve, mean time |
+| --- | --- | --- | --- |
+| 1,185 theorems, held out | 841 | 844 (9 gained, 6 lost) | 0.49 to 0.39 s |
+| the 1,185 theorems behind the change by hand | 867 | 870 (5 gained, 2 lost) | 0.48 to 0.40 s |
+| 1,084 satisfiable or open problems, which chose the first slot | 756 | 763 | 0.44 to 0.19 s |
+| 251 large inputs, 240 of them in the fit | 111 | 121 (12 gained, 2 lost) | 2.96 to 1.44 s |
+
+On held-out theorems the count is a draw; what the tables buy is time.
+
 On inputs of 512 clauses or more the same fit proves fewer problems than
 the clausal lists (219 against 233 of 267, held out), so those stay. About
-4 s of fitted lanes, `TPTP_LARGE_SLOTS`, run before them, and the lists
-share what is left. On 653 large inputs outside the fit these slots leave
+7 s of fitted lanes, `TPTP_LARGE_SLOTS`, run before them, and the lists
+share what is left. An earlier table, of 4 s, was measured on inputs outside
+its fit. On 653 large inputs these slots leave
 the number of proofs where it was (306 against 304); they are there for
 speed: the proofs found either way take 973 s instead of 1,309 s, and 45
 of them under a second instead of 4.

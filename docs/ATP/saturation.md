@@ -35,6 +35,8 @@ A checked `FiniteModel` takes precedence. If saturation finishes before
 the main model search, the CLI tries the model builder within the
 remaining wall and keeps the saturation on failure. Once the main
 model search has already run, the CLI can print the saturation directly.
+The in-process portfolio does the same after its opening saturation slot,
+for up to a quarter of the wall and only when a proof is asked for.
 
 ## 2. The clausal saturation
 

@@ -2098,6 +2098,77 @@ static const FofPpCfg TPTP_VS_LANES[] = {
    .cnf = 4, .nm = 8, .max_lits = 255, .vpp = {.updr = 1, .erd = 1, .ss = 2, .sd = 4, .st = 2.0f},
    .s2at = 2.0f, .lrs_horizon = 61.5385f, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1,
    .sine = -1},
+  // dis+10_1_slsqr=4,1:urr=ec_only:br=off:slsqc=2:slsq=on:s2a=on:s2at=2:fsd=on:ins=1:gtg=position
+  {.name = "vs-dis+10_1c", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 1, .sup = 1,
+   .discount = 1, .sp = FOF_SP_FREQUENCY, .s2a_formula = 1, .fsd = 1, .urr = 1, .no_br = 1,
+   .age_depth = 1, .bd_mode = 2, .vorder = 2, .hyp_assume = 1, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .gtg = 5, .cnf = 4, .nm = 8,
+   .max_lits = 255, .vpp = {.ins = 1, .fde = 1, .updr = 1, .erd = 1}, .s2at = 2.0f,
+   .sq_sine = {.on = 1, .ncut = 1, .cut = {2.0f}, .nratio = 2, .ratio = {4u, 1u}}, .fsr = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  // dis+10_1_sfv=off:plsq=on:fde=none:plsqc=1:sosts=on:sos=on:lma=off:avsql=on:plsqr=10,1:acc=on:avsqc=3:avsq=on:aac=none
+  {.name = "vs-dis+10_1d", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 1, .sup = 1,
+   .discount = 1, .lma = 0, .lma_explicit = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_ALL,
+   .age_depth = 1, .bd_mode = 2, .vorder = 2, .hyp_assume = 1, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .sfv_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .aac_none = 1, .acc = 1,
+   .add = 2, .cnf = 4, .nm = 8, .max_lits = 255, .vpp = {.updr = 1, .erd = 1}, .sq_pos = {.on = 1,
+   .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {10u, 1u}}, .sq_avatar = {.on = 1,
+   .layered = 1, .ncut = 1, .cut = {3.0f}}, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1,
+   .sine = -1},
+  // lrs-1010_1_to=lpo:fde=none:sos=on:erd=off:cts=off:sd=1:av=off:ss=on:ssat=axiom
+  {.name = "vs-lrs-1010_1c", .select = CNF_SELECT_VAMP_1010, .avatar = 0, .sup = 1, .discount = 0,
+   .lrs = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS, .erd_off = 1,
+   .rev_pol = 1, .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vorder = 2,
+   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1,
+   .cnf = 4, .nm = 8, .max_lits = 255, .vpp = {.updr = 1, .ss = 2, .sd = 1, .st = 1.0f},
+   .lrs_horizon = 14.3885f, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  // lrs+1011_32_bce=on:nwc=5:alpa=false:slsq=on:cts=off:aac=none:fsr=off:amm=off:rawr=on
+  {.name = "vs-lrs+1011_32c", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 0, .lrs = 1, .sp = FOF_SP_FREQUENCY, .bce = 1, .age_depth = 1, .bd_mode = 2,
+   .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .split_entry = 1, .drc = 1, .bs_off = 1,
+   .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .alpa = 2, .aac_none = 1, .amm_off = 1, .add = 2,
+   .nwc100 = 500, .cnf = 4, .nm = 8, .max_lits = 255, .vpp = {.fde = 1, .updr = 1, .erd = 1},
+   .lrs_horizon = 3.6832f, .sq_sine = {.on = 1}, .awr_age = 1, .awr_wt = 32, .goal_tier = -1,
+   .sine = -1},
+  // dis+1011_1024_slsqr=1,128:br=off:gs=on:slsqc=1:slsq=on:s2at=5:sd=3:slsql=off:ss=on:sgt=10
+  {.name = "vs-dis+1011_1024", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 1, .sp = FOF_SP_FREQUENCY, .gs = 1, .no_br = 1, .age_depth = 1, .bd_mode = 2,
+   .input_eq_resolution = 1, .vorder = 2, .hyp_assume = 1, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8,
+   .max_lits = 255, .vpp = {.fde = 1, .updr = 1, .erd = 1, .ss = 1, .sd = 3, .sgt = 10,
+   .st = 1.0f}, .s2at = 5.0f, .sq_sine = {.on = 1, .layered = 2, .ncut = 1, .cut = {1.0f},
+   .nratio = 2, .ratio = {1u, 128u}}, .fsr = 1, .awr_age = 1, .awr_wt = 1024, .goal_tier = -1,
+   .sine = -1},
+  // lrs+2_1_kws=precedence
+  {.name = "vs-lrs+2_1", .select = CNF_SELECT_VAMP_2, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .sp = FOF_SP_FREQUENCY, .kws = FOF_KWS_PRECEDENCE, .age_depth = 1, .bd_mode = 2,
+   .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1,
+   .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1, .add = 2, .cnf = 4, .nm = 8,
+   .max_lits = 255, .vpp = {.fde = 1, .updr = 1, .erd = 1}, .lrs_horizon = 1.6906f, .fsr = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  // lrs+11_1_anc=all_dependent:bsr=unit_only:plsq=on:fde=unused:plsqr=32,1:gs=on:kmz=on:newcnf=on:st=1.2:gtgl=3:sd=3:kws=precedence:gtg=exists_top:fdi=4:ss=on:sgt=10
+  {.name = "vs-lrs+11_1", .select = CNF_SELECT_LOOKAHEAD_11, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .sp = FOF_SP_FREQUENCY, .kws = FOF_KWS_PRECEDENCE, .bsr = 2, .gs = 1, .age_depth = 1,
+   .bd_mode = 2, .input_eq_resolution = 1, .vorder = 2, .hyp_assume = 1, .otter_fd = 2,
+   .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1, .vav_queue = 1,
+   .vav_fsr = 1, .anc = 2, .add = 2, .kmz = 1, .gtg = 2, .gtgl = 3, .cnf = 5, .nm = 8,
+   .max_lits = 255, .vpp = {.fde = 2, .updr = 1, .erd = 1, .ss = 1, .sd = 3, .sgt = 10,
+   .st = 1.2f}, .lrs_horizon = 3.5461f, .sq_pos = {.on = 1, .nratio = 2, .ratio = {32u, 1u}},
+   .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  // lrs+1002_1_sos=on:erd=off:sac=on:st=6:sd=4:aac=none:sup=off:ss=on:sgt=16
+  {.name = "vs-lrs+1002_1c", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 0, .discount = 0,
+   .sac = 1, .lrs = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS, .erd_off = 1,
+   .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .vorder = 2, .hyp_assume = 1,
+   .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1, .vavatar = 1,
+   .vav_queue = 1, .vav_fsr = 1, .aac_none = 1, .add = 2, .cnf = 4, .nm = 8, .max_lits = 255,
+   .vpp = {.fde = 1, .updr = 1, .ss = 1, .sd = 4, .sgt = 16, .st = 6.0f}, .lrs_horizon = 5.8394f,
+   .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  // ott+10_1_tgt=ground:av=off
+  {.name = "vs-ott+10_1c", .select = CNF_SELECT_VAMP_10_BEST, .avatar = 0, .sup = 1,
+   .discount = 0, .sp = FOF_SP_FREQUENCY, .age_depth = 1, .bd_mode = 2, .vorder = 2,
+   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .split_entry = 1, .drc = 1, .bs_off = 1,
+   .cnf = 4, .nm = 8, .max_lits = 255, .vpp = {.tgt = 1, .fde = 1, .updr = 1, .erd = 1},
+   .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
 };
 
 // The same for typed arithmetic. TPTP_TFA_SLOTS and TPTP_TFA_LARGE_SLOTS run them.
@@ -2198,37 +2269,35 @@ typedef struct {
 
 // All the clausal lanes of FOF inputs below 512 clauses.
 static const TptpSlot TPTP_SMALL_SLOTS[] = {
-  {"vs-dis+10_3:10", 0.04f}, {"vs-lrs+10_16:1", 0.08f}, {"vs-lrs+2_64", 0.04f},
-  {"vs-dis-1010_1", 0.08f}, {"vs-lrs+1011_8:1", 0.04f}, {"vs-lrs-1002_1", 0.05f},
-  {"vamp-s-n10w", 0.18f}, {"vs-lrs+1002_1", 0.08f}, {"vs-dis+1010_1024", 0.04f},
-  {"herbrand", 0.15f}, {"vs-dis-1011_1", 0.35f}, {"vs-dis+1011_93", 0.25f}, {"vamp-n10w", 0.04f},
-  {"vs-lrs-1011_1", 0.04f}, {"vs-dis-1011_10", 0.04f}, {"vs-lrs+34_16:1", 0.05f},
-  {"vamp-x-urrs2a", 0.08f}, {"vs-lrs+1010_1", 0.12f}, {"vs-ott+1002_10", 1.00f},
-  {"vs-lrs+1011_3:1", 0.04f}, {"vs-dis+1011_32", 0.04f}, {"vs-dis-1011_128", 0.04f},
-  {"vs-ott+10_1", 0.18f}, {"vs-lrs+4_1", 0.05f}, {"vs-dis-1011_1b", 0.04f}, {"vc-lrs+10_3", 0.08f},
-  {"vc-dis+1010_3", 0.70f}, {"focus-ground", 0.04f}, {"vs-lrs-1011_1b", 0.04f},
-  {"vs-lrs+1002_5:4", 0.04f}, {"vs-dis+1011_12:1", 0.04f}, {"vamp-sos", 0.12f},
-  {"vamp-s-urr", 0.05f}, {"vs-lrs+11_128", 0.08f}, {"focus-neg", 0.12f}, {"vamp-sx-s10", 0.08f},
-  {"vamp-lpo-av", 0.12f}, {"focus-prune", 0.50f}, {"vs-dis-1010_2:3", 0.25f},
-  {"vs-ott+1010_1", 0.25f}, {"vamp-x-urrs2a-nv", 1.00f}, {"vs-dis+11_4", 0.25f},
-  {"vs-dis+1010_4", 0.04f}, {"vamp-lpo", 0.08f}, {"vamp-rev", 0.25f}, {"vamp-pre0", 0.12f},
-  {"vs-dis+1010_3", 1.40f}, {"vs-dis+10_1", 0.04f}, {"vamp-s-n10", 0.05f},
-  {"vc-dis-1011_10", 0.08f}, {"vamp-x-lpo-arity", 0.04f}, {"vc-lrs+34_16:1", 0.05f},
-  {"vamp-lpo-n10", 0.18f}, {"vs-lrs+1004_1", 0.04f}, {"vs-dis+10_1b", 0.05f}, {"vamp-pre", 0.04f},
-  {"vamp-sx-sossac", 0.08f}, {"vs-lrs+21_1", 0.04f}, {"vc-lrs-1002_1", 0.18f},
-  {"vs-dis-1011_1c", 0.04f}, {"vc-dis+1011_93", 0.04f}, {"vs-dis+1011_1", 0.08f},
-  {"focus-support", 0.08f}, {"vs-lrs+1011_32", 1.40f}, {"vs-lrs-1010_8", 0.04f},
+  {"vamp-x-urrs2a", 0.08f}, {"vs-lrs+10_16:1", 0.25f}, {"vs-lrs-1010_1c", 0.03f},
+  {"vc-lrs+34_16:1", 0.05f}, {"vc-dis+1010_3", 0.12f}, {"vs-dis-1010_1", 0.18f}, {"herbrand", 0.15f},
+  {"vs-dis-1011_10b", 0.05f}, {"vamp-s-n10w", 0.25f}, {"vamp-sx-s10", 0.05f},
+  {"sup-sine-rev", 0.12f}, {"vs-dis-1011_1", 0.25f}, {"vs-lrs-1011_1c", 0.03f},
+  {"vs-lrs+1002_1", 0.12f}, {"vs-dis+1011_93b", 0.18f}, {"vs-lrs+2_64", 0.08f},
+  {"vs-lrs+11_1", 0.08f}, {"focus-active", 0.12f}, {"vs-dis+1010_1024", 0.12f},
+  {"vs-dis+10_3:10", 0.03f}, {"vs-dis+1011_1024", 0.03f}, {"vs-lrs-1011_1", 0.12f},
+  {"vamp-sx-lrsrev", 0.05f}, {"vs-ott+1002_10", 2.00f}, {"vs-dis-1011_128", 0.03f},
+  {"vs-dis+10_1b", 0.08f}, {"vs-lrs+1002_16:1", 0.03f}, {"vs-lrs+1011_8:1", 0.08f},
+  {"vamp-sos", 0.05f}, {"vs-lrs+1011_3:1", 0.08f}, {"focus-wide", 0.03f}, {"vamp-x-tgt-net", 3.00f},
+  {"vs-lrs+1002_1c", 0.35f}, {"vs-dis+10_1d", 0.03f}, {"vamp-sx-thf", 0.12f},
+  {"vamp-s-urr", 0.05f}, {"vs-dis+10_1c", 0.03f}, {"vs-lrs+4_1", 0.03f}, {"focus-near", 0.08f},
+  {"vs-lrs+11_128", 0.08f}, {"vamp-sos-sac", 0.35f}, {"vs-lrs+10_1", 0.50f},
+  {"vs-lrs+1011_32c", 0.08f}, {"vs-dis+1011_12:1", 0.05f}, {"vs-ott+10_1", 0.70f},
+  {"vs-dis+1011_32", 0.08f}, {"vs-dis+1010_3", 0.50f}, {"vs-lrs+34_16:1", 0.12f},
+  {"focus-order", 0.18f}, {"vamp-lpo-av", 0.18f}, {"vc-dis-1010_2:3", 0.70f},
+  {"focus-arity", 0.25f}, {"vs-ott+1010_1", 0.35f}, {"focus-sos", 0.25f}, {"vs-lrs+2_1", 1.00f},
+  {"focus-prune", 0.70f},
 };
 
 
 // Before the clausal phases of larger FOF inputs.
 static const TptpSlot TPTP_LARGE_SLOTS[] = {
-  {"vs-dis-1010_1", 0.05f}, {"vs-lrs-1011_1", 0.04f}, {"vs-ott+10_1", 0.18f},
-  {"vs-lrs+10_1", 0.50f}, {"vs-lrs+10_1b", 0.05f}, {"vs-lrs-1011_1b", 0.08f},
-  {"vs-lrs+1002_5:4", 0.08f}, {"vs-lrs+1002_16:1", 0.18f}, {"vs-dis-1011_1", 0.12f},
-  {"vs-ott+1002_10", 0.35f}, {"vs-lrs+1011_3:1", 0.18f}, {"vs-lrs+1002_1", 0.35f},
-  {"vs-lrs+4_1", 0.70f}, {"vs-dis-1010_4096", 0.35f}, {"vs-ott+1011_2", 0.50f},
-  {"vs-ott+1010_1", 0.04f}, {"focus-order", 0.18f},
+  {"vc-dis-1010_1", 0.03f}, {"vs-lrs+10_1b", 0.05f}, {"vs-dis-1010_1", 0.08f},
+  {"vs-lrs+10_3", 0.12f}, {"vamp-x-urrs2a", 0.25f}, {"vs-ott+10_1b", 0.03f},
+  {"vs-lrs-1010_1", 0.05f}, {"vamp-x-tgt-net", 2.00f}, {"sup-sine-rev", 0.12f},
+  {"vs-lrs-1010_1b", 0.70f}, {"vs-lrs+10_1", 0.50f}, {"vamp-sx-thf", 0.25f}, {"vs-lrs-1011_1b", 0.03f},
+  {"vs-dis+1010_6", 0.08f}, {"vs-ott+10_1", 0.50f}, {"vs-lrs+1002_16:1", 1.00f},
+  {"vamp-sx-sos", 0.25f}, {"vs-lrs-1010_5:4", 0.18f}, {"vs-lrs+1002_1", 1.00f},
 };
 
 // The first lanes on typed arithmetic, up to 2000 clauses and above. A lane loads the problem
@@ -2245,8 +2314,11 @@ static const TptpSlot TPTP_TFA_LARGE_SLOTS[] = {
   {"vt-dis+10_3", 0.25f}, {"vt-dis+11_1", 1.00f}, {"vt-dis+1010_1", 0.25f}, {"vt-dis+10_1", 0.50f},
 };
 
-// On FOF inputs outside EPR, before the model search and the other clausal lanes: a lane
-// under the learned clause priority (docs/ATP/clause_net.md).
+// Right after the model search's first probe, up to 2000 clauses outside EPR: a saturation
+// without splitting, whose median finite saturation takes 3 ms, and on FOF inputs the lane
+// under the learned clause priority (docs/ATP/clause_net.md). That lane has a longer slot in
+// both FOF tables, and one after the model search where the input has no table.
+static const TptpSlot TPTP_OPEN_SLOTS[] = {{"vs-ott+10_1c", 0.05f}, {"vamp-x-tgt-net", 0.25f}};
 static const TptpSlot TPTP_NET_SLOTS[] = {{"vamp-x-tgt-net", 3.00f}};
 
 // All the clausal lanes of CNF inputs outside EPR: up to 64 clauses, up to 512, and above.
@@ -3374,6 +3446,24 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
 // The first-order model search can keep a suspended grounding across a
 // clausal pass. Let a short refutation preempt the full domain climb, but
 // return the unused time to model search if the refutation fails.
+static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, TptpSlots slots,
+                          double wall, double deadline, TptpSolveOptions options, u64 heap_base);
+
+// The main model search, from its suspended grounding when there is one. An interruption
+// while building a partial grounding needs a clean restart. At a size or SAT checkpoint the
+// builder retains its trail.
+static int tptp_open_model(FolClause **clauses, int count, const char *pre, double end,
+                           double deadline, u64 heap_base) {
+  int model = g_fmb.resumable
+                ? tptp_resume_fmb_slice_ex(pre, 0, end, deadline, heap_base, TPTP_FMB_MAIN)
+                : tptp_run_fmb_slice_ex(clauses, count, pre, 0, end, deadline, heap_base,
+                                         1, (FmbOptions){.start_n = 1u});
+  if (model) {
+    strcpy(g_tptp_winner, "fmb");
+  }
+  return model ? 2 : 0;
+}
+
 static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count,
                                  const char *pre, int epr, int focus, int cnf,
                                  double wall, double deadline, TptpSolveOptions options, u64 heap_base) {
@@ -3393,6 +3483,30 @@ static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count
     return 0;
   }
   int live = g_fmb.resumable || g_fmb_wall_stopped || cli_wall_now() >= probe;
+  if (!epr) {
+    double t0 = cli_wall_now();
+    int    r  = tptp_run_slots(clauses, goals, count, (TptpSlots){TPTP_OPEN_SLOTS, cnf ? 1u : 2u},
+                               wall, deadline, options, heap_base);
+    if (r == 1 || embedded_abort_requested()) {
+      return r;
+    }
+    if (g_tptp_load.on) {
+      clauses   = *g_tptp_load.clauses;
+      goals     = *g_tptp_load.goals;
+      count     = *g_tptp_load.count;
+      heap_base = *g_tptp_load.heap_base;
+    }
+    if (r == 2) {
+      // The status is settled. Asked for a proof, prefer a finite model, which can be checked.
+      if (g_cli_want_proof && live) {
+        tptp_open_model(clauses, count, pre, cli_wall_now() + 0.25 * wall, deadline, heap_base);
+      }
+      return 2;
+    }
+    double spent = cli_wall_now() - t0;
+    start += spent;
+    end = fmin(deadline, end + spent);
+  }
   // These strategies all use the current clause set. Each starts with
   // a fresh queue and the ordinary phase still runs after a failed probe.
   const struct {
@@ -3433,17 +3547,7 @@ static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count
     return 0;
   }
   end = fmin(deadline, end + cli_wall_now() - opening);
-  // An interruption while building a partial grounding needs a clean
-  // restart. At a size or SAT checkpoint the builder retains its trail.
-  int model = g_fmb.resumable
-                ? tptp_resume_fmb_slice_ex(pre, 0, end, deadline, heap_base, TPTP_FMB_MAIN)
-                : tptp_run_fmb_slice_ex(clauses, count, pre, 0, end, deadline, heap_base,
-                                         1, (FmbOptions){.start_n = 1u});
-  if (model) {
-    strcpy(g_tptp_winner, "fmb");
-    return 2;
-  }
-  return 0;
+  return tptp_open_model(clauses, count, pre, end, deadline, heap_base);
 }
 
 typedef struct {
@@ -5394,15 +5498,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       slots.n = 0;
     }
     fmb_keep = (count <= 2000) ? 1 : 0;
-    if (is_fof && !is_epr) {
-      r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(TPTP_NET_SLOTS), wall, deadline, options, heap_base);
-      if (r != 0) {
-        embedded_free(pre);
-        return tptp_status_from_r(r);
-      }
-    }
     r = tptp_first_order_open(clauses, goals, count, pre, is_epr, focus, cnf && !is_epr,
                               wall, deadline, options, heap_base);
+    if (r == 0 && phases && is_fof && !is_epr) {
+      r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(TPTP_NET_SLOTS), wall, deadline, options, heap_base);
+    }
     if (r != 0) {
       embedded_free(pre);
       return tptp_status_from_r(r);
@@ -5528,8 +5628,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
 
   // Non-EPR FOF / CNF: the clausal phases, then resumable FMB, the UEQ lanes and a reload.
   {
-    // The time of TPTP_NET_SLOTS comes out of the end of the table, not out of the model
-    // search's last slot.
+    // The model search's last slot keeps its time: the table ends before it.
     int    parked   = pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep;
     double fmb_slot = is_fof && fitted && parked ? 0.12 * wall : 0.0;
     r = tptp_run_slots(clauses, goals, count, slots, wall, deadline - fmb_slot, options, heap_base);
