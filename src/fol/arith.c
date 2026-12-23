@@ -23,7 +23,8 @@
 // Every step holds in the standard models of the three sorts, and in the
 // one-domain model the erasure merges them into (each domain countably
 // infinite and identified with the others, so each operation applies to
-// every element; docs/ATP/typed_first_order.md).
+// every element, but a numeral has a known value over its own sort only;
+// docs/ATP/typed_first_order.md).
 
 enum { FOL_AR_K_NONE, FOL_AR_K_NUM, FOL_AR_K_OP };
 
@@ -294,6 +295,13 @@ static const FolArNum *fol_ar_num_of(Term t) {
   return (y != NULL && y->kind == FOL_AR_K_NUM) ? &g_fol_ar_num[y->num] : NULL;
 }
 
+// The numeral t as an operand over sort s. The sorts share one domain, where a
+// numeral of another sort is an element of unknown value over s.
+static const FolArNum *fol_ar_num_in(Term t, int s) {
+  const FolArNum *k = fol_ar_num_of(t);
+  return (k != NULL && k->s == s) ? k : NULL;
+}
+
 static u8 fol_ar_is_fun(FolArOp op) {
   return op != FOL_AR_LESS && op != FOL_AR_ISINT && op != FOL_AR_ISRAT;
 }
@@ -521,8 +529,8 @@ static void fol_ar_acc(FolArPoly *p, Term t, const FolArMono *mul, u32 depth) {
       case FOL_AR_PROD: {
         fol_ar_sort(p, y->s);
         Term a = term_ctr_at(t, 0u), b = term_ctr_at(t, 1u);
-        const FolArNum *ka = fol_ar_num_of(a);
-        const FolArNum *kb = fol_ar_num_of(b);
+        const FolArNum *ka = fol_ar_num_in(a, y->s);
+        const FolArNum *kb = fol_ar_num_in(b, y->s);
         if (ka != NULL || kb != NULL) {
           m = *mul;
           if (fol_ar_mul(&mul->c, (ka != NULL) ? ka : kb, &m.c)) {
@@ -548,7 +556,7 @@ static void fol_ar_acc(FolArPoly *p, Term t, const FolArMono *mul, u32 depth) {
         return;
       }
       case FOL_AR_QUOT: {
-        const FolArNum *kb = fol_ar_num_of(term_ctr_at(t, 1u));
+        const FolArNum *kb = fol_ar_num_in(term_ctr_at(t, 1u), y->s);
         if (y->s == FOL_AR_INT || kb == NULL || kb->n == 0) {
           break;
         }
@@ -655,7 +663,7 @@ static int fol_ar_truth(Term atom) {
       return -1;
     case FOL_AR_ISINT:
     case FOL_AR_ISRAT: {
-      const FolArNum *k = fol_ar_num_of(term_ctr_at(atom, 0u));
+      const FolArNum *k = fol_ar_num_in(term_ctr_at(atom, 0u), y->s);
       if (k == NULL || g_fol_ar_hooks.truth == NULL) {
         return -1;
       }
@@ -709,7 +717,7 @@ static Term fol_ar_eval(Term t, u32 depth) {
     FolArNum a[2];
     u8 ground = 1u;
     for (u32 i = 0; i < n; i++) {
-      const FolArNum *k = fol_ar_num_of(kids[i]);
+      const FolArNum *k = fol_ar_num_in(kids[i], y->s);
       if (k == NULL) {
         ground = 0u;
         break;
@@ -723,8 +731,8 @@ static Term fol_ar_eval(Term t, u32 depth) {
         r = e;
       }
     } else if (n == 2u && (y->op == FOL_AR_SUM || y->op == FOL_AR_PROD)) {
-      const FolArNum *k0 = fol_ar_num_of(kids[0]);
-      const FolArNum *k1 = fol_ar_num_of(kids[1]);
+      const FolArNum *k0 = fol_ar_num_in(kids[0], y->s);
+      const FolArNum *k1 = fol_ar_num_in(kids[1], y->s);
       fol_ar_i128 unit = (y->op == FOL_AR_SUM) ? 0 : 1;
       if (k0 != NULL && k0->n == unit && k0->d == 1) {
         r = kids[1];
@@ -1298,7 +1306,7 @@ static int fol_ar_ev_poly_head(const FolArSym *y, Term t) {
     case FOL_AR_PROD:
       return 1;
     case FOL_AR_QUOT: {
-      const FolArNum *kb = fol_ar_num_of(term_ctr_at(t, 1u));
+      const FolArNum *kb = fol_ar_num_in(term_ctr_at(t, 1u), y->s);
       return y->s != FOL_AR_INT && kb != NULL && kb->n != 0;
     }
     default:
@@ -1417,7 +1425,7 @@ static Term fol_ar_ev_term(Term t, u32 depth, u8 *reduced) {
     FolArNum a[2];
     u8 ground = 1u;
     for (u32 i = 0; i < n && ground; i++) {
-      const FolArNum *k = fol_ar_num_of(kids[i]);
+      const FolArNum *k = fol_ar_num_in(kids[i], y->s);
       ground = (k != NULL);
       if (ground) {
         a[i] = *k;

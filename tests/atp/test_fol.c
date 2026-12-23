@@ -11630,6 +11630,56 @@ int main(void) {
     fol_arith_reset();
   }
 
+  TEST_BEGIN("fol/arith-operand-sort");
+  {
+    // The erased problem has one domain, in which the numeral of one sort is
+    // no particular number of another: an operation over $int leaves a $real
+    // operand alone, and numerals of two sorts are neither equal nor unequal.
+    enum { R0 = 230u, R1 = 231u, RQUOT = 45u, RSUM = 46u, ISINT = 47u };
+    ar_setup();
+    fol_arith_num(R0, &(FolArNum){FOL_AR_REAL, 0, 1});
+    fol_arith_num(R1, &(FolArNum){FOL_AR_REAL, 1, 1});
+    fol_arith_op(RQUOT, FOL_AR_REAL, FOL_AR_QUOT);
+    fol_arith_op(RSUM, FOL_AR_REAL, FOL_AR_SUM);
+    fol_arith_op(ISINT, FOL_AR_REAL, FOL_AR_ISINT);
+    Term fa = pred1(L_f, k(L_a));
+    Term mixed[] = {
+      pred1(P_P, pred1(AR_NEG, k(R0))),
+      pred1(P_P, ar_sum(k(R0), ar_num(2))),
+      pred1(P_P, ar_sum(k(R0), fa)),
+      pred1(P_P, ar_sum(fa, k(R0))),
+      pred1(P_P, ar_prod(k(R1), fa)),
+      pred1(P_P, ar_prod(fa, k(R0))),
+      pred1(P_P, pred2(RQUOT, fa, ar_num(1))),
+      pred1(P_P, pred2(RSUM, ar_num(0), fa)),
+      pred1(ISINT, ar_num(3)),
+      pred2(AR_LESS, k(R0), ar_num(1)),
+      pred2(0u, k(R0), ar_num(0)),
+      pred2(0u, k(R0), ar_num(3)),
+      pred2(0u, ar_prod(k(R1), fa), fa),
+      pred2(0u, pred2(RQUOT, fa, ar_num(1)), fa),
+    };
+    for (u32 i = 0u; i < sizeof mixed / sizeof mixed[0]; i++) {
+      for (u8 sign = 0u; sign < 2u; sign++) {
+        FolClause *c = ar_clause(1u, &mixed[i], &sign);
+        u8 taut = 0u;
+        CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+        CHECK(fol_ar_polyeval(c, 1u) == NULL);
+        fol_clause_free(c);
+      }
+    }
+    Term same[] = {pred1(P_P, pred2(RSUM, k(R0), fa)), pred1(P_P, ar_sum(ar_num(0), fa))};
+    for (u32 i = 0u; i < 2u; i++) {
+      u8 taut = 0u, sign = 0u;
+      FolClause *c = ar_clause(1u, &same[i], &sign);
+      FolClause *r = fol_arith_simplify(c, &taut);
+      CHECK(r != NULL && term_eq_struct(r->lits[0].atom, pred1(P_P, fa)));
+      fol_clause_free(r);
+      fol_clause_free(c);
+    }
+    fol_arith_reset();
+  }
+
   TEST_BEGIN("fol/arith-backward-demod");
   {
     // P(f(a) + 5) is stored before f(a) = 2 is derived (from f(a) = 2 |
