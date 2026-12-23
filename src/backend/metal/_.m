@@ -4873,8 +4873,7 @@ static int metal_dispatch_kernel(struct KernelEntry *ke, u32 *in_buf_ids, u32 ou
     // When rangeify folded this input's ShapeTracker chain into the
     // kernel INDEX (input_chain_composed; the LOAD composes the full
     // chain, public view + every inner offset/stride, over the raw
-    // buffer), there is nothing to materialise: skip the gather entirely
-    // (mirrors cpu_premat_chained_input's early return).
+    // buffer), there is nothing to materialise: skip the gather entirely.
     int chain_composed = (ke->input_chain_composed != NULL
                           && ke->input_chain_composed[i]);
     int needs_premat = (td != NULL && !chain_composed

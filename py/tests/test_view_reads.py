@@ -17,6 +17,9 @@ A broadcast reduction read by two readers at different indices is one buffer rea
 at its own reader's index: with m a broadcast row maximum, m @ m read both factors at one of them,
 and m @ (x * m) stopped with a stranded range.
 
+A chained view of x beside x itself leaves an input slot no load reads, which the CPU dispatch
+must ignore.
+
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_view_reads.py -q
 """
 import unittest
@@ -102,6 +105,14 @@ class TestViewReads(unittest.TestCase):
                           ((((x @ m) * m).sum(axis=1)), ((a @ w) * w).sum(1)),
                           ((x * (m @ x)).sum(axis=1), (a * (w @ a)).sum(1))):
             np.testing.assert_allclose(got.numpy(), want, rtol=1e-5)
+
+    def test_chained_view_beside_its_buffer(self):
+        a = np.random.default_rng(2).standard_normal((4, 4)).astype(np.float32)
+        x = Tensor(a).realize()
+        s, w = x.reshape(2, 8).permute(1, 0).reshape(4, 4), a.reshape(2, 8).T.reshape(4, 4)
+        for got, want in ((s * x, w * a), (x * s, a * w), ((s * x).sum(axis=0), (w * a).sum(0)),
+                          (s @ s, w @ w), (s @ x, w @ a)):
+            np.testing.assert_allclose(got.numpy(), want, rtol=1e-5, atol=1e-6)
 
 
 if __name__ == "__main__":
