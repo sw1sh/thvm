@@ -9,8 +9,9 @@
 ClearAll[kernelDelta];
 kernelDelta[before_, after_] := after - before;
 
-(* Linear + MSE forward: matmul-as-REDUCE-tail + L2-loss-as-REDUCE
-   fuses to two kernels (one per REDUCE root). *)
+(* Linear + MSE forward: the dot product of two vectors is no matmul, so
+   the scalar is computed in the kernel of the loss that reads it.  One
+   kernel, as tinygrad. *)
 VerificationTest[
     TInit[];
     x = TTensorCreate @ NumericArray[{1.0, 2.0, 3.0, 4.0}, "Real32"];
@@ -19,8 +20,8 @@ VerificationTest[
     before = TKernelCount[];
     TRealize @ TMSELoss[TDot[w, x], t];
     kernelDelta[before, TKernelCount[]],
-    2,
-    TestID -> "fusion-count/linear-mse-forward-eq-2"
+    1,
+    TestID -> "fusion-count/linear-mse-forward-eq-1"
 ]
 
 (* Linear + MSE forward+backward: 2 forward (Dot, MSELoss) + 1

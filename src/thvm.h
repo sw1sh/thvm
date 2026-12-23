@@ -1645,7 +1645,7 @@ extern u32      CMAP_LL_LEN;
 #define BUFFERIZE_REASON_MULTI       (1u << 1)
 #define BUFFERIZE_REASON_REDUCE      (1u << 2)
 #define BUFFERIZE_REASON_FANIN_CAP   (1u << 3)
-#define BUFFERIZE_REASON_INLINE      (1u << 4)
+// Bit 4 is unassigned.
 // Maxpool-input pre-realize (ROUTE A): the activation a REDUCE_MAX reduces must
 // be a materialized buffer so the forward window-max and the backward argmax
 // mask (CMPEQ) read ONE buffer and ties are bit-exact (else count 0 -> RECIP(0)
@@ -1927,6 +1927,8 @@ fn void run_rangeify_unified                   (Term root);
 // bufferize_classify; split_reduceop_keeps names the first REDUCEs it made.
 fn void split_reduceop                         (Term root);
 fn int  split_reduceop_keeps                   (u64 loc);
+// materialize.c: whether another root of the realize reads loc.
+fn int  xpass_read_elsewhere                   (u64 loc, u32 here);
 // THVM_FUSE_MATMUL_INPUT gate (default OFF): fuse a single-consumer elementwise
 // producer into its consuming matmul's reduce/A-staging load.  Read by both the
 // scheduler (rangeify_unified.c) and the codegen (render_uop.c).

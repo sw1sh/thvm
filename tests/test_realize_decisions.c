@@ -302,5 +302,142 @@ int main(void) {
     CHECK_EQ(run(mul(e, uop_expand(uop_unary(UOP_NEG, sum), 1, all)), want, D).kernels, 2);
   }
 
+  // A reduce with one reader is computed in it, whatever else the reader reads,
+  // and so is a reduce of another kind (indexing.py:245-276).
+  TEST_BEGIN("realize-decisions/a-reduce-with-one-reader-is-no-buffer");
+  {
+    Term s = uop_reduce(REDUCE_SUM, 1, mat(A));
+    for (u32 r = 0; r < N; r++) {
+      f32 sum = 0.0f;
+      for (u32 c = 0; c < D; c++) {
+        sum += A[r * D + c];
+      }
+      want[r] = sum * C[r];
+    }
+    CHECK_EQ(run(mul(s, leaf(1, N, 0, C)), want, N).kernels, 1);
+    want[0] = 0.0f;
+    for (u32 r = 0; r < N; r++) {
+      want[0] += A[r * D + D - 1];
+    }
+    CHECK_EQ(run(uop_reduce(REDUCE_SUM, 0, uop_reduce(REDUCE_MAX, 1, mat(A))), want, 1).kernels, 1);
+  }
+
+  // Two results realized together that read one row sum: tinygrad walks both at
+  // once, and their ranges differ, so the sum is one buffer of N elements.  A sum
+  // of two buffers with no reduce is computed in each.
+  TEST_BEGIN("realize-decisions/a-reduce-two-results-read-is-a-buffer");
+  for (u32 reduce = 0; reduce < 2; reduce++) {
+    Term s     = reduce ? uop_reduce(REDUCE_SUM, 1, mat(A)) : add(leaf(1, N, 0, A), leaf(1, N, 0, B));
+    Term it[2] = { mul(s, leaf(1, N, 0, C)), mul(s, leaf(1, N, 0, E)) };
+    u32  k0    = KERNELS_NEXT;
+    Term done  = thvm_realize(term_new_ctr(0, it, 2));
+    CHECK_EQ(KERNELS_NEXT - k0, reduce ? 3 : 2);
+    for (u32 i = 0; i < 2; i++) {
+      Term t = term_resolve(term_ctr_at(done, i));
+      CHECK_EQ(term_tag(t), TAG_TEN);
+      f32 got[N] = { 0 };
+      if (term_tag(t) == TAG_TEN) {
+        CPU_BACKEND.buf_read(TENS[term_val(t)].buf_id, got, sizeof got);
+      }
+      for (u32 r = 0; r < N; r++) {
+        f32 sum = reduce ? 0.0f : A[r] + B[r];
+        for (u32 c = 0; reduce && c < D; c++) {
+          sum += A[r * D + c];
+        }
+        CHECK(got[r] == sum * (i == 0 ? C[r] : E[r]));
+      }
+    }
+  }
+
+  // A computed row that two results' contractions read through one view, shifted
+  // by a pad or not: the row is the buffer, never its N copies.
+  TEST_BEGIN("realize-decisions/a-view-two-results-read-is-no-buffer");
+  for (u32 shift = 0; shift < 2; shift++) {
+    u32  cut[2] = { 0, D - shift };
+    u32  pad[2] = { shift, 0 };
+    u32  pm[2]  = { 1, 0 };
+    Term p      = add(vec(A), vec(B));
+    Term v      = uop_permute(broadcast_row(shift ? uop_pad(uop_shrink(p, 1, cut), 1, pad) : p), 2, pm);
+    Term it[2]  = { uop_reduce(REDUCE_SUM, 0, mul(v, leaf(2, D, N, C))),
+                    uop_reduce(REDUCE_SUM, 0, mul(v, leaf(2, D, N, E))) };
+    u32  k0     = KERNELS_NEXT;
+    Term done   = thvm_realize(term_new_ctr(0, it, 2));
+    CHECK_EQ(KERNELS_NEXT - k0, 3);
+    for (u32 k = k0; k < KERNELS_NEXT; k++) {
+      CHECK(KERNELS[k].output_numel <= D);
+    }
+    for (u32 i = 0; i < 2; i++) {
+      Term t = term_resolve(term_ctr_at(done, i));
+      CHECK_EQ(term_tag(t), TAG_TEN);
+      f32 got[N] = { 0 };
+      if (term_tag(t) == TAG_TEN) {
+        CPU_BACKEND.buf_read(TENS[term_val(t)].buf_id, got, sizeof got);
+      }
+      for (u32 r = 0; r < N; r++) {
+        f32 sum = 0.0f;
+        for (u32 c = shift; c < D; c++) {
+          sum += (A[c - shift] + B[c - shift]) * (i == 0 ? C : E)[c * N + r];
+        }
+        CHECK(got[r] == sum);
+      }
+    }
+  }
+
+  // The sums of 40 tensors, one kernel, which compiles.
+  TEST_BEGIN("realize-decisions/many-reduces-share-a-kernel");
+  {
+    Term root = 0;
+    memset(want, 0, sizeof want);
+    for (u32 i = 0; i < 40; i++) {
+      f32 x[N * D];
+      for (u32 k = 0; k < N * D; k++) {
+        x[k] = A[k] + (f32)i;
+        want[k / D] += x[k];
+      }
+      Term s = uop_reduce(REDUCE_SUM, 1, mat(x));
+      root   = i == 0 ? s : add(root, s);
+    }
+    CHECK_EQ(run(root, want, N).kernels, 1);
+    CHECK_EQ(cg_kernel_dispatch_kind(KERNELS_NEXT - 1), KDISPATCH_JIT);
+  }
+
+  // The stored value is itself a transpose: a reshape of it that two matmuls read
+  // is a view of that buffer, never a copy.
+  TEST_BEGIN("realize-decisions/a-view-of-a-stored-transpose-is-no-buffer");
+  {
+    u32  pm[2] = { 1, 0 };
+    u32  rs[3] = { N, D, 1 };
+    u32  rw[3] = { 1, D, 3 };
+    u32  ex[3] = { N, D, 3 };
+    Term p     = uop_permute(add(mat(A), mat(B)), 2, pm);
+    Term v     = uop_reshape(p, 3, rs);
+    Term it[3] = { 0, 0, uop_reduce(REDUCE_SUM, 0, p) };
+    for (u32 i = 0; i < 2; i++) {
+      Term w = uop_expand(uop_reshape(leaf(2, D, 3, i == 0 ? C : E), 3, rw), 3, ex);
+      it[i]  = uop_reduce(REDUCE_SUM, 1, mul(uop_expand(v, 3, ex), w));
+    }
+    u32  k0    = KERNELS_NEXT;
+    Term done  = thvm_realize(term_new_ctr(0, it, 3));
+    CHECK_EQ(KERNELS_NEXT - k0, 4);
+    for (u32 i = 0; i < 3; i++) {
+      Term t    = term_resolve(term_ctr_at(done, i));
+      u32  cols = i == 2 ? 1 : 3;
+      CHECK_EQ(term_tag(t), TAG_TEN);
+      f32 got[N * 3] = { 0 };
+      if (term_tag(t) == TAG_TEN) {
+        CPU_BACKEND.buf_read(TENS[term_val(t)].buf_id, got, N * cols * sizeof(f32));
+      }
+      for (u32 o = 0; o < N * cols; o++) {
+        f32 sum = 0.0f;
+        for (u32 c = 0; c < D; c++) {
+          u32 flat = i == 2 ? c * N + o : (o / 3) * D + c;   // into p's rows
+          u32 at   = (flat % N) * D + flat / N;
+          sum += (A[at] + B[at]) * (i == 2 ? 1.0f : (i == 0 ? C : E)[c * 3 + o % 3]);
+        }
+        CHECK(got[o] == sum);
+      }
+    }
+  }
+
   TEST_REPORT();
 }

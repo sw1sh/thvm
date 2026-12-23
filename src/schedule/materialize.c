@@ -225,8 +225,10 @@ static void subst_journal_restore(void) {
 //              A root another root reads has an in-pass consumer, which the
 //              last_use == 0 sink test misses.
 //   parent     the first UOp seen reading loc, over every root (XPASS_ROOT for
-//              a top-level root); nparent counts distinct ones up to 2
-typedef struct { u64 loc; u64 parent; u32 count; u32 last_root; u8 held; u8 nparent; } XPassCCEntry;
+//              a top-level root)
+//   nparent    the distinct UOps that read loc over every root, each root that is
+//              loc itself counting as one
+typedef struct { u64 loc; u64 parent; u32 count; u32 last_root; u32 nparent; u8 held; } XPassCCEntry;
 static XPassCCEntry XPASS_CC[XPASS_CC_CAP];
 static u32          XPASS_CC_LEN    = 0;
 static u8           XPASS_CC_ACTIVE = 0;  // 1 once a realize populated it
@@ -277,16 +279,14 @@ static XPassCCEntry *xpass_cc_find(u64 loc) {
   return XPASS_CC_ACTIVE ? xpass_cc_slot(loc) : NULL;
 }
 
-// Note that parent reads loc, once xpass_cc_bump made loc's entry.
+// Note that parent, not seen before, reads loc, once xpass_cc_bump made loc's
+// entry.
 static void xpass_cc_note_parent(u64 loc, u64 parent) {
   XPassCCEntry *e = xpass_cc_slot(loc);
   if (e == NULL) {
     XPASS_CC_FULL = 1;
-  } else if (e->nparent == 0) {
-    e->parent  = parent;
-    e->nparent = 1;
-  } else if (e->parent != parent) {
-    e->nparent = 2;
+  } else if (e->nparent++ == 0) {
+    e->parent = parent;
   }
 }
 
@@ -315,6 +315,13 @@ static int xpass_is_held(u64 loc) {
 static int xpass_only_parent(u64 loc, u64 parent) {
   XPassCCEntry *e = xpass_cc_find(loc);
   return e != NULL && !XPASS_CC_FULL && e->nparent == 1 && e->parent == parent;
+}
+
+// Whether another root's subgraph reads loc: more UOps read it over every root
+// than the `here` consumers the current one has.
+fn int xpass_read_elsewhere(u64 loc, u32 here) {
+  XPassCCEntry *e = xpass_cc_find(loc);
+  return e != NULL && !XPASS_CC_FULL && e->nparent > here;
 }
 
 // Follow SUB-bit VAR and DP indirections, and a grad DP0 to its DUP's cell,
@@ -365,10 +372,11 @@ static Term xpass_resolve_uop(Term t, int depth) {
   return 0;
 }
 
-// Walk one root's UOp DAG, counting each loc it reaches once and noting every
-// parent that reads it.  visited is HEAP_NEXT long; the caller resets it per
-// root.
-static void xpass_cc_walk_rec(Term t, u8 *visited, u64 cap, u32 root_idx, u64 parent) {
+// Walk one root's UOp DAG, counting each loc it reaches once and noting the
+// parents that read it.  `fresh` is 1 iff no earlier root reached `parent`, whose
+// reads would otherwise count again.  visited is HEAP_NEXT long; the caller resets
+// it per root.
+static void xpass_cc_walk_rec(Term t, u8 *visited, u64 cap, u32 root_idx, u64 parent, int fresh) {
   if (term_tag(t) != TAG_UOP) {
     Term u = xpass_resolve_uop(t, 0);
     if (u == 0) return;
@@ -378,13 +386,18 @@ static void xpass_cc_walk_rec(Term t, u8 *visited, u64 cap, u32 root_idx, u64 pa
   if (op == UOP_KERNEL) return;
   u64 loc = term_val(t);
   if (loc >= cap) return;
-  if (visited[loc]) {
+  int seen_here = visited[loc];
+  int first     = !seen_here && xpass_cc_slot(loc) == NULL;
+  if (!seen_here) {
+    visited[loc] = 1;
+    xpass_cc_bump(loc, root_idx);
+  }
+  if (fresh) {
     xpass_cc_note_parent(loc, parent);
+  }
+  if (seen_here) {
     return;
   }
-  visited[loc] = 1;
-  xpass_cc_bump(loc, root_idx);
-  xpass_cc_note_parent(loc, parent);
   u8 ar = uop_arity((u8)op);
   u64 seen[MAX_UOP_SRC] = {0};
   u8  n_seen = 0;
@@ -396,7 +409,7 @@ static void xpass_cc_walk_rec(Term t, u8 *visited, u64 cap, u32 root_idx, u64 pa
     for (u8 j = 0; j < n_seen; j++) if (seen[j] == cloc) { dup = 1; break; }
     if (dup) continue;
     seen[n_seen++] = cloc;
-    xpass_cc_walk_rec(child, visited, cap, root_idx, loc);
+    xpass_cc_walk_rec(child, visited, cap, root_idx, loc, first);
   }
 }
 
@@ -443,10 +456,10 @@ fn void xpass_cc_populate(Term root) {
     u32 n = term_ctr_n(root);
     for (u32 i = 0; i < n; i++) {
       memset(visited, 0, cap);
-      xpass_cc_walk_rec(term_ctr_at(root, i), visited, cap, i, XPASS_ROOT);
+      xpass_cc_walk_rec(term_ctr_at(root, i), visited, cap, i, XPASS_ROOT, 1);
     }
   } else {
-    xpass_cc_walk_rec(root, visited, cap, 0, XPASS_ROOT);
+    xpass_cc_walk_rec(root, visited, cap, 0, XPASS_ROOT, 1);
   }
   free(visited);
   XPASS_CC_ACTIVE = 1;

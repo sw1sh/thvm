@@ -23,10 +23,15 @@ static Term ten(u32 ndim, u32 const *dims, f32 const *data) {
   return term_new(0, TAG_TEN, DT_FP32, tid);
 }
 
-// r[i, j] = sum_k x[i, j, k], a computed (M, N) buffer.
+// r[i, j] = sum_k x[i, j, k] * 1, a computed (M, N) buffer: a matmul's reduce
+// keeps its buffer whatever reads it.
 static Term sums(void) {
-  u32 dims[3] = { M, N, K };
-  return uop_reduce(REDUCE_SUM, 2, ten(3, dims, XS));
+  u32 dims[3] = { M, N, K }, one[3] = { M, 1, K };
+  f32 ones[M * K];
+  for (u32 i = 0; i < M * K; i++) {
+    ones[i] = 1.0f;
+  }
+  return uop_reduce(REDUCE_SUM, 2, uop_binary(UOP_MUL, ten(3, dims, XS), uop_expand(ten(3, one, ones), 3, dims)));
 }
 
 static Term leaf(u32 a, u32 b, f32 const *data) {

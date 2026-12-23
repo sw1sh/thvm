@@ -104,13 +104,13 @@ historical measurement; treat the eager counts as ground truth.
 
 | Aspect | tinygrad | thvm |
 |---|---|---|
-| Structural seed | `COPY`, `CONTIGUOUS`, `STORE` only (`indexing.py:29`) | `ROOT`, `REDUCE` outputs and the correctness realizes (maxpool input / mask, indexed-op storage, scatter) |
-| Derivation | divergence walk derives all multi-consumer/reduce boundaries | divergence + ending-ranges walk derives the rest |
+| Structural seed | `COPY`, `CONTIGUOUS`, `STORE` only (`indexing.py:29`) | `ROOT`, the contraction of a matmul or a convolution (its data gradient's only on the CPU), the first half of a split reduce and the correctness realizes (maxpool input / mask, indexed-op storage, scatter) |
+| Derivation | divergence walk derives all multi-consumer/reduce boundaries | the same walk, one root at a time: a value another root reads counts as diverging (`xpass_read_elsewhere`) |
 | `ALWAYS_CONTIGUOUS` never-realize set | `CONTIGUOUS, AFTER, COPY, BUFFER, CONST, BIND, DEVICE, MSELECT, MSTACK, PARAM` (`indexing.py:10-11`) | no `BIND`; const/buffer handled ad hoc |
 | Kernels (eager, beautiful_mnist) | 104 | 113 |
 | Peak memory | ~1-3 MB | 14.8 MB |
 
-The key code is `ru_seed_boundary_holds` (`rangeify_unified.c`): it holds only for `ROOT`, `REDUCE` outputs and the correctness realizes; the rest is derived by the walk. This seed closes the kernel-count gap to within 9% of tinygrad (113 vs 104) and the forward pass fuses MORE than tinygrad (13 vs 16). So fusion granularity is NOT the residual gap (the older "fuse REDUCEs is the codegen gap" reading is superseded by the 2026-06-01 audit). The residual that matters is **codegen quality on the fused kernels**: faithful's CPU wall is 238 ms vs tinygrad's 15 ms (vs thvm default's 7.36 ms) because the fused convs miss thvm's Accelerate-BLAS matmul path and render as unvectorized C loops, where tinygrad's CLANG codegen applies UPCAST/UNROLL. That is the real "faithful incl. performance" lever (M1/M4 proposer + hand_opts coverage for fused kernels), not more fusion.
+The key code is `ru_seed_boundary_holds` (`rangeify_unified.c`), which names the seeds that count; the walk derives the rest. `py/tests/test_schedule_parity.py` compares the kernel counts and values of 29 graphs with tinygrad's: they are equal except for the four in its `KNOWN` table, each with the stored value that makes the difference.
 
 ### 3.2 Movement ops & ShapeTracker
 
@@ -120,7 +120,7 @@ The key code is `ru_seed_boundary_holds` (`rangeify_unified.c`): it holds only f
 ### 3.3 Reduce grouping & multi-reduce
 
 - **tinygrad**: reduces are always realized or surface via divergence; *no explicit multi-reduce fusion* - chained reduces (softmax EXP -> SUM -> DIV) fuse implicitly because single-consumer inputs inline into the reduce kernel.
-- **thvm**: `REDUCE` seeded as `BUFFERIZE_REASON_REDUCE`. Named rule `bufferize_reduce_consumer_rule_drop_multi` (`bufferize_classify.c:728-822`) unmarks MULTI from reduces feeding a single chain (enables softmax fusion). A reduce whose absorbing boundary is another REDUCE fuses into it (softmax sum into attn@V; the conv-input-grad pair into one kernel), matching tinygrad.
+- **thvm**: the same, except for the seeds of 3.1: the contraction of a matmul or a convolution keeps its own kernel, which BLAS and the GPU tile kernels run faster than a loop fused with its bias. A convolution's data gradient keeps one only on the CPU, where BLAS outweighs the buffer that holds every window's gradient.
 
 ### 3.4 Ending ranges (EXPAND-triggered realization)
 

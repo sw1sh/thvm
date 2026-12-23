@@ -102,19 +102,37 @@ int main(void) {
   CHECK_EQ(materialize_boundary_count(), 1u);
   CHECK_EQ(materialize_boundary_at(0), term_val(total));
 
-  // Chain of two REDUCEs of different kinds, a max then a sum: kinds that
-  // differ are not merged and keep their boundary (8ec1e7db), so each is a
-  // separate boundary; topo order puts the upstream one first.  The max
-  // reads a stored tensor: over an elementwise value it would also realize
-  // that value (the maxpool-input rule), a third boundary.
-  TEST_BEGIN("materialize-v2/reduce-chain-yields-two-boundaries");
+  // Two REDUCEs of different kinds, a max then a sum, are not merged into one
+  // but share a kernel, as in tinygrad: the max has one consumer and no range of
+  // its own ends.  The max reads a stored tensor: over an elementwise value it
+  // would realize that value (the maxpool-input rule).
+  TEST_BEGIN("materialize-v2/reduces-of-two-kinds-share-a-kernel");
   Term inner_red = uop_reduce(REDUCE_MAX, 1, term_new(0, TAG_TEN, DT_FP32, tx));
   Term outer_red = uop_reduce(REDUCE_SUM, 0, inner_red);
   CHECK_EQ(uop_reduce_src(outer_red), inner_red);
-  thvm_materialize(outer_red);
-  CHECK_EQ(materialize_boundary_count(), 2u);
-  CHECK_EQ(materialize_boundary_at(0), term_val(inner_red));
-  CHECK_EQ(materialize_boundary_at(1), term_val(outer_red));
+  f32 xs[32];
+  f32 want = 0.0f;
+  for (u32 i = 0; i < 32; i++) {
+    xs[i] = (f32)((i * 7u) % 32u);
+  }
+  for (u32 r = 0; r < 4; r++) {
+    f32 m = xs[8 * r];
+    for (u32 i = 1; i < 8; i++) {
+      m = xs[8 * r + i] > m ? xs[8 * r + i] : m;
+    }
+    want += m;
+  }
+  CURRENT_BACKEND->buf_write(TENS[tx].buf_id, xs, sizeof(xs));
+  Term two_kinds = thvm_materialize(outer_red);
+  CHECK_EQ(materialize_boundary_count(), 1u);
+  CHECK_EQ(materialize_boundary_at(0), term_val(outer_red));
+  Term fired = term_resolve(thvm_realize(two_kinds));
+  CHECK_EQ(term_tag(fired), TAG_TEN);
+  f32 got = -1.0f;
+  if (term_tag(fired) == TAG_TEN) {
+    CURRENT_BACKEND->buf_read(TENS[term_val(fired)].buf_id, &got, sizeof(got));
+  }
+  CHECK(got == want);
 
   TEST_BEGIN("materialize-v2/repeated-inline-uop-lowers-once");
   thvm_free();

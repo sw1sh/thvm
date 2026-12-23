@@ -18,16 +18,14 @@ import numpy as np
 import helpers
 
 # (thvm kernels, tinygrad kernels, the deviation) for every case that differs.
-# "Seed": thvm gives every REDUCE a buffer up front (ru_seed_boundary_holds,
-# src/schedule/rangeify_unified.c), where tinygrad realizes one only if its ranges
-# end or its readers diverge.
+# tinygrad realizes a value only if its ranges end or its readers diverge
+# (schedule/indexing.py:189-325); thvm also stores these
+# (src/schedule/bufferize_classify.c).
 KNOWN = {
-    "sum_keepdim":       (2, 1, "one extra realize: a seed"),
-    "reduce_chain_diff": (2, 1, "one extra realize: a seed"),
-    "matmul_bias_relu":  (2, 1, "one extra realize; the CPU BLAS operand rule is the suspect"),
-    "attention":         (6, 4, "two extra realizes: seeds"),
-    "maxpool_bwd":       (5, 3, "two extra realizes: seeds"),
-    "matmul_bwd":        (4, 3, "one extra realize: a seed"),
+    "matmul_bias_relu":  (2, 1, "the matmul has a kernel of its own, for BLAS"),
+    "attention":         (6, 4, "so has the first one here, and the softmax the second reads is stored"),
+    "maxpool_bwd":       (5, 3, "the pooled values and the mask of the maxima are stored"),
+    "matmul_bwd":        (4, 3, "the matmul has a kernel of its own, for BLAS"),
 }
 
 

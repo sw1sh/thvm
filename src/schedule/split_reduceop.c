@@ -10,10 +10,10 @@
 #define SPLIT_REDUCEOP_AID_BASE 0x70000000u
 
 // The first REDUCEs of the splits, kept realized as tinygrad's .contiguous()
-// keeps them: bufferize_classify's reduce-chain unmark would fuse each back
-// into its second REDUCE.  The list lives for one hash-cons generation
-// (uop/mov_cache.c), the in-place rewrites of one realize, so a materialize
-// the realize retries still keeps a REDUCE it split before.
+// keeps them, or the walk would fuse each back into its second REDUCE.  The list
+// lives for one hash-cons generation (uop/mov_cache.c), the in-place rewrites of
+// one realize, so a materialize the realize retries still keeps a REDUCE it split
+// before.
 static u64 *SPLIT_REDUCEOP_KEEP     = NULL;
 static u32  SPLIT_REDUCEOP_KEEP_N   = 0;
 static u32  SPLIT_REDUCEOP_KEEP_CAP = 0;

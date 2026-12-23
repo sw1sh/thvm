@@ -20,10 +20,10 @@ How a high-level UOp DAG gets compiled into GPU/CPU dispatches.
       |     range-bound-aware simplifier folds.
       |
       |  pass 2: schedule                        <- src/schedule/bufferize_classify.c
-      |     walk DAG, mark ROOT/MULTI/REDUCE          src/schedule/rangeify_unified.c
-      |     boundaries; rewrite rules promote /
-      |     remove them.  Rangeify gives each
-      |     boundary a UOP_BUFFERIZE.
+      |     walk DAG, seed the root and a few         src/schedule/rangeify_unified.c
+      |     values that need a buffer; the
+      |     range walk finds the rest and gives
+      |     each boundary a UOP_BUFFERIZE.
       v
    for each boundary in topo order:               <- src/schedule/materialize.c
       |
@@ -90,10 +90,13 @@ the graph of a realize in place, once:
 
 The bufferize pass walks the simplified DAG and decides which UOp
 nodes get a backing buffer (kernel boundaries).  ROOT (the value the
-user asked to realize), MULTI (consumed by more than one downstream),
-and REDUCE (output of a reduce that can't fuse into the consumer's
-loop) are seeds.  Named rewrite rules then promote or remove buffer
-boundaries.
+user asked to realize) is a seed, and so are a few values that need a
+buffer whatever reads them: the contraction of a matmul or a convolution
+(BLAS and the GPU tile kernels run it), the first half of a split reduce,
+a maxpool's input and mask, and the operands an indexed op reads as
+storage.  No other reduce is one, as in tinygrad.  A convolution's data
+gradient is one only on the CPU: elsewhere its contraction fuses into the
+sum that scatters it, where alone it would store every window's gradient.
 
 The unified rangeify walk then gives each node its ranges and realizes more nodes,
 as tinygrad does (`schedule/indexing.py:189-320`): one whose readers index it

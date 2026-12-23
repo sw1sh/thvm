@@ -175,12 +175,7 @@ fn int ru_seed_boundary_holds(u32 reasons) {
   // is always its own read-modify-write kernel (ru_lower_scatter).
   if (reasons & BUFFERIZE_REASON_INDEXED_SRC) return 1;
   if (reasons & BUFFERIZE_REASON_SCATTER) return 1;
-  // A REDUCE bufferize_classify marked is a buffer.  tinygrad realizes a reduce
-  // only where its ranges end or its consumers diverge (indexing.py:245-276);
-  // seeding the marks keeps the conv forward realized once, so the maxpool
-  // backward reads its argmax mask from a buffer instead of recomputing the
-  // conv inline, and the data-grad lowers as a strided reduce rather than a
-  // col2im gather.
+  // A contraction for the GEMM paths and the first half of a split REDUCE.
   if (reasons & BUFFERIZE_REASON_REDUCE) return 1;
   return 0;
 }
@@ -800,17 +795,22 @@ static int rb_is_contraction(u32 node_idx) {
 }
 
 // 1 if the node feeds a contraction through non-realized movement and elementwise
-// hops.  The GEMM paths read materialized operands, so such a node is thvm's
-// counterpart of a non-removable tinygrad buffer (indexing.py:90, rangeify.py:56).
+// hops.  A realized view of the node itself ends no path: once the node keeps its
+// buffer, the view needs none (ru_is_view_of_buffer).  The GEMM paths read
+// materialized operands, so such a node is thvm's counterpart of a non-removable
+// tinygrad buffer (indexing.py:90, rangeify.py:56).
 static int rb_feeds_contraction(u32 node_idx) {
   u32 queue[RU_CONSRED_BFS_CAP];
+  u8  view[RU_CONSRED_BFS_CAP];              // reached through movement hops alone
   u32 qhead = 0, qtail = 0;
   u32 visited[RU_CONSRED_BFS_CAP];
   u32 n_visited = 0;
+  view[qtail]    = 1;
   queue[qtail++] = node_idx;
   u32 budget = RU_CONSRED_BFS_CAP * 4;
   while (qhead < qtail && budget-- > 0) {
-    u32 cur = queue[qhead++];
+    u32 at  = qhead++;
+    u32 cur = queue[at];
     u32 cidxs[RU_MAX_CONSUMERS];
     u32 nc = ru_consumers_for_node(cur, cidxs, RU_MAX_CONSUMERS);
     for (u32 c = 0; c < nc; c++) {
@@ -824,13 +824,15 @@ static int rb_feeds_contraction(u32 node_idx) {
         if (rb_is_contraction(ci)) return 1;
         continue;                          // any other reduce: hard boundary
       }
-      if (rb_node_realized(ci)) continue;  // realized consumer: materializes, stop
       int is_movement = uop_is_movement(cop);
       int is_ew = uop_is_unary_elementwise(cop)
                || uop_is_binary_elementwise(cop)
                || uop_is_ternary_elementwise(cop);
-      if ((is_movement || is_ew) && qtail < RU_CONSRED_BFS_CAP)
+      if (rb_node_realized(ci) && !(is_movement && view[at])) continue;
+      if ((is_movement || is_ew) && qtail < RU_CONSRED_BFS_CAP) {
+        view[qtail]    = is_movement && view[at];
         queue[qtail++] = ci;
+      }
     }
   }
   return 0;
@@ -1031,9 +1033,12 @@ static int ru_walk(Term root) {
       // indexing.py:239-241: no consumer has ranges, so neither does this node.
       continue;
     } else {
-      int diverge = 0;
+      // tinygrad walks every root of a realize at once.  Here each has its own
+      // walk, so a consumer in another root shares no range with these.
+      int elsewhere = xpass_read_elsewhere(info->loc, info->consumer_count);
+      int diverge   = 0;
       for (u8 a = 0; a < my_ndim; a++) {
-        out_rngs[a] = ru_shared_rng(consumer_rngs, n_crngs, a);
+        out_rngs[a] = elsewhere ? 0 : ru_shared_rng(consumer_rngs, n_crngs, a);
         diverge |= out_rngs[a] == 0;
       }
       if (diverge && info->op == UOP_EXPAND) {
@@ -1418,6 +1423,21 @@ static int ru_buffer_in_reduce(Term value, u32 *n_bufs) {
   return in;
 }
 
+// 1 iff node `i` is a chain of movement ops over a tensor or over a node that keeps
+// its buffer; the nodes below `i` are decided first.
+static int ru_is_view_of_buffer(u32 i) {
+  Term t = term_new(0, TAG_UOP, BUFFERIZE_NODES[i].op, BUFFERIZE_NODES[i].loc);
+  while (term_tag(t) == TAG_UOP && uop_is_movement(term_ext(t))) {
+    t = term_resolve(heap_read(term_val(t)));
+    u32 n = term_tag(t) == TAG_UOP ? bufferize_info_find(term_val(t)) : 0xFFFFFFFFu;
+    if (term_tag(t) == TAG_TEN || (n != 0xFFFFFFFFu && RU_KERNEL[n])
+        || (term_tag(t) == TAG_UOP && term_ext(t) == UOP_KERNEL)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // tinygrad's remove_bufferize (rangeify.py:46-102): 1 iff realized node `i` keeps
 // its buffer, 0 iff each consumer computes `value`, the node rewritten over its
 // ranges, at its own indices instead (ru_read_node).  A value read from more than
@@ -1443,8 +1463,7 @@ static int ru_keeps_buffer(u32 i, Term value) {
     return 1;
   }
   int in_reduce = ru_buffer_in_reduce(value, &n_bufs);
-  int computed  = n_bufs > 0 && term_ext(value) != UOP_INDEX_E && term_ext(value) != UOP_INDEX;
-  if (computed && rb_feeds_contraction(i)) {
+  if (n_bufs > 0 && !ru_is_view_of_buffer(i) && rb_feeds_contraction(i)) {
     // THVM_FUSE_MATMUL_INPUT: the one elementwise producer of a matmul is spliced
     // into its A operand, whatever it reads.  rmu_detect_matmul_tc re-checks it and
     // can fall back to the generic accumulator.

@@ -215,9 +215,9 @@ int main(void) {
   thvm_free();
 
   // (g) A softmax (max-reduce -> sub -> exp -> sum-reduce -> recip -> mul):
-  // both reduces realize and keep their buffers.  The exp, read by the sum over
-  // axis 1 and by the output mul, realizes too, but reads two buffers and no
-  // reduce, so each reader computes it (ru_keeps_buffer).
+  // each reduce has one reader and fuses into it.  The exp, read by the sum over
+  // axis 1 and by the output mul, realizes, and keeps its buffer because it
+  // holds the max (ru_keeps_buffer).
   TEST_BEGIN("unified-rangeify/softmax-realize-map");
   thvm_init();
   {
@@ -232,9 +232,10 @@ int main(void) {
     run_rangeify_unified(out);
     Term node[4] = { mx, sm, out, e };
     for (u32 i = 0; i < 4; i++) {
-      u32 n = bufferize_info_find(term_val(node[i]));
-      CHECK_EQ(rangeify_unified_is_realized(n), 1);
-      CHECK_EQ(rangeify_unified_bufferize_at(n) != 0, node[i] != e);
+      u32 n      = bufferize_info_find(term_val(node[i]));
+      int stored = node[i] == out || node[i] == e;
+      CHECK_EQ(rangeify_unified_is_realized(n), stored);
+      CHECK_EQ(rangeify_unified_bufferize_at(n) != 0, stored);
     }
   }
   thvm_free();
