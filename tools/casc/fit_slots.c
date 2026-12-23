@@ -6,7 +6,8 @@
 // PROBLEMS holds "name seconds weight" lines, the seconds of the schedule to
 // beat or -1 where it fails; RUNS "name lane status seconds setup" lines. A
 // slot holds a proof when MARGIN times its seconds fit. The greedy fit takes
-// the pair with the most new problems per second until BUDGET is spent, then
+// the pair with the most new problems per second until BUDGET is spent, a
+// lane costing LANE_OVERHEAD seconds beside its slot, then
 // orders the pairs by gain per second. With FOLDS > 1 it also reports the
 // problems solved outside the part of each fold's fit; the versions of one
 // problem share a fold. OPENING=FILE names "lane slot" lines that run first,
@@ -24,7 +25,7 @@
 
 #define MAX_PROBLEMS 6000
 #define MAX_LANES 600
-#define LANE_OVERHEAD 0.05
+#define LANE_OVERHEAD 0.01
 
 static const double SLOTS[] = {0.03, 0.05, 0.08, 0.12, 0.18, 0.25, 0.35, 0.5, 0.7, 1.0, 1.4, 2.0};
 #define N_SLOTS (int)(sizeof SLOTS / sizeof SLOTS[0])
@@ -89,7 +90,7 @@ static void set_overhead(void) {
     for (int p = 0; p < g_nproblem; p++) {
       sum += fmin(g_setup[p][l], g_setup_max);
     }
-    g_overhead[l] = g_setup_max > 0.0 ? (float)(sum / g_nproblem) : 0.0f;
+    g_overhead[l] = (float)(LANE_OVERHEAD + (g_setup_max > 0.0 ? sum / g_nproblem : 0.0));
   }
 }
 
@@ -131,7 +132,7 @@ static int fit(const unsigned char *use, double budget, Pick *out) {
         if (SLOTS[s] - got[l] <= 1e-9 || spent + add > budget + 1e-9) {
           continue;
         }
-        double rate = gain(use, covered, l, got[l], SLOTS[s]) / (add + LANE_OVERHEAD);
+        double rate = gain(use, covered, l, got[l], SLOTS[s]) / add;
         if (rate > best) {
           best = rate;
           lane = l;
@@ -158,7 +159,7 @@ static int fit(const unsigned char *use, double budget, Pick *out) {
     double top = -1.0;
     for (int j = i; j < (i < g_nopening ? i + 1 : n); j++) {
       double rate = gain(use, covered, out[j].lane, 0.0, out[j].slot) /
-                    (out[j].slot + g_overhead[out[j].lane] + LANE_OVERHEAD);
+                    (out[j].slot + g_overhead[out[j].lane]);
       if (rate > top) {
         top = rate;
         best = j;
@@ -182,7 +183,7 @@ static double score(const unsigned char *use, const Pick *picks, int n, double *
         *seconds += at + g_sec[p][picks[i].lane];
         break;
       }
-      at += picks[i].slot + fmin(g_setup[p][picks[i].lane], g_setup_max);
+      at += picks[i].slot + LANE_OVERHEAD + fmin(g_setup[p][picks[i].lane], g_setup_max);
     }
   }
   return solved;
