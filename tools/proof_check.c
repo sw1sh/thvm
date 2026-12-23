@@ -7915,7 +7915,9 @@ report:
   return 0;
 }
 
-static void pc_alarm(int sig) { (void)sig; }   // interrupt waitpid only
+static void pc_alarm(int sig) {   // interrupt waitpid only
+  (void)sig;
+}
 
 // FindProof --check / CheckProof entry point.  Isolates the checking
 // pass in a child process: whatever happens to it -- a clean verdict, a
@@ -7923,7 +7925,8 @@ static void pc_alarm(int sig) { (void)sig; }   // interrupt waitpid only
 // the proof still gets exactly one SZS line.  The conservative fallback
 // is Unknown (0 points): under ProoVer scoring a wrong VerifiedGood
 // costs -10 and a wrong VerifiedBad costs -1, so no crash or timeout
-// path may ever guess a verdict.
+// path may ever guess a verdict.  A check that dies by a signal is a bug
+// of the checker: it is named on stderr and the exit status is 1.
 static int proof_check_main(const char *file, int szs) {
   const char *base = strrchr(file, '/');
   base = (base != NULL) ? base + 1 : file;
@@ -7940,19 +7943,27 @@ static int proof_check_main(const char *file, int szs) {
   if (pid < 0) return proof_check_worker(file, szs);   // no fork: run inline
   if (pid == 0) _exit(proof_check_worker(file, szs));  // child prints on success
 
-  signal(SIGALRM, pc_alarm);
-  alarm(wall);
+  // The child's own alarm comes first.  signal(2) would restart the wait.
+  struct sigaction wake = {.sa_handler = pc_alarm};
+  sigemptyset(&wake.sa_mask);
+  sigaction(SIGALRM, &wake, NULL);
+  alarm(wall + 1u);
   int status = 0;
   pid_t r = waitpid(pid, &status, 0);
   alarm(0);
-  int ok = (r == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
-  if (!ok) {
+  int died = r == pid && WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+  if (r != pid) {
     kill(pid, SIGKILL);
     waitpid(pid, &status, 0);
+  }
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    if (died) {
+      fprintf(stderr, "FindProof: the check of %s died (signal %d)\n", base, died);
+    }
     // The worker crashed or timed out before printing: abstain cleanly.
     if (szs) printf("%% SZS status Unknown for %s\n", base);
     else     printf("Unknown\t%s\n", base);
     fflush(stdout);
   }
-  return 0;
+  return died != 0;
 }
