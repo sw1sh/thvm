@@ -8,6 +8,7 @@
 enum {
   PC_GROUND_VARS      = 4096,
   PC_GROUND_UNFOLD    = 16,
+  PC_GROUND_REWRITE   = 100000,
   PC_GROUND_DEPTH     = 8192,
   PC_GROUND_WORK      = 200000000,
   PC_GROUND_EQS       = 64,
@@ -246,6 +247,112 @@ static I10Form *pc_ground_unfold(const I10Form *f, const I10Vec *defs, int depth
   return g;
 }
 
+// A cited equation f(X...) = t with every variable of t among the distinct X,
+// as a rule for the symbol f of the problem or the proof.
+typedef struct {
+  const I10Term *head;
+  I10Term       *body;
+} PcGroundRule;
+
+static int pc_ground_distinct(const I10Term *t) {
+  for (int i = 0; i < t->nargs; i++) {
+    if (!t->args[i]->var) {
+      return 0;
+    }
+    for (int j = 0; j < i; j++) {
+      if (i10_cmp_name(t->args[i]->var, t->args[j]->var) == 0) {
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
+static int pc_ground_rule(const I10Form *f, PcGroundRule *r) {
+  while (f->kind == I10F_ALL) {
+    f = f->k[0];
+  }
+  if (f->kind != I10F_LIT || f->lit->neg || !f->lit->a->eq) {
+    return 0;
+  }
+  // A definition names its term on the right.
+  for (int side = 0; side < 2; side++) {
+    I10Term *head = side ? f->lit->a->l : f->lit->a->r, *body = side ? f->lit->a->r : f->lit->a->l;
+    I10Vec   vars = {0};
+    i10_term_vars(body, &vars);
+    if (!head->var && te_sym_find(head->fun->name->base) && pc_ground_distinct(head) &&
+        pc_ground_covers(head, i10_vs_of((I10Name **)vars.v, vars.n))) {
+      *r = (PcGroundRule){head, body};
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static I10Term *pc_ground_rewrite_term(const I10Vec *rules, I10Term *t, int *work) {
+  if (t->var || --*work <= 0) {
+    return t;
+  }
+  I10Term **args = i10_alloc((size_t)(t->nargs + 1) * sizeof *args);
+  for (int i = 0; i < t->nargs; i++) {
+    args[i] = pc_ground_rewrite_term(rules, t->args[i], work);
+  }
+  for (int i = 0; i < rules->n; i++) {
+    const PcGroundRule *r = rules->v[i];
+    if (r->head->nargs != t->nargs || i10_cmp_name(r->head->fun->name, t->fun->name) != 0) {
+      continue;
+    }
+    const PcGroundMap *m = NULL;
+    for (int j = 0; j < t->nargs; j++) {
+      PcGroundMap *e = i10_alloc(sizeof *e);
+      *e = (PcGroundMap){r->head->args[j]->var, args[j], m};
+      m = e;
+    }
+    return pc_ground_rewrite_term(rules, pc_ground_copy_term(r->body, m), work);
+  }
+  return i10_app(t->fun, args, t->nargs);
+}
+
+static I10Form *pc_ground_rewrite(const I10Vec *rules, const I10Form *f, int *work) {
+  if (f->kind == I10F_LIT) {
+    const I10Atom *a = f->lit->a;
+    return i10_flit(i10_lit(f->lit->neg,
+                            i10_atom(a->eq, pc_ground_rewrite_term(rules, a->l, work),
+                                     a->eq ? pc_ground_rewrite_term(rules, a->r, work) : NULL)));
+  }
+  I10Form **k = i10_alloc((size_t)(f->n + 1) * sizeof *k);
+  for (int i = 0; i < f->n; i++) {
+    k[i] = pc_ground_rewrite(rules, f->k[i], work);
+  }
+  if (f->kind == I10F_ALL || f->kind == I10F_EX) {
+    return i10_fq(f->kind, f->vs, k[0]);
+  }
+  I10Form *g = i10_flist(f->kind, k, f->n);
+  g->conn = f->conn;
+  return g;
+}
+
+// f follows from the parents once the equations among them have replaced the
+// symbols they define, in f and in the other parents.
+static int pc_ground_rewritten(const I10Vec *parents, const I10Form *f) {
+  I10Vec rules = {0}, rest = {0}, plain = {0};
+  for (int i = 0; i < parents->n; i++) {
+    PcGroundRule *r = i10_alloc(sizeof *r);
+    int           ok = pc_ground_rule(parents->v[i], r);
+    for (int j = 0; ok && j < rules.n; j++) {
+      const PcGroundRule *o = rules.v[j];
+      ok = i10_cmp_name(o->head->fun->name, r->head->fun->name) != 0;
+    }
+    i10_push(ok ? &rules : &rest, ok ? (void *)r : parents->v[i]);
+  }
+  int work = PC_GROUND_REWRITE;
+  for (int i = 0; i < rest.n; i++) {
+    i10_push(&plain, pc_ground_rewrite(&rules, rest.v[i], &work));
+  }
+  const I10Form *goal = pc_ground_rewrite(&rules, f, &work);
+  return rules.n > 0 && work > 0 && pc_st_follows(&plain, goal);
+}
+
 // --- shapes -------------------------------------------------------------------
 
 // Child i of f in the order of its parts: x <= y reads as y => x.
@@ -437,6 +544,37 @@ static int pc_ground_open(PcGround *s, const I10Form *f, int neg, int kind, int 
 
 static int pc_ground_same(PcGround *s, const I10Form *a, int na, const I10Form *b, int nb, int depth);
 
+// The parts of a from the i-th on are the unused parts of b, in any order.
+static int pc_ground_same_parts(PcGround *s, const I10Vec *a, const I10Vec *b, u8 *used, int i,
+                                int depth) {
+  if (i == a->n) {
+    return 1;
+  }
+  const PcGroundPart *x = a->v[i];
+  for (int k = 0; k < b->n && s->work > 0; k++) {
+    int j = (i + k) % b->n;
+    if (used[j]) {
+      continue;
+    }
+    const PcGroundPart *y = b->v[j];
+    int mark = s->ntrail, bound = s->nbind;
+    if (pc_ground_same(s, x->f, x->neg, y->f, y->neg, depth + 1)) {
+      used[j] = 1;
+      if (pc_ground_same_parts(s, a, b, used, i + 1, depth + 1)) {
+        return 1;
+      }
+      used[j] = 0;
+      // A match that binds nothing is as good as any other.
+      if (s->ntrail == mark) {
+        return 0;
+      }
+    }
+    pc_ground_undo(s, mark);
+    s->nbind = bound;
+  }
+  return 0;
+}
+
 // (x <=> y) under a sign against its two clauses or its two cases.
 static int pc_ground_same_iff(PcGround *s, const I10Form *a, int na, const I10Form *b, int nb,
                               int kind, int depth) {
@@ -454,8 +592,8 @@ static int pc_ground_same_iff(PcGround *s, const I10Form *a, int na, const I10Fo
 }
 
 // b is a up to negation normal form, the names of bound variables, the side
-// of an equation and, in the Skolem mode, prenex universal quantifiers and
-// witnesses.
+// of an equation, the order of a conjunction or disjunction and, in the
+// Skolem mode, prenex universal quantifiers and witnesses.
 static int pc_ground_same(PcGround *s, const I10Form *a, int na, const I10Form *b, int nb, int depth) {
   if (--s->work <= 0 || depth > PC_GROUND_DEPTH) {
     return 0;
@@ -536,13 +674,7 @@ static int pc_ground_same(PcGround *s, const I10Form *a, int na, const I10Form *
       if (pa.n != pb.n) {
         return 0;
       }
-      for (int i = 0; i < pa.n; i++) {
-        const PcGroundPart *x = pa.v[i], *y = pb.v[i];
-        if (!pc_ground_same(s, x->f, x->neg, y->f, y->neg, depth + 1)) {
-          return 0;
-        }
-      }
-      return 1;
+      return pc_ground_same_parts(s, &pa, &pb, i10_alloc((size_t)pb.n + 1), 0, depth);
     }
   }
 }
@@ -1034,7 +1166,8 @@ static I10Form *pc_ground_used(I10Form *f) {
   return g;
 }
 
-// The original formula a leaf cites, with its role and up to normal form.
+// The original formula a leaf cites, with its role and up to normal form. An
+// axiom may be one direction of the original equivalence.
 static int pc_ground_leaf(PcGround *s, const PcTffRecord *r) {
   const PcGt *file = pc_tff_source_file(r->source);
   int declared = file != r->source;
@@ -1050,6 +1183,7 @@ static int pc_ground_leaf(PcGround *s, const PcTffRecord *r) {
       continue;
     }
     if (pc_ground_equal(s, o->formula, 0, r->formula) ||
+        (r->role == PC_ROLE_AXIOM && pc_ground_weakened(s, o->formula, r->formula)) ||
         pc_ground_normalized(s, pc_ground_used(o->formula), pc_ground_used(r->formula),
                              r->role == PC_ROLE_CONJ, declared)) {
       return 1;
@@ -1129,18 +1263,8 @@ static int pc_ground_fresh(PcGround *s, const PcGt *src, const char *kind, const
       intro->kid[1]->nkid != 1 || !pc_tff_gt(intro->kid[1]->kid[0], t->fun->name->base, 0)) {
     return 0;
   }
-  // The arguments are distinct variables.
-  for (int i = 0; i < t->nargs; i++) {
-    if (!t->args[i]->var) {
-      return 0;
-    }
-    for (int j = 0; j < i; j++) {
-      if (i10_cmp_name(t->args[i]->var, t->args[j]->var) == 0) {
-        return 0;
-      }
-    }
-  }
-  return i10_sm_get(&s->witness, t->fun->name->base) == PC_GROUND_DECLARED;
+  return pc_ground_distinct(t) &&
+         i10_sm_get(&s->witness, t->fun->name->base) == PC_GROUND_DECLARED;
 }
 
 static int pc_ground_covers(const I10Term *t, I10VSet vars) {
@@ -1251,10 +1375,10 @@ static int pc_ground_infer(PcGround *s, const PcTffRecord *r) {
   if (!pc_tff_status(info, "thm")) {
     return 0;
   }
-  if (!strcmp(rule, "nnf_transformation")) {
+  if (!strcmp(rule, "nnf_transformation") || !strcmp(rule, "ennf_transformation")) {
     return parents.n == 1 && pc_ground_equal(s, from, 0, r->formula);
   }
-  if (!strcmp(rule, "unused_predicate_definition_removal")) {
+  if (!strcmp(rule, "unused_predicate_definition_removal") || !strcmp(rule, "definition_half")) {
     return parents.n == 1 && pc_ground_weakened(s, from, r->formula);
   }
   if (!strcmp(rule, "conjunction")) {
@@ -1268,7 +1392,13 @@ static int pc_ground_infer(PcGround *s, const PcTffRecord *r) {
       pc_ground_instances(s, from, r->formula)) {
     return 1;
   }
-  return pc_st_follows(&parents, r->formula);
+  if (!strcmp(rule, "definition_folding") && parents.n > 1 &&
+      pc_ground_equal(s, from, 0, pc_ground_unfold(r->formula, &parents, 0))) {
+    return 1;
+  }
+  // A step from many equations names or unfolds terms with them.
+  return (parents.n > 2 && pc_ground_rewritten(&parents, r->formula)) ||
+         pc_st_follows(&parents, r->formula);
 }
 
 static int pc_ground_scope_term(const I10Vec *bound, const I10Term *t, int predicate, int depth) {

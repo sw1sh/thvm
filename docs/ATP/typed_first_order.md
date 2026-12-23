@@ -503,13 +503,19 @@ profiles for particular proof shapes described in this page. If they do
 not apply, `tools/atp_cli/pc_tf0_ground.c` checks each record on its own:
 
 - A leaf must be a formula of the original problem, up to the names of bound
-  variables and arithmetic normalization.
+  variables and arithmetic normalization. An axiom that is an equivalence may
+  also be cited as one of its two directions, a conjecture may not.
+- A normal form must have the parts of the formula it cites, in any order.
 - A clause or an instance must follow from the formula it cites, read
   literal by literal. A witness for an existential variable must be a new
   symbol applied to the variables in scope, and only a step of status `esa`
   may introduce one.
-- A definition may only name a formula with a new symbol, whose arguments
-  include every free variable of the formula.
+- A definition may only name a formula or a term with a new symbol, whose
+  arguments include every free variable of what it names.
+- A step that folds or unfolds definitions is checked with the definitions
+  it cites expanded, also inside each other. The cited equation
+  `f(X) = t` counts as one when `X` are distinct variables and `t` has no
+  other.
 - For any other step the name of the rule is irrelevant. The conclusion must
   follow from the cited clauses (`pc_tf0_step.c`): the checker proposes one
   instance of each clause and requires that unit propagation closes the
@@ -517,7 +523,9 @@ not apply, `tools/atp_cli/pc_tf0_ground.c` checks each record on its own:
 - The conflicts come from congruence closure over exact linear arithmetic
   with integer rounding (`pc_tf0_theory.c`), with products of bounds and case
   splits on absolute values, quotients and remainders. Every number is exact,
-  and whatever does not fit a limit is left out.
+  and whatever does not fit a limit is left out. An equation is solved for
+  an unknown that is no product, so that its value enters the products it
+  is a factor of.
 - The last record must be `$false`. A propositional conflict over the names of
   clauses is closed by a SAT solver.
 

@@ -324,6 +324,163 @@ wrong half    '((~ q | p(X)) & (q | ~ p(sK0)))' '((q | p(X)) \& (q | ~ p(sK0)))'
 wrong witness '((~ q | p(X)) & (q | ~ p(sK0)))' '((~ q | p(X)) \& (~ q | ~ p(sK0)))'
 wrong reused  '^tff(k2, plain, ~ p(sK1), inference(skolemize, \[status(esa), new_symbols(skolem, \[sK1\])\]' 'tff(k2, plain, ~ p(sK0), inference(skolemize, [status(esa), new_symbols(skolem, [sK0])]'
 
+# --- normal forms in another order, one half of a definition ------------------
+
+problem forms <<'P'
+tff(a_type, type, a: $int).
+tff(p_type, type, p: ($int * $int) > $o).
+tff(q_type, type, q: $o).
+tff(r_type, type, r: $int > $o).
+tff(def, axiom, ! [X: $int] : (r(X) <=> (? [Y: $int] : p(X,Y) => q))).
+tff(some, axiom, p(a,a)).
+tff(goal, conjecture, ~ (~ q & r(a))).
+P
+right <<'P'
+tff(w0_type, type, sK0: $int > $int).
+tff(d0_type, type, sP0: $int > $o).
+tff(f0, axiom, ! [X: $int] : (r(X) <=> (? [Y: $int] : p(X,Y) => q)), file('input', def)).
+tff(f0_nnf, plain, ! [X: $int] : ((r(X) | (~ q & ? [Y: $int] : p(X,Y))) & ((q | ! [Z: $int] : ~ p(X,Z)) | ~ r(X))), inference(ennf_transformation, [status(thm)], [f0])).
+tff(f0_sk, plain, ! [X: $int, Z: $int] : ((r(X) | (~ q & p(X,sK0(X)))) & ((q | ~ p(X,Z)) | ~ r(X))), inference(skolemisation, [status(esa), new_symbols(skolem, [sK0])], [f0_nnf])).
+tff(c0, plain, ! [X: $int, Z: $int] : (~ r(X) | q | ~ p(X,Z)), inference(cnf_transformation, [status(thm)], [f0_sk])).
+tff(f1, axiom, p(a,a), file('input', some)).
+tff(f2, conjecture, ~ (~ q & r(a)), file('input', goal)).
+tff(f2_neg, negated_conjecture, ~ ~ (~ q & r(a)), inference(negated_conjecture, [status(cth)], [f2])).
+tff(f2_nnf, plain, (r(a) & ~ q), inference(nnf_transformation, [status(thm)], [f2_neg])).
+tff(c1, plain, r(a), inference(cnf_transformation, [status(thm)], [f2_nnf])).
+tff(c2, plain, ~ q, inference(cnf_transformation, [status(thm)], [f2_nnf])).
+tff(d0, plain, ! [X: $int] : (sP0(X) <=> ! [Z: $int] : ~ p(X,Z)), introduced(definition, [new_symbols(naming, [sP0])])).
+tff(d0_half, plain, ! [X: $int] : (sP0(X) => ! [Z: $int] : ~ p(X,Z)), inference(definition_half, [status(thm)], [d0])).
+tff(c3, plain, ! [X: $int, Z: $int] : (~ sP0(X) | ~ p(X,Z)), inference(cnf_transformation, [status(thm)], [d0_half])).
+tff(s0, plain, ~ sP0(a), inference(resolution, [status(thm)], [c3, f1])).
+tff(s1, plain, (q | ~ p(a,a)), inference(resolution, [status(thm)], [c0, c1])).
+tff(s2, plain, q, inference(resolution, [status(thm)], [s1, f1])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [s2, c2, s0])).
+P
+wrong sign '((q | ! \[Z' '((~ q | ! [Z'
+wrong lost '(r(X) | (~ q \& ? \[Y: $int\] : p(X,Y)))' '(r(X) | ? [Y: $int] : p(X,Y))'
+wrong half '(sP0(X) => ! ' '(~ sP0(X) => ! '
+wrong name 'definition_half, \[status(thm)\], \[d0\]' 'definition_half, [status(thm)], [c0]'
+
+# --- a clause written with names for its terms, one inside another ------------
+
+problem folding <<'P'
+tff(s_type, type, s: $tType).
+tff(a_type, type, a: s).
+tff(n_type, type, n: s).
+tff(k_type, type, k: $int).
+tff(f_type, type, f: (s * $int) > s).
+tff(g_type, type, g: s > s).
+tff(h_type, type, h: (s * s) > s).
+tff(p_type, type, p: (s * s * $int) > $o).
+tff(all, axiom, ! [X: $int] : (p(g(f(a,X)),h(g(a),g(g(a))),$sum(X,k)) | $less(X,0) | n = a)).
+tff(same, axiom, k = 0).
+tff(other, axiom, n != a).
+tff(goal, conjecture, p(g(f(a,1)),h(g(a),g(g(a))),1)).
+P
+right <<'P'
+tff(d1_type, type, sF1: $int > s).
+tff(d2_type, type, sF2: $int > s).
+tff(d3_type, type, sF3: s).
+tff(d4_type, type, sF4: s).
+tff(d5_type, type, sF5: s).
+tff(d6_type, type, sF6: $int > $int).
+tff(c0, axiom, ! [X: $int] : (p(g(f(a,X)),h(g(a),g(g(a))),$sum(X,k)) | $less(X,0) | n = a), file('input', all)).
+tff(c1, axiom, k = 0, file('input', same)).
+tff(c2, axiom, n != a, file('input', other)).
+tff(d1, plain, ! [X: $int] : f(a,X) = sF1(X), introduced(definition, [new_symbols(definition, [sF1])])).
+tff(d2, plain, ! [X: $int] : g(sF1(X)) = sF2(X), introduced(definition, [new_symbols(definition, [sF2])])).
+tff(d3, plain, g(a) = sF3, introduced(definition, [new_symbols(definition, [sF3])])).
+tff(d4, plain, g(sF3) = sF4, introduced(definition, [new_symbols(definition, [sF4])])).
+tff(d5, plain, h(sF3,sF4) = sF5, introduced(definition, [new_symbols(definition, [sF5])])).
+tff(d6, plain, ! [X: $int] : $sum(X,0) = sF6(X), introduced(definition, [new_symbols(definition, [sF6])])).
+tff(s0, plain, ! [X0: $int] : (p(sF2(X0),sF5,sF6(X0)) | $less(X0,0) | a = n), inference(definition_folding, [status(thm)], [c0, c1, d1, d2, d3, d4, d5, d6])).
+tff(s1, plain, ! [X0: $int] : (p(sF2(X0),sF5,sF6(X0)) | $less(X0,0)), inference(resolution, [status(thm)], [s0, c2])).
+tff(f3, conjecture, p(g(f(a,1)),h(g(a),g(g(a))),1), file('input', goal)).
+tff(f3_neg, negated_conjecture, ~ p(g(f(a,1)),h(g(a),g(g(a))),1), inference(negated_conjecture, [status(cth)], [f3])).
+tff(c3, plain, ~ p(g(f(a,1)),h(g(a),g(g(a))),1), inference(cnf_transformation, [status(thm)], [f3_neg])).
+tff(s2, plain, ~ p(sF2(1),sF5,1), inference(definition_folding, [status(thm)], [c3, d1, d2, d3, d4, d5])).
+tff(s3, plain, sF6(1) = 1, inference(definition_unfolding, [status(thm)], [d6])).
+tff(s4, plain, ~ p(sF2(1),sF5,sF6(1)), inference(demodulation, [status(thm)], [s2, s3])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [s1, s4])).
+P
+wrong inner '(p(sF2(X0),sF5,sF6(X0)) | $less(X0,0) | a = n)' '(p(sF1(X0),sF5,sF6(X0)) | $less(X0,0) | a = n)'
+wrong constant '(p(sF2(X0),sF5,sF6(X0)) | $less(X0,0) | a = n)' '(p(sF2(X0),sF4,sF6(X0)) | $less(X0,0) | a = n)'
+wrong uncited '\[c0, c1, d1, d2, d3, d4, d5, d6\]' '[c0, d1, d2, d3, d4, d5, d6]'
+wrong number '\[s2, s3\]' '[s2, d5]'
+
+# --- powers of an unknown -----------------------------------------------------
+
+problem powers <<'P'
+tff(u_type, type, u: ($int * $int) > $int).
+tff(a_type, type, a: $int).
+tff(square, axiom, ! [X: $int, Y: $int] : (u(X,Y) = $product(u($sum(X,-1),Y),u($sum(X,-1),Y)) | ~ $less(0,X))).
+tff(fourth, axiom, ! [X: $int, Y: $int] : (u(X,Y) = $product($product(Y,Y),$product(Y,Y)) | X != 2)).
+tff(goal, conjecture, u(3,a) = $product($product($product(a,a),$product(a,a)),$product($product(a,a),$product(a,a)))).
+P
+right <<'P'
+tff(c0, axiom, ! [X: $int, Y: $int] : (u(X,Y) = $product(u($sum(X,-1),Y),u($sum(X,-1),Y)) | ~ $less(0,X)), file('input', square)).
+tff(c1, axiom, ! [X: $int, Y: $int] : (u(X,Y) = $product($product(Y,Y),$product(Y,Y)) | X != 2), file('input', fourth)).
+tff(p0, plain, ! [X: $int, Y: $int] : (u(X,Y) = $product($product($product(Y,Y),$product(Y,Y)),$product($product(Y,Y),$product(Y,Y))) | ~ $less(0,X) | $sum(X,-1) != 2), inference(superposition, [status(thm)], [c0, c1])).
+tff(f2, conjecture, u(3,a) = $product($product($product(a,a),$product(a,a)),$product($product(a,a),$product(a,a))), file('input', goal)).
+tff(f2_neg, negated_conjecture, u(3,a) != $product($product($product(a,a),$product(a,a)),$product($product(a,a),$product(a,a))), inference(negated_conjecture, [status(cth)], [f2])).
+tff(c2, plain, u(3,a) != $product($product($product(a,a),$product(a,a)),$product($product(a,a),$product(a,a))), inference(cnf_transformation, [status(thm)], [f2_neg])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [p0, c2])).
+P
+wrong degree '^\(tff(p0.*\)$product($product(Y,Y),$product(Y,Y))) | ~' '\1$product($product(Y,Y),Y)) | ~'
+wrong guard ' | \$sum(X,-1) != 2)' ')'
+
+# --- an unknown that divides another one --------------------------------------
+
+problem factor <<'P'
+tff(fact_type, type, fact: $int > $int).
+tff(r_type, type, r: $int).
+tff(s_type, type, s: $int).
+tff(t_type, type, t: $int).
+tff(u_type, type, u: $int).
+tff(goal, conjecture, ($less($sum(r,1),s) | u != $product(s,fact(r)) | ~ $less(r,s) | t != $sum(r,1) | fact($sum(r,1)) != $sum($product(r,fact(r)),fact(r)) | u = fact(t) | $product(s,fact($sum(t,-1))) != $product(t,fact($sum(t,-1))))).
+P
+right <<'P'
+tff(l0, plain, ($less($sum(r,1),s) | u != $product(s,fact(r)) | ~ $less(r,s) | t != $sum(r,1) | fact($sum(r,1)) != $sum($product(r,fact(r)),fact(r)) | u = fact(t) | $product(s,fact($sum(t,-1))) != $product(t,fact($sum(t,-1)))), introduced(tautology, [arithmetic_lemma])).
+tff(f0, conjecture, ($less($sum(r,1),s) | u != $product(s,fact(r)) | ~ $less(r,s) | t != $sum(r,1) | fact($sum(r,1)) != $sum($product(r,fact(r)),fact(r)) | u = fact(t) | $product(s,fact($sum(t,-1))) != $product(t,fact($sum(t,-1)))), file('input', goal)).
+tff(n0, negated_conjecture, ~ ($less($sum(r,1),s) | u != $product(s,fact(r)) | ~ $less(r,s) | t != $sum(r,1) | fact($sum(r,1)) != $sum($product(r,fact(r)),fact(r)) | u = fact(t) | $product(s,fact($sum(t,-1))) != $product(t,fact($sum(t,-1)))), inference(negated_conjecture, [status(cth)], [f0])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [l0, n0])).
+P
+
+# --- one direction of an equivalence as a leaf --------------------------------
+
+problem halves <<'P'
+tff(p_type, type, p: $int > $o).
+tff(q_type, type, q: $int > $o).
+tff(both, axiom, ! [X: $int] : (p(X) <=> q(X))).
+tff(have, axiom, p(3)).
+tff(goal, conjecture, q(3)).
+P
+right <<'P'
+tff(f0, axiom, ! [X: $int] : (p(X) => q(X)), file('input', both)).
+tff(f1, axiom, p(3), file('input', have)).
+tff(f2, conjecture, q(3), file('input', goal)).
+tff(f3, negated_conjecture, ~ q(3), inference(negated_conjecture, [status(cth)], [f2])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [f0, f1, f3])).
+P
+wrong sign '(p(X) => q(X))' '(p(X) => ~ q(X))'
+wrong other '(p(X) => q(X))' '(q(X) => p(X))'
+
+problem goal_half <<'P'
+tff(p_type, type, p: $o).
+tff(q_type, type, q: $o).
+tff(have, axiom, q).
+tff(goal, conjecture, (p <=> q)).
+P
+{ echo "% SZS output start Proof for input"
+  cat <<'P'
+tff(f0, axiom, q, file('input', have)).
+tff(f1, conjecture, (p => q), file('input', goal)).
+tff(f2, negated_conjecture, ~ (p => q), inference(negated_conjecture, [status(cth)], [f1])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [f0, f2])).
+P
+  echo "% SZS output end Proof for input"; } > "$stage/goal_half/proof"
+verdict goal_half Unknown
+
 # --- facts of the arithmetic functions ----------------------------------------
 
 # lemma NAME FORMULA WANT: whether FORMULA holds for all a, b (integers), r, s

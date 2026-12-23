@@ -547,11 +547,36 @@ static const PcThPoly *pc_th_reduce(const PcThState *s, const PcThPoly *p) {
   return r;
 }
 
+static int pc_th_has_solved(const PcThState *s, const PcThPoly *p) {
+  for (int i = 0; i < p->n; i++) {
+    if (s->solved[p->x[i]]) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// Fractions are kept in lowest terms.
+static int pc_th_same_num(const TaNum *a, const TaNum *b) {
+  return a->n == b->n && a->d == b->d;
+}
+
+static int pc_th_same(const PcThPoly *p, const PcThPoly *q) {
+  int same = p->n == q->n && pc_th_same_num(&p->k, &q->k);
+  for (int i = 0; i < p->n && same; i++) {
+    same = p->x[i] == q->x[i] && pc_th_same_num(&p->c[i], &q->c[i]);
+  }
+  return same;
+}
+
 static int pc_th_equal(const PcTheory *t, const PcThState *s, int a, int b) {
   if (a == b) {
     return 1;
   }
   const PcThPoly *p = t->node[a].value, *q = t->node[b].value;
+  if (p && q && !pc_th_has_solved(s, p) && !pc_th_has_solved(s, q)) {
+    return pc_th_same(p, q);
+  }
   if (p && q) {
     const PcThPoly *d = pc_th_minus(p, q);
     d = d ? pc_th_reduce(s, d) : NULL;
@@ -598,6 +623,28 @@ static int pc_th_unknowns_integral(const PcTheory *t, const PcThPoly *p) {
   return 1;
 }
 
+// The unknown to solve p = 0 for: one that no product of p has as a factor
+// and that is no product, so that its value can replace it in products. Else
+// the longest product: a factor would come back in its own value.
+static int pc_th_pivot(const PcTheory *t, const PcThPoly *p) {
+  int longest = 0;
+  for (int i = 0; i < p->n; i++) {
+    int ok = !pc_th_is_product(&t->node[p->x[i]]);
+    int best = pc_th_is_product(&t->node[p->x[longest]]) ? t->node[p->x[longest]].nargs : 0;
+    longest = !ok && t->node[p->x[i]].nargs > best ? i : longest;
+    for (int j = 0; j < p->n && ok; j++) {
+      const PcThNode *o = &t->node[p->x[j]];
+      for (int k = 0; k < o->nargs && ok && pc_th_is_product(o); k++) {
+        ok = o->args[k] != p->x[i];
+      }
+    }
+    if (ok) {
+      return i;
+    }
+  }
+  return longest;
+}
+
 // p = 0. Returns whether that is new.
 static int pc_th_solve(const PcTheory *t, PcThState *s, const PcThPoly *p) {
   p = p ? pc_th_reduce(s, p) : NULL;
@@ -614,8 +661,8 @@ static int pc_th_solve(const PcTheory *t, PcThState *s, const PcThPoly *p) {
     s->conflict = 1;
     return 0;
   }
-  int x = p->x[0];
-  if (s->solved[x] || !pc_th_calc(TA_QUOT, pc_th_num(-1), p->c[0], &f)) {
+  int at = pc_th_pivot(t, p), x = p->x[at];
+  if (s->solved[x] || !pc_th_calc(TA_QUOT, pc_th_num(-1), p->c[at], &f)) {
     return 0;
   }
   const PcThPoly *v = pc_th_sum(pc_th_unknown(x), f, p);
@@ -728,7 +775,7 @@ static void pc_th_close(PcTheory *t, PcThState *s) {
       const PcThNode *a = &t->node[i];
       int same = a->name && a->nargs && !pc_th_is_product(a) ? a->next - 1 : -1;
       for (int j = same; j >= 0 && --t->work > 0; j = t->node[j].next - 1) {
-        if (!pc_th_equal(t, s, i, j) && pc_th_congruent(t, s, a, &t->node[j])) {
+        if (pc_th_congruent(t, s, a, &t->node[j]) && !pc_th_equal(t, s, i, j)) {
           changed |= pc_th_join(t, s, i, j);
         }
       }
