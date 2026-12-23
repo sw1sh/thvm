@@ -81,6 +81,7 @@ static I10Vec    g_th_defs;      // ThDef *, the lifted lambda terms' definition
 static I10StrMap g_th_lamkey;    // a lambda term's shape -> 1 + index into g_th_lams
 static I10Vec    g_th_lams;      // ThConst *
 static I10StrSet g_th_vnames;    // printed variable names
+static I10StrMap g_th_vnext;     // base name -> the last suffix tried
 static TpBuf     g_th_out;
 static TpBuf     g_th_head;
 static int       g_th_ndecl;
@@ -525,8 +526,11 @@ static const char *th_vname(ThVar *v) {
   if (v->out == NULL) {
     const char *base = isupper((unsigned char)v->name[0]) ? v->name : "X";
     const char *n = base;
-    for (int k = 1; i10_ss_has(&g_th_vnames, n); k++) {
-      n = i10_fmt("%s%d", base, k);
+    if (i10_ss_has(&g_th_vnames, n)) {
+      int *k = i10_sm_slot(&g_th_vnext, base);
+      do {
+        n = i10_fmt("%s%d", base, ++*k);
+      } while (i10_ss_has(&g_th_vnames, n));
     }
     i10_ss_add(&g_th_vnames, n);
     v->out = n;
@@ -1875,6 +1879,7 @@ static void th_reset(void) {
   memset(&g_th_lamkey, 0, sizeof g_th_lamkey);
   memset(&g_th_lams, 0, sizeof g_th_lams);
   memset(&g_th_vnames, 0, sizeof g_th_vnames);
+  memset(&g_th_vnext, 0, sizeof g_th_vnext);
   memset(&g_th_unfolded, 0, sizeof g_th_unfolded);
   memset(&g_th_out, 0, sizeof g_th_out);
   memset(&g_th_head, 0, sizeof g_th_head);
