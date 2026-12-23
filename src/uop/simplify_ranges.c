@@ -1,10 +1,11 @@
 // uop/simplify_ranges.c - tinygrad's pm_split_ranges and pm_simplify_ranges
-// (codegen/simplify.py:21-75) on a kernel's output ranges, in its order: a range
-// read modulo a divisor of its extent splits in two, then two adjacent ones, r0
-// outer to r1, merge into one range R of extent s0*s1 when r0 -> R / s1 and
-// r1 -> R % s1 leave the kernel with no more IDIV and IMOD nodes, so a
-// row-major output loops as one axis.  tinygrad also splits and merges a
-// REDUCE's ranges; thvm keeps those.
+// (codegen/simplify.py:21-75), in its order: an output range read modulo a
+// divisor of its extent splits in two, then two ranges, r0 outer to r1, merge
+// into one range R of extent s0*s1 when r0 -> R / s1 and r1 -> R % s1 leave the
+// kernel with no more IDIV and IMOD nodes: adjacent output ranges, so a
+// row-major output loops as one axis, and any two of one REDUCE's, so a sum over
+// (20, 20) loops one axis of 400, which an opt can split by 16.  tinygrad also
+// splits a REDUCE's ranges; thvm keeps those.
 
 // tinygrad's count_divmod (codegen/simplify.py:18-19).
 static u32 simplify_ranges_count_divmod(Term root) {
@@ -105,26 +106,71 @@ static Term simplify_ranges_split(Term root) {
   }
 }
 
+// r0 and r1 as the one range *merged of extent s0*s1, written to to[0..1]; 0
+// when an extent is symbolic or the product passes 31 bits.
+static int simplify_ranges_pair(Term r0, Term r1, Term *merged, Term *to) {
+  u32 s0 = uop_range_extent(r0), s1 = uop_range_extent(r1);
+  if (kvar_extent_is_var(s0) || kvar_extent_is_var(s1) || (u64)s0 * s1 > 0x7FFFFFFFu) {
+    return 0;
+  }
+  Term s  = uop_const(DT_INT32, s1);
+  *merged = uop_range(uop_range_axis_id(r0), uop_range_axis_type(r0), s0 * s1);
+  to[0]   = uop_int_binary(UOP_IDIV, *merged, s);
+  to[1]   = uop_int_binary(UOP_IMOD, *merged, s);
+  return 1;
+}
+
+// `red` with two of its ranges merged, tinygrad's simplify_merge_adjacent on a
+// REDUCE, which tries every pair (codegen/simplify.py:25); 0 when none merges.
+static Term simplify_ranges_merge_reduce(Term red) {
+  u32  n       = uop_reduce_n_axes(red);
+  Term body    = uop_reduce_src(red);
+  u32  divmods = simplify_ranges_count_divmod(body);
+  for (u32 i = 0; i < n; i++) {
+    for (u32 j = 0; j < n; j++) {
+      Term from[2] = { uop_reduce_range(red, i), uop_reduce_range(red, j) };
+      Term ranges[MAX_DIM], to[2], merged;
+      if (i == j || !simplify_ranges_pair(from[0], from[1], &merged, to)) continue;
+      Term cand = uop_substitute(body, from, to, 2);
+      if (simplify_ranges_count_divmod(cand) > divmods) continue;
+      u32 m = 0;
+      for (u32 k = 0; k < n; k++) {
+        if (k != j) ranges[m++] = k == i ? merged : uop_reduce_range(red, k);
+      }
+      return uop_reduce_ranges(uop_reduce_kind(red), m, ranges, cand);
+    }
+  }
+  return 0;
+}
+
+static Term simplify_ranges_merge_reduces(Term root) {
+  for (;;) {
+    Term *reds, merged = 0;
+    u32   top, n = apply_opt_dag_collect_reduces(root, &reds, &top);
+    for (u32 i = 0; i < n && merged == 0; i++) {
+      merged = simplify_ranges_merge_reduce(reds[i]);
+      if (merged != 0) root = uop_substitute(root, &reds[i], &merged, 1);
+    }
+    free(reds);
+    if (merged == 0) return root;
+  }
+}
+
 fn Term uop_simplify_ranges(Term root) {
   if (term_tag(root) != TAG_UOP || term_ext(root) != UOP_STORE) return root;
-  root = simplify_ranges_split(root);
+  root = simplify_ranges_merge_reduces(simplify_ranges_split(root));
   for (;;) {
     Term loops[MAX_AXES];
     u32  n = simplify_ranges_loops(root, loops, MAX_AXES);
     u32  divmods = simplify_ranges_count_divmod(root);
-    Term merged  = 0;
-    for (u32 i = 0; i + 1 < n && merged == 0; i++) {
-      u32 s0 = uop_range_extent(loops[i]);
-      u32 s1 = uop_range_extent(loops[i + 1]);
-      if (kvar_extent_is_var(s0) || kvar_extent_is_var(s1)) continue;
-      if ((u64)s0 * s1 > 0x7FFFFFFFu) continue;
-      Term r    = uop_range(uop_range_axis_id(loops[i]), KAX_LOOP, s0 * s1);
-      Term s    = uop_const(DT_INT32, s1);
-      Term to[2] = { uop_int_binary(UOP_IDIV, r, s), uop_int_binary(UOP_IMOD, r, s) };
+    Term next    = 0;
+    for (u32 i = 0; i + 1 < n && next == 0; i++) {
+      Term to[2], merged;
+      if (!simplify_ranges_pair(loops[i], loops[i + 1], &merged, to)) continue;
       Term cand = uop_substitute(root, &loops[i], to, 2);
-      if (simplify_ranges_count_divmod(cand) <= divmods) merged = cand;
+      if (simplify_ranges_count_divmod(cand) <= divmods) next = cand;
     }
-    if (merged == 0) return root;
-    root = merged;
+    if (next == 0) return root;
+    root = next;
   }
 }
