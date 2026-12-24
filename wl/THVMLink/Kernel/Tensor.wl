@@ -193,8 +193,12 @@ TTensorViewDebug[t_Integer] := Normal @ $tensorViewDbgFn[t]
 
 (* TTensorData returns a NumericArray whose type matches the
    tensor's dtype (Real32 for DT_F32, Integer32 for DT_I32).  Callers
-   that want a plain List can wrap in `Normal`. *)
-TTensorData[t_ ? tensorIdQ] := $tensorReadFn[TTermVal[t]]
+   that want a plain List can wrap in `Normal`.  Inside a function TJit
+   records, a value that differs between its calls is reported (Jit.wl). *)
+TTensorData[t_ ? tensorIdQ] := (
+    jitCheckRead[t];
+    $tensorReadFn[TTermVal[t]]
+)
 TTensorData[t_TTerm] := Missing["NotATensor", TTagName[TTermTag[t]]]
 
 (* === UOp graph constructors === *)

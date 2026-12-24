@@ -57,6 +57,7 @@ $jitCaptureEndResultMultiFn := $jitCaptureEndResultMultiFn = load["thvm_wl_jit_c
 $jitCaptureDropFn := $jitCaptureDropFn = load["thvm_wl_jit_capture_drop", {Integer}, Integer]
 $jitCaptureOpCountFn := $jitCaptureOpCountFn = load["thvm_wl_jit_capture_op_count", {Integer}, Integer]
 $jitCaptureOpsFn := $jitCaptureOpsFn = load["thvm_wl_jit_capture_ops", {Integer}, {Integer, 1}]
+$jitCaptureVariesFn := $jitCaptureVariesFn = load["thvm_wl_jit_capture_varies", {{Integer, 1}}, Integer]
 $jitReplayFn := $jitReplayFn = load["thvm_wl_jit_replay", {Integer}, Integer]
 $jitCaptureSetInputsFn := $jitCaptureSetInputsFn = load["thvm_wl_jit_capture_set_inputs", {Integer, {Integer, 1}}, Integer]
 $jitCapturePruneFn := $jitCapturePruneFn = load["thvm_wl_jit_capture_prune", {Integer}, Integer]
@@ -114,27 +115,43 @@ jitRealizeArgs[args_List] := Replace[args, t_TTerm :> TRealize[t], {1}]
    TJit[fn] usage) -> {}. *)
 jitArgTids[args_List] := TTermVal /@ Cases[args, _TTerm]
 
+TJit::baked = "The recorded function read the values of a tensor that changes between its calls. Every later call uses the values read now.";
+TJit::slots = "Every capture slot is in use. TJitDrop[closure] releases one.";
+
+(* The argument tids of the call being recorded, None outside a recording. *)
+$jitRecording = None
+
+(* A value read while recording is a constant to every replay.  tinygrad refuses such a
+   read (tensor.py:276-280); here one of a tensor that no call changes, such as a table of
+   weights, is legitimate and stays silent. *)
+jitCheckRead[t_] := If[ $jitRecording =!= None && $jitCaptureVariesFn[Prepend[$jitRecording, TTermVal[t]]] === 1,
+    Message[TJit::baked]
+]
+
 (* One capture pass over the held fn on realized arguments: begin a slot, run the
    body, end+pin the result roots, declare the input-rebind sites.  Returns the
-   state assoc <|slot, result|> or a Failure when the slot pool is full. *)
-jitCaptureOnce[a_Association, args_List] := Module[{slot, fnRes, inTids = jitArgTids[args]},
+   state assoc <|slot, result|> or a Failure when every slot is in use.  A body
+   left by an Abort or a Throw gives its slot back. *)
+jitCaptureOnce[a_Association, args_List] := Module[{slot, fnRes, done = False, inTids = jitArgTids[args]},
     slot = $jitCaptureBeginFn[];
     If[ slot === 0,
-        Failure["TJit", <|"MessageTemplate" -> "TJit capture-slot pool full (cap = 16)"|>],
+        thvmFailure[TJit::slots],
         (* A pruned dispatch runs once, so a tensor the body makes and the caller
            keeps (a weight a loader prepares on first use) must keep its own
            buffer: the capture is told before it ends. *)
         If[TrueQ[a["prune"]] && inTids =!= {}, $jitCaptureHoldHostFn[slot]];
         Internal`WithLocalSettings[
             Null,
-            fnRes = a["fn"][args],
+            fnRes = Block[{$jitRecording = inTids}, a["fn"][args]];
+            done = True,
             (* Mark EVERY returned tensor handle (a bare TTerm, or any
                in a list / nested structure) as a capture result, so all
                their output buffers are pinned + replayed.  A list return
                (TGrad over several params) needs each root pinned, else
                it is reclaimed as garbage. *)
             With[{roots = Cases[{fnRes}, t_TTerm :> ttermRaw[t], Infinity]},
-                If[roots === {}, $jitCaptureEndResultFn[0], $jitCaptureEndResultMultiFn[roots]]]
+                If[roots === {}, $jitCaptureEndResultFn[0], $jitCaptureEndResultMultiFn[roots]]];
+            If[! done, $jitCaptureDropFn[slot]]
         ];
         (* Declare this call's input tensors so later calls rebind them
            in place of an explicit TSet. *)

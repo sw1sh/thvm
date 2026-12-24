@@ -132,3 +132,59 @@ VerificationTest[
     {True, True, True},
     TestID -> "TJit/prune-keeps-a-tensor-the-caller-holds"
 ]
+
+(* A value read while recording is a constant to every replay (tinygrad raises, tensor.py:276-280).  The
+   message comes for what changes between the calls: an argument, a view of one, a recorded kernel's
+   output, a tensor the body sets.  A table no call changes is read in silence. *)
+readInside[read_] := Module[{f = TJit[Function[x, TRealize[x * Total[Flatten[{Normal[read[x]]}]]]]]},
+    Normal[f[TTensorCreate[#]]] & /@ {{1., 2.}, {10., 20.}}]
+
+VerificationTest[
+    TInit[]; TReset[];
+    readInside[TRealize[# * 2.] &],
+    {{6., 12.}, {60., 120.}},
+    {TJit::baked},
+    TestID -> "TJit/reading-a-recorded-kernel's-output-is-reported"
+]
+
+VerificationTest[
+    TInit[]; TReset[];
+    readInside[Identity],
+    {{3., 6.}, {30., 60.}},
+    {TJit::baked},
+    TestID -> "TJit/reading-an-argument-is-reported"
+]
+
+VerificationTest[
+    TInit[]; TReset[];
+    readInside[TRealize[#[[1 ;; 1]]] &],
+    {{1., 2.}, {10., 20.}},
+    {TJit::baked},
+    TestID -> "TJit/reading-a-view-of-an-argument-is-reported"
+]
+
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{acc = TTensorCreate[{0., 0.}]}, readInside[(TSet[acc, TRealize[# * 2.]]; acc) &]],
+    {{6., 12.}, {60., 120.}},
+    {TJit::baked},
+    TestID -> "TJit/reading-a-tensor-the-body-sets-is-reported"
+]
+
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{table = TRealize[TTensorCreate[{1., 3.}]]}, readInside[table &]],
+    {{4., 8.}, {40., 80.}},
+    TestID -> "TJit/reading-a-constant-table-is-silent"
+]
+
+(* A body that throws while recording gives its slot back: 70 of them, with 63 slots. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{x = TTensorCreate[{1., 2.}], f},
+        Do[Catch[TJit[Function[y, TRealize[y + 1.]; Throw[k]]][x]], {k, 70}];
+        f = TJit[Function[y, TRealize[y * 2.]]];
+        {Normal[f[x]], Normal[f[TTensorCreate[{5., 6.}]]], TJitOpCount[f]}],
+    {{2., 4.}, {10., 12.}, 1},
+    TestID -> "TJit/a-body-that-throws-frees-its-slot"
+]

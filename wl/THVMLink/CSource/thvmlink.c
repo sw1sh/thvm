@@ -641,6 +641,27 @@ EXTERN_C DLLEXPORT int thvm_wl_jit_capture_set_inputs(WolframLibraryData libData
   return LIBRARY_NO_ERROR;
 }
 
+// {tid, inputs...}: whether the tensor's value differs between the calls of
+// the function recorded now: it reads an input's buffer or one a recorded op
+// writes.
+EXTERN_C DLLEXPORT int thvm_wl_jit_capture_varies(WolframLibraryData libData,
+                                                  mint argc, MArgument *args,
+                                                  MArgument res) {
+  (void)argc;
+  MTensor t   = MArgument_getMTensor(args[0]);
+  mint  n     = libData->MTensor_getFlattenedLength(t);
+  mint *tids  = libData->MTensor_getIntegerData(t);
+  u32   tid   = n > 0 ? (u32)tids[0] : 0;
+  int   found = jit_capture_writes_tensor(tid);
+  for (mint i = 1; i < n && !found && tid != 0 && tid < TENS_NEXT; i++) {
+    u32 in = (u32)tids[i];
+    found = in != 0 && in < TENS_NEXT && TENS[in].buf_id == TENS[tid].buf_id
+         && TENS[in].backend == TENS[tid].backend;
+  }
+  MArgument_setInteger(res, (mint)found);
+  return LIBRARY_NO_ERROR;
+}
+
 // Replay substituting this call's fresh input tensors (by tid) at the
 // captured input sites (tinygrad input_replace; jit_replay_with_inputs).
 EXTERN_C DLLEXPORT int thvm_wl_jit_replay_with_inputs(WolframLibraryData libData,

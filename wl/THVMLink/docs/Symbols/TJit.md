@@ -13,7 +13,7 @@ RelatedGuides: [THVMLink]
 
 <code>[TJit]()[*f*]</code> gives a closure that evaluates *f* once while recording the kernels it dispatches, and replays the recorded kernels on every later application.
 
-<!-- #| annotation: 26.10.19: TJit mirrors tinygrad's TinyJit. The first application opens a capture slot (the C runtime keeps a pool of 16), realizes the per-call TTerm inputs first and evaluates the held function on the realized tensors (as TinyJit realizes its inputs before it captures, so that the kernels computing a lazy argument are not part of the recording), pins the result buffers and declares the input sites; a later application realizes its inputs and substitutes them at those sites (tinygrad's input_replace) before re-dispatching, so a replay skips materialize and scheduling and costs only the dispatches. The per-closure state lives in a side store keyed by the closure's hash, which is why a copy of a closure shares its recording. TJitDrop and TJitOpCount, which release a slot and count its dispatches, have no reference pages yet. This is separate from the CPU backend compiling each new kernel with clang, which happens on every TRealize. -->
+<!-- #| annotation: 26.10.19: TJit mirrors tinygrad's TinyJit. The first application opens a capture slot (the C runtime keeps a pool of 63), realizes the per-call TTerm inputs first and evaluates the held function on the realized tensors (as TinyJit realizes its inputs before it captures, so that the kernels computing a lazy argument are not part of the recording), pins the result buffers and declares the input sites; a later application realizes its inputs and substitutes them at those sites (tinygrad's input_replace) before re-dispatching, so a replay skips materialize and scheduling and costs only the dispatches. The per-closure state lives in a side store keyed by the closure's hash, which is why a copy of a closure shares its recording. TJitDrop and TJitOpCount, which release a slot and count its dispatches, have no reference pages yet. This is separate from the CPU backend compiling each new kernel with clang, which happens on every TRealize. -->
 
 ## Details & Options
 
@@ -25,6 +25,7 @@ RelatedGuides: [THVMLink]
 - A closure of no arguments, built from <code>[Function]()[{}, …]</code>, replays on the current contents of the tensors it recorded, which <code>[TSet]()</code> changes in place.
 - The body of *f* must realize its result with <code>[TRealize]()</code>. A body that only builds a lazy graph dispatches nothing, and there is nothing to replay.
 - The recording keeps the shapes of the first application. `TJitDrop[`*closure*`]` releases it, so the next application records afresh.
+- A value that *f* reads from a tensor while recording, with <code>[Normal]()</code> or `TTensorData`, is a constant to every later application. [TJit]() issues the message `TJit::baked` when that tensor is an argument or was computed by the recorded kernels.
 - With the option `"Prune" -> True`, a recorded kernel that reads none of the arguments, directly or through another recorded kernel, is not replayed: its result from the first application stands. A weight that *f* prepares inside its body, such as a cast or a quantization of a stored tensor, is then computed once. The default is [False](), and a closure applied to no tensor argument is never pruned.
 
 ## Basic Examples
@@ -266,6 +267,40 @@ k
 ```
 
 <!-- => a TJitClosure summary box: captured: yes, ops: 0 -->
+
+---
+
+A body that reads a value it computes, here the total of its argument:
+
+```wl
+s = TJit[Function[x, TRealize[x*First[Normal[TRealize[Total[x]]]]]]]
+```
+
+<!-- => a TJitClosure summary box: captured: no, ops: 0 -->
+
+Recording it issues a message, since the total becomes a constant:
+
+```wl
+Normal[s[TTensorCreate[{1., 2.}]]]
+```
+
+<!-- => TJit::baked message, then {3., 6.} -->
+
+A later application still multiplies by the first total, 3:
+
+```wl
+Normal[s[TTensorCreate[{10., 20.}]]]
+```
+
+<!-- => {30., 60.} -->
+
+Keep the total a tensor, and each application computes its own:
+
+```wl
+Normal[TJit[Function[x, TRealize[x*Total[x]]]][TTensorCreate[{10., 20.}]]]
+```
+
+<!-- => {300., 600.} -->
 
 ---
 

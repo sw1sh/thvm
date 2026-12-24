@@ -2493,6 +2493,19 @@ static u32 jit_op_written_buf(JitCaptureOp const *op) {
   return 0;
 }
 
+// Whether an op recorded so far in the active capture writes the tensor's
+// buffer: a value the host reads from it now is not what a replay computes.
+fn int jit_capture_writes_tensor(u32 tid) {
+  if (!jit_is_capturing() || tid == 0 || tid >= TENS_NEXT) return 0;
+  JitCapture const *c = &JIT_CAPTURES[JIT_ACTIVE_SLOT];
+  TenDesc const *td = &TENS[tid];
+  if (!jit_bufref_contains(c->retained, c->n_retained, td->backend, td->buf_id)) return 0;
+  for (u32 i = 0; i < c->n_ops; i++) {
+    if (jit_op_written_buf(&c->ops[i]) == td->buf_id) return 1;
+  }
+  return 0;
+}
+
 // The op whose output op `p` finds in buffer `id`: the latest replayed op before
 // p that writes it, or -1.  With packing several ops write one buffer, so the id
 // alone does not name the producer.
