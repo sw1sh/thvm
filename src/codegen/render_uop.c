@@ -5355,21 +5355,26 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
   // the axes each reduce binds are left to rmu_emit_one_reduce_lb.
   rmu_collect_ranges_with_opts_through_reduce_kernel(
       value, ranges, opt_kinds, opt_factors, &n_ranges);
-  // tinygrad orders UPCAST axes last: in C a plain store loops its lanes
-  // innermost, beside the contiguous loads of the axis they were split from.
-  if (RMU_TARGET == CG_TARGET_C && !rmu_term_has_reduce(value, 0)) {
-    u32 m = 0;
-    for (u32 i = 0; i < n_ranges; i++) {
-      if (opt_kinds[i] == UOP_OPT_UPCAST) continue;
+  // In C the loops nest by axis number, as tinygrad's (codegen/late/linearizer.py:
+  // 87-90), so the axis whose elements lie side by side runs innermost wherever the
+  // address names it.  The lanes of a plain store come last, beside the contiguous
+  // loads of the axis they were split from.
+  if (RMU_TARGET == CG_TARGET_C) {
+    int lanes_last = !rmu_term_has_reduce(value, 0);
+    for (u32 i = 1; i < n_ranges; i++) {
       Term r = ranges[i];
-      u32  k = opt_kinds[i], f = opt_factors[i];
-      for (u32 j = i; j > m; j--) {
+      u32  k = opt_kinds[i], f = opt_factors[i], j = i;
+      int  lane = lanes_last && k == UOP_OPT_UPCAST;
+      for (; j > 0; j--) {
+        int before = lanes_last && opt_kinds[j - 1] == UOP_OPT_UPCAST;
+        if (before < lane || (before == lane && uop_range_axis_id(ranges[j - 1]) <= uop_range_axis_id(r))) {
+          break;
+        }
         ranges[j]      = ranges[j - 1];
         opt_kinds[j]   = opt_kinds[j - 1];
         opt_factors[j] = opt_factors[j - 1];
       }
-      ranges[m] = r; opt_kinds[m] = k; opt_factors[m] = f;
-      m++;
+      ranges[j] = r; opt_kinds[j] = k; opt_factors[j] = f;
     }
   }
 

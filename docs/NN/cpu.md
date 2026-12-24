@@ -143,6 +143,12 @@ renderer.
   (via `cg_render_uop_kernel_c_root`, consumed by the CPU JIT) or
   Metal Shading Language (via `cg_render_uop_kernel_root`, consumed
   by the Metal tile JIT).
+  In C the output loops nest by axis number, as tinygrad's do
+  (codegen/late/linearizer.py:87-90), and the lanes of a store without a
+  sum come last. The address of a convolution's bias or relu names the row
+  first; nested in that order, the row ran outermost and every store
+  jumped a whole image (1.0 ms for half a million elements, 0.04 with the
+  row innermost).
   In C, a reduce of f32 exponentials read along its axis computes a run
   of 4 to 32 values into an array per output lane and folds the arrays in
   a second loop (`RmuHeld`): a product, or a sum of fewer than 16 (the

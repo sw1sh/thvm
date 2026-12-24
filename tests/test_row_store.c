@@ -10,6 +10,7 @@
 //   pad    out[b,r,x] = 3 * in[b, S * r - P, x - P], 0 where that is outside, and
 //          with x - P counted from the end: no sum, but the guarded load that
 //          clang 18 vectorizes wrongly
+//   bias   out[b,c,x] = in[b,c,x] + bias[c]: no sum, but x still runs innermost
 // Each kernel is rendered, compiled as the CPU JIT compiles it, run, and compared
 // with the walker bit for bit; a NaN matches a NaN.
 #include "../src/thvm.c"
@@ -332,6 +333,22 @@ static void test_opt_keeps_its_form(void) {
   check_kernel(&k, 0, "upcast row");
 }
 
+// out[b,c,x] = in[b,c,x] + bias[c], x in lanes of 4 and named first in the address,
+// as a convolution's bias comes out of the scheduler: the loops still nest by axis
+// number, x innermost.
+static void test_loops_nest_by_axis_number(void) {
+  u32       n[1] = { 2 * 8 * 32 };
+  Term      out = buffer(n[0], 0), in = buffer(n[0], 1), bias = buffer(8, 2);
+  Term      b = uop_range(0, KAX_LOOP, 2), c = uop_range(1, KAX_LOOP, 8), x = uop_range(2, KAX_LOOP, 32);
+  Term      at = iadd(iadd(x, imul(b, 8 * 32)), imul(c, 32));
+  Term      root = uop_store(out, at, uop_binary(UOP_ADD, uop_index_e(in, at), uop_index_e(bias, c)));
+  RowKernel k = { uop_dag_apply_kopt(root, (KOpt){ KOP_UPCAST, 2, 4 }), out, { in, bias }, 2, n[0], { n[0], 8 }, { X, W } };
+  CHECK(k.root != 0 && k.root != root);
+  check_kernel(&k, 0, "bias");
+  char const *loop[3] = { strstr(SRC, "for (uint a0 "), strstr(SRC, "for (uint a1 "), strstr(SRC, "for (uint a2 ") };
+  CHECK(loop[0] != NULL && loop[1] != NULL && loop[2] != NULL && loop[0] < loop[1] && loop[1] < loop[2]);
+}
+
 int main(void) {
   thvm_init();
   fill();
@@ -355,6 +372,8 @@ int main(void) {
   test_padded_rows();
   TEST_BEGIN("row-store/opt-keeps-its-form");
   test_opt_keeps_its_form();
+  TEST_BEGIN("row-store/loops-nest-by-axis-number");
+  test_loops_nest_by_axis_number();
   thvm_free();
   TEST_REPORT();
 }
