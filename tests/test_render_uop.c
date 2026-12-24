@@ -35,6 +35,34 @@ static int compile_msl_xcrun(const char *msl) {
   return rc == 0 ? 0 : 1;
 }
 
+typedef void (*CKernel)(void *, const void *const *, unsigned, const unsigned *, const unsigned *);
+
+// `src` compiled and loaded, its kernel `name`; NULL on failure.
+static CKernel c_kernel_of(char const *src, char const *name) {
+  char const *tmpdir = getenv("TMPDIR");
+  char src_path[512], so_path[600], cmd[1400];
+  snprintf(src_path, sizeof(src_path), "%s/thvm_ck_XXXXXX.c",
+           (tmpdir != NULL && tmpdir[0] != '\0') ? tmpdir : "/tmp");
+  int fd = mkstemps(src_path, 2);
+  if (fd < 0) return NULL;
+  FILE *cf = fdopen(fd, "w");
+  fputs(src, cf);
+  fclose(cf);
+  snprintf(so_path, sizeof(so_path), "%s.so", src_path);
+  snprintf(cmd, sizeof(cmd), "%s -O1 -ffp-contract=off -fPIC -shared -o '%s' '%s' 2>&1", cpu_cc(),
+           so_path, src_path);
+  void *h = system(cmd) == 0 ? dlopen(so_path, RTLD_NOW | RTLD_LOCAL) : NULL;
+  unlink(src_path);
+  unlink(so_path);
+  return h != NULL ? (CKernel)dlsym(h, name) : NULL;
+}
+
+static u32 count_of(char const *s, char const *what) {
+  u32 n = 0;
+  for (char const *p = s; (p = strstr(p, what)) != NULL; p++) n++;
+  return n;
+}
+
 int main(void) {
   thvm_init();
 
@@ -1737,6 +1765,60 @@ int main(void) {
     }
     unlink(src_path);
     unlink(so_path);
+  }
+
+  // out[b, i, j] = the sum over r, s < 3 of x[b, p % 7, p / 7, q % 7, q / 7], where
+  // p = 6 r + i and q = 6 s + j lie in a window (p < 14, p % 7 < 6, p % 7 even): the
+  // gradient of a 2 x 2 pooling of 6 x 6.  With i and j UPCAST and r and s UNROLLed,
+  // each of the 36 lanes keeps the one of its 9 terms that is true, and no mask; the
+  // values are those of the loops.
+  TEST_BEGIN("render-uop-c/unrolled-masks-fold");
+  {
+    enum { B = 4, NX = B * 196, NO = B * 36 };
+    u32  dimsX[1] = { NX }, dimsO[1] = { NO };
+    Term outM  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsO, 0);
+    Term xM[1] = { uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsX, 1) };
+#define IC(v)        uop_const(DT_INT32, v)
+#define IB(op, a, b) uop_int_binary(UOP_##op, a, b)
+    Term at = uop_range(0, KAX_LOOP, B), to = at, mask = 0, red[2];
+    for (u32 d = 0; d < 2; d++) {
+      Term i = uop_range(1 + d, KAX_LOOP, 6);
+      red[d] = uop_range(3 + d, KAX_REDUCE, 3);
+      Term p = IB(IADD, IB(IMUL, red[d], IC(6)), i), q = IB(IMOD, p, IC(7));
+      Term m = IB(IAND, IB(IAND, IB(ILT, p, IC(14)), IB(ILT, q, IC(6))), IB(ILT, IB(IMOD, q, IC(2)), IC(1)));
+      mask = d == 0 ? m : IB(IAND, mask, m);
+      at   = IB(IADD, IB(IMUL, at, IC(14)), IB(IADD, IB(IMUL, q, IC(2)), IB(IDIV, p, IC(7))));
+      to   = IB(IADD, IB(IMUL, to, IC(6)), i);
+    }
+#undef IB
+#undef IC
+    Term val = uop_iwhere(mask, uop_index_e(xM[0], at), uop_const(DT_FP32, 0));
+    Term stM = uop_store(outM, to, uop_reduce_ranges(REDUCE_SUM, 2, red, val));
+    static char  srcM[2][1 << 18];
+    static float xx[NX], oo[2][NO];
+    unsigned     numels[1] = { NX };
+    const void  *insp[1]   = { xx };
+    for (u32 i = 0; i < NX; i++) xx[i] = 1.0f / (float)(i + 3);
+    for (u32 k = 0; k < 2; k++) {
+      // Last axis first, as a split shifts the ids above its own.
+      KOpt opts[4] = { { KOP_UNROLL, 4, 3 }, { KOP_UNROLL, 3, 3 }, { KOP_UPCAST, 2, 6 }, { KOP_UPCAST, 1, 6 } };
+      for (u32 i = 0; k == 1 && i < 4; i++) {
+        stM = uop_dag_apply_kopt(stM, opts[i]);
+        CHECK(stM != 0);
+      }
+      fp = fmemopen(srcM[k], sizeof(srcM[k]), "w");
+      cg_render_uop_kernel_c(stM, "k_masks", outM, xM, 1, fp);
+      fclose(fp);
+      CKernel kfn = c_kernel_of(srcM[k], "k_masks");
+      CHECK(kfn != NULL);
+      if (kfn != NULL) kfn(oo[k], insp, NO, numels, NULL);
+    }
+    CHECK(contains(srcM[0], " ? "));
+    char const *body = strstr(srcM[1], "void k_masks(");
+    CHECK(body != NULL && !contains(body, " ? "));
+    CHECK_EQ(body != NULL ? count_of(body, "+ in0[") : 0, 36);
+    CHECK(oo[0][0] != 0.0f);
+    CHECK(memcmp(oo[0], oo[1], sizeof(oo[0])) == 0);
   }
 
   thvm_free();

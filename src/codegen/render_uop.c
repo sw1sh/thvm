@@ -37,15 +37,18 @@ static u32 rmu_dag_upcast_lanes(Term root) {
 // 1 when an address steps output loop `aid` by more than the lane count, so
 // clang's loop vectorizer would gather or scatter across it: with AVX-512 it
 // vectorized a strided copy over its rows (array_packing 1.9 -> 8 ms), where
-// the lanes alone vectorize.  An address that does not decode (a gated one)
-// leaves the loop to clang.
+// the lanes alone vectorize.  More lanes than the widest vector's 16 floats are
+// enough by themselves: the 36 of a max pool's gradient took clang 200 ms with
+// that vectorizer and 48 without, and then ran twice as fast.  An address that
+// does not decode (a gated one) leaves the loop to clang.
 static int rmu_c_loop_strided(u32 aid) {
   Term addrs[64];
-  u32  n = uop_dag_collect_buf_addrs(RMU_C_ROOT, addrs, 64);
+  u32  n     = uop_dag_collect_buf_addrs(RMU_C_ROOT, addrs, 64);
+  i64  lanes = RMU_C_LANES < 16 ? RMU_C_LANES : 16;
   for (u32 i = 0; i < n; i++) {
     UopDagAddrCoeffsView cv;
     uop_dag_decode_addr_coeffs(addrs[i], &cv);
-    if (cv.ok && uop_dag_addr_coeff_lookup(&cv, aid) > RMU_C_LANES) return 1;
+    if (cv.ok && uop_dag_addr_coeff_lookup(&cv, aid) > lanes) return 1;
   }
   return 0;
 }
@@ -4147,6 +4150,120 @@ static void rmu_reduce_full_unroll(Term const *ranges, u32 const *kinds, u32 con
 }
 
 static int rmu_sums_in_parts(Term red);
+static int rmu_row_is_zero(Term t);
+
+typedef struct {
+  Term const *ranges;
+  u32 const  *vals;
+  u32         n;
+} RmuFill;
+
+// RANGE ranges[i] becomes vals[i], and one of a single element 0.  The OPT around
+// a filled RANGE goes, for what reads it to fold.
+static Term rmu_fill_rule(Term t, void *user) {
+  RmuFill const *f = (RmuFill const *)user;
+  if (term_tag(t) != TAG_UOP) return 0;
+  if (term_ext(t) == UOP_OPT) {
+    Term v = uop_opt_target(t);
+    return term_tag(v) == TAG_UOP && term_ext(v) == UOP_CONST ? v : 0;
+  }
+  if (term_ext(t) != UOP_RANGE) return 0;
+  for (u32 i = 0; i < f->n; i++) {
+    if (f->ranges[i] == t) return uop_const(DT_INT32, f->vals[i]);
+  }
+  return uop_range_extent(t) == 1 ? uop_const(DT_INT32, 0) : 0;
+}
+
+// 1 iff `t` holds a WHERE.
+static int rmu_has_where(Term t) {
+  UOpWalk w = {0};
+  uop_walk_push(&w, t);
+  int found = 0;
+  while (!found && (t = uop_walk_pop(&w)) != 0) {
+    found = term_ext(t) == UOP_IWHERE;
+    for (u32 i = 0, n = uop_src_count(t); i < n; i++) uop_walk_push(&w, uop_src_at(t, i));
+  }
+  uop_walk_free(&w);
+  return found;
+}
+
+// The lanes a folded sum may have, those of tinygrad's masked upcast
+// (codegen/opt/heuristic.py:93-110), and the terms it may write out.
+#define RMU_FOLD_LANES_MAX 49u
+#define RMU_FOLD_TERMS_MAX 512u
+
+// The terms an unrolled C sum adds, each lane's in turn for each value of the
+// unrolled ranges inner[] (the first outermost), all of them constants as in
+// tinygrad's expander (codegen/__init__.py:78-84).  NULL unless at least half the
+// terms fold to 0, their masks false; otherwise the loops are shorter text, and
+// clang vectorizes them.  Given the masks to fold, clang took 200 ms over the
+// gradient of a 2 x 2 max pool on 6 x 6.  The caller frees the array.
+static Term *rmu_fold_unrolled(Term const *lanes, u32 n_lanes, Term const *inner,
+                               u32 n_inner, u32 *n_terms) {
+  u64 copies = 1;
+  for (u32 i = 0; i < n_inner; i++) {
+    if (term_tag(inner[i]) != TAG_UOP || term_ext(inner[i]) != UOP_RANGE) return NULL;
+    copies *= uop_range_extent(inner[i]);
+    if (copies * n_lanes > RMU_FOLD_TERMS_MAX) return NULL;
+  }
+  if (copies < 2) return NULL;
+  u32   n = (u32)copies * n_lanes, zeros = 0;
+  Term *terms = (Term *)malloc(n * sizeof(Term));
+  if (terms == NULL) return NULL;
+  u32     vals[RMU_MAX_RANGES], done = 0;
+  RmuFill fill = { inner, vals, n_inner };
+  UOpGraphRewriteRule rules[1] = { { "fill_unrolled", rmu_fill_rule } };
+  for (u32 c = 0; c < (u32)copies && 2 * (done - zeros) <= n; c++) {
+    u32 rem = c;
+    for (u32 i = n_inner; i-- > 0;) {
+      vals[i] = rem % uop_range_extent(inner[i]);
+      rem /= uop_range_extent(inner[i]);
+    }
+    for (u32 k = 0; k < n_lanes; k++) {
+      Term t = uop_graph_rewrite(lanes[k], rules, 1, &fill);
+      zeros += rmu_row_is_zero(t);
+      terms[done++] = t;
+    }
+  }
+  if (2 * (done - zeros) > n) {
+    free(terms);
+    return NULL;
+  }
+  *n_terms = n;
+  return terms;
+}
+
+// The UPCAST axes of ranges[], up to `max` lanes in all, into `up` and exts[];
+// returns the lanes.
+static u32 rmu_upcast_lanes(Term const *ranges, u32 const *kinds, u32 n, u32 max,
+                            RmuConvMSubstCtx *up, u32 *exts) {
+  u32 lanes = 1;
+  up->n = 0;
+  for (u32 i = 0; i < n && up->n < RMU_CONV_UPCAST_MAX; i++) {
+    if (kinds[i] != UOP_OPT_UPCAST) continue;
+    if (term_tag(ranges[i]) != TAG_UOP || term_ext(ranges[i]) != UOP_RANGE) continue;
+    u32 e = uop_range_extent(ranges[i]);
+    if (e < 2 || e > 16 || (u64)lanes * e > max) continue;
+    up->up_axes[up->n] = uop_range_axis_id(ranges[i]);
+    exts[up->n++]      = e;
+    lanes *= e;
+  }
+  return lanes;
+}
+
+// `src` for each lane, the innermost UPCAST axis varying fastest, so adjacent
+// lanes share outer-axis math.
+static void rmu_lane_values(Term src, RmuConvMSubstCtx *up, u32 const *exts, u32 n_lanes, Term *out) {
+  UOpGraphRewriteRule rules[1] = { { "parallel_acc_subst", rmu_conv_m_subst_rule } };
+  for (u32 k = 0; k < n_lanes; k++) {
+    u32 rem = k;
+    for (u32 i = up->n; i-- > 0;) {
+      up->up_vals[i] = rem % exts[i];
+      rem /= exts[i];
+    }
+    out[k] = uop_graph_rewrite(src, rules, 1, up);
+  }
+}
 
 static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   if (term_tag(store) != TAG_UOP || term_ext(store) != UOP_STORE) return 0;
@@ -4253,20 +4370,24 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   RmuConvMSubstCtx pa_up = {0};
   u32 pa_up_exts[RMU_CONV_UPCAST_MAX] = {0};
   u32 pa_total = 1;
+  Term  pa_lanes[RMU_FOLD_LANES_MAX], pa_addrs[RMU_FOLD_LANES_MAX];
+  u32   n_terms = 0;
+  Term *terms   = NULL;
+  RmuHeld pa_held = rmu_held_of(n_inner > 0 ? out_ranges[n_out - 1] : red_ranges[red_n_axes - 1],
+                                red_src, red_kind, red_dt, red_axis, 1);
   if (!multi_axis_reject) {
-    for (u32 i = 0; i < n_out_true && pa_up.n < RMU_CONV_UPCAST_MAX; i++) {
-      if (out_kinds[i] != UOP_OPT_UPCAST) continue;
-      Term r = out_ranges[i];
-      if (term_tag(r) != TAG_UOP || term_ext(r) != UOP_RANGE) continue;
-      u32 e  = (u32)term_val(heap_read(term_val(r) + 2));
-      if (e < 2 || e > 16) continue;
-      // At most 32 accumulators, tinygrad's upcast_size budget.
-      if ((u64)pa_total * e > 32) continue;
-      pa_up.up_axes[pa_up.n] = (u32)term_val(heap_read(term_val(r) + 0));
-      pa_up_exts[pa_up.n]    = e;
-      pa_up.n++;
-      pa_total *= e;
+    if (RMU_TARGET == CG_TARGET_C && red_kind == REDUCE_SUM && n_inner > 0 && pa_held.range == 0
+        && rmu_has_where(red_src)) {
+      pa_total = rmu_upcast_lanes(out_ranges, out_kinds, n_out_true, RMU_FOLD_LANES_MAX, &pa_up, pa_up_exts);
+      rmu_lane_values(red_src, &pa_up, pa_up_exts, pa_total, pa_lanes);
+      if (pa_up.n > 0) terms = rmu_fold_unrolled(pa_lanes, pa_total, out_ranges + n_out_true, n_inner, &n_terms);
     }
+    if (terms == NULL) {
+      // At most 32 accumulators, tinygrad's upcast_size budget.
+      pa_total = rmu_upcast_lanes(out_ranges, out_kinds, n_out_true, 32, &pa_up, pa_up_exts);
+      if (pa_up.n > 0) rmu_lane_values(red_src, &pa_up, pa_up_exts, pa_total, pa_lanes);
+    }
+    pa_held.n_lanes = pa_total;
   }
   if (pa_up.n > 0) {
     // The non-UPCAST output axes open as loops or thread binds.
@@ -4307,8 +4428,6 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
     u32 pa_red_depth = pa_body_depth;
     u8  pa_full[MAX_DIM];
     rmu_reduce_full_unroll(red_ranges, red_kind_opts, red_factor_opts, red_n_axes, pa_full);
-    RmuHeld pa_held = rmu_held_of(n_inner > 0 ? out_ranges[n_out - 1] : red_ranges[red_n_axes - 1],
-                                  red_src, red_kind, red_dt, red_axis, pa_total);
     // Where the reduce loops and the split halves inside them would together
     // unroll past RMU_REDUCE_UNROLL_MAX, the CPU unrolls one of the two: both
     // of a padded conv's 16x16 took clang two minutes.  It is the halves, unless
@@ -4339,35 +4458,28 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
       rmu_emit_range_open(red_ranges[ai], fp, pa_red_depth, red_kind_opts[ai]);
       pa_red_depth++;
     }
+    if (terms != NULL) n_inner = 0;
     u32 pa_inner_depth = rmu_emit_inner_reduce_decomp_loops(
         out_ranges + n_out_true, out_kinds + n_out_true,
         pa_inner_factors, n_inner, &pa_held, fp, pa_red_depth);
     // Shared loads (path #2) hoist once per K iteration, before the F MADs.
     rmu_hoist_clear();
     char hoist_name_pool[RMU_HOIST_MAX * 32] = {0};
-    u32 n_hoist = rmu_hoist_shared_loads(red_src,
-                                         pa_up.up_axes, pa_up.n,
-                                         red_axis,
-                                         hoist_name_pool,
-                                         (u32)sizeof(hoist_name_pool),
-                                         fp, pa_inner_depth);
-    (void)n_hoist;  // emitted inline; declarations precede the F MADs
-    // F MADs, each with the UPCAST RANGEs replaced by constants; the innermost
-    // UPCAST axis varies fastest, so adjacent lanes share outer-axis math.
-    UOpGraphRewriteRule pa_rules[1] = {
-      { "parallel_acc_subst", rmu_conv_m_subst_rule }
-    };
-    for (u32 k = 0; k < pa_total; k++) {
-      u32 rem = k;
-      for (i32 i = (i32)pa_up.n - 1; i >= 0; i--) {
-        pa_up.up_vals[i] = rem % pa_up_exts[i];
-        rem /= pa_up_exts[i];
-      }
-      Term rk = uop_graph_rewrite(red_src, pa_rules, 1, &pa_up);
+    if (terms == NULL) {
+      rmu_hoist_shared_loads(red_src, pa_up.up_axes, pa_up.n, red_axis, hoist_name_pool,
+                             (u32)sizeof(hoist_name_pool), fp, pa_inner_depth);
+      n_terms = pa_total;
+    }
+    // F MADs, or the terms that are left of them.
+    for (u32 i = 0; i < n_terms; i++) {
+      if (terms != NULL && rmu_row_is_zero(terms[i])) continue;
+      u32  k = i % pa_total;
       char lane_acc[48];
       snprintf(lane_acc, sizeof(lane_acc), "%s_%u", pa_acc_name, k);
-      rmu_emit_reduce_value(&pa_held, k, lane_acc, red_kind, red_dt, rk, fp, pa_inner_depth);
+      rmu_emit_reduce_value(&pa_held, k, lane_acc, red_kind, red_dt,
+                            terms != NULL ? terms[i] : pa_lanes[k], fp, pa_inner_depth);
     }
+    free(terms);
     rmu_emit_held_fold(&pa_held, pa_acc_name, red_kind, red_dt, red_src, fp, pa_inner_depth);
     rmu_hoist_clear();
     for (u32 i = 0; i < n_inner; i++) {
@@ -4392,18 +4504,13 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
       i64 s;
       if (rmu_axis_index_stride(addr, pa_vaxis, &s) && s == 1) pa_vec4 = 1;
     }
+    rmu_lane_values(addr, &pa_up, pa_up_exts, pa_total, pa_addrs);
     if (pa_vec4) {
       // The innermost UPCAST axis varies fastest: lanes 4g..4g+3 are adjacent.
       for (u32 g = 0; g * 4 < pa_total; g++) {
-        u32 rem0 = g * 4;
-        for (i32 i = (i32)pa_up.n - 1; i >= 0; i--) {
-          pa_up.up_vals[i] = rem0 % pa_up_exts[i];
-          rem0 /= pa_up_exts[i];
-        }
-        Term ak0 = uop_graph_rewrite(addr, pa_rules, 1, &pa_up);
         for (u32 d = 0; d < pa_body_depth; d++) fputs("  ", fp);
         fprintf(fp, "*((float4*)(&%s[", rmu_buf_name(buf));
-        rmu_emit_term(ak0, fp);
+        rmu_emit_term(pa_addrs[g * 4], fp);
         fprintf(fp, "])) = (float4){%s_%u, %s_%u, %s_%u, %s_%u};\n",
                 pa_acc_name, g * 4 + 0, pa_acc_name, g * 4 + 1,
                 pa_acc_name, g * 4 + 2, pa_acc_name, g * 4 + 3);
@@ -4411,15 +4518,9 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
     } else
     // F final stores.
     for (u32 k = 0; k < pa_total; k++) {
-      u32 rem = k;
-      for (i32 i = (i32)pa_up.n - 1; i >= 0; i--) {
-        pa_up.up_vals[i] = rem % pa_up_exts[i];
-        rem /= pa_up_exts[i];
-      }
-      Term ak = uop_graph_rewrite(addr, pa_rules, 1, &pa_up);
       for (u32 d = 0; d < pa_body_depth; d++) fputs("  ", fp);
       fprintf(fp, "%s[", rmu_buf_name(buf));
-      rmu_emit_term(ak, fp);
+      rmu_emit_term(pa_addrs[k], fp);
       fputs("] = ", fp);
       rmu_store_cast_open(buf, fp);
       fprintf(fp, "%s_%u", pa_acc_name, k);

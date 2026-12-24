@@ -59,6 +59,19 @@ effects in the source it writes:
   of its windows, so the guard halves that kernel's time.
 - **Full-extent UNROLL**: an unrolled reduce axis renders as
   straight-line accumulation under `#pragma unroll(extent)`.
+- **Folded UNROLL** (`rmu_fold_unrolled`, C, sums on path #1): with
+  the lanes and the unrolled halves filled in as constants, as
+  tinygrad's `expander` has them, a masked term whose mask is false
+  folds to 0. When at least half of the terms do, the renderer writes
+  the others as straight-line additions, and no unrolled loop. The sum
+  starts at +0, so leaving out a term of +0 changes no bit. Such a
+  kernel may have 49 lanes, as many as tinygrad upcasts masked axes to
+  (`codegen/opt/heuristic.py:93-110`), where path #1 otherwise stops at
+  32: the gradient of a 2x2 max pool on 6x6 has 36.
+- **Loop vectorizer** (`rmu_c_loop_strided`, C): clang keeps its loop
+  vectorizer off an output loop around lanes when an address steps it
+  by more than the lanes, or by more than 16 (the lanes fill every
+  vector then, and the loop would only gather and scatter).
 - **GROUP reduce** (`rmu_emit_group_reduce`): a cooperative reduce
   through threadgroup / shared memory on Metal and CUDA.
 

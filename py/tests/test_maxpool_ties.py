@@ -50,8 +50,10 @@ def _check(got, want):
     np.testing.assert_allclose(got.numpy(), want, rtol=2e-6, atol=2e-6)
 
 
-def _leaf(n, k, stride):
-    x, (out, back) = Tensor(X[:n]), _pool(X[:n].astype(np.float64), k, stride)
+def _leaf(n, k, stride, size=8):
+    # Axes of 6 the CPU computes whole, each lane its own terms (rmu_fold_unrolled).
+    a = X[:n, :, :size, :size]
+    x, (out, back) = Tensor(a), _pool(a.astype(np.float64), k, stride)
     g = G[:n, :, :out.shape[2], :out.shape[3]]
     y = x.max_pool2d((k, k), stride=stride)
     (y * Tensor(g)).sum().backward()
@@ -108,6 +110,7 @@ def _used_twice(n):
 
 ROUTE_CASES = [(f"{name}_n{n}", lambda f=f, n=n: f(n)) for n in (1, 2) for name, f in (
     ("leaf_2x2", lambda n: _leaf(n, 2, 2)), ("leaf_3x3_overlapping", lambda n: _leaf(n, 3, 1)),
+    ("leaf_2x2_of_6x6", lambda n: _leaf(n, 2, 2, 6)),
     ("computed_2x2", lambda n: _computed(n, 2, 2)), ("computed_3x3_overlapping", lambda n: _computed(n, 3, 1)),
     ("conv_weight", lambda n: _conv_weight(n, False)), ("conv_scale_weight", lambda n: _conv_weight(n, True)),
     ("used_twice", _used_twice))]
