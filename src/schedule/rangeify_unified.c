@@ -734,11 +734,11 @@ static Term ru_through_views(Term t, u32 loops[RU_MAX_AXES]) {
   return t;
 }
 
-// 1 iff the node is a contraction, the shape the GEMM paths run (cpu/blas.c's gemm,
-// contraction and im2col convolution, the Metal and CUDA tile GEMMs): a sum of
-// products one operand of which moves with a summed axis and is read again along an
-// output axis, as each operand of a matmul is.  A dot product is none, nor is a
-// product with a scale that is constant over the sum (1/sqrt(var) in BatchNorm).
+// 1 iff the node is a contraction, the shape the GEMM paths run (cpu/blas.c's gemm
+// and contraction, cpu/blas_slices.c's convolutions, the Metal and CUDA tile GEMMs):
+// a sum of products one operand of which moves with a summed axis and is read again
+// along an output axis, as each operand of a matmul is.  A dot product is none, nor is
+// a product with a scale that is constant over the sum (1/sqrt(var) in BatchNorm).
 static int rb_is_contraction(u32 node_idx) {
   UOpInfo const *info = &BUFFERIZE_NODES[node_idx];
   if (info->op != UOP_REDUCE || (u32)term_val(heap_read(info->loc + 1)) != REDUCE_SUM) {

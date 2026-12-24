@@ -74,23 +74,35 @@ Compute paths:
   all been deleted; the UOp DAG walker in `uop_walk.c` is the
   primary compute path.
 - [blas.c](../../src/backend/cpu/blas.c): pattern matcher. Recognizes
-  matmul-shaped kernels (gemm, batched gemm, contraction, im2col) in
+  matmul-shaped kernels (gemm, batched gemm, contraction) in
   the lifted UOp DAG and routes them to `cblas_{s,d}gemm`. A matmul
   whose rows, columns or sum run over several axes, or whose operand is
   read through a reshape, is one gemm too
   (`uop_dag_classify_folded_gemm`). Returns
   `KDISPATCH_BLAS_GEMM` on a hit, 0 on a miss; dot and matvec kernels
   run in the JIT.
-- [blas_slices.c](../../src/backend/cpu/blas_slices.c): the matmul inside
-  another sum, which is how a convolution's data gradient comes as one
-  kernel. For one image, or one group of one, the inner sum over the output
-  channels is an element of `A^T . B`. The route computes that matrix with
-  `cblas_sgemm` into a scratch array, then runs the rest of the kernel, which
-  the JIT compiles for the first image with the inner sum replaced by a load,
-  and goes to the next image. It needs each address to stay in its column of
-  the matrix. Interval bounds cannot show it for a window's quotients and
-  remainders, so it computes the addresses at every value of their axes, a
-  few thousand (`blas_slices_most`).
+- [blas_slices.c](../../src/backend/cpu/blas_slices.c): the matmuls of a
+  convolution and of its two gradients, one slice of the output at a time.
+  A convolution and its weight gradient are sums of products of two loads
+  whose addresses are linear in the axes, whatever the padding, stride,
+  dilation and groups (`blas_product_shape`). An axis that only one operand
+  reads is a row or a column of the matmul, one that both read is summed or
+  else a slice. An operand that lies in its buffer as a matrix is read
+  there. The windows of an image do not: they are copied to one, by a table
+  of the runs they consist of, with zeros where the padding's condition
+  fails. An axis becomes a slice, or a sum of matmuls, where that saves a
+  copy, and the output is cut into slices until a copy has about a million
+  elements: the windows of a whole batch can take 200 MB.
+  The data gradient is a matmul inside another sum (`blas_nested_shape`).
+  For one image, or one group of one, the inner sum over the output channels
+  is an element of `A^T . B`. The route needs each address to stay in its
+  column of the matrix. Interval bounds cannot show it for a window's
+  quotients and remainders, so it computes the addresses at every value of
+  their axes, a few thousand (`blas_slices_most`).
+  Where a matmul is not the output itself (a relu follows, or the sum over
+  the windows) `cblas_sgemm` writes a scratch array, and the rest of the
+  kernel, which the JIT compiles for the first slice with the sum replaced
+  by a load, reads it.
 - [jit.c](../../src/backend/cpu/jit.c): clang JIT. Renders C99 source by
   calling `cg_render_uop_kernel_c_root` against
   `ke->cached_lift.store_root`, hashes it, looks the hash up in the
@@ -235,8 +247,9 @@ renderer.
   the same pieces: no element divides or tests its index. The loops that
   move the pieces' bounds unroll whole, up to 64 copies of the row, which
   makes the bounds constants. A training step of a small net around one
-  padded 3x3 convolution of 64 channels, batch 32, takes 120 ms so, 224 with
-  the loops alone; with 4 groups 40 against 539.
+  padded 3x3 convolution of 64 channels, batch 32, takes 48 ms with the
+  three kernels' products in BLAS, 122 with the data gradient's alone, and
+  224 with loops for all.
   A select on data reads its loads first. For a ReLU's gradient,
   `0 < x ? g[i] : 0`, clang keeps the load of `g[i]` behind a jump, as
   it cannot know that the load may run when not taken, so each element

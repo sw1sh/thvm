@@ -1,6 +1,7 @@
 // backend/cpu/blas.c - recognise matmul-shaped kernels (gemm, batched gemm,
-// contraction, im2col, a product inside a sum) in the lifted UOp DAG
-// (uop_dag_classify_*, blas_slices.c) and run them in cblas: Apple Accelerate on macOS, OpenBLAS or BLIS on Linux.
+// contraction, a convolution and its gradients) in the lifted UOp DAG
+// (uop_dag_classify_*, blas_slices.c) and run them in cblas: Apple Accelerate on
+// macOS, OpenBLAS or BLIS on Linux.
 
 // A cross build without Apple's SDK (zig cc -target aarch64-macos, for the
 // paclet's FindProof) has no vecLib and runs without BLAS.
@@ -115,21 +116,6 @@ static int blas_contraction_shape(KernelEntry const *ke,
   return c->dtype == DT_FP32;
 }
 
-static int blas_im2col_shape(KernelEntry const *ke, UopDagIm2colShape *c) {
-  if (ke->cached_lift.store_root == 0) return 0;
-  if (!uop_dag_classify_im2col_contraction(ke->cached_lift.store_root, ke, c)) {
-    return 0;
-  }
-  if (c->dtype != DT_FP32) return 0;
-  if (c->M < 2 || (u64)c->K_row * c->K_col < 4) return 0;
-  u64 n_total = (u64)c->N_patchless * c->KH_total;
-  if (n_total < 2) return 0;
-  if (c->N_outer_extent < 1) return 0;
-  // Caps the per-dispatch patches scratch at 2^28 floats (1 GiB).
-  u64 scratch_n = n_total * c->K_row * c->K_col;
-  return scratch_n != 0 && scratch_n <= (u64)1 << 28;
-}
-
 static int blas_try_gemm(KernelEntry *ke, u32 *in_buf_ids, u32 out_buf_id) {
   UopDagGemmShape gemm;
   u32 ldC;
@@ -213,98 +199,6 @@ static int blas_try_contraction(KernelEntry *ke, u32 *in_buf_ids,
   return 1;
 }
 
-// patches[((cin*KH + kh)*KW + kw)*OH*OW + oh*OW + ow] =
-// X_b[cin*X_Cin_str + (oh + kh)*X_W + ow + kw], one memcpy per OW-long row.
-static void im2col_gather_patches(float *patches,
-                                  float const *X_b,
-                                  u32 N_patch, u32 KH, u32 KW,
-                                  u32 OH, u32 OW,
-                                  u32 X_W, u32 X_Cin_str) {
-  u64 K_pixels = (u64)OH * OW;
-  for (u32 cin = 0; cin < N_patch; cin++) {
-    for (u32 kh = 0; kh < KH; kh++) {
-      for (u32 kw = 0; kw < KW; kw++) {
-        float *row = patches + ((u64)((cin * KH + kh) * KW + kw)) * K_pixels;
-        for (u32 oh = 0; oh < OH; oh++) {
-          float const *src = X_b + (u64)cin * X_Cin_str
-                                 + (u64)(oh + kh) * X_W + kw;
-          memcpy(row + (u64)oh * OW, src, (size_t)OW * sizeof(float));
-        }
-      }
-    }
-  }
-}
-
-// im2col conv (tinygrad mixin/movement.py:569 _pool), one sgemm per batch:
-// forward out[b] = W . patches, weight-grad dW += dY[b] . patches^T.
-static int blas_try_im2col_contraction(KernelEntry *ke, u32 *in_buf_ids,
-                                       u32 out_buf_id) {
-  UopDagIm2colShape c;
-  if (!blas_im2col_shape(ke, &c)) return 0;
-  u64 K_total  = (u64)c.K_row * c.K_col;            // OH*OW (the pixel block)
-  u64 N_total  = (u64)c.N_patchless * c.KH_total;   // Cin*KH*KW (the channel block)
-  u32 a_buf = in_buf_ids[c.a_input];
-  u32 b_buf = in_buf_ids[c.b_input];
-  if (a_buf == 0 || b_buf == 0) return 0;
-  u32 esz = sizeof(float);
-  u64 a_elems = (u64)(CPU_BUFS[a_buf].nbytes / esz);
-  u64 b_elems = (u64)(CPU_BUFS[b_buf].nbytes / esz);
-  u64 o_elems = (u64)(CPU_BUFS[out_buf_id].nbytes / esz);
-  u64 a_need = (u64)c.N_outer_extent * c.X_Cin_stride;
-  u64 b_need;
-  u64 o_need;
-  if (c.forward_conv) {
-    b_need = (u64)c.M * N_total;                          // W is (Cout, Cin*KH*KW)
-    o_need = (u64)c.N_outer_extent * c.M * K_total;       // out is (B, Cout, OH*OW)
-  } else {
-    b_need = (u64)c.N_outer_extent * c.M * K_total;       // dY is (B, Cout, OH*OW)
-    o_need = (u64)c.M * N_total;                          // dW is (Cout, Cin*KH*KW)
-  }
-  if (a_elems < a_need || b_elems < b_need || o_elems < o_need) return 0;
-
-  u64 scratch_n = N_total * K_total;
-  float *patches = (float *)malloc((size_t)(scratch_n * sizeof(float)));
-  if (patches == NULL) return 0;
-
-  float const *X_base   = (float const *)CPU_BUFS[a_buf].data;
-  float const *B_base   = (float const *)CPU_BUFS[b_buf].data;
-  float       *out_base = (float       *)CPU_BUFS[out_buf_id].data;
-
-  u32 KH        = c.patch_extent[0];
-  u32 KW        = c.patch_extent[1];
-  u32 OH        = c.K_row;
-  u32 OW        = c.K_col;
-  u32 X_W       = c.X_W;
-  u32 X_Cin_str = c.X_Cin_stride;
-  u32 X_outer   = c.X_outer_stride;
-  u32 N_patch   = c.N_patchless;        // Cin
-
-  for (u32 b = 0; b < c.N_outer_extent; b++) {
-    float const *X_b = X_base + (u64)b * X_outer;
-    im2col_gather_patches(patches, X_b, N_patch, KH, KW, OH, OW, X_W, X_Cin_str);
-    if (c.forward_conv) {
-      // Each batch writes its own out slice, so beta is 0.
-      float *out_b = out_base + (u64)b * c.N_outer_out_stride;
-      cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans,
-                  (int)c.M, (int)K_total, (int)N_total,
-                  1.0f, B_base,  (int)c.Y_M_stride,     // W,       ldA = N_total
-                        patches, (int)K_total,          // patches, ldB = K_total
-                  0.0f, out_b,   (int)c.out_M_stride);  // out[b],  ldC = K_total
-    } else {
-      // beta 1 after the first batch accumulates dW over the batch.
-      float const *dY_b = B_base + (u64)b * c.Y_outer_stride;
-      float beta = (b == 0) ? 0.0f : 1.0f;
-      cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans,
-                  (int)c.M, (int)N_total, (int)K_total,
-                  1.0f, dY_b,    (int)c.Y_M_stride,     // dY[b],   ldA = K_total
-                        patches, (int)K_total,          // patches, ldB = K_total
-                  beta, out_base, (int)c.out_M_stride); // dW,      ldC = N_total
-    }
-  }
-  free(patches);
-  return 1;
-}
-
 // THVM_CPU_BLAS_DISABLE=1 sends every kernel past BLAS, to bisect a classifier.
 static int blas_disabled(void) {
   static int slot = -1;
@@ -322,10 +216,9 @@ fn int cpu_blas_takes(KernelEntry const *ke) {
   UopDagGemmShape        gemm;
   UopDagBatchedGemmShape batched;
   UopDagContractionShape contr;
-  UopDagIm2colShape      im2col;
   u32                    ldC;
   return blas_gemm_shape(ke, &gemm, &ldC) || blas_batched_gemm_shape(ke, &batched)
-      || blas_contraction_shape(ke, &contr) || blas_im2col_shape(ke, &im2col) || blas_slices_takes(ke);
+      || blas_contraction_shape(ke, &contr) || blas_slices_takes(ke);
 }
 
 // KDISPATCH_BLAS_GEMM, for the profiler, when a route ran; 0 otherwise.
@@ -335,8 +228,6 @@ fn int cpu_blas_dispatch(KernelEntry *ke, u32 *in_buf_ids, u32 out_buf_id) {
   if (blas_try_batched_gemm(ke, in_buf_ids, out_buf_id))
     return KDISPATCH_BLAS_GEMM;
   if (blas_try_contraction(ke, in_buf_ids, out_buf_id))
-    return KDISPATCH_BLAS_GEMM;
-  if (blas_try_im2col_contraction(ke, in_buf_ids, out_buf_id))
     return KDISPATCH_BLAS_GEMM;
   if (blas_try_slices(ke, in_buf_ids, out_buf_id))
     return KDISPATCH_BLAS_GEMM;

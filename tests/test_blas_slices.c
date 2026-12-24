@@ -1,11 +1,13 @@
-// test_blas_slices.c -- a convolution's data gradient as one kernel,
+// test_blas_slices.c -- a convolution's kernels taken by BLAS a slice at a time
+// (backend/cpu/blas_slices.c) give the UOp walker's values: whole numbers, so every
+// sum is exact in any order.  The data gradient as one kernel,
 //
 //   out[b,c,x] = [0 < m[b,c,x]] * sum_p sum_s g[b, s, y % N] * w[s, c, y / N]
 //
-// y the x-th place of window p in rows of N, is taken by BLAS an image at a time
-// (backend/cpu/blas_slices.c) and gives the UOp walker's values: whole numbers,
-// so every sum is exact in any order.  A kernel whose windows reach past a row of
-// the weights is no matrix product and one whose buffer ends early is not read.
+// with y the x-th place of window p in rows of N; one whose windows reach past a
+// row of the weights is no matrix product and one whose buffer ends early is not
+// read.  The convolution, and its weight gradient summed over the batch or with the
+// batch as the output's last axis, for any padding, stride, dilation and groups.
 #include "../src/thvm.c"
 #include "test.h"
 
@@ -96,9 +98,13 @@ static void build(Built *k, Grad c, u32 short_by) {
   k->out                       = n_out;
 }
 
-static void check_grad(Grad c) {
-  Built k;
-  build(&k, c, 0);
+// BLAS takes the kernel, twice from one split, and gives the walker's values.
+static void check_built(Built *at, char const *what) {
+  Built k  = *at;
+  k.ke.input_tids          = k.tids;
+  k.ke.input_dtypes        = k.dtypes;
+  k.ke.input_numels        = k.numels;
+  k.ke.cached_lift.in_bufs = k.lift;
   u32  got = TENS[whole(k.out, 1)].buf_id, want = TENS[whole(k.out, 1)].buf_id;
   f32 *a = malloc(k.out * sizeof *a), *b = malloc(k.out * sizeof *b);
   CHECK(cpu_blas_takes(&k.ke));
@@ -110,7 +116,7 @@ static void check_grad(Grad c) {
   u32 bad = 0;
   for (u32 i = 0; i < k.out; i++) {
     if (a[i] != b[i] && bad++ == 0) {
-      fprintf(stderr, "  %u images, %u taps: out[%u] BLAS %.9g, walker %.9g\n", c.images, c.taps, i, a[i], b[i]);
+      fprintf(stderr, "  %s: out[%u] BLAS %.9g, walker %.9g\n", what, i, a[i], b[i]);
     }
   }
   CHECK_EQ(bad, 0u);
@@ -119,7 +125,83 @@ static void check_grad(Grad c) {
   cpu_blas_slices_free(k.ke.blas_slices);
 }
 
+static void check_grad(Grad c) {
+  Built k;
+  char  what[64];
+  build(&k, c, 0);
+  snprintf(what, sizeof what, "%u images, %u taps", c.images, c.taps);
+  check_built(&k, what);
+}
+
+typedef enum { FORWARD, WEIGHT, WEIGHT_BATCH_LAST } Form;
+
+typedef struct {
+  char const *name;
+  Form form;
+  u32  images, groups, in, out, h, w, kh, kw, stride, pad, dilation;   // in, out: channels of a group
+  int  relu;
+} Conv;
+
+// Element i of a padded axis of n elements: *ok where it is one of them.
+static Term padded(Term i, u32 pad, u32 n, Term *ok) {
+  if (pad == 0) return i;
+  Term in = uop_int_binary(UOP_IAND, uop_int_binary(UOP_ILT, icst(pad - 1), i),
+                           uop_int_binary(UOP_ILT, i, icst(n + pad)));
+  *ok = *ok == 0 ? in : uop_int_binary(UOP_IAND, *ok, in);
+  return uop_int_binary(UOP_ISUB, i, icst(pad));
+}
+
+static void build_conv(Built *k, Conv c) {
+  u32 oh = (c.h + 2 * c.pad - c.dilation * (c.kh - 1) - 1) / c.stride + 1;
+  u32 ow = (c.w + 2 * c.pad - c.dilation * (c.kw - 1) - 1) / c.stride + 1;
+  u32 ins = c.groups * c.in, outs = c.groups * c.out;
+  int fwd = c.form == FORWARD, last = c.form == WEIGHT_BATCH_LAST;
+  u32 n_y = c.images * outs * oh * ow, n_w = outs * c.in * c.kh * c.kw;
+  u32 num[2] = { c.images * ins * c.h * c.w, fwd ? n_w : n_y };
+  u32 n_out  = fwd ? n_y : last ? n_w * c.images : n_w;
+  u32 in = fwd ? KAX_REDUCE : KAX_LOOP, at = fwd ? KAX_LOOP : KAX_REDUCE;   // of the window, the position
+  Term g = uop_range(0, KAX_LOOP, c.groups), o = uop_range(1, KAX_LOOP, c.out);
+  Term b = uop_range(c.form == WEIGHT ? 7 : fwd ? 2 : 6, c.form == WEIGHT ? KAX_REDUCE : KAX_LOOP, c.images);
+  Term s = uop_range(fwd ? 5 : 2, in, c.in), p = uop_range(fwd ? 6 : 3, in, c.kh), q = uop_range(fwd ? 7 : 4, in, c.kw);
+  Term y = uop_range(fwd ? 3 : 8, at, oh), x = uop_range(fwd ? 4 : 9, at, ow);
+  Term ok  = 0;
+  Term row = padded(iadd(imul(y, c.stride), imul(p, c.dilation)), c.pad, c.h, &ok);
+  Term col = padded(iadd(imul(x, c.stride), imul(q, c.dilation)), c.pad, c.w, &ok);
+  Term ax  = iadd(imul(iadd(imul(iadd(imul(b, ins), iadd(imul(g, c.in), s)), c.h), row), c.w), col);
+  Term aw  = iadd(imul(iadd(imul(iadd(imul(iadd(imul(g, c.out), o), c.in), s), c.kh), p), c.kw), q);
+  Term ay  = iadd(imul(iadd(imul(iadd(imul(b, outs), iadd(imul(g, c.out), o)), oh), y), ow), x);
+  Term X = buffer(num[0], 1), other = buffer(num[1], 2), out = buffer(n_out, 0);
+  Term r[4] = { s, p, q, 0 };
+  if (!fwd) {
+    r[0] = last ? y : b;
+    r[1] = last ? x : y;
+    r[2] = x;
+  }
+  Term xv  = uop_index_e(X, ax);
+  if (ok != 0) xv = uop_iwhere(ok, xv, uop_invalid());
+  Term sum = uop_reduce_ranges(REDUCE_SUM, last ? 2 : 3, r, uop_binary(UOP_MUL, xv, uop_index_e(other, fwd ? aw : ay)));
+  if (c.relu) sum = uop_iwhere(uop_binary(UOP_CMPLT, uop_const(DT_FP32, 0), sum), sum, uop_const(DT_FP32, 0));
+  memset(k, 0, sizeof *k);
+  k->lift[0] = X;
+  k->lift[1] = other;
+  for (u32 i = 0; i < 2; i++) {
+    k->tids  [i] = whole(num[i], 5 + 2 * i);
+    k->dtypes[i] = DT_FP32;
+    k->numels[i] = num[i];
+    k->bufs  [i] = TENS[k->tids[i]].buf_id;
+  }
+  k->ke.n_inputs               = 2;
+  k->ke.output_dtype           = DT_FP32;
+  k->ke.output_numel           = n_out;
+  k->ke.cached_lift.in_cap     = 3;
+  k->ke.cached_lift.n_inputs   = 2;
+  k->ke.cached_lift.store_root = uop_store(out, fwd ? ay : last ? iadd(imul(aw, c.images), b) : aw, sum);
+  k->ke.cached_lift.out_buf    = out;
+  k->out                       = n_out;
+}
+
 int main(void) {
+  unsetenv("THVM_CPU_JIT_WARMUP");   // under it the kernels that need the JIT are declined
   thvm_init();
 
   TEST_BEGIN("blas-slices/data-gradient");
@@ -140,6 +222,40 @@ int main(void) {
   build(&k, (Grad){ 4, 12, 3, 1, 6, 0, 3 }, 1);
   CHECK_EQ(cpu_blas_dispatch(&k.ke, k.bufs, TENS[whole(k.out, 1)].buf_id), 0);
   cpu_blas_slices_free(k.ke.blas_slices);
+
+  TEST_BEGIN("blas-slices/convolution");
+  static const Conv convs[] = {
+    //                  images groups in out  h   w  kh kw stride pad dilation relu
+    { "plain",          FORWARD, 3, 1, 4,  9, 11, 12, 3, 3, 1, 0, 1, 0 },
+    { "one image",      FORWARD, 1, 1, 4,  9, 11, 12, 3, 3, 1, 0, 1, 0 },
+    { "padded",         FORWARD, 3, 1, 4,  9, 11, 12, 3, 3, 1, 1, 1, 0 },
+    { "padded by 2",    FORWARD, 3, 1, 2,  9, 11,  9, 5, 5, 1, 2, 1, 0 },
+    { "stride",         FORWARD, 3, 1, 4,  9, 13, 14, 3, 3, 2, 1, 1, 0 },
+    { "stride 3",       FORWARD, 3, 1, 4,  9, 13, 14, 2, 4, 3, 1, 1, 0 },
+    { "dilation",       FORWARD, 3, 1, 4,  9, 13, 14, 3, 3, 1, 2, 2, 0 },
+    { "groups",         FORWARD, 3, 3, 4,  8, 11, 12, 3, 3, 1, 1, 1, 0 },
+    { "one tap",        FORWARD, 3, 1, 9,  8, 11, 12, 1, 1, 1, 0, 1, 0 },
+    { "under a relu",   FORWARD, 3, 1, 4,  9, 11, 12, 3, 3, 1, 1, 1, 1 },
+    { "one position",   FORWARD, 9, 1, 4,  9,  3,  3, 3, 3, 1, 0, 1, 0 },
+    { "narrow image",   FORWARD, 3, 1, 4,  9, 11,  1, 3, 3, 1, 1, 1, 0 },
+    { "batch of 16",    FORWARD, 16, 1, 4, 9, 11, 12, 3, 3, 1, 1, 1, 1 },
+    { "large image",    FORWARD, 1, 1, 1,  8, 345, 345, 3, 3, 1, 0, 1, 1 },
+  };
+  for (u32 i = 0; i < sizeof convs / sizeof convs[0]; i++) {
+    for (Form form = FORWARD; form <= WEIGHT_BATCH_LAST; form++) {
+      Conv c = convs[i];
+      char what[64];
+      c.form = form;
+      snprintf(what, sizeof what, "%s, %s", c.name, form == FORWARD ? "forward" : form == WEIGHT ? "weight" : "weight, batch last");
+      if (form == WEIGHT_BATCH_LAST && c.images == 9) continue;   // one position leaves nothing to sum
+      build_conv(&k, c);
+      check_built(&k, what);
+    }
+  }
+
+  TEST_BEGIN("blas-slices/leaves-a-narrow-product-to-the-loops");
+  build_conv(&k, (Conv){ "depthwise", FORWARD, 3, 8, 1, 1, 11, 12, 3, 3, 1, 1, 1, 0 });
+  CHECK(!cpu_blas_takes(&k.ke));
 
   thvm_free();
   TEST_REPORT();
