@@ -698,6 +698,30 @@ class TestScatter(unittest.TestCase):
                 case_prod_zeros_grad(include_self)
 
     @unittest.skipUnless(helpers.have_tinygrad(), "tinygrad not on path")
+    def test_int64_index_matches_tinygrad(self):
+        # An index past int32 is out of range, whatever its low 32 bits say.
+        from tinygrad import Tensor as TgTensor
+        x0, idx, s0, g0 = prod_with_zeros()
+        wide = idx.astype(np.int64)
+        wide[::3] += 2 ** 32
+        wide[1::5] -= 2 ** 40
+        def run(T, f):
+            x, src = T(x0), T(s0)
+            out = f(x, T(wide), src)
+            (out * T(g0 if out.shape == g0.shape else s0 + 1)).sum().backward()
+            return [t.numpy() for t in (out, x.grad, src.grad) if t is not None]
+        for what, f in [("gather", lambda x, i, s: x.gather(0, i) * s),
+                        ("sum", lambda x, i, s: x.scatter_reduce(0, i, s, "sum")),
+                        ("amax", lambda x, i, s: x.scatter_reduce(0, i, s, "amax")),
+                        ("prod", lambda x, i, s: x.scatter_reduce(0, i, s, "prod")),
+                        ("replace", lambda x, i, s: x.scatter(0, i, s))]:
+            with self.subTest(what):
+                got, want = run(Tensor, f), run(TgTensor, f)
+                self.assertEqual(len(got), len(want))
+                for a, b in zip(got, want):
+                    np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-7)
+
+    @unittest.skipUnless(helpers.have_tinygrad(), "tinygrad not on path")
     def test_backward_matches_tinygrad(self):
         # scatter (reduce=None), and prod where zeros meet, through tinygrad's one-hot forms.
         from tinygrad import Tensor as TgTensor

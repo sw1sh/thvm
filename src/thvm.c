@@ -290,6 +290,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "uop/index_simplify.c"
 #include "uop/index.c"
 #include "uop/where.c"
+#include "uop/index_i32.c"
 #include "uop/buffer.c"
 #include "uop/store.c"
 #include "uop/root_map_stores.c"

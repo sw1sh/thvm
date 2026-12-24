@@ -1724,9 +1724,7 @@ static Term ru_read_operand_at_ranges(Term t, u32 const *dims,
 // out of range: the collapsed one-hot sum of tinygrad's pm_reduce_load_collapse
 // (codegen/simplify.py:124-126).  The gate holds a load, so
 // uop_fold_where_closure keeps the clamp, and the INVALID branch keeps the
-// materialize broadcast gate off the data-dependent address.  The index
-// compares as int32, the width of every kernel address: a 64-bit index outside
-// the int32 range wraps (a uint32 -1 still reads as invalid).
+// materialize broadcast gate off the data-dependent address.
 static Term ru_lower_gather(Term self, u64 loc, RuRangeMap const *rm) {
   Term  src = heap_read(loc + 0);
   Term  idx = heap_read(loc + 1);
@@ -1736,7 +1734,7 @@ static Term ru_lower_gather(Term self, u64 loc, RuRangeMap const *rm) {
       || is.ndim != rm->in_ndim || ss.ndim != is.ndim) {
     ru_index_leaf_fail(UOP_GATHER, "has operand shapes its ranges do not fit");
   }
-  Term iv    = uop_cast(ru_read_operand_at_ranges(idx, is.dims, rm), DT_INT32);
+  Term iv    = uop_index_i32(ru_read_operand_at_ranges(idx, is.dims, rm));
   Term valid = uop_int_binary(UOP_IAND,
       uop_int_binary(UOP_ILT, uop_const(DT_INT32, (u32)-1), iv),
       uop_int_binary(UOP_ILT, iv, uop_index_const(ss.dims[dim])));
@@ -1812,7 +1810,7 @@ static void ru_lower_scatter(u32 i, RuRangeMap const *rm) {
   for (u32 a = 0; a < is.ndim; a++) {
     e[a] = ru_new_range(is.dims[a], KAX_LOOP);
   }
-  Term iv    = uop_cast(ru_index_leaf(heap_read(loc + 1), e, is.ndim), DT_INT32);
+  Term iv    = uop_index_i32(ru_index_leaf(heap_read(loc + 1), e, is.ndim));
   Term sv    = ru_index_leaf(heap_read(loc + 2), e, is.ndim);
   Term valid = uop_int_binary(UOP_IAND,
       uop_int_binary(UOP_ILT, uop_const(DT_INT32, (u32)-1), iv),

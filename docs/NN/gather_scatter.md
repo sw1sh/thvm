@@ -22,12 +22,10 @@ sum selects nothing for an index out of range.  `uop_gather` returns 0
 unless the operands have equal rank, idx has an int dtype, `dim` is in
 range and `idx.shape[d] <= src.shape[d]` for every `d != dim`.
 
-Deviation: a kernel compares the index as an int32, the width of every
-kernel address, and py's `Tensor` stores an int64 array as int32, so an
-index outside the int32 range reads the row its low 32 bits name
-(2^32 + 1 reads row 1) where tinygrad reads 0.  A list or ndarray index
-to `x[...]` maps an out-of-range index to -1 on the host first, so it
-reads 0.  A scatter reads its index the same way.
+A kernel address is an int32, so both ops read their index through
+`uop_index_i32` ([src/uop/index_i32.c](../../src/uop/index_i32.c)): a 64-bit
+index that int32 does not hold becomes -1, which is out of range, as
+tinygrad's 64-bit comparison makes it.
 
 `UOP_SCATTER(base, idx, src, dim, kind, include_self)`
 ([src/uop/scatter.c](../../src/uop/scatter.c)) has base's shape and dtype.

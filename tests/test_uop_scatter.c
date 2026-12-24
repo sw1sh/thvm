@@ -673,6 +673,26 @@ static void test_prod(void) {
   scatter_case(&bs1, &is1, 1, SCATTER_PROD, 0, base1, idx1, src1, 3, "prod no-self dim 1");
 }
 
+// === 9. an int64 idx past int32 writes nothing, whatever its low 32 bits say ===
+static void test_idx_wide(void) {
+  Shape bs = {0}, is = {0};
+  bs.ndim = is.ndim = 1;
+  bs.dims[0] = 4;
+  is.dims[0] = 6;
+  static f32 const base[4] = { 1.0f, 2.0f, 3.0f, 4.0f };
+  static f32 const src[6]  = { 10.0f, 20.0f, 40.0f, 80.0f, 160.0f, 320.0f };
+  static i64 const ids[6]  = { 1, (1ll << 32) + 1, 3, -(1ll << 32) + 2, INT64_MIN, 1 };
+  static f32 const want[4] = { 1.0f, 332.0f, 3.0f, 44.0f };
+  f32 got[4];
+  u32 k0 = KERNELS_NEXT;
+  Term y = uop_scatter(ten(mk(DT_FP32, 1, bs.dims, base)), ten(mk(DT_INT64, 1, is.dims, ids)),
+                       ten(mk(DT_FP32, 1, is.dims, src)), 0, SCATTER_SUM, 1);
+  CHECK(y != 0);
+  realize_into(y, got, 4);
+  check_bytes(got, want, 4, "int64 idx");
+  check_dispatch(k0);
+}
+
 int main(void) {
   thvm_init();
   TEST_BEGIN("scatter/sum");
@@ -695,6 +715,8 @@ int main(void) {
   test_jit_replay();
   TEST_BEGIN("scatter/prod");
   test_prod();
+  TEST_BEGIN("scatter/idx-wide");
+  test_idx_wide();
   TEST_BEGIN("scatter/dispatched");
   CHECK(DISPATCHED >= 12);
   thvm_free();

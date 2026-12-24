@@ -978,7 +978,7 @@ static int grad_scatter_prod(Term y, Term base, Term idx, Term src, Term g,
   *g_base  = self ? g_t : grad_zero_written(g_t, idx, dim);
   // A src at an invalid index reads as 1, as in tinygrad's one-hot product, so a
   // zero or a NaN there reaches no quotient.
-  Term ix      = uop_cast(idx, DT_INT32);
+  Term ix      = uop_index_i32(idx);
   Term valid   = uop_where(uop_binary(UOP_CMPLT, ix, uop_const(DT_INT32, 0)),
                            uop_const(DT_BOOL, 0),
                            uop_binary(UOP_CMPLT, ix, uop_const(DT_INT32, bs.dims[dim])));
