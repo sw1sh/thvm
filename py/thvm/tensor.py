@@ -508,13 +508,22 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             ret.grad = self.grad.clone()
         return ret.is_param_(self.is_param)
 
+    def _data(self) -> Term:
+        """The value in a buffer, for a read from the host.  Only a pending write or contiguous()
+        realizes in place: any other self stays the expression it is, so backward() still reaches
+        what it was computed from, as tinygrad realizes a contiguous() of it (tensor.py:276-285),
+        and a later read computes it again."""
+        t = self
+        if not (_TH.ten_is_base(t.term) or _holds_buffer(t.term) or _is_stage(t.term)):
+            t = Tensor._from_term(t.term, t._dtype, t._shape)
+        return _realize_now(t).term
+
     def numpy(self) -> np.ndarray:
         """The value on the host; bf16 and fp8 read back as f32, as tinygrad's do."""
-        _realize_now(self)
-        n = self.numel()
+        term, n = self._data(), self.numel()
         if n == 0:
             return np.zeros(self._shape, dtype=_to_np_dtype(self._dtype))
-        raw = _TH.ten_read(self.term, n * self._dtype.itemsize)
+        raw = _TH.ten_read(term, n * self._dtype.itemsize)
         if self._dtype.np_dtype is None:
             out = np.empty(n, np.float32)
             _TH.dtype_to_f32(out, raw, self._dtype.thvm_id, n)

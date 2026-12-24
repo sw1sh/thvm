@@ -104,7 +104,8 @@ class TestJitApi(unittest.TestCase):
         def inc(a):
             return (a + 1).realize()
 
-        base = Tensor.arange(20).float().reshape(4, 5).realize()
+        # A real buffer: an arange has none, and each slice of it would get its own.
+        base = Tensor(np.arange(20, dtype=np.float32).reshape(4, 5)).realize()
         with self.assertRaises(JitError):
             for i in range(4):
                 np.testing.assert_array_equal(inc(base[:, i:i + 2]).numpy(), base.numpy()[:, i:i + 2] + 1)
@@ -115,7 +116,7 @@ class TestJitApi(unittest.TestCase):
             return (a + 1).realize()
 
         for i in range(5):
-            base = (Tensor.arange(20).float().reshape(4, 5) * (i + 1)).realize()
+            base = Tensor(np.arange(20, dtype=np.float32).reshape(4, 5) * (i + 1)).realize()
             np.testing.assert_array_equal(inc(base[:, 1:3]).numpy(), base.numpy()[:, 1:3] + 1)
         self.assertEqual(ops(inc), 1)
 
