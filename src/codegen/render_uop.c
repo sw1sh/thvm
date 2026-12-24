@@ -487,6 +487,21 @@ static int rmu_is_int_binary(Term t) {
 
 static u32 rmu_dtype_of(Term t);
 
+// The type an ADD, MUL or NEG of 8- or 16-bit ints is cast back to, else NULL.  C and
+// the GPU languages compute one in an int, so its carry would reach a cast, a compare or
+// a float: int8 100 + 100 as an int32 was 200.  tinygrad's C kernels have that too, but
+// its folder (exec_alu, uop/ops.py:1192-1197) and its LLVM kernels wrap.
+static char const *rmu_int_wrap(Term t) {
+  u32 dt = rmu_dtype_of(t);
+  if (!dtype_is_int(dt) || dtype_is_bool(dt) || dtype_itemsize(dt) >= 4) {
+    return NULL;
+  }
+  if (term_ext(t) != UOP_NEG && !dtype_is_int(rmu_dtype_of(heap_read(term_val(t) + 1)))) {
+    return NULL;
+  }
+  return RMU_TARGET == CG_TARGET_C ? rmu_c_type_name(dt) : rmu_gpu_type_name(dt);
+}
+
 // 1 if `t` is integer arithmetic over ranges, variables and constants alone.
 static int rmu_index_is_pure(Term t) {
   if (term_tag(t) != TAG_UOP) {
@@ -876,17 +891,26 @@ static void rmu_emit_term(Term t, FILE *fp) {
                         :                     "==";
       Term a = heap_read(loc + 0);
       Term b = heap_read(loc + 1);
+      char const *wrap = op == UOP_ADD || op == UOP_MUL ? rmu_int_wrap(t) : NULL;
       fputs("(", fp);
+      if (wrap != NULL) {
+        fprintf(fp, "(%s)(", wrap);
+      }
       rmu_emit_term(a, fp);
       fprintf(fp, " %s ", infix);
       rmu_emit_term(b, fp);
-      fputs(")", fp);
+      fputs(wrap != NULL ? "))" : ")", fp);
       return;
     }
     case UOP_NEG: {
-      fputs("(-", fp);
+      char const *wrap = rmu_int_wrap(t);
+      fputs("(", fp);
+      if (wrap != NULL) {
+        fprintf(fp, "(%s)(", wrap);
+      }
+      fputs("-", fp);
       rmu_emit_term(heap_read(loc + 0), fp);
-      fputs(")", fp);
+      fputs(wrap != NULL ? "))" : ")", fp);
       return;
     }
     case UOP_RECIP: {

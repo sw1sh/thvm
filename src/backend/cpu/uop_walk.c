@@ -5,7 +5,8 @@
 // A subterm walks in the evaluator its rendered C type picks (uwalk_term_dtype):
 // a float op computes in a double and rounds a float result to f32, as C does.
 
-// Limit: an int ALU result stays i64 until a CAST, REDUCE or store wraps it.
+// An int ADD, MUL or NEG computes in an i64 and wraps to its dtype once, at the root of
+// the arithmetic.
 
 #define UWALK_MAX_RANGES   32
 #define UWALK_MAX_REDUCES  64
@@ -272,15 +273,8 @@ static i64 uwalk_const_int(Term t, u32 dt, u32 bits) {
   return (i64)(i32)bits;
 }
 
-// A value of the int evaluator, which keeps an add's carry, as a C expression of
-// type `dt` holds it: 32 bits wrap, and C computes a narrower one in an int.
-static i64 uwalk_c_int(u32 dt, i64 v) {
-  return (dt == DT_INT32 || dt == DT_UINT32) ? uwalk_int_wrap(dt, v) : v;
-}
-
 // Int or bool value v of dtype `dt` as a double; a u64 is unsigned.
 static double uwalk_int_to_f64(u32 dt, i64 v) {
-  v = uwalk_c_int(dt, v);
   return (dt == DT_UINT64) ? (double)(u64)v : (double)v;
 }
 
@@ -313,7 +307,6 @@ static double uwalk_int_to_float(u32 sdt, u32 dst, i64 v) {
   if (dst == DT_FP64) {
     return uwalk_int_to_f64(sdt, v);
   }
-  v = uwalk_c_int(sdt, v);
   return (sdt == DT_UINT64) ? (double)(f32)(u64)v : (double)(f32)v;
 }
 
@@ -647,8 +640,8 @@ static int uwalk_compare(UWalkCtx *c, u32 op, Term a, Term b) {
     double y  = uwalk_cast_float(c, b, dt);
     return (op == UOP_CMPLT) ? (x < y) : (x == y);
   }
-  i64 x = uwalk_c_int(da, uwalk_eval_int(c, a));
-  i64 y = uwalk_c_int(db, uwalk_eval_int(c, b));
+  i64 x = uwalk_eval_int(c, a);
+  i64 y = uwalk_eval_int(c, b);
   if (op == UOP_CMPEQ) {
     return x == y;
   }
@@ -662,7 +655,13 @@ static int uwalk_cond_truth(UWalkCtx *c, Term cterm) {
   if (uwalk_dtype_is_float(dt)) {
     return uwalk_eval_float(c, cterm, dt) != 0.0;
   }
-  return uwalk_c_int(dt, uwalk_eval_int(c, cterm)) != 0;
+  return uwalk_eval_int(c, cterm) != 0;
+}
+
+// `v`, computed by uwalk_int_arith, as its dtype `dt` holds it.  A sum of bools stays a
+// count, as C's does.
+static i64 uwalk_arith_wrap(u32 dt, i64 v) {
+  return dtype_is_bool(dt) ? v : uwalk_int_wrap(dt, v);
 }
 
 static int uwalk_is_arith(Term x) {
@@ -687,9 +686,9 @@ static i64 uwalk_int_arith(UWalkCtx *c, Term t) {
   return (term_ext(t) == UOP_ADD) ? a + b : a * b;
 }
 
-// The value of `x`, whose C type the caller knows is an int or bool.
-static i64 uwalk_eval_known_int(UWalkCtx *c, Term x) {
-  return uwalk_is_arith(x) ? uwalk_int_arith(c, x) : uwalk_eval_int(c, x);
+// The value of `x`, whose dtype the caller knows is `dt`, an int or bool.
+static i64 uwalk_eval_known_int(UWalkCtx *c, Term x, u32 dt) {
+  return uwalk_is_arith(x) ? uwalk_arith_wrap(dt, uwalk_int_arith(c, x)) : uwalk_eval_int(c, x);
 }
 
 // `t` as a double, `dt` its C type (a float value is an f32 value); an
@@ -720,7 +719,7 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
     }
     case UOP_ADD: case UOP_MUL: {
       if (!uwalk_dtype_is_float(dt)) {
-        return uwalk_int_to_f64(dt, uwalk_int_arith(c, t));
+        return uwalk_int_to_f64(dt, uwalk_eval_int(c, t));
       }
       double a = uwalk_cast_float(c, heap_read(loc + 0), dt);
       double b = uwalk_cast_float(c, heap_read(loc + 1), dt);
@@ -730,7 +729,7 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
       return uwalk_compare(c, op, heap_read(loc + 0), heap_read(loc + 1));
     case UOP_NEG:
       if (!uwalk_dtype_is_float(dt)) {
-        return uwalk_int_to_f64(dt, uwalk_int_arith(c, t));
+        return uwalk_int_to_f64(dt, uwalk_eval_int(c, t));
       }
       return -uwalk_eval_float(c, heap_read(loc + 0), dt);
     case UOP_RECIP:
@@ -799,6 +798,47 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
       uwalk_mark_bad(c, op);
       return 0.0;
   }
+}
+
+// BITCAST(src, dst) in the int evaluator, before it wraps to dst.
+static i64 uwalk_bitcast_int(UWalkCtx *c, Term src, u32 dst) {
+  if (dst == DT_INT32 || dst == DT_UINT32) {
+    // An int source passes its bits through; a trip through the float
+    // evaluator would turn 1u into the bits of 1.0f.
+    u32 sdt = uwalk_term_dtype(c, src);
+    if (!uwalk_dtype_is_float(sdt)) {
+      return uwalk_eval_int(c, src);
+    }
+    double f = uwalk_eval_float(c, src, sdt);
+    union { u32 b; f32 f; } pun;
+    pun.f = (f32)f;
+    return (i64)(i32)pun.b;
+  }
+  // A direct load reads raw bytes: uwalk_load_i64 converts a narrow
+  // float's value and would lose its bits.
+  if (term_tag(src) == TAG_UOP && term_ext(src) == UOP_INDEX_E) {
+    u64 iloc = term_val(src);
+    Term buf = heap_read(iloc + 0);
+    Term addr = heap_read(iloc + 1);
+    void *bp; u32 bdt;
+    if (uwalk_resolve_buf(c, buf, &bp, &bdt)) {
+      i64 off = uwalk_eval_int(c, addr);
+      u32 sz = dtype_itemsize(bdt);
+      if (sz == 1) return (i64)((u8  *)bp)[off];
+      if (sz == 2) return (i64)((u16 *)bp)[off];
+      if (sz == 4) return (i64)((u32 *)bp)[off];
+      if (sz == 8) return (i64)((u64 *)bp)[off];
+    }
+  }
+  // A computed 16- or 8-bit float gives the bits its storage would hold.
+  u32 sdt = DT_FP32;
+  (void)term_dtype_in(src, 0, &sdt);
+  if (uwalk_dtype_is_float(sdt) && dtype_itemsize(sdt) < 4) {
+    u64 bits = 0;
+    uwalk_store_f64(&bits, 0, sdt, uwalk_eval_float(c, src, uwalk_term_dtype(c, src)));
+    return (i64)bits;
+  }
+  return uwalk_eval_int(c, src);
 }
 
 static i64 uwalk_eval_int(UWalkCtx *c, Term t) {
@@ -897,45 +937,9 @@ static i64 uwalk_eval_int(UWalkCtx *c, Term t) {
       return uwalk_cast_int(c, src, dst);
     }
     case UOP_BITCAST: {
-      Term src = heap_read(loc + 0);
-      u32  dst = term_val(heap_read(loc + 1));
-      if (dst == DT_INT32 || dst == DT_UINT32) {
-        // An int source passes its bits through; a trip through the float
-        // evaluator would turn 1u into the bits of 1.0f.
-        u32 sdt = uwalk_term_dtype(c, src);
-        if (!uwalk_dtype_is_float(sdt)) {
-          return uwalk_eval_int(c, src);
-        }
-        double f = uwalk_eval_float(c, src, sdt);
-        union { u32 b; f32 f; } pun;
-        pun.f = (f32)f;
-        return (i64)(i32)pun.b;
-      }
-      // A direct load reads raw bytes: uwalk_load_i64 converts a narrow
-      // float's value and would lose its bits.
-      if (term_tag(src) == TAG_UOP && term_ext(src) == UOP_INDEX_E) {
-        u64 iloc = term_val(src);
-        Term buf = heap_read(iloc + 0);
-        Term addr = heap_read(iloc + 1);
-        void *bp; u32 bdt;
-        if (uwalk_resolve_buf(c, buf, &bp, &bdt)) {
-          i64 off = uwalk_eval_int(c, addr);
-          u32 sz = dtype_itemsize(bdt);
-          if (sz == 1) return (i64)((u8  *)bp)[off];
-          if (sz == 2) return (i64)((u16 *)bp)[off];
-          if (sz == 4) return (i64)((u32 *)bp)[off];
-          if (sz == 8) return (i64)((u64 *)bp)[off];
-        }
-      }
-      // A computed 16- or 8-bit float gives the bits its storage would hold.
-      u32 sdt = DT_FP32;
-      (void)term_dtype_in(src, 0, &sdt);
-      if (uwalk_dtype_is_float(sdt) && dtype_itemsize(sdt) < 4) {
-        u64 bits = 0;
-        uwalk_store_f64(&bits, 0, sdt, uwalk_eval_float(c, src, uwalk_term_dtype(c, src)));
-        return (i64)bits;
-      }
-      return uwalk_eval_int(c, src);
+      u32 dst = term_val(heap_read(loc + 1));
+      i64 v   = uwalk_bitcast_int(c, heap_read(loc + 0), dst);
+      return dtype_is_int(dst) ? uwalk_int_wrap(dst, v) : v;
     }
     case UOP_OPT:
       return uwalk_eval_int(c, heap_read(loc + 0));
@@ -950,7 +954,7 @@ static i64 uwalk_eval_int(UWalkCtx *c, Term t) {
       if (uwalk_dtype_is_float(dt)) {
         return uwalk_f64_to_int(DT_INT64, uwalk_eval_float(c, t, dt));
       }
-      return uwalk_int_arith(c, t);
+      return uwalk_arith_wrap(dt, uwalk_int_arith(c, t));
     }
     case UOP_CMPLT: case UOP_CMPEQ:
       return uwalk_compare(c, op, heap_read(loc + 0), heap_read(loc + 1));
@@ -1367,7 +1371,7 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
       if (body_float) {
         acc = uwalk_int_combine_f64(kind, dt, bdt, acc, uwalk_eval_float(c, body, bdt));
       } else {
-        acc = uwalk_int_combine(kind, dt, acc, uwalk_eval_known_int(c, body));
+        acc = uwalk_int_combine(kind, dt, acc, uwalk_eval_known_int(c, body, bdt));
       }
     } while (!c->bad && uwalk_odometer_next(c, slot0, extents, chain_len));
     c->n_ranges -= chain_len;
@@ -1500,7 +1504,7 @@ static void uwalk_loop_and_store(UWalkCtx *c,
         uwalk_store_i64(out_p, addr_v, out_dt, v);
       }
     } else {
-      i64 v = uwalk_eval_known_int(c, store_value);
+      i64 v = uwalk_eval_known_int(c, store_value, c->store_dt);
       if (!c->bad) {
         uwalk_store_i64(out_p, addr_v, out_dt, v);
       }

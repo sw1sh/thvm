@@ -78,10 +78,13 @@ int.  An IWHERE condition is true when nonzero in its own type.  An int
 kernel whose body is float-typed (py's int32 true division, `a *
 (1.0f/b)`, builds one) computes that body in float and converts it as C
 converts `acc = acc + v` or `out[i] = v`: 1312 / 41 is 31.999998 in
-float and stores 31.  Two gaps remain.  Int arithmetic runs in i64 and
-wraps to a narrower dtype only at a CAST, a REDUCE or the store.  A
-compiler that fuses `a * b + c` into one multiply-add (clang does on
-arm64 by default) rounds once where the walker rounds twice.
+float and stores 31.  An 8- or 16-bit ADD, MUL or NEG wraps to its
+dtype, as PyTorch's and NumPy's do: C and the GPU languages compute it
+in an int, so a kernel casts it back (`rmu_int_wrap`), where tinygrad's
+C kernels leave the carry to a cast or a compare fused with it; the
+walker computes in i64 and wraps where the value is read.  One gap
+remains.  A compiler that fuses `a * b + c` into one multiply-add (clang
+does on arm64 by default) rounds once where the walker rounds twice.
 
 Promote-to-f32 lanes - f16, bf16, fp8e4m3, fp8e5m2.  No native ALU
 on the CPU.  The CPU JIT declines any kernel with a buffer of these
