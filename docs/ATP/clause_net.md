@@ -89,6 +89,9 @@ checker accepts 891 and leaves two undecided. On 726 satisfiable problems it giv
 instead of 546. The gains come after 3 s, so proofs are not found earlier. On 702 theorems
 that the portfolio misses the five prove 34 under the net and 7 at the same ratio with their
 own clause weights.
+On the 980 TPTP theorems of the table they gain 6 and lose 1 (`NUM470+2`, proved at 12.2 s without
+them): run again, twice with each build, were the 60 that the portfolio proves after 0.5 s and the
+9 it missed that the five prove alone.
 
 Clausal (CNF) input does not use the lane: with the first net, 1,046 such problems gained
 5 proofs and lost 4.
