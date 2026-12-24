@@ -382,6 +382,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // tinygrad-parity arc).  Loaded BEFORE interact/uop_kernel.c so
 // kernel_fire_by_id can call the capture hook.
 #include "jit/capture.c"
+#include "jit/export.c"
 
 // === interact/ ===
 // Interaction rules.  uop_kernel.c needs the schedule pipeline above

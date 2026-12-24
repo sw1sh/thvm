@@ -119,6 +119,7 @@ _jit_pause = _bind("py_jit_pause", None)
 _jit_resume = _bind("py_jit_resume", None)
 _jit_op_count = _bind("py_jit_op_count", c_uint32, c_uint32)
 _jit_export_ops = _bind("py_jit_export_ops", c_uint32, c_uint32, ctypes.POINTER(c_uint64), c_uint32)
+_jit_export = _bind("py_jit_export", ctypes.c_char_p, c_uint32, ctypes.POINTER(c_uint32), c_uint32, ctypes.c_char_p, ctypes.c_char_p)
 _ten_view_words = _bind("py_ten_view_words", c_uint32, c_uint64, ctypes.POINTER(ctypes.c_int64), c_uint32)
 _ten_is_base = _bind("py_ten_is_base", ctypes.c_int, c_uint64)
 _stage = _bind("py_stage", c_uint64, c_uint64)
@@ -338,8 +339,11 @@ class Thvm:
         arr = (c_uint32 * max(ndim, 1))(*[c_uint32(int(d)) for d in dims])
         return Term(_ten_create(c_uint32(int(dtype)), c_uint32(ndim), arr))
 
-    def ten_write(self, t: Term, data: bytes) -> bool:
-        return bool(_ten_write(c_uint64(int(t)), data, c_uint64(len(data))))
+    def ten_write(self, t: Term, data) -> bool:
+        """The elements of `data`, bytes or a contiguous numpy array, into t's buffer."""
+        if isinstance(data, bytes):
+            return bool(_ten_write(c_uint64(int(t)), data, c_uint64(len(data))))
+        return bool(_ten_write(c_uint64(int(t)), c_void_p(data.ctypes.data), c_uint64(data.nbytes)))
 
     def dtype_from_f32(self, dst, dtype: int, src, n: int) -> None:
         """n f32 values of the numpy array src into dst in dtype's storage (bf16, fp8)."""
@@ -536,6 +540,12 @@ class Thvm:
         _jit_export_ops(c_uint32(s), out, c_uint32(cap))
         n, w = int(out[0]), int(out[1])
         return [tuple(out[2 + i * w:2 + (i + 1) * w]) for i in range(n)]
+
+    def jit_export(self, s: int, out_ids: list[int], name: str, path: str) -> str | None:
+        """The capture as one C function in the file `path`; None, or why it cannot be written."""
+        arr = (c_uint32 * len(out_ids))(*out_ids)
+        why = _jit_export(c_uint32(s), arr, c_uint32(len(out_ids)), name.encode(), path.encode())
+        return why.decode() if why else None
 
     def tens_count(self) -> int:
         return int(_tens_count())

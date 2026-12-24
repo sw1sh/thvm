@@ -432,6 +432,14 @@ EXPORT uint32_t py_jit_op_count(uint32_t s) { return jit_capture_op_count(s); }
 EXPORT uint32_t py_jit_export_ops(uint32_t s, uint64_t *out, uint32_t cap) {
   return jit_capture_export_ops(s, out, cap);
 }
+// Writes a capture to `path` as one C function (jit_export); NULL, or why not.
+EXPORT char const *py_jit_export(uint32_t s, uint32_t const *outs, uint32_t n_outs,
+                                 char const *name, char const *path) {
+  FILE *fp = fopen(path, "w");
+  if (fp == NULL) return "the file cannot be written";
+  char const *why = jit_export(s, outs, n_outs, name, fp);
+  return fclose(fp) != 0 && why == NULL ? "the file cannot be written" : why;
+}
 
 // The views a TEN reads its buffer through, outermost first, each as
 // {ndim, offset, dims[ndim], strides[ndim]}: equal words, equal reads of the

@@ -70,10 +70,12 @@ static void blas_emit_gemm(u32 dt, u32 M, u32 N, u32 K,
 // Each route's classifier plus the checks that need no buffer, shared by
 // the route's dispatcher and cpu_blas_takes.
 
-static int blas_gemm_shape(KernelEntry const *ke, UopDagGemmShape *g) {
+static int blas_gemm_shape(KernelEntry const *ke, UopDagGemmShape *g, u32 *ldC) {
   if (ke->cached_lift.store_root == 0) return 0;
   if (!uop_dag_classify_matmul_shape(ke->cached_lift.store_root, ke, g)) {
-    return 0;
+    if (!uop_dag_classify_folded_gemm(ke->cached_lift.store_root, ke, g)) return 0;
+    *ldC = g->N;
+    return 1;
   }
   // cblas has no bf16 GEMM (the classifier admits bf16 for the Metal
   // tensor-core path), so a bf16 matmul falls through to the walker.
@@ -85,6 +87,10 @@ static int blas_gemm_shape(KernelEntry const *ke, UopDagGemmShape *g) {
   g->K   = kvar_extent_runtime(g->K);
   g->ldA = kvar_extent_runtime(g->ldA);
   g->ldB = kvar_extent_runtime(g->ldB);
+  // The output's row stride, not N: a symbolic-seq output is allocated at the
+  // kvar's upper bound, so its stride can exceed the runtime N.
+  *ldC = ke->output_tid != 0 ? (u32)TENS[ke->output_tid].view.strides[0] : 0;
+  if (*ldC == 0) *ldC = g->N;
   return g->N > 1;
 }
 
@@ -126,19 +132,16 @@ static int blas_im2col_shape(KernelEntry const *ke, UopDagIm2colShape *c) {
 
 static int blas_try_gemm(KernelEntry *ke, u32 *in_buf_ids, u32 out_buf_id) {
   UopDagGemmShape gemm;
-  if (!blas_gemm_shape(ke, &gemm)) return 0;
+  u32 ldC;
+  if (!blas_gemm_shape(ke, &gemm, &ldC)) return 0;
   u32 a_buf = in_buf_ids[gemm.a_input];
   u32 b_buf = in_buf_ids[gemm.b_input];
   if (a_buf == 0 || b_buf == 0) return 0;
   u32 elem_bytes = (gemm.dtype == DT_FP32) ? sizeof(float) : sizeof(double);
   u32 a_elems = (u32)(CPU_BUFS[a_buf].nbytes / elem_bytes);
   u32 b_elems = (u32)(CPU_BUFS[b_buf].nbytes / elem_bytes);
-  if (a_elems < gemm.M * gemm.K) return 0;
-  if (b_elems < gemm.K * gemm.N) return 0;
-  // ldC is the output's row stride, not N: a symbolic-seq output is allocated
-  // at the kvar's upper bound, so its stride can exceed the runtime N.
-  u32 ldC = (u32) TENS[ke->output_tid].view.strides[0];
-  if (ldC == 0) ldC = gemm.N;
+  if (a_elems < (u64)gemm.M * gemm.K) return 0;
+  if (b_elems < (u64)gemm.K * gemm.N) return 0;
   blas_emit_gemm(gemm.dtype, gemm.M, gemm.N, gemm.K, gemm.ldA, gemm.ldB, ldC,
                  gemm.flags & 1u, gemm.flags & 2u,
                  a_buf, b_buf, out_buf_id);
@@ -316,7 +319,8 @@ fn int cpu_blas_takes(KernelEntry const *ke) {
   UopDagBatchedGemmShape batched;
   UopDagContractionShape contr;
   UopDagIm2colShape      im2col;
-  return blas_gemm_shape(ke, &gemm) || blas_batched_gemm_shape(ke, &batched)
+  u32                    ldC;
+  return blas_gemm_shape(ke, &gemm, &ldC) || blas_batched_gemm_shape(ke, &batched)
       || blas_contraction_shape(ke, &contr) || blas_im2col_shape(ke, &im2col);
 }
 
