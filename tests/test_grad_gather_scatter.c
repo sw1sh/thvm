@@ -1,5 +1,5 @@
 // the chain rule through UOP_GATHER and
-// UOP_SCATTER(SUM).
+// UOP_SCATTER (SUM, PROD and REPLACE; MAX and MIN: test_grad_scatter_max.c).
 //
 // tinygrad differentiates gather and scatter_reduce through their one-hot
 // formulations (mixin/op.py:1023-1043 and :1126-1129 through
@@ -9,6 +9,12 @@
 //   SCATTER(SUM, base, idx, src, s) g_src  = gather(gy, idx)
 //                                   g_base = gy when s, else gy with every
 //                                            position idx writes zeroed
+//   SCATTER(PROD, ...)              g_src  = gather(gy * T, idx) * the product
+//                                            of the other src at that position
+//                                   g_base = gy * S, zeroed as above
+//   SCATTER(REPLACE, ...)           g_src  = gather(gy, idx) at the last write
+//                                   g_base = gy, zeroed where idx writes
+// with S the product of the src that land on a position and T the base's factor,
 // and idx gets no gradient.  Each case differentiates y with a cotangent
 // seed C (a vector-Jacobian product), so the gradients are exact sums the
 // host loops reproduce bit for bit:
@@ -26,9 +32,11 @@
 //      |idx|) times per store;
 //   7. JIT capture of the gather gradient, then replays with the index
 //      rewritten in place;
-//   8. differentiating a PROD or REPLACE scatter raises the grad error
-//      (grad_err_take) instead of leaving the cell unfired; MAX and MIN have
-//      their rule (test_grad_scatter_max.c).
+//   8. a cotangent that does not fit a scatter raises the grad error
+//      (grad_err_take) instead of leaving the cell unfired;
+//   9. a half gather accumulates its gradient in float32;
+//  10. PROD: a position with no zero, one and two zeros, a zero base, zeros and
+//      NaN at invalid ids; REPLACE: every write but the last gets 0.
 //
 // Run twice, as test_uop_gather: as is (C JIT) and with
 // THVM_CPU_JIT_WARMUP=1000000000 (the UOp walker).
@@ -445,21 +453,28 @@ static void f64_gather(double const *src, Shape const *ss, i32 const *idx,
   }
 }
 
-static void f64_scatter_sum(double const *base, Shape const *bs, i32 const *idx,
-                            Shape const *is, double const *src, u32 dim,
-                            u32 include_self, double *out) {
+static void f64_scatter(u32 kind, double const *base, Shape const *bs, i32 const *idx,
+                        Shape const *is, double const *src, u32 dim,
+                        u32 include_self, double *out) {
   u32 bn = numel_of(bs);
   u8 *touched = (u8 *)calloc(bn, 1);
   double *acc = (double *)calloc(bn, sizeof(double));
+  double  one = kind == SCATTER_PROD ? 1.0 : 0.0;
+  for (u32 j = 0; j < bn; j++) {
+    acc[j] = one;
+  }
   for (u32 p = 0; p < numel_of(is); p++) {
     i32 t = target_of(p, is, idx, dim, bs);
     if (t >= 0) {
-      acc[t] += src[p];
+      acc[t] = kind == SCATTER_PROD ? acc[t] * src[p]
+             : kind == SCATTER_SUM  ? acc[t] + src[p]
+                                    : src[p];
       touched[t] = 1;
     }
   }
   for (u32 j = 0; j < bn; j++) {
-    out[j] = acc[j] + ((include_self || !touched[j]) ? base[j] : 0.0);
+    double b = (include_self || !touched[j]) ? base[j] : one;
+    out[j] = kind == SCATTER_PROD ? acc[j] * b : acc[j] + b;
   }
   free(touched);
   free(acc);
@@ -527,17 +542,17 @@ static void test_fd_gather(void) {
   }
 }
 
-static void test_fd_scatter(void) {
+// The gradients of sum c * y^2, y a scatter of `kind`, against finite differences:
+// y is linear in each element of base and src alone, so they are exact.
+static void fd_scatter_case(u32 kind, f32 const *base, f32 const *src, char const *kname) {
   u32 bd[2] = { 5, 3 }, id[2] = { 6, 3 };
   Shape bs = shape_of(2, bd), is = shape_of(2, id);
   static i32 const idx[18] = { 1, 4, 0,  1, -1, 0,  5, 2, 2,
                                3, 4, 0,  1, 1, 7,  -3, 2, 4 };
-  f32 base[15], src[18], c[15], gb[15], gs[18];
-  fill(base, 15, 9);
-  fill(src, 18, 10);
+  f32 c[15], gb[15], gs[18];
   fill(c, 15, 11);
   double const eps = 1e-3;
-  for (u32 s = 0; s < 2; s++) {
+  for (u32 s = 0; s < (kind == SCATTER_REPLACE ? 1u : 2u); s++) {
     double bx[15], sx[18], y[15], fdb[15], fds[18];
     for (u32 k = 0; k < 15 + 18; k++) {
       for (u32 q = 0; q < 15; q++) {
@@ -548,10 +563,10 @@ static void test_fd_scatter(void) {
       }
       double *x = k < 15 ? &bx[k] : &sx[k - 15];
       *x += eps;
-      f64_scatter_sum(bx, &bs, idx, &is, sx, 0, s, y);
+      f64_scatter(kind, bx, &bs, idx, &is, sx, 0, s, y);
       double hi = quad(y, c, 15);
       *x -= 2.0 * eps;
-      f64_scatter_sum(bx, &bs, idx, &is, sx, 0, s, y);
+      f64_scatter(kind, bx, &bs, idx, &is, sx, 0, s, y);
       double lo = quad(y, c, 15);
       double d = (hi - lo) / (2.0 * eps);
       if (k < 15) {
@@ -563,14 +578,14 @@ static void test_fd_scatter(void) {
     u32 bt = mk(DT_FP32, &bs, base);
     u32 st = mk(DT_FP32, &is, src);
     Term sc = uop_scatter(ten(bt), ten(mk(DT_INT32, &is, idx)), ten(st), 0,
-                          SCATTER_SUM, s);
+                          kind, s);
     Term y2 = uop_binary(UOP_MUL, sc, sc);
     u32 ct = mk(DT_FP32, &bs, c);
     u32 tids[2] = { bt, st };
     for (u32 m = 0; m < MODE_COUNT; m++) {
       char nb[64], ns[64];
-      snprintf(nb, sizeof nb, "fd scatter base s=%u (%s)", s, MODE_NAME[m]);
-      snprintf(ns, sizeof ns, "fd scatter src s=%u (%s)", s, MODE_NAME[m]);
+      snprintf(nb, sizeof nb, "fd %s base s=%u (%s)", kname, s, MODE_NAME[m]);
+      snprintf(ns, sizeof ns, "fd %s src s=%u (%s)", kname, s, MODE_NAME[m]);
       f32 *outs[2] = { gb, gs };
       if (vjp(y2, ten(ct), m, 2, tids, outs)) {
         check_fd(gb, fdb, 15, nb);
@@ -578,6 +593,28 @@ static void test_fd_scatter(void) {
       }
     }
   }
+}
+
+static void test_fd_scatter(void) {
+  f32 base[15], src[18];
+  fill(base, 15, 9);
+  fill(src, 18, 10);
+  fd_scatter_case(SCATTER_SUM, base, src, "sum");
+  fd_scatter_case(SCATTER_REPLACE, base, src, "replace");
+  // Three writes meet at (0, 2) without a zero, two at (4, 1) with one, three at
+  // (1, 0) with two, and the zero at src[6] has an index out of range.
+  for (u32 p = 0; p < 18; p++) {
+    src[p] = 0.25f * (f32)((i32)(p % 7u) - 3) + 0.125f;
+  }
+  src[1] = 0.0f;
+  src[0] = src[3] = 0.0f;
+  src[6] = 0.0f;
+  for (u32 j = 0; j < 15; j++) {
+    base[j] = 0.5f + 0.125f * (f32)(j % 5u);
+  }
+  fd_scatter_case(SCATTER_PROD, base, src, "prod");
+  base[2] = base[7] = 0.0f;
+  fd_scatter_case(SCATTER_PROD, base, src, "prod, zero base");
 }
 
 // === 5. second order ===
@@ -775,21 +812,21 @@ static void test_jit_replay(void) {
   jit_capture_drop(slot);
 }
 
-// === 8. kinds without a gradient rule raise the grad error ===
+// === 8. a cotangent of another shape raises the grad error ===
 static void test_grad_err(void) {
   CHECK(grad_err_take() == NULL);
   u32 bd[2] = { 5, 3 }, id[2] = { 4, 3 };
   Shape bs = shape_of(2, bd), is = shape_of(2, id);
   static i32 const idx[12] = { 1, 4, 0,  1, 2, 0,  3, 2, 2,  0, 4, 1 };
-  f32 base[15], src[12], c[15];
+  f32 base[15], src[12], c[12];
   fill(base, 15, 19);
   fill(src, 12, 20);
-  fill(c, 15, 21);
-  u32 kinds[2] = { SCATTER_PROD, SCATTER_REPLACE };
-  for (u32 k = 0; k < 2; k++) {
+  fill(c, 12, 21);
+  u32 kinds[3] = { SCATTER_SUM, SCATTER_PROD, SCATTER_REPLACE };
+  for (u32 k = 0; k < 3; k++) {
     u32 bt = mk(DT_FP32, &bs, base);
     u32 st = mk(DT_FP32, &is, src);
-    u32 ct = mk(DT_FP32, &bs, c);
+    u32 ct = mk(DT_FP32, &is, c);
     Term y = uop_scatter(ten(bt), ten(mk(DT_INT32, &is, idx)), ten(st), 0, kinds[k], 1);
     CHECK(y != 0);
     // Single walk.
@@ -857,6 +894,43 @@ static void test_half_accumulates_in_f32(void) {
   CHECK(fp16_to_f32(got[2]) == 2050.0f);
 }
 
+// === 10. PROD and REPLACE at invalid ids ===
+// 2 and 5 meet at position 1; the NaN and the zero, whose ids are out of range, get
+// 0 and reach no other gradient.
+static void test_prod_replace_invalid(void) {
+  u32 bd[1] = { 3 }, id[1] = { 4 };
+  Shape bs = shape_of(1, bd), is = shape_of(1, id);
+  static i32 const idx[4] = { 1, 7, 1, -1 };
+  f32 base[3] = { 3.0f, 4.0f, 7.0f }, src[4] = { 2.0f, NAN, 5.0f, 0.0f };
+  f32 c[3] = { 1.0f, 10.0f, 100.0f };
+  static struct { u32 kind, self; f32 gb[3], gs[4]; } const want[3] = {
+    { SCATTER_PROD,    1, { 1.0f, 100.0f, 100.0f }, { 200.0f, 0.0f, 80.0f, 0.0f } },
+    { SCATTER_PROD,    0, { 1.0f, 0.0f, 100.0f },   { 50.0f, 0.0f, 20.0f, 0.0f } },
+    { SCATTER_REPLACE, 0, { 1.0f, 0.0f, 100.0f },   { 0.0f, 0.0f, 10.0f, 0.0f } },
+  };
+  for (u32 k = 0; k < 3; k++) {
+    u32 bt = mk(DT_FP32, &bs, base);
+    u32 st = mk(DT_FP32, &is, src);
+    u32 ct = mk(DT_FP32, &bs, c);
+    Term y = uop_scatter(ten(bt), ten(mk(DT_INT32, &is, idx)), ten(st), 0,
+                         want[k].kind, want[k].self);
+    CHECK(y != 0);
+    u32 tids[2] = { bt, st };
+    for (u32 m = 0; m < MODE_COUNT; m++) {
+      f32  gb[3], gs[4];
+      f32 *outs[2] = { gb, gs };
+      char what[64];
+      snprintf(what, sizeof what, "invalid ids, case %u (%s)", k, MODE_NAME[m]);
+      int ok = vjp(y, ten(ct), m, 2, tids, outs);
+      CHECK(ok);
+      if (ok) {
+        check_eq(gb, want[k].gb, 3, what);
+        check_eq(gs, want[k].gs, 4, what);
+      }
+    }
+  }
+}
+
 int main(void) {
   thvm_init();
   TEST_BEGIN("grad-gather-scatter/gather");
@@ -879,6 +953,8 @@ int main(void) {
   test_grad_err();
   TEST_BEGIN("grad-gather-scatter/half-accumulates-in-f32");
   test_half_accumulates_in_f32();
+  TEST_BEGIN("grad-gather-scatter/prod-replace-invalid");
+  test_prod_replace_invalid();
   TEST_BEGIN("grad-gather-scatter/dispatched");
   CHECK(DISPATCHED >= 20);
   CHECK(grad_err_take() == NULL);

@@ -332,14 +332,13 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(int(_TH.scatter(tb.term, ti.term, ts2.term, 0, K.SCATTER_SUM, True)), 0)
 
     def test_backward_raises_grad_error(self):
-        # A scatter kind with no gradient rule yet: backward() raises.
+        # A cotangent of another shape than the scatter's: backward() raises.
         base = Tensor(np.zeros((4, 2), np.float32))
         src = Tensor(np.ones((3, 2), np.float32))
         idx = Tensor(np.array([[0, 1], [2, 3], [1, 1]], np.int32))
-        t = _TH.scatter(base.term, idx.term, src.term, 0, K.SCATTER_PROD, True)
-        y = Tensor._from_term(t, dtypes.float32, (4, 2))
-        with self.assertRaisesRegex(RuntimeError, "prod"):
-            y.sum().backward()
+        y = base.scatter_reduce(0, idx, src, "sum")
+        with self.assertRaisesRegex(RuntimeError, "does not fit its shape"):
+            y.backward(gradient=Tensor(np.ones((3, 2), np.float32)))
         self.assertIsNone(_TH.grad_err_take())
 
 

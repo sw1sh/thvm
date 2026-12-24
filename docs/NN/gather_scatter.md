@@ -75,8 +75,7 @@ has the detail.
   `x[idx]`) fuses too; a src that is not a view of storage realizes first.
 - A scatter is always its own kernel: an AFTER chain of stores, with a
   serial read-modify-write over the index space.  An invalid index writes
-  the old value back.  SUM, MAX, MIN and REPLACE lower today; PROD is
-  declined with a stderr line until it gets a lowering.
+  the old value back.
 - Kernels holding either op are flagged `no_opts` and run on the CPU
   backend only: emit declines them on a GPU backend.
 - The index is read from its buffer at run time, so a JIT capture replays
@@ -102,10 +101,12 @@ The chain rule ([grad.md](grad.md)) follows the one-hot formulations:
   maximum is recomputed by a scatter; the tie count is one more scatter-add
   and every other step a gather or an elementwise op, so the backward stays
   O(|base| + |idx|).
+- `SCATTER(PROD)`: src gets the product of the other factors times the
+  cotangent (`mixin/gradient.py:14-18`), base the product of what landed on
+  it.
+- `REPLACE`: the last write gets the cotangent, a write another one replaced
+  gets 0, and base keeps it where nothing landed.
 - The index gets no gradient.
-- `PROD` and `REPLACE` scatters have no rule yet: their cell fires to zero
-  and `grad_err_take()` returns the message, which py's `backward()` raises
-  as a RuntimeError.
 
 ## Python
 
@@ -120,8 +121,9 @@ On the CPU backend (`Device.DEFAULT == "CPU"`):
   `nn.Embedding` raises TypeError for a non-int index.
 - `x[idx]` with one Tensor, list or ndarray index selects rows along axis
   0: a negative index counts from the end, one still out of range reads
-  a zero row, a non-int index raises IndexError.  Other advanced forms
-  still raise NotImplementedError.
+  a zero row, a non-int index raises IndexError.  Every other form
+  is tinygrad's `_getitem`: one index tensor reads through `gather`, several
+  through one linear index or a one-hot mask.
 - All three are differentiable: the weight's gradient is a scatter-add.
 - `Tensor.scatter_reduce(dim, index, src, reduce, include_self=True)`
   with reduce `"sum"` is one `SCATTER(SUM)`, after `_pre_scatter`'s checks
@@ -133,19 +135,17 @@ On the CPU backend (`Device.DEFAULT == "CPU"`):
   on float32 and int32); a mean is float32, an int one included.
   `"amax"` and `"amin"` are one `SCATTER(MAX)` / `SCATTER(MIN)` with
   include_self passed through (`:1128-1129`), keeping self's dtype, and
-  differentiate through `grad_scatter_maxmin`.  `"prod"` raises
-  NotImplementedError naming the kind until its scatter lowering lands.
-  sum and mean are differentiable too (a mean's gradient goes through the division); an index
-  outside `[0, self.shape[dim])` is dropped, so -1 padding is inert.
+  differentiate through `grad_scatter_maxmin`.  `"prod"` is one
+  `SCATTER(PROD)`.  Every form is differentiable (a mean's gradient goes
+  through the division).  An index outside `[0, self.shape[dim])` is dropped,
+  so -1 padding is inert.
 - `Tensor.scatter(dim, index, src, reduce=None)` is a `REPLACE` scatter:
   the last write along `dim` wins (`:1136-1168`).  A scalar src fills
   index's shape in self's dtype; `reduce="add"` is scatter_reduce `"sum"`
-  and `"multiply"` is `"prod"`.  `backward()` through the reduce=None form
-  raises until `REPLACE` has a gradient rule.
+  and `"multiply"` is `"prod"`.
 
-On another device gather, embedding and `x[idx]` keep the host numpy path
-they had before, and scatter_reduce and scatter compute on the host; none
-of them carries a gradient there.
+On another device all of them build tinygrad's one-hot form, which carries
+its gradient.
 
 ## Deviations from tinygrad
 

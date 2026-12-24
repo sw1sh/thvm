@@ -46,6 +46,15 @@
 //                    gy_for_s = (s == G(M)) * G(1/cnt) * G(g_M), cnt the
 //                               ties of M among the K one-hot entries
 //                               (grad_scatter_maxmin)       (i gets none)
+//   SCATTER(b, i, s, d, PROD, self)
+//                    S = SCATTER(PROD, full(1), i, s, d, 1); T as above
+//                    gy_for_b = gy * S, written positions zeroed unless self
+//                    gy_for_s = G(gy * T) * (REDUCE_PROD's factor with S for y)
+//                               (grad_scatter_prod)         (i gets none)
+//   SCATTER(b, i, s, d, REPLACE)
+//                    gy_for_b = gy, written positions zeroed
+//                    gy_for_s = G(gy) where s was the last write, else 0
+//                               (grad_scatter_last_write)   (i gets none)
 //   CAST(a)          gy_for_a = CAST(gy, a.dtype)
 //   COPY(a)          gy_for_a = gy
 //   KERNEL           the rule runs on the kernel's source_uop
@@ -945,10 +954,79 @@ static int grad_scatter_maxmin(Term y, Term base, Term idx, Term src, Term g,
   return 1;
 }
 
-static char const *const GRAD_SCATTER_KIND_NAME[] = {
-  [SCATTER_SUM] = "sum", [SCATTER_PROD] = "prod", [SCATTER_MAX] = "amax",
-  [SCATTER_MIN] = "amin", [SCATTER_REPLACE] = "replace",
-};
+// The SCATTER PROD row: tinygrad's mask.where(src, 1).prod(-1).mul(self or
+// _inv_mask(self, 1)) (mixin/op.py:1128) through its MUL and REDUCE MUL rules
+// (mixin/gradient.py:14-18).  0 when an operand does not fit.
+static int grad_scatter_prod(Term y, Term base, Term idx, Term src, Term g,
+                             Term *g_base, Term *g_src) {
+  u32   dim = uop_scatter_dim(y);
+  u32   dt, one;
+  Shape bs, is;
+  if (!term_dtype_in(y, 0, &dt) || !term_shape_in(y, 0, &bs)
+      || !term_shape_in(idx, 0, &is) || !scatter_identity_bits(SCATTER_PROD, dt, &one)) {
+    return 0;
+  }
+  int  self = (int)uop_scatter_include_self(y);
+  Term ones = grad_full(dt, &bs, one);
+  Term m    = uop_scatter(ones, idx, src, dim, SCATTER_PROD, 1);
+  Term t    = self ? base
+            : uop_scatter(base, idx, grad_full(dt, &is, one), dim, SCATTER_REPLACE, 0);
+  if (m == 0 || t == 0) {
+    return 0;
+  }
+  Term g_t = uop_binary(UOP_MUL, g, m);
+  *g_base  = self ? g_t : grad_zero_written(g_t, idx, dim);
+  // A src at an invalid index reads as 1, as in tinygrad's one-hot product, so a
+  // zero or a NaN there reaches no quotient.
+  Term ix      = uop_cast(idx, DT_INT32);
+  Term valid   = uop_where(uop_binary(UOP_CMPLT, ix, uop_const(DT_INT32, 0)),
+                           uop_const(DT_BOOL, 0),
+                           uop_binary(UOP_CMPLT, ix, uop_const(DT_INT32, bs.dims[dim])));
+  Term x       = uop_where(valid, src, uop_const(dt, one));
+  Term is_zero = uop_binary(UOP_CMPEQ, x, uop_const(dt, 0));
+  Term safe    = uop_where(is_zero, uop_const(dt, one), x);
+  Term n_zero  = uop_scatter(grad_full(DT_INT32, &bs, 0), idx, uop_cast(is_zero, DT_INT32),
+                             dim, SCATTER_SUM, 1);
+  Term others  = uop_scatter(ones, idx, safe, dim, SCATTER_PROD, 1);
+  if (n_zero == 0 || others == 0) {
+    return 0;
+  }
+  Term at_zero = uop_where(uop_binary(UOP_CMPEQ, n_zero, uop_const(DT_INT32, 1)),
+                           others, uop_const(dt, 0));
+  Term gm = uop_gather(m, idx, dim);
+  Term gz = uop_gather(at_zero, idx, dim);
+  Term gg = uop_gather(uop_binary(UOP_MUL, g, t), idx, dim);
+  if (gm == 0 || gz == 0 || gg == 0 || *g_base == 0) {
+    return 0;
+  }
+  Term ratio = uop_binary(UOP_MUL, gm, uop_unary(UOP_RECIP, safe));
+  *g_src     = uop_binary(UOP_MUL, gg, uop_where(is_zero, gz, ratio));
+  return 1;
+}
+
+// g read where idx points, at the positions whose write along dim is the last,
+// which tinygrad's _masked_merge keeps (mixin/op.py:1170-1177), and 0 elsewhere:
+// a REPLACE scatter of each position's own coordinate names the last ones.
+static Term grad_scatter_last_write(Term g, Term idx, u32 dim) {
+  Shape gs, is;
+  u32   dt = DT_FP32;
+  if (!term_shape_in(g, 0, &gs) || !term_shape_in(idx, 0, &is)) {
+    return 0;
+  }
+  term_dtype_in(g, 0, &dt);
+  u32 line[MAX_DIM];
+  for (u32 d = 0; d < is.ndim; d++) {
+    line[d] = d == dim ? is.dims[d] : 1;
+  }
+  Term at   = nn_reshape(nn_arange(0, is.dims[dim], 1, DT_INT32), is.ndim, line).t;
+  at        = uop_expand(at, is.ndim, is.dims);
+  Term last = uop_scatter(grad_full(DT_INT32, &gs, 0), idx, at, dim, SCATTER_REPLACE, 0);
+  Term gg   = uop_gather(g, idx, dim);
+  if (last == 0 || gg == 0) {
+    return 0;
+  }
+  return uop_where(uop_binary(UOP_CMPEQ, uop_gather(last, idx, dim), at), gg, uop_const(dt, 0));
+}
 
 static Term grad_kernel_term_from_ten(Term ten) {
   Term tr = term_resolve(ten);
@@ -1262,17 +1340,9 @@ static Term interact_grad_dispatch(Term grad_term) {
     }
 
     // SUM differentiates tinygrad's mask.where(src, 0).sum(-1).add(self or
-    // _inv_mask(self, 0)) (mixin/op.py:1127).  PROD and REPLACE have no rule
-    // yet: they fire to zero and set the error slot.
+    // _inv_mask(self, 0)) (mixin/op.py:1127).
     case UOP_SCATTER: {
-      u32 kind = uop_scatter_kind(y);
-      if (kind != SCATTER_SUM && kind != SCATTER_MAX && kind != SCATTER_MIN) {
-        char msg[96];
-        snprintf(msg, sizeof msg, "grad: no gradient rule yet for a '%s' scatter",
-                 kind <= SCATTER_REPLACE ? GRAD_SCATTER_KIND_NAME[kind] : "?");
-        grad_err_set(msg);
-        return grad_zero_at(y);
-      }
+      u32  kind   = uop_scatter_kind(y);
       Term base   = uop_scatter_base(y);
       Term idx    = uop_scatter_idx(y);
       Term src    = uop_scatter_src(y);
@@ -1285,11 +1355,18 @@ static Term interact_grad_dispatch(Term grad_term) {
       if (g != 0 && kind == SCATTER_SUM) {
         g_src  = uop_gather(g, idx_fw, dim);
         g_base = uop_scatter_include_self(y) ? g : grad_zero_written(g, idx_fw, dim);
+      } else if (g != 0 && kind == SCATTER_REPLACE) {
+        g_src  = grad_scatter_last_write(g, idx_fw, dim);
+        g_base = grad_zero_written(g, idx_fw, dim);
       } else if (g != 0) {
-        u64 cb = grad_cell_alloc(base);
-        u64 cs = grad_cell_alloc(src);
-        if (!grad_scatter_maxmin(y, grad_fwd_inline(cb, base), idx_fw,
-                                 grad_fwd_inline(cs, src), g, &g_base, &g_src)) {
+        u64  cb   = grad_cell_alloc(base);
+        u64  cs   = grad_cell_alloc(src);
+        Term b_fw = grad_fwd_inline(cb, base);
+        Term s_fw = grad_fwd_inline(cs, src);
+        int  ok   = kind == SCATTER_PROD
+                  ? grad_scatter_prod(y, b_fw, idx_fw, s_fw, g, &g_base, &g_src)
+                  : grad_scatter_maxmin(y, b_fw, idx_fw, s_fw, g, &g_base, &g_src);
+        if (!ok) {
           g_src = 0;
         }
       }

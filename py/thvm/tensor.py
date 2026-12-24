@@ -1621,7 +1621,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def scatter(self, dim: int, index: "Tensor", src, reduce: "str | None" = None
                 ) -> "Tensor":
         """src written into self at `index` along `dim`, the last write winning (tinygrad
-        mixin/op.py:1136-1168); the reduce=None form has no gradient rule, so backward() raises."""
+        mixin/op.py:1136-1168)."""
         if reduce not in {None, "add", "multiply"}:
             raise TypeError(f"{reduce=} must be one of None, 'multiply', or 'add'")
         if isinstance(src, (int, float, bool)):
