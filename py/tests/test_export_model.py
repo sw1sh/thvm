@@ -97,6 +97,17 @@ class TestExportModel(unittest.TestCase):
         table = Tensor(np.random.default_rng(5).standard_normal((9, 4)).astype(np.float32)).realize()
         self.check(lambda i: table[i].sum(0), np.array([1, 7, 7, 0], np.int32))
 
+    def test_scatter_sum(self):
+        """A small net's outputs for a fixed number of symbols, summed by the role of each."""
+        r = np.random.default_rng(6)
+        w = Tensor(r.standard_normal((21, 16)).astype(np.float32)).realize()
+
+        def by_role(x, role):
+            out = (x @ w).relu()
+            return Tensor.zeros(4, 16).scatter_reduce(0, role.reshape(12, 1).expand(12, 16), out, "sum")
+        self.check(by_role, r.standard_normal((12, 21)).astype(np.float32),
+                   np.array([0, 3, 3, 1, 0, 0, 3, 1, 0, 3, 3, 0], np.int32))
+
     def test_state_is_refused(self):
         n = Tensor.zeros(3).contiguous().realize()
 
