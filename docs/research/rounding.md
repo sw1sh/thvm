@@ -183,21 +183,26 @@ its own. It uses four patterns:
 
 | Kernel | Shapes | Terms | Worst error, as a fraction of the bound |
 | --- | --- | --- | --- |
-| SUM of one row | 1 x n | 2 to 16 | 0.705 (absorb, 7 terms) |
-| SUM of one row | 1 x n | 100, 1000, 4096 | 0.514, 0.384, 0.638 (absorb) |
-| SUM split in two | 1 x n | 65,536 and 1,048,576 | 0.0017, 0.0025 (absorb) |
-| SUM over either axis | 64 x 1000, 1000 x 64, 3 x 70000 | 1000 to 70,000 | 0.486 (absorb, 64 x 1000) |
+| SUM of one row, in order | 1 x n | 2, 3, 7 | 0.705 (absorb, 7 terms) |
+| SUM of one row, in 16 parts | 1 x n | 16, 100, 1000, 4096 | 0.031, 0.040, 0.025, 0.040 |
+| the same, split in two | 1 x n | 65,536 and 1,048,576 | 0.00013, 0.00016 (absorb) |
+| SUM along the rows, in 16 parts | 64 x 1000, 3 x 70000 | 1000 and 70,000 | 0.030, 0.00012 (absorb) |
+| SUM down the columns, in order | 1000 x 64 | 1000 | 0.441 (absorb) |
 | matmul | 1 x 2 x 1 to 33 x 257 x 31 | 2 to 1024 | 0.380 (positive, 2 terms) |
 
-No output of the 72 cases exceeds its bound, and the results are the same
-with kernel opts off (`NOOPT=1`), in the UOp walker instead of the JIT
-(`THVM_CPU_JIT_WARMUP=1000000000`) and without BLAS
-(`THVM_CPU_BLAS_DISABLE=1`). Up to 4096 terms the absorbing sums come
-within a factor of three of the bound: their error grows with n, as the
-bound does. thvm splits
-a reduction of 32,768 terms or more in two, as tinygrad's `split_reduceop`
-does, and then most small terms are added to each other before the large
-one, so the error falls to a few thousandths of the bound.
+No output of the 72 cases exceeds its bound. The results are the same with
+kernel opts off (`NOOPT=1`) and in the UOp walker instead of the JIT
+(`THVM_CPU_JIT_WARMUP=1000000000`). Without BLAS (`THVM_CPU_BLAS_DISABLE=1`)
+the matmuls add in another order, and stay within the bound too. Added in
+order, the absorbing sums come within a factor of three of the bound: their
+error grows with n, as the bound does. A float32 sum of 16 or more elements
+that lie side by side is 16 partial sums ([cpu.md](../NN/cpu.md)). An element
+then passes through at most ceil(n/16) + 3 rounded additions, so by the same
+induction the sum is within gamma(ceil(n/16) + 3) A. The table measures
+every sum against gamma(n - 1) A, and these come to a few hundredths of it.
+thvm splits a reduction of 32,768 terms or more in two, as tinygrad's
+`split_reduceop` does, which shortens the longest path again: their error is
+below two ten-thousandths of the bound.
 
 ## What is trusted
 

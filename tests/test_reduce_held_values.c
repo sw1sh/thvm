@@ -1,7 +1,8 @@
 // In C, a reduce of exponentials read along its axis computes a run of values
 // into an array and folds the array after it (render_uop.c, RmuHeld).  The fold
-// keeps the order of the elements, so every kernel here equals the plain
-// ordered loop bit for bit, whichever opts split it.
+// keeps the order of the elements, so such a kernel equals the plain ordered
+// loop bit for bit, whichever opts split it.  A sum of 16 or more that no opt
+// splits adds in 16 parts instead (test_sum_parts.c).
 #include "../src/thvm.c"
 #include "tu_probes.h"
 #include "test.h"
@@ -66,6 +67,20 @@ static int run(Term root, Term out, Term in0, f32 *res, char *src, u32 cap) {
   return k != NULL;
 }
 
+// The sum of v[0..n) in 16 parts.
+static f32 parts_sum(f32 const *v, u32 n) {
+  f32 part[16] = {0};
+  for (u32 j = 0; j < n; j++) {
+    part[j % 16] += v[j];
+  }
+  for (u32 half = 8; half > 0; half /= 2) {
+    for (u32 j = 0; j < half; j++) {
+      part[j] += part[j + half];
+    }
+  }
+  return part[0];
+}
+
 typedef struct {
   char const *name;
   int  body, down, scaled;
@@ -87,7 +102,7 @@ int main(void) {
     { "sum/product",          2, 0, 0, REDUCE_SUM,  4, 16, 1 },
     { "max/split",            0, 0, 0, REDUCE_MAX,  0, 16, 1 },
     { "prod/four-rows",       0, 0, 0, REDUCE_PROD, 4, 4,  1 },
-    // 64 values are past the longest run, and 2 are under the shortest.
+    // 64 values add in 16 parts, and 2 are under the shortest run.
     { "sum/whole-axis",       0, 0, 0, REDUCE_SUM,  0, 0,  0 },
     { "sum/pairs",            0, 0, 0, REDUCE_SUM,  0, 2,  0 },
     // Down the columns a run gathers, and a load alone costs less than an array.
@@ -122,21 +137,25 @@ int main(void) {
     u32 wrong = 0;
     for (u32 i = 0; i < n; i++) {
       f32 acc = k->kind == REDUCE_SUM ? 0.0f : k->kind == REDUCE_PROD ? 1.0f : -INFINITY;
+      f32 vals[COLS];
       for (u32 j = 0; j < m; j++) {
-        f32 v = value_at(k->body, IN[k->down ? j * COLS + i : i * COLS + j]);
+        f32 v = vals[j] = value_at(k->body, IN[k->down ? j * COLS + i : i * COLS + j]);
         acc = k->kind == REDUCE_SUM ? acc + v : k->kind == REDUCE_PROD ? acc * v : acc < v ? v : acc;
       }
+      acc = k->kind == REDUCE_SUM && k->run == 0 && !k->down ? parts_sum(vals, m) : acc;
       acc = k->scaled ? acc * 0.5f : acc;
       wrong += memcmp(&acc, &res[i], sizeof acc) != 0;
     }
     CHECK_EQ(wrong, 0);
   }
-  // The heuristic unrolls such a reduce past one vector, others by 4.
+  // The heuristic unrolls such a reduce past one vector, others by 4, and no sum in
+  // parts.
   setenv("NOOPT", "0", 1);
-  struct { char const *name; int exp2; u32 cols, run; } picks[] = {
-    { "heuristic/exp2-by-16", 1, 128, 16 }, { "heuristic/exp2-by-8", 1, 40, 8 },
-    { "heuristic/exp2-by-4",  1, 36, 4 },   { "heuristic/exp2-in-full", 1, 24, 24 },
-    { "heuristic/plain-load", 0, 128, 4 },
+  struct { char const *name; u32 kind; int exp2; u32 cols, run; } picks[] = {
+    { "heuristic/exp2-by-16",   REDUCE_PROD, 1, 128, 16 }, { "heuristic/exp2-by-8", REDUCE_PROD, 1, 40, 8 },
+    { "heuristic/exp2-by-4",    REDUCE_PROD, 1, 36, 4 },   { "heuristic/exp2-in-full", REDUCE_PROD, 1, 24, 24 },
+    { "heuristic/plain-load",   REDUCE_PROD, 0, 128, 4 },  { "heuristic/short-sum", REDUCE_SUM, 1, 15, 15 },
+    { "heuristic/sum-in-parts", REDUCE_SUM, 1, 128, 0 },
   };
   for (u32 p = 0; p < sizeof picks / sizeof picks[0]; p++) {
     TEST_BEGIN(picks[p].name);
@@ -148,7 +167,7 @@ int main(void) {
     CPU_BACKEND.buf_write(TENS[tid].buf_id, (f32[ROWS * 128]){ 0 }, ROWS * picks[p].cols * sizeof(f32));
     Term x   = term_new(0, TAG_TEN, DT_FP32, tid);
     u32  ax[1] = { 1 }, first = KERNELS_NEXT, run = 0;
-    thvm_realize(uop_reduce_multi(REDUCE_SUM, 1, ax, picks[p].exp2 ? uop_unary(UOP_EXP2, x) : x));
+    thvm_realize(uop_reduce_multi(picks[p].kind, 1, ax, picks[p].exp2 ? uop_unary(UOP_EXP2, x) : x));
     CHECK_EQ(KERNELS_NEXT, first + 1);
     KernelEntry const *ke = &KERNELS[first];
     for (u32 o = 0; o < ke->schedule->n_applied; o++) {

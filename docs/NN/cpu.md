@@ -143,11 +143,12 @@ renderer.
   (via `cg_render_uop_kernel_c_root`, consumed by the CPU JIT) or
   Metal Shading Language (via `cg_render_uop_kernel_root`, consumed
   by the Metal tile JIT).
-  In C, a reduce of f32 exponentials read along its axis (the sum of a
-  softmax) computes a run of 4 to 32 values into an array per output
-  lane and folds the arrays in a second loop (`RmuHeld`). A float sum
-  folds in element order, which clang does not vectorize; apart from
-  it, the exponentials vectorize, and the result keeps its bits.
+  In C, a reduce of f32 exponentials read along its axis computes a run
+  of 4 to 32 values into an array per output lane and folds the arrays in
+  a second loop (`RmuHeld`): a product, or a sum of fewer than 16 (the
+  softmax over ten classes), as a longer sum adds in 16 parts (below). The
+  fold keeps the order of the elements, so clang does not vectorize it;
+  apart from it, the exponentials vectorize, and the result keeps its bits.
   A sum of f32 products of padded loads (a condition on the indices
   guards the load) adds each one with a fused multiply-add where the
   CPU has it (`THVM_MAC`), and so does the walker. Such loads stay
@@ -178,6 +179,24 @@ renderer.
   tinygrad has no such form. A kernel in rows takes no hand-coded opts
   (`rmu_store_row` decides); rows under 8 or over 16384 elements, other
   dtypes and split axes keep the other forms.
+  A float32 sum of 16 or more elements that lie side by side, and that no
+  row kernel takes, is 16 partial sums (`rmu_sums_in_parts`). In one
+  running sum every addition waits for the one before, and clang may not
+  reorder them. Here element i along the innermost reduce axis goes to
+  partial sum i % 16, whatever the outer reduce axes, and at the end the
+  upper half is added to the lower, 8, 4, 2 and 1 at a time. The walker adds
+  in the same order, so the two still agree bit for bit; the result differs
+  from the running sum's in the last bits and has a smaller error bound
+  ([rounding.md](../research/rounding.md)). Each output takes a loop of its
+  own, marked `THVM_PARTS_LOOP`: one 16-wide vector pass, not unrolled.
+  Without the mark clang -O3 copies the loop out 16 times and packs the
+  copies badly (92 ms for a padded 3x3 weight gradient, 18 with it). Such a
+  kernel takes one UPCAST, of an axis no condition reads, and no UNROLL.
+  A training step of padded 3x3 convolutions of 64 channels takes 113 ms,
+  314 before, and the sum of a million elements 0.03 ms, 0.47 before.
+  tinygrad has no such form either. A maximum, another dtype, an element
+  that is not next to the one before, a LOG2 or SIN call and a split
+  reduce axis keep the running value.
   A load under its padding's condition does not test it again: where the
   condition of a select holds, an index that is valid under the same one
   prints as its value (`rmu_is_given`), as tinygrad's `gated_given_valid`

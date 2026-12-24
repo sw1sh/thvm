@@ -68,6 +68,12 @@ typedef struct {
   u32   split_aid  [UWALK_MAX_RANGES];
   Term  split_owner[UWALK_MAX_RANGES];
   u32   n_split;
+  // The store's reduces met so far, and whether each sums in parts, as the
+  // renderer does where it does not run the store in rows.
+  Term  part_red [UWALK_MAX_REDUCES];
+  u8    has_parts[UWALK_MAX_REDUCES];
+  u32   n_part_reds;
+  Term  store;
   // Per input slot, on the heap so any input count fits.
   Term  *in_terms;
   void **in_ptrs;
@@ -1237,6 +1243,30 @@ static int uwalk_odometer_next(UWalkCtx *c, u32 slot0, u32 const *extents,
   return 0;
 }
 
+// 1 if the compiled kernel sums `red` in parts (rmu_emit_one_reduce_lb).
+static int uwalk_sums_in_parts(UWalkCtx *c, Term red) {
+  for (u32 i = 0; i < c->n_part_reds; i++) {
+    if (c->part_red[i] == red) {
+      return c->has_parts[i];
+    }
+  }
+  RmuRow row;
+  int    yes = rmu_sums_in_parts(red) && !rmu_store_row(c->store, &row);
+  Term   ranges[UWALK_MAX_RANGES];
+  u32    n = 0;
+  if (yes) {
+    uwalk_collect_ranges(uop_reduce_src(red), ranges, &n);
+  }
+  for (u32 i = 0; i < n && yes; i++) {
+    yes = !uwalk_reduce_folds_split(c, red, uop_range_axis_id(ranges[i]), ranges, n);
+  }
+  if (c->n_part_reds < UWALK_MAX_REDUCES) {
+    c->part_red [c->n_part_reds]   = red;
+    c->has_parts[c->n_part_reds++] = (u8)yes;
+  }
+  return yes;
+}
+
 // A REDUCE and its chain of same-kind REDUCE shells run as one odometer over
 // all their axes (tinygrad schedule/indexing.py:94), not a walk per shell.
 
@@ -1258,7 +1288,7 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
   while (term_tag(cur) == TAG_UOP && term_ext(cur) == UOP_REDUCE
          && chain_len < UWALK_MAX_RANGES) {
     u32 ckind = uop_reduce_kind(cur);
-    if (ckind != kind) break;
+    if (ckind != kind || (cur != red && uwalk_sums_in_parts(c, cur))) break;
     u32 cn = uop_reduce_n_axes(cur);
     Term csrc = uop_reduce_src(cur);
     Term src_ranges[UWALK_MAX_RANGES];
@@ -1342,18 +1372,30 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
   u32    adt = uwalk_term_dtype(c, red);
   u32    sdt = (kind == REDUCE_MAX) ? DT_FP64 : uwalk_dtype_promote(adt, bdt);
   double acc = identity.f;
+  double part[RMU_PARTS] = {0};
+  u32    last  = slot0 + chain_len - 1;
+  int    parts = uwalk_sums_in_parts(c, red);
   int    mac = bdt == DT_FP32 && rmu_is_f32_mac(kind, adt, body) && cpu_jit_fma();   // THVM_MAC
   do {
+    double *to = parts ? &part[c->iter[last] % RMU_PARTS] : &acc;
     if (mac) {
       f32 a = (f32)uwalk_cast_float(c, heap_read(term_val(body) + 0), DT_FP32);
       f32 b = (f32)uwalk_cast_float(c, heap_read(term_val(body) + 1), DT_FP32);
-      acc   = fmaf(a, b, (f32)acc);
+      *to   = fmaf(a, b, (f32)*to);
       continue;
     }
     double v = uwalk_convert_float(c, body, bdt, sdt);
-    acc = uwalk_round(adt, (kind == REDUCE_MAX)  ? ((v > acc) ? v : acc)
-                         : (kind == REDUCE_PROD) ? acc * v : acc + v);
+    *to = uwalk_round(adt, (kind == REDUCE_MAX)  ? ((v > *to) ? v : *to)
+                         : (kind == REDUCE_PROD) ? *to * v : *to + v);
   } while (!c->bad && uwalk_odometer_next(c, slot0, extents, chain_len));
+  for (u32 half = RMU_PARTS / 2; parts && half > 0; half /= 2) {
+    for (u32 i = 0; i < half; i++) {
+      part[i] = uwalk_round(adt, part[i] + part[i + half]);
+    }
+  }
+  if (parts) {
+    acc = part[0];
+  }
   c->n_ranges -= chain_len;
   UWalkRed r = { acc, 0, 0 };
   return r;
@@ -1526,6 +1568,8 @@ static int uwalk_emit_store(UWalkCtx *c, Term store) {
   }
   // Split-inner axes are iterated inside their owning reduce.
   uwalk_split_axes_init(c, store_addr, value_for_emit);
+  c->store       = store;
+  c->n_part_reds = 0;
   for (u32 i = 0; i < c->n_split; i++) {
     reduce_axes[n_reduce_axes++] = c->split_aid[i];
   }

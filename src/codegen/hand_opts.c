@@ -98,6 +98,26 @@ static int hand_opt_reduce_holds(Term root, u32 aid) {
   return owner != 0 && rmu_reduce_holds(uop_reduce_src(owner), aid);
 }
 
+// 1 if the C renderer adds a sum of `root` in parts.
+static int hand_opt_sums_in_parts(Term root) {
+  if (term_tag(root) != TAG_UOP || term_ext(root) != UOP_STORE) return 0;
+  RmuReduces r   = {0};
+  int        yes = 0;
+  rmu_collect_reduces(heap_read(term_val(root) + 2), &r);
+  for (u32 i = 0; i < r.n && !yes; i++) {
+    yes = rmu_sums_in_parts(r.at[i]);
+  }
+  free(r.at);
+  return yes;
+}
+
+static int hand_opt_has_axis(u32 const *ids, u32 n, u32 aid) {
+  for (u32 i = 0; i < n; i++) {
+    if (ids[i] == aid) return 1;
+  }
+  return 0;
+}
+
 // len(k.axes_of(*types)) (postrange.py:90).
 static u32 hand_opt_axes_of_n(HandOptAxes const *ax, u8 const *types, u32 n_types) {
   u32 n = 0;
@@ -409,6 +429,10 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
     return 0;
   }
 
+  // Not in tinygrad: a kernel that sums in parts takes one UPCAST, of an axis no
+  // condition reads, and no UNROLL: its reduce loops are vectors already.
+  int parts = on_cpu && hand_opt_sums_in_parts(ke->cached_lift.store_root);
+
   u32 n_applied = 0;
   HandOptAxes  ax;
   HandOptAddrs addrs;
@@ -581,7 +605,7 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
   // as Tensor.stack and an equal-size cat leave, UPCASTs fully, so each lane's
   // gate folds; leading axes first, at most 7 * 7 lanes.  CPU only until a GPU
   // run checks it.
-  if (on_cpu && hand_opt_snapshot_axes(ke, &ax)) {
+  if (on_cpu && !parts && hand_opt_snapshot_axes(ke, &ax)) {
     u32 gates[64];
     u32 n_gates = hand_opt_where_gate_axes(ke->cached_lift.store_root, gates, 64);
     u32 dims[MAX_AXES];
@@ -619,7 +643,9 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
       if (!hand_opt_snapshot_axes(ke, &ax)) break;
       u64 olp = hand_opt_output_loop_product(&ax);
       u64 us  = hand_opt_upcast_size(&ax);
-      if (olp < 1024 || us >= 32) break;
+      if (olp < 1024 || us >= (parts ? 2 : 32)) break;
+      u32 gates[64];
+      u32 n_gates = parts ? hand_opt_where_gate_axes(ke->cached_lift.store_root, gates, 64) : 0;
       int reduce_heavy = (occ_min_grid > 0) && hand_opt_is_reduce_heavy(&ax);
 
       // The stride test looks axes up by axis_id, not slot.
@@ -643,7 +669,7 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
         for (u32 i = 0; i < n_upcasted_set; i++) {
           if (upcasted_set[i] == axis) { already = 1; break; }
         }
-        if (already) continue;
+        if (already || hand_opt_has_axis(gates, n_gates, ax.axis_id[axis])) continue;
         if (ax.extent[axis] % 3 != 0 && ax.extent[axis] % 4 != 0) continue;
         u32 num, sum;
         if (!hand_opt_upcast_buf_stride(&addrs, ax.axis_id[axis], uu_aids, n_uu,
@@ -685,7 +711,7 @@ fn u32 kernel_hand_coded_opts(struct KernelEntry *ke) {
   // Unroll the last reduce axis (heuristic.py:140-154): fully when its extent is
   // <= 32, a second one too when both are <= 3, else by 4.  Not on CUDA, where
   // UNROLL on top of UPCAST makes nvrtc spill.
-  if (!hand_opt_kernel_is_cuda(ke)) {
+  if (!parts && !hand_opt_kernel_is_cuda(ke)) {
     if (hand_opt_snapshot_axes(ke, &ax)) {
       u32 unr[MAX_AXES];
       u32 n_unr = hand_opt_unrollable_dims(&ax, ke->cached_lift.store_root, unr);

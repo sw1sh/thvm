@@ -1954,6 +1954,16 @@ static int rmu_is_f32_mac(u32 kind, u32 dt, Term src) {
   "#define THVM_MAC(a, b, c) ((c) + (a) * (b))\n" \
   "#endif\n#endif\n"
 
+// Goes before the loop over the 16 parts.  Left alone, clang -O3 unrolls it whole and
+// packs the copies badly: a padded 3x3 weight gradient takes 92 ms, 18 with this.
+#define THVM_PARTS_LOOP_SRC \
+  "#ifndef THVM_PARTS_LOOP\n" \
+  "#ifdef __clang__\n" \
+  "#define THVM_PARTS_LOOP _Pragma(\"clang loop vectorize_width(16) interleave_count(1) unroll(disable)\")\n" \
+  "#else\n" \
+  "#define THVM_PARTS_LOOP\n" \
+  "#endif\n#endif\n"
+
 // `<acc> = combine(acc, src);` for the REDUCE kind, src read from `held` when
 // that names its value, a product fused when `mac`.  A MAX in C compares, as
 // tinygrad lowers MAX without a native op (codegen/decomp/op.py:84); a bool
@@ -3617,10 +3627,10 @@ static int rmu_reduce_holds(Term src, u32 aid) {
          && rmu_vectorizes_exp2(src, aid, &has_exp2, 0) && has_exp2;
 }
 
-// A float sum folds in element order, which clang does not vectorize, and the
-// exponentials it folds then stay scalar too.  So in C the innermost loop of
-// such a reduce computes its values into one array per lane, and a second loop
-// over the same range folds them, in the same order.
+// A float reduce that is no sum in parts (rmu_sums_in_parts) folds in element order,
+// which clang does not vectorize, and the exponentials it folds then stay scalar too.
+// So in C the innermost loop of such a reduce computes its values into one array per
+// lane, and a second loop over the same range folds them, in the same order.
 typedef struct {
   Term range;     // the innermost loop's RANGE, 0 when values fold where computed
   u32  axis;      // the accumulators' axis: `_vals<axis>_<lane>[]`
@@ -4051,6 +4061,8 @@ static void rmu_reduce_full_unroll(Term const *ranges, u32 const *kinds, u32 con
   }
 }
 
+static int rmu_sums_in_parts(Term red);
+
 static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   if (term_tag(store) != TAG_UOP || term_ext(store) != UOP_STORE) return 0;
   u64 sloc = term_val(store);
@@ -4071,6 +4083,8 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   // Nested reduces, REDUCE(REDUCE(...)) included, take rmu_emit_store, which
   // nests each reduce inside the one whose axis its body reads.
   if (rmu_term_has_reduce(red_src, 0)) return 0;
+  // So does a sum in parts, which has loops of its own.
+  if (RMU_TARGET == CG_TARGET_C && rmu_sums_in_parts(value)) return 0;
   // The reduce axes open as nested loops in REDUCE.src[1:] order.
   u32  red_kind   = uop_reduce_kind(value);
   u32  red_dt     = rmu_dtype_of(value);
@@ -4980,6 +4994,144 @@ static Term rmu_reduce_gate(Term body, Term red) {
   return gate;
 }
 
+// The step `t` takes along axis `aid` where its coordinates are valid.
+static int rmu_valid_step(Term t, u32 aid, i64 *step) {
+  if (term_tag(t) == TAG_UOP) {
+    u64 loc = term_val(t);
+    i64 a, b;
+    switch (term_ext(t)) {
+      case UOP_IWHERE:
+        if (uop_is_invalid(heap_read(loc + 2))) return rmu_valid_step(heap_read(loc + 1), aid, step);
+        break;
+      case UOP_IADD: case UOP_ISUB:
+        if (!rmu_valid_step(heap_read(loc + 0), aid, &a) || !rmu_valid_step(heap_read(loc + 1), aid, &b)) {
+          return 0;
+        }
+        *step = term_ext(t) == UOP_IADD ? a + b : a - b;
+        return 1;
+      case UOP_IMUL:
+        if (rmu_const_int(heap_read(loc + 1), &b) && rmu_valid_step(heap_read(loc + 0), aid, &a)) {
+          *step = a * b;
+          return 1;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  return rmu_axis_affine_coeff(t, aid, step);
+}
+
+// Sums in parts (not in tinygrad).  Every addition to a running float sum waits for
+// the one before, and clang may not reorder them.  So a SUM of float32 values that
+// reads consecutive elements along its innermost axis is 16 partial sums there:
+// element i goes to number i % 16, whatever the other axes, and at the end the upper
+// half is added to the lower, 8, 4, 2 and 1 at a time.  The CPU walker does the same.
+#define RMU_PARTS 16u
+#define RMU_PARTS_LANES 32u   // the most UPCAST lanes a store has
+
+static int rmu_reduce_has_parts(Term red) {
+  if (term_tag(red) != TAG_UOP || term_ext(red) != UOP_REDUCE || !uop_reduce_is_ranged(red)
+      || uop_reduce_kind(red) != REDUCE_SUM || uop_reduce_n_axes(red) == 0) {
+    return 0;
+  }
+  Term src   = uop_reduce_src(red);
+  Term range = uop_reduce_range(red, uop_reduce_n_axes(red) - 1);
+  u32  aid   = uop_range_axis_id(range), ext = uop_range_extent(range);
+  if (kvar_extent_is_var(ext) || ext < RMU_PARTS || rmu_dtype_of(red) != DT_FP32
+      || rmu_dtype_of(src) != DT_FP32 || rmu_term_has_reduce(src, 0)) {
+    return 0;
+  }
+  UOpWalk w  = {0};
+  int     ok = 1, runs = 0;
+  Term    t;
+  uop_walk_push(&w, src);
+  while (ok && (t = uop_walk_pop(&w)) != 0) {
+    u32 op = term_ext(t);
+    if (op == UOP_INDEX_E) {
+      i64 s = 0;
+      ok    = rmu_valid_step(heap_read(term_val(t) + 1), aid, &s) && (s == 0 || s == 1);
+      runs |= s == 1;
+      continue;
+    }
+    // Calls stay scalar; C renders a float32 EXP2 inline.
+    ok = op != UOP_LOG2 && op != UOP_SIN && (op != UOP_EXP2 || rmu_dtype_of(t) == DT_FP32);
+    for (u32 i = 0, n = rmu_walk_arity(op); i < n; i++) {
+      uop_walk_push(&w, heap_read(term_val(t) + i));
+    }
+  }
+  uop_walk_free(&w);
+  return ok && runs;
+}
+
+// The walker and hand_opts ask before a target is set, and an index's type
+// depends on it.
+static int rmu_sums_in_parts(Term red) {
+  cg_target was = RMU_TARGET;
+  RMU_TARGET    = CG_TARGET_C;
+  int ok        = rmu_reduce_has_parts(red);
+  RMU_TARGET    = was;
+  return ok;
+}
+
+// Lane `k` of `red`, whose value is `src`, along its innermost axis: the blocks of 16
+// elements, then the rest.
+static void rmu_emit_part_loops(Term red, Term src, u32 k, FILE *fp, u32 depth) {
+  Term range  = uop_reduce_range(red, uop_reduce_n_axes(red) - 1);
+  u32  aid    = uop_range_axis_id(range), ext = uop_range_extent(range);
+  u32  blocks = ext / RMU_PARTS, rest = ext % RMU_PARTS;
+  int  mac    = rmu_is_f32_mac(REDUCE_SUM, DT_FP32, uop_reduce_src(red));
+  for (u32 pass = 0; pass < (rest != 0 ? 2u : 1u); pass++) {
+    u32 d = depth;
+    if (pass == 0) {
+      rmu_indent(fp, d++);
+      fprintf(fp, "for (uint _b = 0; _b < %u; _b++) {\n", blocks);
+      rmu_indent(fp, d);
+      fputs("THVM_PARTS_LOOP\n", fp);
+    }
+    rmu_indent(fp, d++);
+    fprintf(fp, "for (uint _i = 0; _i < %u; _i++) {\n", pass == 0 ? RMU_PARTS : rest);
+    rmu_indent(fp, d);
+    if (pass == 0) fprintf(fp, "uint a%u = _b * %u + _i;\n", aid, RMU_PARTS);
+    else           fprintf(fp, "uint a%u = %u + _i;\n", aid, blocks * RMU_PARTS);
+    char part[48];
+    snprintf(part, sizeof part, "_part%u_%u[_i]", uop_reduce_axis(red, 0), k);
+    rmu_indent(fp, d);
+    rmu_emit_reduce_combine(part, REDUCE_SUM, DT_FP32, src, NULL, mac, fp);
+    rmu_emit_closes(fp, d, depth);
+  }
+}
+
+// Computes the lanes of `red`, whose values are src[], into `<acc_name>_<k>`, or
+// one into `acc_name`.
+static void rmu_emit_parts(Term red, Term const *src, u32 n_lanes, char const *acc_name,
+                           FILE *fp, u32 depth) {
+  u32 n_axes = uop_reduce_n_axes(red), name = uop_reduce_axis(red, 0), d = depth;
+  for (u32 k = 0; k < n_lanes; k++) {
+    rmu_indent(fp, depth);
+    fprintf(fp, "float _part%u_%u[%u] = {0};\n", name, k, RMU_PARTS);
+  }
+  for (u32 i = 0; i + 1 < n_axes; i++) {
+    rmu_emit_range_open(uop_reduce_range(red, i), fp, d++, RMU_NO_OPT);
+  }
+  // A loop for each lane: clang vectorizes one with several masked loads poorly.
+  for (u32 k = 0; k < n_lanes; k++) {
+    rmu_emit_part_loops(red, src[k], k, fp, d);
+  }
+  rmu_emit_closes(fp, d, depth);
+  for (u32 k = 0; k < n_lanes; k++) {
+    for (u32 half = RMU_PARTS / 2; half > 0; half /= 2) {
+      rmu_indent(fp, depth);
+      fprintf(fp, "for (uint _i = 0; _i < %u; _i++) { _part%u_%u[_i] += _part%u_%u[_i + %u]; }\n",
+              half, name, k, name, k, half);
+    }
+    rmu_indent(fp, depth);
+    fputs(acc_name, fp);
+    if (n_lanes > 1) fprintf(fp, "_%u", k);
+    fprintf(fp, " = _part%u_%u[0];\n", name, k);
+  }
+}
+
 // Emit reduce `red` at emit_depth; each reduce whose parent_idx is self_idx
 // (its body uses this reduce's axes) nests inside its loops, as tinygrad nests
 // ranges (uop/ops.py:470-499, codegen/late/linearizer.py:53-85).
@@ -5070,6 +5222,14 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
     decomp_ranges [n_decomp]   = r_ranges[j];
     decomp_factors[n_decomp]   = r_factors[j];
     n_decomp++;
+  }
+  if (RMU_TARGET == CG_TARGET_C && n_decomp == 0 && n_lanes <= RMU_PARTS_LANES && rmu_sums_in_parts(red)) {
+    Term             lanes[RMU_PARTS_LANES] = { r_src };
+    RmuConvMSubstCtx cx = {0};
+    for (u32 k = 0; n_lanes > 1 && k < n_lanes; k++) lanes[k] = rmu_lane_subst(r_src, lb, k, &cx);
+    rmu_emit_parts(red, lanes, n_lanes, acc_name, fp, emit_depth);
+    if (gate != 0) rmu_emit_closes(fp, emit_depth, emit_depth - 1);
+    return;
   }
   RmuHeld held = rmu_held_of(n_decomp > 0 ? decomp_ranges[n_decomp - 1] : axis_ranges[r_n_axes - 1],
                              r_src, r_kind, r_dt, r_axis, n_lanes);
@@ -5876,6 +6036,7 @@ fn void cg_render_uop_kernel_c(Term root, const char *kernel_name,
   fputs("typedef float float4 __attribute__((vector_size(16),"
         "aligned(4)));\n", fp);
   fputs(THVM_MAC_SRC, fp);
+  fputs(THVM_PARTS_LOOP_SRC, fp);
   // Guarded: several kernels can share one source file.
   fputs("#ifndef THVM_XEXP2F\n#define THVM_XEXP2F\n", fp);
   fputs(THVM_XEXP2F_SRC, fp);
@@ -6008,6 +6169,7 @@ fn void cg_render_uop_kernel_c_root(Term root, const char *kernel_name,
   fputs("typedef float float4 __attribute__((vector_size(16),"
         "aligned(4)));\n", fp);
   fputs(THVM_MAC_SRC, fp);
+  fputs(THVM_PARTS_LOOP_SRC, fp);
   // Guarded: several kernels can share one source file.
   fputs("#ifndef THVM_XEXP2F\n#define THVM_XEXP2F\n", fp);
   fputs(THVM_XEXP2F_SRC, fp);

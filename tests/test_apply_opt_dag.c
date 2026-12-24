@@ -614,8 +614,9 @@ static void test_hand_opts_unroll_skips_orphan_reduce_axis(void) {
 // excludes idx itself (uop/ops.py:265-268), so a 1-D output whose address is
 // the bare range reads as strideless there: a row sum out[m] = sum_k x[m*64+k]
 // takes "more upcast axis" UPCAST 4 on m (heuristic.py:114-137), then UNROLL 4
-// on k, as tinygrad's r_1024_4_1024_4.
-static void test_hand_opts_upcasts_bare_output_range(void) {
+// on k, as tinygrad's r_1024_4_1024_4.  On the CPU a float32 SUM adds in 16 parts
+// and leaves k whole.
+static void test_hand_opts_upcasts_bare_output_range(u32 kind) {
   unsetenv("NOOPT");
   setenv("HAND_CODED_OPTS", "1", 1);
   u32 dimsX[1] = { 1024 * 64 };
@@ -626,7 +627,7 @@ static void test_hand_opts_upcasts_bare_output_range(void) {
   Term r_k = uop_range(1, KAX_REDUCE, 64);
   Term addr = uop_int_binary(UOP_IADD,
                              uop_int_binary(UOP_IMUL, r_m, uop_const(DT_INT32, 64)), r_k);
-  Term root = uop_store(O, r_m, kernel_reduce(REDUCE_SUM, 1, uop_index_e(X, addr)));
+  Term root = uop_store(O, r_m, kernel_reduce(kind, 1, uop_index_e(X, addr)));
 
   u32 kid = kernel_alloc();
   KernelEntry *ke = &KERNELS[kid];
@@ -647,7 +648,7 @@ static void test_hand_opts_upcasts_bare_output_range(void) {
     if (types[i] == KAX_UNROLL && exts[i] == 4) unroll++;
   }
   CHECK_EQ(upcast, 1);
-  CHECK_EQ(unroll, 1);
+  CHECK_EQ(unroll, kind == REDUCE_SUM ? 0 : 1);
 }
 
 // An axis counts as used by an address whatever the arithmetic around it, as
@@ -901,8 +902,10 @@ int main(void) {
                                                     test_apply_group_reduce_over_wide_nested_unroll();
   TEST_BEGIN("hand_opts_unroll_skips_orphan_reduce_axis");
                                                     test_hand_opts_unroll_skips_orphan_reduce_axis();
-  TEST_BEGIN("hand_opts_upcasts_bare_output_range");
-                                                    test_hand_opts_upcasts_bare_output_range();
+  TEST_BEGIN("hand_opts_upcasts_bare_output_range/sum");
+                                                    test_hand_opts_upcasts_bare_output_range(REDUCE_SUM);
+  TEST_BEGIN("hand_opts_upcasts_bare_output_range/max");
+                                                    test_hand_opts_upcasts_bare_output_range(REDUCE_MAX);
   TEST_BEGIN("hand_opts_upcasts_beside_a_mod");    test_hand_opts_upcasts_beside_a_mod();
   TEST_BEGIN("hand_opts_upcasts_masked_axis");     test_hand_opts_upcasts_masked_axis();
   TEST_BEGIN("apply_swap_axes");                   test_apply_swap_axes();
