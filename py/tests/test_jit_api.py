@@ -6,16 +6,18 @@ reads too) but CAPTURING=0 keeps a realize out of the capture, and prune=True ru
 no input once.  A view of a realized buffer is an input as it stands: the capture reads its base
 through the view, and a later call's other view raises JitError.  A pruned op's output is read through a copy, as a
 later intermediate may take its arena slot.  A jit returning one of its inputs returns, on a replay,
-that call's tensor, where it returned the capture call's stale one.
+that call's tensor, where it returned the capture call's stale one.  Only the inputs not in a buffer
+yet are realized.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_jit_api.py -q
 """
 import unittest
+from unittest import mock
 
 import numpy as np
 
 import helpers  # noqa: F401
-from thvm import Context, Tensor, TinyJit, dtypes
+from thvm import Context, Tensor, TinyJit, dtypes, tensor
 from thvm.engine.jit import JitError
 
 
@@ -114,6 +116,29 @@ class TestJitApi(unittest.TestCase):
             base = (Tensor.arange(20).float().reshape(4, 5) * (i + 1)).realize()
             np.testing.assert_array_equal(inc(base[:, 1:3]).numpy(), base.numpy()[:, 1:3] + 1)
         self.assertEqual(ops(inc), 1)
+
+    def test_realizes_only_lazy_inputs(self):
+        # A pass over inputs already in buffers cost every replay of two or more 0.17 ms.
+        @TinyJit
+        def f(a, b, c):
+            return (a + b * c).realize()
+
+        def args(i):
+            return Tensor([i, 1.0]).realize(), Tensor([[2.0, i], [3.0, 4.0]]).realize()[0], Tensor([5.0, i]).realize()
+
+        for i in range(4):
+            a, b, c = args(float(i))
+            with mock.patch("thvm.tensor._realize_now", wraps=tensor._realize_now) as realize:
+                got = f(a, b, c)
+            if i > 1:
+                realize.assert_not_called()
+            np.testing.assert_array_equal(got.numpy(), [i + 10, 1 + i * i])
+        a, b, c = args(7.0)
+        with mock.patch("thvm.tensor._realize_now", wraps=tensor._realize_now) as realize:
+            got = f(a * 2, b, c)
+        self.assertEqual(realize.call_count, 1)
+        self.assertEqual(len(realize.call_args.args), 1)
+        np.testing.assert_array_equal(got.numpy(), [24, 51])
 
     def test_jit_inside_jit(self):
         @TinyJit

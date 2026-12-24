@@ -77,8 +77,8 @@ def _check_no_non_tensor_return(ret):
 
 
 def _prepare_jit_inputs(args, kwargs):
-    """tinygrad's _prepare_jit_inputs (engine/jit.py:82-100): the Tensor arguments, positional then
-    by keyword, then those one container deep, realized unless a view of a realized buffer; their
+    """tinygrad's _prepare_jit_inputs (engine/jit.py:84-102): the Tensor arguments, positional then
+    by keyword, then those one container deep, realized unless in a buffer or a view of one; their
     buf_ids, their names, and per input the (shape, dtype, views) a replay must match, as a capture
     bakes in each input's view.  Also the tensors themselves."""
     from .tensor import Tensor, _TH, _realize_now
@@ -88,7 +88,7 @@ def _prepare_jit_inputs(args, kwargs):
         it = x if isinstance(x, (tuple, list)) else x.values() if isinstance(x, dict) else []
         tensors += [t for t in it if t.__class__ is Tensor and not any(t is y for y in tensors)]
     views = [_TH.view_chain(t.term) for t in tensors]
-    if lazy := [t for t, v in zip(tensors, views) if v is None]:
+    if lazy := [t for t, v in zip(tensors, views) if v is None and _TH.ten_get_buf_id(t.term) == 0]:
         _realize_now(*lazy, share=True)
     bases = [v[0] if v else t.term for t, v in zip(tensors, views)]
     ids = [_TH.ten_get_buf_id(b) for b in bases]
