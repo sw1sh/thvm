@@ -2257,13 +2257,37 @@ VerificationTest[
         Export[path["src"], StringJoin[(# <> ", file('in.p')).\n")& /@ lines, steps,
             "cnf(contradiction_0, plain, $false, inference(trivial_inequality_removal, ",
             "[status(thm)], [g0_6])).\n"], "Text"];
-        result = TShortenProof[File[path["src"]], File[path["out"]]];
-        again = TShortenProof[File[path["out"]], File[path["replayed"]]];
+        result = TShortenProof[File[path["src"]], File[path["out"]], TimeConstraint -> 0];
+        again = TShortenProof[File[path["out"]], File[path["replayed"]], TimeConstraint -> 0];
         DeleteDirectory[dir, DeleteContents -> True];
         {result["Before"], result["After"], again["After"]}
     ],
     {6, 4, 4},
     TestID -> "ATPShorten/mine-nested-rewrites-in-file-proof"
+]
+
+VerificationTest[
+    Module[{dir = CreateDirectory[], path, lines, steps, result, again},
+        path[name_] := FileNameJoin[{dir, name}];
+        lines = {"cnf(t0, axiom, b = a", "cnf(t1, axiom, g(c) = f(b)",
+            "cnf(t2, axiom, d = c", "cnf(goal_0, negated_conjecture, h(f(a),f(a)) != h(g(d),g(d))"};
+        Export[path["in.p"], StringJoin[(# <> ").\n")& /@ lines], "Text"];
+        steps = Table[StringJoin["cnf(g0_", ToString[i], ", plain, h(",
+            {"f(b),f(a)", "g(c),f(a)", "g(d),f(a)", "g(d),f(b)", "g(d),g(c)",
+                "g(d),g(d)"}[[i]],
+            ") != h(g(d),g(d)), inference(rw, [status(thm)], [",
+            If[i === 1, "goal_0", "g0_" <> ToString[i - 1]], ", t",
+            ToString[Mod[i - 1, 3]], "])).\n"], {i, 6}];
+        Export[path["src"], StringJoin[(# <> ", file('in.p')).\n")& /@ lines, steps,
+            "cnf(contradiction_0, plain, $false, inference(trivial_inequality_removal, ",
+            "[status(thm)], [g0_6])).\n"], "Text"];
+        result = TShortenProof[File[path["src"]], File[path["out"]]];
+        again = TShortenProof[File[path["out"]], File[path["replayed"]]];
+        DeleteDirectory[dir, DeleteContents -> True];
+        {result["Before"], result["After"], again["After"]}
+    ],
+    {6, 3, 3},
+    TestID -> "ATPShorten/mine-nested-rewrites-in-file-proof-by-prover"
 ]
 
 VerificationTest[
@@ -2912,7 +2936,7 @@ VerificationTest[
         With[{files = Sort[FileNameTake /@ FileNames["*", dir]]},
             DeleteDirectory[dir, DeleteContents -> True];
             {disabled["After"], result["After"], StringCount[text, "file('in.p')"],
-                problem["After"], StringContainsQ[checked, "file('./in.p')"], files}
+                problem["After"], StringContainsQ[checked, "file('./in.p'"], files}
         ]
     ],
     {6, 4, 11, 4, True, {"in.p", "native", "off", "out", "src"}},
@@ -3604,9 +3628,27 @@ VerificationTest[
 
 VerificationTest[
     shortenTraceFixture[{"p", "h(a,a)", "h(b,a)", "h(c,a)", "h(c,b)", "h(c,c)", "q"},
-        {}, 3, {"p = h(a,a)", "a = b", "b = c", "a = b", "b = c", "h(c,c) = q"}],
+        {}, 3, {"p = h(a,a)", "a = b", "b = c", "a = b", "b = c", "h(c,c) = q"},
+        TimeConstraint -> 0],
     {6, 5},
     TestID -> "ATPShorten/mine-repeated-work-absent-from-goal"
+]
+
+VerificationTest[
+    shortenTraceFixture[{"p", "h(a,a)", "h(b,a)", "h(c,a)", "h(c,b)", "h(c,c)", "q"},
+        {}, 3, {"p = h(a,a)", "a = b", "b = c", "a = b", "b = c", "h(c,c) = q"}],
+    {6, 4},
+    TestID -> "ATPShorten/mine-repeated-work-absent-from-goal-by-prover"
+]
+
+VerificationTest[
+    shortenTraceFixture[{"p", "h(f(a),f(b))", "h(g(a),f(b))", "h(k(a),f(b))",
+        "h(k(a),g(b))", "h(k(a),k(b))", "q"}, {}, 3,
+        {"p = h(f(a),f(b))", "f(X) = g(X)", "g(X) = k(X)",
+            "g(Y) = f(Y)", "k(Y) = g(Y)", "h(k(a),k(b)) = q"},
+        TimeConstraint -> 0],
+    {6, 5},
+    TestID -> "ATPShorten/mine-hidden-quantified-path-in-reverse"
 ]
 
 VerificationTest[
@@ -3614,8 +3656,8 @@ VerificationTest[
         "h(k(a),g(b))", "h(k(a),k(b))", "q"}, {}, 3,
         {"p = h(f(a),f(b))", "f(X) = g(X)", "g(X) = k(X)",
             "g(Y) = f(Y)", "k(Y) = g(Y)", "h(k(a),k(b)) = q"}],
-    {6, 5},
-    TestID -> "ATPShorten/mine-hidden-quantified-path-in-reverse"
+    {6, 4},
+    TestID -> "ATPShorten/mine-hidden-quantified-path-in-reverse-by-prover"
 ]
 
 VerificationTest[
