@@ -335,14 +335,23 @@ fn int term_dtype_in(Term t, u32 env_id, u32 *out) {
       Term num = heap_read(loc + 1);
       if (term_tag(num) == TAG_NUM) { *out = (u32)term_val(num); return 1; }
     }
-    // IWHERE has its then-branch's dtype, not the mask's.
-    if (uop_is_ternary_elementwise(op)) {
-      return term_dtype_in(heap_read(loc + 1), env_id, out);
+    // An element outside a PAD's window reads as 0 and has no dtype of its own.
+    if (op == UOP_INVALID) {
+      *out = DT_FP32;
+      return 0;
     }
-    // These take src[0]'s dtype (GATHER's src, SCATTER's base); binary
-    // operands must share it, as tinygrad's UOps do not promote.
-    if (uop_is_unary_elementwise(op) || uop_is_binary_elementwise(op)
-        || op == UOP_RESHAPE || op == UOP_PERMUTE || op == UOP_EXPAND
+    // IWHERE has its branches' dtype, not the mask's.
+    if (uop_is_ternary_elementwise(op)) {
+      return term_dtype_in(heap_read(loc + 1), env_id, out)
+          || term_dtype_in(heap_read(loc + 2), env_id, out);
+    }
+    // Binary operands share one dtype, as tinygrad's UOps do not promote.
+    if (uop_is_binary_elementwise(op)) {
+      return term_dtype_in(heap_read(loc), env_id, out)
+          || term_dtype_in(heap_read(loc + 1), env_id, out);
+    }
+    // These take src[0]'s dtype (GATHER's src, SCATTER's base).
+    if (uop_is_unary_elementwise(op) || op == UOP_RESHAPE || op == UOP_PERMUTE || op == UOP_EXPAND
         || op == UOP_PAD     || op == UOP_SHRINK  || op == UOP_FLIP
         || op == UOP_REDUCE  || op == UOP_LOAD    || op == UOP_ASSIGN
         || op == UOP_BUFFERIZE || op == UOP_COPY

@@ -783,19 +783,19 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
 
     @staticmethod
     def _next_counter(device: str, num: int):
-        """The device's key and its counter before `num` more words; the counter's advance is realized
-        here, where tinygrad leaves it pending, so a draw never reads an assign that fires again."""
+        """The device's key and its counter, which then advances by `num` words.  tinygrad leaves the
+        advance pending, so of two draws the one realized last reads the other's counter.  Here the
+        draw has a copy of its own, whatever is realized first."""
         if device not in Tensor._device_seeds:
             h = int.from_bytes(hashlib.sha256(len(Tensor._device_seeds).to_bytes(4, "big")).digest(), "big")
             Tensor._device_seeds[device] = Tensor([h & 0xffffffff, Tensor._seed & 0xffffffff], dtype=dtypes.uint32)
             Tensor._device_rng_counters[device] = Tensor([0, 0], dtype=dtypes.uint32)
         counter = Tensor._device_rng_counters[device]
-        new_low = counter[0:1] + (num & 0xffffffff)
-        new_high = counter[1:2] + (num >> 32) + (new_low < counter[0]).cast(dtypes.uint32)
-        counter.assign(new_low.cat(new_high)).realize()
-        low = counter[0:1] - (num & 0xffffffff)
-        high = counter[1:2] - (num >> 32) - (counter[0] < (num & 0xffffffff)).cast(dtypes.uint32)
-        return Tensor._device_seeds[device], low.cat(high)
+        before = counter.clone().realize()
+        low = before[0:1] + (num & 0xffffffff)
+        high = before[1:2] + (num >> 32) + (low < before[0:1]).cast(dtypes.uint32)
+        counter.assign(low.cat(high)).realize()
+        return Tensor._device_seeds[device], before
 
     def threefry(self, seed: "Tensor") -> "Tensor":
         return Tensor._from_term(_TH.binary(K.THREEFRY, self.term, seed.term), self._dtype, self._shape)
