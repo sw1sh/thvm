@@ -7941,7 +7941,13 @@ static int proof_check_main(const char *file, int szs) {
   }
   pid_t pid = fork();
   if (pid < 0) return proof_check_worker(file, szs);   // no fork: run inline
-  if (pid == 0) _exit(proof_check_worker(file, szs));  // child prints on success
+  if (pid == 0) {
+#if defined(__linux__)
+    // A core dump through a pipe would hold a crashed check until the wall.
+    prctl(PR_SET_DUMPABLE, 0);
+#endif
+    _exit(proof_check_worker(file, szs));              // child prints on success
+  }
 
   // The child's own alarm comes first.  signal(2) would restart the wait.
   struct sigaction wake = {.sa_handler = pc_alarm};
