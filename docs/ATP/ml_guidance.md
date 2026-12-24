@@ -3,8 +3,8 @@
 How thvm uses machine learning (ML) to guide its automated theorem prover
 (ATP), what the wider field does, and the concrete API + architecture that
 ship today. The user-facing side is the paclet tutorial
-`wl/THVMLink/docs/Tutorials/GnnGuidance.md`; the current learned-selection
-program is [enigma_portfolio.md](enigma_portfolio.md).
+`wl/THVMLink/docs/Tutorials/GnnGuidance.md`; the net the prover ships is in
+[clause_net.md](clause_net.md).
 
 Abbreviations (spelled out on first use):
 
@@ -370,10 +370,11 @@ feature-scorer pre-filter, batched scoring of the queue, a compiled
 forward, and periodic re-ranking every K selections, with the age and FIFO
 picks keeping completeness.
 
-The current learned-selection program (lane-conditioned heads, the
-selection-budget metric and its pre-registered gates) is
-[enigma_portfolio.md](enigma_portfolio.md); the net the prover ships is in
-[clause_net.md](clause_net.md).
+The net the prover ships is in [clause_net.md](clause_net.md). An earlier
+program for the equational lanes (lane-conditioned heads, the
+selection-budget metric and its pre-registered gates) is recorded in
+[enigma_portfolio.md](enigma_portfolio.md); its selection layer was removed
+before any online run (amendment A76).
 
 ## References
 

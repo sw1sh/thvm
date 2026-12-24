@@ -251,8 +251,8 @@ analysis.
   their thvm equivalents.
 * [enigma_portfolio.md](enigma_portfolio.md): the pre-registered plan for
   learned selection against the CASC portfolio, with its frozen DEV-S
-  list [enigma_devs.tsv](enigma_devs.tsv). Changes to it are dated
-  amendments only.
+  list [enigma_devs.tsv](enigma_devs.tsv). Its guided selection layer was
+  removed (amendment A76). Changes to it are dated amendments only.
 * [ml_guidance.md](ml_guidance.md): the learned CP scorers behind
   `Method -> "ENIGMA"` and the GNN scorer.
 * [atp_neural_selection.md](atp_neural_selection.md): the derivation-history

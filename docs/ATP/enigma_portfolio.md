@@ -1,5 +1,7 @@
 # ENIGMA versus the CASC portfolio: plan and pre-registration
 
+Status since 2026-12-25: the guided selection layer (section 3.1) and milestone M3 are closed, without a verdict, by amendment A76 in section 5.4. The text below is kept as it was registered.
+
 Date: 2026-10-01. This plan is active. It replaces the phase gates of docs/ATP/atp_neural_selection.md for all ENIGMA work until the CASC 2027 freeze. Related documents: docs/ATP/casc_j13_postmortem.md, docs/ATP/casc_strategy.md, docs/ATP/ml_guidance.md, tools/atp_enigma/README.md.
 
 How this file changes. Each gate here is fixed before the data it governs exists. A later change is a dated amendment, appended to section 5.4. An amendment may tighten a gate, or change a gate whose data does not exist yet. It may do nothing else.
@@ -1079,6 +1081,14 @@ Amendments A9-A17 (2026-10-02, before any protocol run; tools/atp_enigma/protoco
   1. Paths. The ATP tests, shell gates and gate tables moved from tests/ to tests/atp/ (tests/atp_X.sh is tests/atp/atp_X.sh, tests/test_atp_X.c is tests/atp/test_atp_X.c), the problem data from tests/data/atp to tests/atp/data, the soundness corpus from tests/soundness to tests/atp/soundness, and the ATP benches from tools/ to bench/; the docs moved from docs/atp to docs/ATP. Every path in this plan and its registry reads with that mapping. The ATP rules of the Makefile are in atp.mk, which it includes; the targets and their flags are unchanged.
   2. Registered bytes. The moved gate scripts find the repository root two levels up and name the moved files at their new paths; nothing else in them changed. Of the files this plan registers by hash, one changed bytes: tests/atp_ifeq10_tptp.sh (e668e669d013ffd6...), G2.6's script, is tests/atp/atp_ifeq10_tptp.sh 1b27d4b3a59d22512aecbc1462234377edd9b0964aa8fc5e972eeed43e8c5975, its ROOT line and three comment paths the only difference. tests/atp/atp_history_v2_obs.tsv keeps its registered bytes (7e6677c470b0acdc...), its header comment naming the old path.
   3. Records. The repository no longer has a CHANGELOG.md. Where this plan says a result goes into the CHANGELOG, it goes into the commit message of the commit that adds its registry row.
+- A76 (2026-12-25, on the user's decision; no online run of M3 exists): the guided selection layer is removed, and M3 closes without a verdict. A34 to A75 are recorded on the branch enigma/hints and are not in every copy of this file.
+  1. What went: src/atp/guide.c, guide_models.c and topk.c; FindProof's --guide, --guide-zero, --guide-model, --rerank-topk and --rerank-model with their THVM_ATP_* variables; their heads, tests, gates and trainers. 09a67c457 is the last commit of the prover line that has them. THVMLink 0.2.12 (d7b1135a3), the newest release on this date, still has them.
+  2. Why: the prover keeps no net whose layers are written by hand in C; its nets are trained on thvm and written out by it. No schedule slot used the layer. This is a decision about the code, not the result of a gate or of a kill rule.
+  3. What was measured. The top-32 re-ranker proved the same 134 of 171 held-out problems at 60 s as its lane without it, and one more (GRP441-1) of the 37 others at 300 s, where its gate asked for three (docs/ATP/atp_neural_selection.md, phases 0d and 0e). The layer's head loop0 put a proof CP first 1.43 to 1.67 times as often as the engine on VAL and missed the 5% bar on per-pick cost in every family (registry row of A30 and A31).
+  4. What was not measured: how many problems a lane with loop0 proves. G3.1, G3.2 and G3.3 have no run, so nothing here says that the layer would or would not have added proofs.
+  5. What closes with it: the layer of section 3.1, M3 with G3.1 to G3.3 and K3a to K3c, and the arms PD, E and E8 of section 1.1, which can no longer be built. Claims A, B, BD and S stay undecided, and the looks L1 and L2 cannot run as registered. A later learned portfolio needs its own amendment that names its arm and its control before any run.
+  6. What stays: the arms P0 and P1, the comparison protocol, the problem sets and the data rule, DEV-S, the history export and --problem-features. The learned clause order that the prover ships came from A74 and A75 and is described in docs/ATP/clause_net.md.
+  7. tests/atp/atp_guide_a27.tsv, the rows of A27, is deleted: its gates are gone and nothing else reads it. The registered bytes (31426016981d9b37...) are tests/atp_guide_a27.tsv at 897b6373b; later commits changed only comment lines in it.
 
 ## 6. Risks and what we will not do
 
