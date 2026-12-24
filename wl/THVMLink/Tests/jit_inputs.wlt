@@ -188,3 +188,45 @@ VerificationTest[
     {{2., 4.}, {10., 12.}, 1},
     TestID -> "TJit/a-body-that-throws-frees-its-slot"
 ]
+
+(* A closure nobody holds gives its slot back: 70 of them, with 63 slots.  The first one's result keeps
+   its values, and a closure still held replays. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{x = TTensorCreate[{1., 2.}], held = TJit[Function[y, TRealize[y * 2.]]], first, others},
+        held[x];
+        first = TJit[Function[y, TRealize[y * 3.]]][x];
+        others = Table[Normal[TJit[Function[y, TRealize[y + k]]][x]], {k, 1., 70.}];
+        {others === Table[{1., 2.} + k, {k, 1., 70.}], Normal[first], Normal[held[TTensorCreate[{5., 6.}]]]}],
+    {True, {3., 6.}, {10., 12.}},
+    TestID -> "TJit/closures-nobody-holds-free-their-slots"
+]
+
+(* TReset drops every capture.  A closure from before it records afresh; it used to replay whichever
+   capture had taken its slot since. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{f = TJit[Function[y, TRealize[y * 2.]]], g = TJit[Function[y, TRealize[y * 5.]]], after},
+        f[TTensorCreate[{1., 2.}]];
+        TReset[];
+        after = Normal[#[TTensorCreate[{1., 2.}]]] & /@ {g, f};
+        TJitDrop[f];
+        {after, Normal[g[TTensorCreate[{3., 4.}]]]}],
+    {{{5., 10.}, {2., 4.}}, {15., 20.}},
+    TestID -> "TJit/a-closure-from-before-TReset-records-afresh"
+]
+
+(* The buffers of a capture made in another context are that context's.  Its closure is gone when the
+   next capture releases it, and the default context's tensors, whose buffers have the same numbers,
+   keep their values. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{kept = Table[TRealize[TTensorCreate[{1., 2.} k]], {k, 8}], ctx = TContextNew["cpu"], inside, later},
+        inside = TInContext[ctx, Normal[TJit[Function[y, TRealize[y * 2.]]][TTensorCreate[{1., 2.}]]]];
+        TJit[Function[y, TRealize[y + 1.]]][TTensorCreate[{7., 7.}]];
+        later = Table[TRealize[TTensorCreate[{100., 100.}] + N[k]], {k, 8}];
+        TContextDestroy[ctx];
+        {inside, Normal /@ kept === Table[{1., 2.} k, {k, 8}], Normal /@ later === Table[{100., 100.} + k, {k, 8}]}],
+    {{2., 4.}, True, True},
+    TestID -> "TJit/a-capture-is-released-in-its-own-context"
+]

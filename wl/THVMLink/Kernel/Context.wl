@@ -89,6 +89,7 @@ TContextNew[device_] := With[{slot = $contextCreateFn[deviceCode[device]]},
    the documented no-op value. *)
 TContextDestroy[TContext[0]] := 0
 TContextDestroy[TContext[slot_Integer]] := (
+    jitDropWhere[#["context"] === slot &];
     KeyDropFrom[$labelCounters, slot];
     KeyDropFrom[$initializedContexts, slot];
     $contextDestroyFn[slot];

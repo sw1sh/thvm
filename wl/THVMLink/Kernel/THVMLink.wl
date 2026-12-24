@@ -799,16 +799,22 @@ $initialized := TrueQ @ Lookup[$initializedContexts, $contextCurrentFn[], False]
    so a TInit[] in slot 1 doesn't fool a slot-0 caller. *)
 ensureInit[] := If[ ! $initialized, TInit[]]
 
+(* The runtime drops every TJit capture when it starts, stops or resets, so the
+   closures' records go with them: a kept one would name a slot that a later
+   capture takes. *)
 TInit[] := (
+    $tJitState = <||>;
     $labelCounters[$contextCurrentFn[]] = 1;
     $initializedContexts[$contextCurrentFn[]] = True;
     $initFn[] === 1
 )
 TFree[] := (
+    $tJitState = <||>;
     $initializedContexts[$contextCurrentFn[]] = False;
     $freeFn[]
 )
 TReset[] := (
+    $tJitState = <||>;
     $labelCounters[$contextCurrentFn[]] = 1;
     ensureInit[];
     $resetFn[]

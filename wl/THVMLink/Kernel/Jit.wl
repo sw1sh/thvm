@@ -118,6 +118,23 @@ jitArgTids[args_List] := TTermVal /@ Cases[args, _TTerm]
 TJit::baked = "The recorded function read the values of a tensor that changes between its calls. Every later call uses the values read now.";
 TJit::slots = "Every capture slot is in use. TJitDrop[closure] releases one.";
 
+(* The full name of a closure's id.  The symbol is Temporary, so no symbol has the name
+   once no copy of the closure is left. *)
+jitIdName[a_Association] := With[{id = a["id"]}, Context[id] <> SymbolName[id]]
+
+(* Releases the captures whose closure is gone, as a Python capture goes with its TinyJit.
+   Every capture starts with it, so a loop that builds a closure per pass, or a function
+   that builds one per call, holds the last one's slot and buffers and no more. *)
+jitDropUnreachable[] := jitDropWhere[! NameQ[#["name"]] &]
+
+(* Releases the captures whose record satisfies crit.  Every context shares the slots, but a
+   capture's buffers are its own context's, so it is released there: elsewhere the same
+   buffer numbers are other tensors'. *)
+jitDropWhere[crit_] := With[{gone = Select[$tJitState, crit]},
+    Scan[withCtx[TContext[#["context"]], $jitCaptureDropFn[#["slot"]]] &, gone];
+    $tJitState = KeyDrop[$tJitState, Keys[gone]]
+]
+
 (* The argument tids of the call being recorded, None outside a recording. *)
 $jitRecording = None
 
@@ -133,6 +150,7 @@ jitCheckRead[t_] := If[ $jitRecording =!= None && $jitCaptureVariesFn[Prepend[$j
    state assoc <|slot, result|> or a Failure when every slot is in use.  A body
    left by an Abort or a Throw gives its slot back. *)
 jitCaptureOnce[a_Association, args_List] := Module[{slot, fnRes, done = False, inTids = jitArgTids[args]},
+    jitDropUnreachable[];
     slot = $jitCaptureBeginFn[];
     If[ slot === 0,
         thvmFailure[TJit::slots],
@@ -192,7 +210,7 @@ TJitClosure[a_Association][args___] := Module[{key = Hash[a], rec, inTids, st, r
         st = jitCaptureOnce[a, realized];
         If[ FailureQ[st],
             st,
-            $tJitState[key] = st;
+            $tJitState[key] = Join[st, <|"name" -> jitIdName[a], "context" -> $contextCurrentFn[]|>];
             st["result"]]
     ]
 ]
@@ -374,11 +392,8 @@ TJitCaptureSummary[c_TJitClosure] := Module[{ops = TJitCaptureOps[c], dispatches
     |>
 ]
 
-TJitDrop[TJitClosure[a_Association]] := Module[{key = Hash[a], rec},
-    rec = $tJitState[key];
-    If[ ! MissingQ[rec],
-        $jitCaptureDropFn[rec["slot"]];
-        $tJitState = KeyDrop[$tJitState, key]];
+TJitDrop[TJitClosure[a_Association]] := With[{name = jitIdName[a]},
+    jitDropWhere[#["name"] === name &];
     Null
 ]
 
