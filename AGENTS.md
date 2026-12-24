@@ -146,7 +146,7 @@ layout in `src/thvm.h`):
 | `schedule/` | realize classification, rangeify, materialize, kernel GC, symbolic dims |
 | `codegen/` | the UOp DAG renderer (C, Metal, CUDA), kernel opts, BEAM autotune |
 | `backend/{cpu,metal,cuda,dispatch}/` | backends: clang JIT, BLAS and UOp walker; Metal; CUDA; batched dispatch |
-| `jit/` | kernel-sequence capture and replay |
+| `jit/` | kernel-sequence capture and replay; a capture as one C function |
 | `nn/` | tinygrad's NN-level ops in C behind one flat entry (`nn_call`) |
 | `atp/` | the equational prover (completion loop, indexing, selection, proofs) |
 | `kbo/`, `lpo/`, `rpo/`, `wpo/` | reduction orderings |

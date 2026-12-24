@@ -46,6 +46,8 @@ snapshots).
   run as one inert term.
 - [NN/flux_forward_spec.md](NN/flux_forward_spec.md): the FLUX.2-klein-4B
   forward-pass spec the port follows.
+- [NN/export.md](NN/export.md): a net as one C function without state
+  (`export_model`).
 - [NN/model_files.md](NN/model_files.md): where the example models' weights
   come from: pinned sources on HuggingFace, the fetch with progress and
   resume, and what unloading a model does.
