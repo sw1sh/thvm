@@ -75,7 +75,10 @@ Compute paths:
   primary compute path.
 - [blas.c](../../src/backend/cpu/blas.c): pattern matcher. Recognizes
   matmul-shaped kernels (gemm, batched gemm, contraction, im2col) in
-  the lifted UOp DAG and routes them to `cblas_{s,d}gemm`. Returns
+  the lifted UOp DAG and routes them to `cblas_{s,d}gemm`. A matmul
+  whose rows, columns or sum run over several axes, or whose operand is
+  read through a reshape, is one gemm too
+  (`uop_dag_classify_folded_gemm`). Returns
   `KDISPATCH_BLAS_GEMM` on a hit, 0 on a miss; dot and matvec kernels
   run in the JIT.
 - [jit.c](../../src/backend/cpu/jit.c): clang JIT. Renders C99 source by

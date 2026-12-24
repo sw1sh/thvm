@@ -1384,6 +1384,57 @@ u32 uop_dag_addr_coeff_lookup(UopDagAddrCoeffsView const *a, u32 axis_id) {
   return 0;
 }
 
+// uop_dag_decode_addr_coeffs that also reads m * (x % c) + m*c * (x / c) as m * x,
+// what a reshape leaves in the address (tinygrad's fold_add_divmod_recombine,
+// uop/symbolic.py:43-58, which index_simplify cannot apply under an IMUL).
+#define UDG_FOLD_ARMS 32u
+static int udg_decode_recombined(Term addr, UopDagAddrCoeffsView *out) {
+  struct { Term t; u32 coeff; } arms[UDG_FOLD_ARMS] = { { addr, 1 } };
+  struct { Term num; u32 div, coeff; int mod; } parts[UDG_FOLD_ARMS];
+  u32 n_arms = 1, n_parts = 0;
+  memset(out, 0, sizeof *out);
+  while (n_arms > 0) {
+    Term t = arms[--n_arms].t, num;
+    u32  coeff = arms[n_arms].coeff, c;
+    if (udg_match_idiv_const(t, &num, &c) || udg_match_imod_const(t, &num, &c)) {
+      if (n_parts == UDG_FOLD_ARMS) return 0;
+      parts[n_parts].num   = num;
+      parts[n_parts].div   = c;
+      parts[n_parts].coeff = coeff;
+      parts[n_parts].mod   = term_ext(t) == UOP_IMOD;
+      n_parts++;
+    } else if (term_tag(t) == TAG_UOP && term_ext(t) == UOP_IADD) {
+      if (n_arms + 2 > UDG_FOLD_ARMS) return 0;
+      arms[n_arms].t       = heap_read(term_val(t) + 0);
+      arms[n_arms++].coeff = coeff;
+      arms[n_arms].t       = heap_read(term_val(t) + 1);
+      arms[n_arms++].coeff = coeff;
+    } else if (udg_match_imul_const(t, &num, &c)) {
+      if ((u64)coeff * c > UINT32_MAX) return 0;
+      arms[n_arms].t       = num;
+      arms[n_arms++].coeff = coeff * c;
+    } else if (!udg_addr_decode_leaf(t, coeff, out)) {
+      return 0;
+    }
+    if (n_arms > 0) continue;
+    for (u32 i = 0; i < n_parts && n_arms == 0; i++) {
+      for (u32 j = 0; j < n_parts && n_arms == 0; j++) {
+        if (!parts[i].mod || parts[j].mod || parts[i].num != parts[j].num || parts[i].div != parts[j].div
+            || (u64)parts[i].coeff * parts[i].div != parts[j].coeff) {
+          continue;
+        }
+        arms[n_arms].t       = parts[i].num;
+        arms[n_arms++].coeff = parts[i].coeff;
+        u32 hi = i > j ? i : j, lo = i > j ? j : i;
+        parts[hi] = parts[--n_parts];
+        parts[lo] = parts[--n_parts];
+      }
+    }
+  }
+  out->ok = n_parts == 0;
+  return out->ok;
+}
+
 // Static extent (a symbolic one's upper bound) of axis `want_axis_id`, or 0.
 static u32 udg_axis_extent(Term root, u32 want_axis_id) {
   if (root == 0 || term_tag(root) != TAG_UOP) return 0;
@@ -1413,6 +1464,86 @@ static u32 udg_axis_extent(Term root, u32 want_axis_id) {
   }
   uop_walk_free(&w);
   return extent;
+}
+
+// The `n` axes `ids` as one: 1 when each strides over the next inner ones whole, in
+// the same order in `a` and `b`; its extent, and its stride in either.
+static int udg_fold_axes(Term root, u32 const *ids, u32 n, UopDagAddrCoeffsView const *a,
+                         UopDagAddrCoeffsView const *b, u32 *extent, u32 *stride_a, u32 *stride_b) {
+  u32 left[UDG_CONTRACT_MAX_AXES];
+  u64 ext = 1;
+  if (n == 0) return 0;
+  memcpy(left, ids, n * sizeof *left);
+  for (u32 done = 0; done < n; done++) {
+    u32 in = done;
+    for (u32 i = done + 1; i < n; i++) {
+      if (uop_dag_addr_coeff_lookup(a, left[i]) < uop_dag_addr_coeff_lookup(a, left[in])) in = i;
+    }
+    u32 aid = left[in], sa = uop_dag_addr_coeff_lookup(a, aid), sb = uop_dag_addr_coeff_lookup(b, aid);
+    left[in] = left[done];
+    if (done == 0) {
+      *stride_a = sa;
+      *stride_b = sb;
+    }
+    if (sa == 0 || sb == 0 || sa != *stride_a * ext || sb != *stride_b * ext) return 0;
+    ext *= udg_axis_extent(root, aid);
+    if (ext == 0 || ext > INT32_MAX) return 0;
+  }
+  *extent = (u32)ext;
+  return 1;
+}
+
+int uop_dag_classify_folded_gemm(Term root, struct KernelEntry const *ke, UopDagGemmShape *out) {
+  if (root == 0 || ke == NULL || out == NULL || ke->n_inputs < 2) return 0;
+  if (term_tag(root) != TAG_UOP || term_ext(root) != UOP_STORE) return 0;
+  Term buf_out = heap_read(term_val(root) + 0), reduce = heap_read(term_val(root) + 2);
+  u32  var;
+  if (term_tag(reduce) != TAG_UOP || term_ext(reduce) != UOP_REDUCE || uop_reduce_kind(reduce) != REDUCE_SUM
+      || uop_reduce_n_axes(reduce) > UDG_CONTRACT_MAX_AXES || kvar_collect_from_dag(root, &var, 1) != 0) {
+    return 0;
+  }
+  Term mul = uop_reduce_src(reduce);
+  if (term_tag(mul) != TAG_UOP || term_ext(mul) != UOP_MUL) return 0;
+  UopDagAddrCoeffsView in[2], co;
+  u32 slot[2], axes[2][UDG_CONTRACT_MAX_AXES], n_axes[2] = {0}, k_axes[UDG_CONTRACT_MAX_AXES];
+  u32 dt = uop_buffer_dtype(buf_out), n_k = uop_reduce_n_axes(reduce);
+  if (dt != DT_FP32 && dt != DT_FP64) return 0;
+  for (u32 s = 0; s < 2; s++) {
+    Term load = heap_read(term_val(mul) + s);
+    if (term_tag(load) != TAG_UOP || term_ext(load) != UOP_INDEX_E) return 0;
+    Term buf = heap_read(term_val(load) + 0);
+    if (term_tag(buf) != TAG_UOP || term_ext(buf) != UOP_BUFFER || uop_buffer_dtype(buf) != dt
+        || uop_buffer_inst_get(buf) == 0 || uop_buffer_inst_get(buf) > ke->n_inputs
+        || !udg_decode_recombined(heap_read(term_val(load) + 1), &in[s]) || in[s].offset != 0) {
+      return 0;
+    }
+    slot[s] = uop_buffer_inst_get(buf) - 1;
+  }
+  if (slot[0] == slot[1] || !udg_decode_recombined(heap_read(term_val(root) + 1), &co) || co.offset != 0) return 0;
+  // An output axis belongs to the one operand that reads it.
+  for (u32 i = 0; i < co.n_axes; i++) {
+    int s = uop_dag_addr_coeff_lookup(&in[1], co.axis_ids[i]) != 0;
+    if (uop_dag_addr_coeff_lookup(&in[1 - s], co.axis_ids[i]) != 0) return 0;
+    axes[s][n_axes[s]++] = co.axis_ids[i];
+  }
+  for (u32 i = 0; i < n_k; i++) k_axes[i] = uop_reduce_axis(reduce, i);
+  u32 K, ext[2], in_k[2], in_out[2], out_stride[2];
+  if (in[0].n_axes != n_k + n_axes[0] || in[1].n_axes != n_k + n_axes[1]
+      || !udg_fold_axes(root, k_axes, n_k, &in[0], &in[1], &K, &in_k[0], &in_k[1])
+      || !udg_fold_axes(root, axes[0], n_axes[0], &in[0], &co, &ext[0], &in_out[0], &out_stride[0])
+      || !udg_fold_axes(root, axes[1], n_axes[1], &in[1], &co, &ext[1], &in_out[1], &out_stride[1])) {
+    return 0;
+  }
+  // The operand with the output's columns is B.
+  u32 b = out_stride[1] == 1, a = 1 - b, M = ext[a], N = ext[b];
+  if (K < 2 || M < 2 || N < 2 || out_stride[b] != 1 || out_stride[a] != N) return 0;
+  int trans_a = in_k[a] != 1, trans_b = in_out[b] != 1;
+  if (trans_a ? in_out[a] != 1 || in_k[a] != M : in_out[a] != K) return 0;
+  if (trans_b ? in_k[b] != 1 || in_out[b] != K : in_k[b] != N) return 0;
+  *out = (UopDagGemmShape){ .dtype = dt, .M = M, .N = N, .K = K, .a_input = slot[a], .b_input = slot[b],
+                            .ldA = trans_a ? M : K, .ldB = trans_b ? K : N,
+                            .flags = (trans_a ? 1u : 0u) | (trans_b ? 2u : 0u) };
+  return 1;
 }
 
 // out[M, N] = sum_K A[K, N] * B[M, K]: N axes only in A, M axes only in B, K

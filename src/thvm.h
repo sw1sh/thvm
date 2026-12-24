@@ -2063,6 +2063,11 @@ typedef struct {
 int uop_dag_classify_matmul_shape(Term root,
                                   struct KernelEntry const *ke,
                                   UopDagGemmShape *out);
+// The same for a matmul whose M, N or K runs over several axes, or whose operand
+// is read through a reshape; BLAS only.
+int uop_dag_classify_folded_gemm(Term root,
+                                 struct KernelEntry const *ke,
+                                 UopDagGemmShape *out);
 
 // The bytes a STORE writes when it writes every element of its BUFFER exactly
 // once, else 0 (uop/dag_scan.c).
