@@ -34,6 +34,17 @@ def case_counter_word_wraps():
     np.testing.assert_array_equal(w.numpy(), np.array([(3 << 32) | 1, (2 << 32) | 0, (11 << 32) | 9], np.uint64))
 
 
+def case_wrapped_sum_is_read():
+    # rand's carry is (low + n) < low: a comparison, a conversion and a condition read the wrapped sum too.
+    a = np.array([0xFFFFFFFF, 0xFFFFFFFC, 7], np.uint32)
+    x = Tensor(a, dtype=dtypes.uint32).realize()
+    s = a + np.uint32(4)
+    np.testing.assert_array_equal((x + 4 < x).numpy(), s < a)
+    np.testing.assert_array_equal((x + 4 == 0).numpy(), s == 0)
+    np.testing.assert_array_equal((x + 4).cast(dtypes.float32).numpy(), s.astype(np.float32))
+    np.testing.assert_array_equal((x + 4).cast(dtypes.bool).where(1, 2).numpy(), np.where(s != 0, 1, 2))
+
+
 def case_seeded_rand():
     Tensor.manual_seed(1337)
     np.testing.assert_allclose(Tensor.rand(20).numpy()[:10], RAND, atol=1e-5, rtol=1e-5)

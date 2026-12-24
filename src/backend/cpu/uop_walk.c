@@ -272,8 +272,15 @@ static i64 uwalk_const_int(Term t, u32 dt, u32 bits) {
   return (i64)(i32)bits;
 }
 
+// A value of the int evaluator, which keeps an add's carry, as a C expression of
+// type `dt` holds it: 32 bits wrap, and C computes a narrower one in an int.
+static i64 uwalk_c_int(u32 dt, i64 v) {
+  return (dt == DT_INT32 || dt == DT_UINT32) ? uwalk_int_wrap(dt, v) : v;
+}
+
 // Int or bool value v of dtype `dt` as a double; a u64 is unsigned.
 static double uwalk_int_to_f64(u32 dt, i64 v) {
+  v = uwalk_c_int(dt, v);
   return (dt == DT_UINT64) ? (double)(u64)v : (double)v;
 }
 
@@ -306,6 +313,7 @@ static double uwalk_int_to_float(u32 sdt, u32 dst, i64 v) {
   if (dst == DT_FP64) {
     return uwalk_int_to_f64(sdt, v);
   }
+  v = uwalk_c_int(sdt, v);
   return (sdt == DT_UINT64) ? (double)(f32)(u64)v : (double)(f32)v;
 }
 
@@ -639,8 +647,8 @@ static int uwalk_compare(UWalkCtx *c, u32 op, Term a, Term b) {
     double y  = uwalk_cast_float(c, b, dt);
     return (op == UOP_CMPLT) ? (x < y) : (x == y);
   }
-  i64 x = uwalk_eval_int(c, a);
-  i64 y = uwalk_eval_int(c, b);
+  i64 x = uwalk_c_int(da, uwalk_eval_int(c, a));
+  i64 y = uwalk_c_int(db, uwalk_eval_int(c, b));
   if (op == UOP_CMPEQ) {
     return x == y;
   }
@@ -654,7 +662,7 @@ static int uwalk_cond_truth(UWalkCtx *c, Term cterm) {
   if (uwalk_dtype_is_float(dt)) {
     return uwalk_eval_float(c, cterm, dt) != 0.0;
   }
-  return uwalk_eval_int(c, cterm) != 0;
+  return uwalk_c_int(dt, uwalk_eval_int(c, cterm)) != 0;
 }
 
 static int uwalk_is_arith(Term x) {
