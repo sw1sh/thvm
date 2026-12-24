@@ -590,12 +590,14 @@ static void blas_list_sort(BlasList *l, BlasLinear const *f) {
   }
 }
 
-// The element of the matrix the axes of `l` count.
-static Term blas_list_index(BlasList const *l) {
-  Term at = uop_const(DT_INT32, 0);
+// at + scale * the element the axes of `l` count to, one term an axis: from a product of a
+// sum uop_simplify_ranges cannot tell that two loops are one.
+static Term blas_list_index(Term at, BlasList const *l, u64 scale) {
+  u64 step = scale * blas_list_size(l);
   for (u32 i = 0; i < l->n; i++) {
-    at = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, at, uop_index_const(l->ext[i])),
-                        uop_range(l->id[i], KAX_LOOP, l->ext[i]));
+    step /= l->ext[i];
+    at    = uop_int_binary(UOP_IADD, at, uop_int_binary(UOP_IMUL, uop_range(l->id[i], KAX_LOOP, l->ext[i]),
+                                                        uop_index_const(step)));
   }
   return at;
 }
@@ -805,12 +807,12 @@ static int blas_product_shape(KernelEntry const *ke, Term store, BlasSliceShape 
   }
   if (M < BLAS_SLICE_MIN || N < BLAS_SLICE_MIN || K < BLAS_SLICE_MIN) return 0;
   if (s->ldc != 0) return 1;
-  s->at  = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, blas_list_index(&x.a), uop_index_const(s->N)),
-                          blas_list_index(&x.b));
+  s->at = uop_const(DT_INT32, 0);
   if (s->each != 1) {
     Term e = uop_range(uop_range_axis_id(s->axis[s->each_axis]), KAX_LOOP, s->each);
-    s->at  = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, e, uop_index_const(s->M * s->N)), s->at);
+    s->at  = uop_int_binary(UOP_IMUL, e, uop_index_const(M * N));
   }
+  s->at = blas_list_index(blas_list_index(s->at, &x.a, N), &x.b, 1);
   return 1;
 }
 
@@ -844,10 +846,12 @@ static Term blas_slices_rest(KernelEntry const *ke, BlasSliceShape const *s) {
   if (s->valid != 0) {
     to[s->n_axes] = uop_iwhere(uop_substitute(s->valid, from, to, s->n_axes), to[s->n_axes], uop_invalid());
   }
-  return uop_dag_renumber_axes(
+  // Its loops are merged as a kernel's are at materialize: clang took 205 ms over 24 rows
+  // of 24, 42 ms over one row of 576.
+  return uop_dag_renumber_axes(uop_simplify_ranges(
       uop_store(heap_read(term_val(store) + 0),
                 uop_substitute(heap_read(term_val(store) + 1), from, to, s->n_axes + 1),
-                uop_substitute(heap_read(term_val(store) + 2), from, to, s->n_axes + 1)));
+                uop_substitute(heap_read(term_val(store) + 2), from, to, s->n_axes + 1))));
 }
 
 fn void cpu_blas_slices_free(struct CpuBlasSlices *s) {

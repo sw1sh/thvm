@@ -175,7 +175,7 @@ static void build_conv(Built *k, Conv c) {
   Term col = padded(iadd(imul(x, c.stride), imul(q, c.dilation)), c.pad, c.w, &ok);
   Term ax  = iadd(imul(iadd(imul(iadd(imul(b, ins), iadd(imul(g, c.in), s)), c.h), row), c.w), col);
   Term aw  = iadd(imul(iadd(imul(iadd(imul(iadd(imul(g, c.out), o), c.in), s), c.kh), p), c.kw), q);
-  Term ay  = iadd(imul(iadd(imul(iadd(imul(b, outs), iadd(imul(g, c.out), o)), oh), y), ow), x);
+  Term ay  = iadd(iadd(iadd(iadd(imul(b, outs * oh * ow), imul(g, c.out * oh * ow)), imul(o, oh * ow)), imul(y, ow)), x);
   Term X = buffer(num[0], 1), other = buffer(num[1], 2), out = buffer(n_out, 0);
   Term r[4] = { s, p, q, 0 };
   if (!fwd) {
@@ -288,6 +288,14 @@ int main(void) {
       check_built(&k, what);
     }
   }
+
+  TEST_BEGIN("blas-slices/the-rest-loops-over-an-image-at-once");
+  build_conv(&k, (Conv){ "relu", FORWARD, 3, 1, 4, 9, 11, 12, 3, 3, 1, 1, 1, 1 });
+  char *rest = cpu_blas_slices_src(&k.ke);
+  int   one  = rest != NULL && strstr(rest, " < 132;") != NULL;   // 11 x 12 pixels
+  CHECK(one);
+  if (!one && rest != NULL) fprintf(stderr, "%s\n", strstr(rest, "void k("));
+  free(rest);
 
   TEST_BEGIN("blas-slices/float64");
   DT = DT_FP64;
