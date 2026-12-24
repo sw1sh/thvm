@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # FindProof --check answers for a check that hangs or dies.
 #
-# The check runs in a child process. Its original is a FIFO that nobody
-# writes, so the child waits when it opens it:
+# The check runs in a child process. The proof is a FIFO that nobody writes,
+# so the child waits when it opens it:
 #   stopped (SIGSTOP), its own alarm cannot end it: the parent prints
 #     Unknown and exits 0 a second after THVM_PROOFCHECK_WALL;
 #   ended by SIGSEGV, as a crash would: the parent prints Unknown at once,
@@ -17,11 +17,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=3
 cd "$stage"
-mkfifo input
-printf '%s\n' \
-  "fof(a,axiom,p,file('input',a))." \
-  "fof(b,negated_conjecture,~p,file('input',b))." \
-  "fof(c,plain,\$false,inference(resolution,[status(thm)],[a,b]))." >proof.p
+mkfifo proof.p
 
 # signal_child NAME SIGNAL EXIT SECONDS
 signal_child() {
