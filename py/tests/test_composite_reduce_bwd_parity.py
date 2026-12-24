@@ -1,36 +1,11 @@
-"""Composite-reduce BACKWARD parity vs tinygrad (the spec).
+"""Gradients of a convolution's weight through BatchNorm in training mode, against
+tinygrad and a float64 finite difference.
 
-WHAT IS / ISN'T A BUG (established by bisection - see the docstring on each
-test). thvm's scheduler is NUMERICALLY CORRECT on every genuinely-nonzero
-composite-reduce backward (conv->relu->BN(train)->maxpool->sum matches tinygrad
-to 1e-5; conv->relu->BN->sigmoid->sum matches to 1e-5). The ONE remaining
-divergence is a floating-point REDUCTION-ORDER difference on a STRUCTURALLY-ZERO
-gradient: `sum(BN_train(.))` is a constant (the per-channel centered sum is 0),
-so its gradient is exactly 0, and both backends return only cancellation
-roundoff. thvm's reduce-kernel ordering amplifies that invstd-scaled roundoff
-~40-65x more than tinygrad's single-reduce kernels.
-
-The structural-zero claim is fp64-PROVEN, not asserted: a numpy fp64
-finite-difference of sum(BN_train(relu(conv(x,w)))) wrt w gives |grad|.sum()
-~3e-8 (base loss ~1e-14), and the "dropped-adjoint" alternative (if thvm were
-losing the live mean/var adjoint TERM) would give |grad|.sum() ~= sum(invstd)
-which is ~25000 for the (32,8,10,10) shape - four orders of magnitude above
-thvm's 0.32-0.58.  So thvm is NOT dropping a term here; it is failing to cancel
-to roundoff.  The assertion is absolute-magnitude (the true grad is 0, so thvm
-must come within tinygrad's roundoff floor), framed as `rel` only because
-tinygrad's ~1e-5 IS that floor.  Contrast test_detach_reduce_bwd_parity's N==1
-case, which IS a dropped-term bug (thvm returns exactly the per-channel mean,
-== sum(invstd)-scale - a different, fixable root).
-
-Proof the bug is thvm's SCHEDULER (not the autograd tape): test (a)+(c) build
-the gradient graph in tinygrad (correct by construction) then schedule it
-through thvm via from_tinygrad. tinygrad's own .numpy() is the reference; they
-diverge => thvm mis-schedules a CORRECT backward graph into a less
-numerically-stable kernel set.
-
-These are expected to FAIL at HEAD. They are normal regression tests left red
-for whoever tightens the composite-reduce-backward reduction order to match
-tinygrad's single-reduce-per-kernel shape (do not skip / quarantine). Run:
+sum(BatchNorm(x)) is a constant, as a channel's normalized values sum to 0, so its
+gradient is 0 and float32 leaves rounding, more in one reduction order than in
+another.  Those cases bound the magnitude well below what a lost mean or variance
+adjoint gives (about sum(1 / std)).  tinygrad's own backward graph, scheduled by
+thvm through from_tinygrad, separates the schedule from the chain rule.
 
     make py && python -m pytest py/tests/test_composite_reduce_bwd_parity.py
 """
@@ -83,19 +58,8 @@ def _fd_grad(X, W0, eps=1e-6):
 class TestCompositeReduceBwdParity(unittest.TestCase):
 
     def test_relu_bn_train_maxpool_sum_conv_weight_grad_vs_fp64_oracle(self):
-        """relu->BN(train)->maxpool->sum conv-weight grad, checked against an
-        fp64 numpy finite-difference oracle (ground truth) AND tinygrad.
-
-        The trigger is a TIE in a maxpool window: relu maps several inputs to
-        exactly 0, and BN maps every per-channel 0 to the same normalized
-        value, so a 2x2 pool window can contain two equal maxima.  thvm's
-        MAX-reduce backward used to route the FULL gy to every tied position
-        (missing the /count split that tinygrad does at gradient.py:12-14:
-        (mask/count)*gy), double-counting that channel's adjoint and
-        corrupting it ~15% downstream through BN + conv.  Fixed in
-        uop_grad.c REDUCE_MAX branch (divide mask by sum(mask) over the reduce
-        axes).  The forward is bit-correct (5.6e-7 vs fp64) - this is a pure
-        backward bug.  Before the fix relmax-vs-oracle ~0.092; after ~3e-7."""
+        """relu makes ties in a maxpool window (several exact zeros, which BatchNorm
+        maps to one value), and tied maxima share the gradient (mixin/gradient.py:10-13)."""
         import thvm
         import thvm.nn as THN
         import tinygrad
@@ -124,29 +88,13 @@ class TestCompositeReduceBwdParity(unittest.TestCase):
         relmax_oracle = np.abs(g_th - g_truth).max() / denom
         relmax_tg = np.abs(g_th - g_tg).max() / denom
         self.assertLess(relmax_oracle, 1e-3,
-                        f"relu->BN->maxpool->sum conv-weight grad vs fp64 "
-                        f"oracle relmax={relmax_oracle:.4g} (tie-split /count "
-                        f"in maxpool backward); thvm absmax {np.abs(g_th).max():.6g} "
-                        f"truth absmax {np.abs(g_truth).max():.6g}")
+                        f"thvm vs finite differences relmax={relmax_oracle:.4g}")
         self.assertLess(relmax_tg, 1e-3,
                         f"thvm vs tinygrad relmax={relmax_tg:.4g}")
 
     def test_conv_relu_bn_train_sum_conv_weight_grad_vs_tinygrad(self):
-        """(a) conv->relu->BN(train)->sum, conv-weight grad, scheduled by thvm
-        from tinygrad's own (correct) backward graph. The true grad is
-        STRUCTURALLY 0 (sum(BN_train) is a constant): the fp64 finite-diff
-        oracle gives |grad|.sum() ~1.6e-5 (base loss ~3e-13).  Both backends
-        return only invstd-scaled cancellation roundoff; thvm's reduce-kernel
-        ordering happens to be less self-cancelling than tinygrad's single
-        kernel, so it leaks a larger (but still vanishing) roundoff.
-
-        Assertion against the TRUE value, not tinygrad's roundoff floor: thvm's
-        |grad|.sum() must stay far below the DROPPED-TERM magnitude.  If thvm
-        were losing the live mean/var adjoint TERM (the real, fixable bug class
-        in test_detach_reduce_bwd_parity's N==1 case) it would return ~sum(invstd)
-        scale ~= O(1e2-1e4) here; the benign roundoff is ~O(1e-1).  A 1.0 gate
-        accepts the roundoff and still fails hard on a dropped-term regression.
-        tinygrad is kept only as a sanity cross-check (same order, both ~0)."""
+        """conv -> relu -> BatchNorm -> sum, tinygrad's backward graph run by thvm: the
+        gradient is 0, and a lost adjoint would give hundreds."""
         import tinygrad
         import tinygrad.nn as TGN
         from thvm.from_tinygrad import from_tinygrad
@@ -165,29 +113,10 @@ class TestCompositeReduceBwdParity(unittest.TestCase):
         g_tg = np.abs(w.grad.numpy()).sum()
         g_th = np.abs(from_tinygrad(w.grad).numpy()).sum()
         self.assertLess(g_th, 1.0,
-                        f"conv->relu->BN(train)->sum conv-weight |grad| "
-                        f"thvm={g_th:.6g} (true grad is structurally 0; tinygrad "
-                        f"roundoff {g_tg:.6g}). A value near the dropped-term scale "
-                        f"(O(1e2+)) would indicate a lost mean/var adjoint TERM.")
+                        f"|grad| sums to {g_th:.6g} in thvm, {g_tg:.6g} in tinygrad")
 
     def test_bn_train_grad_per_element_thvm_native_vs_tinygrad(self):
-        """(b) thvm's OWN autograd+scheduler vs tinygrad's, per element, on
-        conv->relu->BN(train)->sum. Distinct from (a)/(c): no from_tinygrad
-        import, so this pins thvm's end-to-end native path (its gradient.py +
-        scheduler). The true grad is STRUCTURALLY 0 (fp64 finite-diff oracle:
-        absmax ~8.5e-7); thvm's reduce ordering leaks a larger but still
-        vanishing roundoff (absmax ~0.023, varies randomly with seed and is
-        mean-centered - the signature of amplified roundoff, NOT a structured
-        dropped term, which would be invstd-scale ~O(1e2+)).
-
-        NOTE: a default-vs-faithful seed comparison does NOT fail here - the
-        per-tensor eager realize of a single grad picks the same reduce
-        structure under both seeds (verified: the seed knob does not move this
-        value). The RANK-7 default-vs-faithful convergence gap is a multi-step
-        TRAINING phenomenon, not a single-grad-tensor seed difference.
-
-        Asserted against the true value (0) with a gate well below the
-        dropped-term scale, not against tinygrad's lucky roundoff floor."""
+        """The same by thvm's own chain rule, element by element."""
         import thvm
         import thvm.nn as THN
         import tinygrad
@@ -208,22 +137,12 @@ class TestCompositeReduceBwdParity(unittest.TestCase):
             g_th = wh.grad.numpy().reshape(g_tg.shape)
 
         self.assertLess(float(np.abs(g_th).max()), 1.0,
-                        f"conv->relu->BN(train)->sum per-element grad: thvm "
-                        f"absmax={np.abs(g_th).max():.6g} (true grad ~0; tinygrad "
-                        f"absmax={np.abs(g_tg).max():.6g}). A value near the "
-                        f"dropped-term scale (O(1e2+)) would mean a lost adjoint.")
+                        f"largest |grad| {np.abs(g_th).max():.6g} in thvm, "
+                        f"{np.abs(g_tg).max():.6g} in tinygrad")
 
     def test_bn_train_only_sum_grad_vs_tinygrad(self):
-        """(c) Minimal isolation: x->BN(train)->sum, scheduled by thvm from
-        tinygrad's correct backward graph, must match tinygrad. Removes conv +
-        relu, leaving the bare BatchNorm-train statistics backward (the SUM
-        reduces over (0,2,3) that compute mean/var grad). The true grad is
-        structurally 0 (fp64 oracle: base loss ~1e-13, |grad| ~0); thvm's
-        bare-reduce roundoff (|grad|.sum() ~0.58, absmax ~3.7e-5) is the
-        numerically-EXPECTED f32 result - numpy's own naive f32 reduce of the
-        same centered sum gives the identical ~4e-5.  tinygrad's single-kernel
-        reduce simply cancels luckier (~1e-4).  Asserted against the true value
-        (0) with a dropped-term-discriminating gate, not tinygrad's roundoff."""
+        """BatchNorm -> sum alone, tinygrad's backward graph run by thvm; a lost adjoint
+        would give about 2.5e4 here."""
         import tinygrad
         import tinygrad.nn as TGN
         from thvm.from_tinygrad import from_tinygrad
@@ -239,9 +158,7 @@ class TestCompositeReduceBwdParity(unittest.TestCase):
         g_tg = np.abs(w.grad.numpy()).sum()
         g_th = np.abs(from_tinygrad(w.grad).numpy()).sum()
         self.assertLess(g_th, 10.0,
-                        f"x->BN(train)->sum |grad|.sum thvm={g_th:.6g} (true ~0; "
-                        f"tinygrad roundoff {g_tg:.6g}). The dropped-term failure "
-                        f"mode here is ~sum(invstd) ~O(2.5e4), far above this gate.")
+                        f"|grad| sums to {g_th:.6g} in thvm, {g_tg:.6g} in tinygrad")
 
 
 if __name__ == "__main__":
