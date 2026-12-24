@@ -203,6 +203,14 @@ renderer.
   vectorizes. It also needs the constants as literals (`0.0f`, nine
   digits otherwise, which give back the bits), so only an infinity or a
   NaN prints as a `THVM_BITCAST` of its bits.
+  A padded load prints the parts of its index as steps from the pointer,
+  `(in0 + r * 32)[x - 2]`, not as one sum (`rmu_addr_steps`). From the
+  sum clang 18 makes `r * 32 | (x - 2)`, which is right where the
+  padding's condition holds, and its vectorizer then takes the address of
+  eight elements from the first one, for which it may not hold: wrong
+  values, without a warning (LLVM issue 81872, fixed in clang 19;
+  clang 14 and gcc are right). No part is negative where the load runs,
+  so each step stays inside the buffer.
 - [render_metal.c](../../src/codegen/render_metal.c): `cg_emit_metal`
   and `cg_emit_tile_metal`. Lifts every accepted kernel shape
   (matmul, conv2d_flat, elementwise, reduce, movement-fused) to a

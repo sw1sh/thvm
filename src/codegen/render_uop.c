@@ -552,6 +552,68 @@ static u32 rmu_select_loads(Term select, Term *loads) {
   return RMU_HOIST_N + n <= RMU_HOIST_MAX ? n : 0;
 }
 
+// The parts of a masked load's index as steps from the pointer, `(p + r * 32)[x - 2]`.
+// Under the guard `1 < x` clang 18 turns the sum `r * 32 + (x - 2)` into
+// `r * 32 | (x - 2)`, and its vectorizer then addresses a whole vector by an element
+// outside the guard, where that is another number: wrong values (LLVM issue 81872,
+// fixed in clang 19).  Steps leave it no sum to rewrite.
+#define RMU_ADDR_STEPS 16u
+static int uop_is_invalid(Term t);
+
+// 1 if `t` is at least 0 wherever a load reads through it: its bounds say so, or it
+// is a coordinate where that is valid, or such a one counted from the axis's end.
+// Sets *masked for the last two.
+static int rmu_step_is_nonneg(Term t, int *masked) {
+  i64 lo, hi;
+  int in_mask = 0;
+  u32 op = term_tag(t) == TAG_UOP ? term_ext(t) : UOP_CONST;
+  switch (op) {
+    case UOP_IWHERE:
+      if (uop_is_invalid(heap_read(term_val(t) + 1)) || uop_is_invalid(heap_read(term_val(t) + 2))) {
+        *masked = 1;
+        return 1;
+      }
+      break;
+    case UOP_IADD: case UOP_IMUL: case UOP_IDIV: case UOP_IMOD: case UOP_ISHR:
+      return rmu_step_is_nonneg(heap_read(term_val(t) + 0), masked)
+          && rmu_step_is_nonneg(heap_read(term_val(t) + 1), masked);
+    case UOP_ISUB:
+      if (rmu_step_is_nonneg(heap_read(term_val(t) + 0), &in_mask)
+          && rmu_step_is_nonneg(heap_read(term_val(t) + 1), &in_mask) && in_mask) {
+        *masked = 1;
+        return 1;
+      }
+      break;
+    default:
+      break;
+  }
+  return uop_int_bounds(t, &lo, &hi) && lo >= 0;
+}
+
+static int rmu_addr_steps_rec(Term t, Term *steps, u32 *n, int *masked) {
+  if (term_tag(t) == TAG_UOP && term_ext(t) == UOP_IADD) {
+    return rmu_addr_steps_rec(heap_read(term_val(t) + 0), steps, n, masked)
+        && rmu_addr_steps_rec(heap_read(term_val(t) + 1), steps, n, masked);
+  }
+  if (*n == RMU_ADDR_STEPS || !rmu_step_is_nonneg(t, masked)) {
+    return 0;
+  }
+  steps[(*n)++] = t;
+  return 1;
+}
+
+// The number of steps, 0 to print `addr` as one sum.  None is negative, so every
+// pointer on the way stays inside the buffer.
+static u32 rmu_addr_steps(Term addr, Term *steps) {
+  u32 n = 0;
+  int masked = 0;
+  if (RMU_TARGET != CG_TARGET_C || rmu_hoist_lookup(addr) != NULL
+      || !rmu_addr_steps_rec(addr, steps, &n, &masked)) {
+    return 0;
+  }
+  return masked && n > 1 ? n : 0;
+}
+
 // 1 if `t` itself lowers an index: a difference, or a negative factor or offset.
 static int rmu_index_descends(Term t) {
   u32 op = term_ext(t);
@@ -968,8 +1030,16 @@ static void rmu_emit_term(Term t, FILE *fp) {
       int cuda_half_load = (RMU_TARGET == CG_TARGET_CUDA
                             && (ldt == DT_BF16 || ldt == DT_FP16));
       if (cuda_half_load) fputs("((float)", fp);
-      fprintf(fp, "%s[", bn);
-      rmu_emit_term(addr, fp);
+      Term steps[RMU_ADDR_STEPS];
+      u32  n_steps = rmu_addr_steps(addr, steps);
+      fputs(n_steps ? "(" : "", fp);
+      fputs(bn, fp);
+      for (u32 i = 0; i + 1 < n_steps; i++) {
+        fputs(" + ", fp);
+        rmu_emit_term(steps[i], fp);
+      }
+      fputs(n_steps ? ")[" : "[", fp);
+      rmu_emit_term(n_steps ? steps[n_steps - 1] : addr, fp);
       fputs("]", fp);
       if (cuda_half_load) fputs(")", fp);
       return;
