@@ -178,6 +178,10 @@ renderer.
   tinygrad has no such form. A kernel in rows takes no hand-coded opts
   (`rmu_store_row` decides); rows under 8 or over 16384 elements, other
   dtypes and split axes keep the other forms.
+  A load under its padding's condition does not test it again: where the
+  condition of a select holds, an index that is valid under the same one
+  prints as its value (`rmu_is_given`), as tinygrad's `gated_given_valid`
+  does (uop/symbolic.py:427-432).
   The gradient of a convolution with respect to its input is a sum of
   sums, over the window positions and over the output channels. Each
   gets an array, so both run along the row, from 32 channels on; for

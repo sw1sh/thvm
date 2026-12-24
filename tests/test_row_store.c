@@ -318,6 +318,9 @@ static void test_padded_rows(void) {
     RowKernel  k = padded_rows(s[0], s[1], s[2], s[3], s[4], i % 2 == 1);
     check_kernel(&k, 0, i % 2 == 1 ? "flipped, padded rows" : "padded rows");
     CHECK(strstr(SRC, "(in0 + ") != NULL);
+    // The guard alone tests for the padding, not the load's coordinates.
+    char const *mark = strstr(SRC, "INVALID");
+    CHECK(mark != NULL && strstr(mark + 1, "INVALID") == NULL);
   }
 }
 

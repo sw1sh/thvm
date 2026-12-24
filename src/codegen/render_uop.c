@@ -590,6 +590,32 @@ static int rmu_step_is_nonneg(Term t, int *masked) {
   return uop_int_bounds(t, &lo, &hi) && lo >= 0;
 }
 
+// The comparisons that hold where a C kernel's text is being written: those of
+// the selects around it.  A padded load repeats its guard's in each coordinate, and
+// does not test them again (tinygrad's gated_given_valid, uop/symbolic.py:427-432).
+#define RMU_GIVEN_MAX 32u
+static Term RMU_GIVEN[RMU_GIVEN_MAX];
+static u32  RMU_GIVEN_N = 0;
+
+static void rmu_give(Term cond) {
+  if (term_tag(cond) == TAG_UOP && term_ext(cond) == UOP_IAND) {
+    rmu_give(heap_read(term_val(cond) + 0));
+    rmu_give(heap_read(term_val(cond) + 1));
+  } else if (RMU_GIVEN_N < RMU_GIVEN_MAX) {
+    RMU_GIVEN[RMU_GIVEN_N++] = cond;
+  }
+}
+
+static int rmu_is_given(Term cond) {
+  if (term_tag(cond) == TAG_UOP && term_ext(cond) == UOP_IAND) {
+    return rmu_is_given(heap_read(term_val(cond) + 0)) && rmu_is_given(heap_read(term_val(cond) + 1));
+  }
+  for (u32 i = 0; i < RMU_GIVEN_N; i++) {
+    if (RMU_GIVEN[i] == cond) return 1;
+  }
+  return 0;
+}
+
 static int rmu_addr_steps_rec(Term t, Term *steps, u32 *n, int *masked) {
   if (term_tag(t) == TAG_UOP && term_ext(t) == UOP_IADD) {
     return rmu_addr_steps_rec(heap_read(term_val(t) + 0), steps, n, masked)
@@ -977,6 +1003,11 @@ static void rmu_emit_term(Term t, FILE *fp) {
       Term cond = heap_read(loc + 0);
       Term tv   = heap_read(loc + 1);
       Term ev   = heap_read(loc + 2);
+      u32  had  = RMU_GIVEN_N;
+      if (uop_is_invalid(ev) && rmu_is_given(cond)) {
+        rmu_emit_term(tv, fp);
+        return;
+      }
       static char const *const names[RMU_SELECT_LOADS] = {
         "_ld0", "_ld1", "_ld2",  "_ld3",  "_ld4",  "_ld5",  "_ld6",  "_ld7",
         "_ld8", "_ld9", "_ld10", "_ld11", "_ld12", "_ld13", "_ld14", "_ld15" };
@@ -994,7 +1025,9 @@ static void rmu_emit_term(Term t, FILE *fp) {
       for (u32 i = 0; i < n_loads; i++) rmu_hoist_add(loads[i], names[i]);
       rmu_emit_term(cond, fp);
       fputs(" ? ", fp);
+      if (RMU_TARGET == CG_TARGET_C) rmu_give(cond);
       rmu_emit_term(tv, fp);
+      RMU_GIVEN_N = had;
       fputs(" : ", fp);
       rmu_emit_term(ev, fp);
       fputs(n_loads ? "; })" : ")", fp);
@@ -5864,6 +5897,7 @@ fn void cg_render_uop_kernel_c(Term root, const char *kernel_name,
   }
   cg_emit_cpu_kvar_decls(root, fp);
   RMU_TARGET = CG_TARGET_C;
+  RMU_GIVEN_N = 0;   // an abort can leave a render half done
   RMU_C_ROOT  = root;
   RMU_C_LANES = rmu_dag_upcast_lanes(root);
   Term emit_root = rmu_c_emit_root(root);
@@ -5999,6 +6033,7 @@ fn void cg_render_uop_kernel_c_root(Term root, const char *kernel_name,
   }
   cg_emit_cpu_kvar_decls(root, fp);
   RMU_TARGET = CG_TARGET_C;
+  RMU_GIVEN_N = 0;   // an abort can leave a render half done
   RMU_C_ROOT  = root;
   RMU_C_LANES = rmu_dag_upcast_lanes(root);
   Term emit_root = rmu_c_emit_root(root);
