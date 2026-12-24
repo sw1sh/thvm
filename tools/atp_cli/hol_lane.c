@@ -162,9 +162,11 @@ static int hol_load(Hol *h, const char *text, double end) {
     int          goal = conj || strcmp(q->role, "negated_conjecture") == 0 || strcmp(q->role, "hypothesis") == 0;
     r->n = 0;
     HolTm f  = hol_from_term(r, q->f);
-    u32   in = hol_input(h, conj ? hol_not(h, f) : f, hol_lane_name(h, q->tag), goal,
+    u32   in = hol_input(h, conj ? hol_not(h, f) : f,
+                         hol_lane_name(h, q->origin != NULL ? q->origin : q->tag), goal,
                          strcmp(q->role, "definition") == 0);
     h->input[in].conjecture = (u8)conj;
+    h->input[in].instance   = q->origin != NULL;
     h->input[in].role       = hol_lane_name(h, q->role);
     if (h->over) {
       i10_fail(I10_RC_INPUT, "terms too large");

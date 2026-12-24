@@ -119,6 +119,7 @@ typedef struct {
   const char *role;        // in the problem
   u8          goal;        // the negated conjecture (f holds its negation) or a hypothesis
   u8          conjecture;  // f is its negation
+  u8          instance;    // name is the polymorphic formula f is a type instance of
   u8          definition;
   u8          used;        // selected
   u8          put;         // in the search

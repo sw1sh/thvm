@@ -1845,6 +1845,29 @@ static void ph_inference(PhProof *P, PhRec *r) {
   P->done |= r->form == g->fls;
 }
 
+// The problem's name for the record q, that of its source for a type instance.
+static const char *ph_cited(const ThRec *q) {
+  return q->origin != NULL ? q->origin : q->tag;
+}
+
+// The type instances of a polymorphic problem, built here from the problem
+// alone, and the names a proof uses for their symbols and sorts.
+static void ph_instances(void) {
+  th_monomorphize();
+  for (int i = 0; i < g_th_consts.n; i++) {
+    int *slot = i10_sm_slot(&g_th_constmap, ((const ThConst *)g_th_consts.v[i])->name);
+    if (*slot == 0) {
+      *slot = i + 1;
+    }
+  }
+  for (int i = 0; i < g_th_tys.n; i++) {
+    const ThTy *ty = (const ThTy *)g_th_tys.v[i];
+    if (ty->ctor != NULL && !ty->open) {
+      *i10_sm_slot(&g_th_tymap, i10_fmt("b:%s", ty->name)) = i + 1;
+    }
+  }
+}
+
 static void ph_leaf(PhProof *P, PhRec *r, const char *role) {
   Ph       *g  = P->g;
   ThParser *ps = &P->ps;
@@ -1859,10 +1882,11 @@ static void ph_leaf(PhProof *P, PhRec *r, const char *role) {
   r->form = ph_of(g, r->f);
   r->open = r->form;
   r->kind = conjecture ? PHR_CONJECTURE : PHR_FORMULA;
-  int ok = 0;
+  int ok = 0, instance = 0;
   for (int i = at - 1; at != 0 && i < P->nproblem && !ok; i++) {
     const ThRec *q = (const ThRec *)g_th_recs.v[i];
-    if (strcmp(q->tag, ps->text) == 0 && q->conj == conjecture &&
+    instance = q->origin != NULL;
+    if (strcmp(ph_cited(q), ps->text) == 0 && q->conj == conjecture &&
         (strcmp(q->role, "conjecture") == 0) == conjecture) {
       ok = ph_of(g, q->f) == r->form;
     }
@@ -1871,6 +1895,13 @@ static void ph_leaf(PhProof *P, PhRec *r, const char *role) {
     ph_fail(i10_fmt("%s is not that formula of the problem", r->name));
   }
   th_lex(ps);
+  th_expect(ps, THT_RP, "')'");
+  if (instance) {
+    th_expect(ps, THT_COMMA, "','");
+    th_expect(ps, THT_LB, "'['");
+    ph_word(ps, "type_instantiation");
+    th_expect(ps, THT_RB, "']'");
+  }
 }
 
 static void ph_record(PhProof *P) {
@@ -1914,11 +1945,12 @@ static void ph_record(PhProof *P) {
       th_lex(ps);
       th_skip_balanced(ps);
     }
+    th_expect(ps, THT_RP, "')'");
   } else {
     ph_word(ps, "inference");
     ph_inference(P, &r);
+    th_expect(ps, THT_RP, "')'");
   }
-  th_expect(ps, THT_RP, "')'");
   th_expect(ps, THT_RP, "')'");
   th_expect(ps, THT_DOT, "'.'");
   P->rec = (PhRec *)ph_grow(P->rec, &P->rec_cap, P->nrec, sizeof(PhRec));
@@ -1954,13 +1986,13 @@ static int pc_hol_check(const char *problem, const char *proof) {
   }
   thf_read(problem);
   if (g_th_polymorphic) {
-    ph_fail("polymorphic problem");
+    ph_instances();
   }
   static PhProof P;
   P.g = g_ph = ph_new();
   P.nproblem = g_th_recs.n;
   for (int i = 0; i < g_th_recs.n; i++) {
-    int *slot = i10_sm_slot(&P.problem, ((const ThRec *)g_th_recs.v[i])->tag);
+    int *slot = i10_sm_slot(&P.problem, ph_cited((const ThRec *)g_th_recs.v[i]));
     if (*slot == 0) {
       *slot = i + 1;
     }

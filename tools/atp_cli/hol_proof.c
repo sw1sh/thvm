@@ -359,7 +359,7 @@ static void hop_input(HolOut *o, u32 i) {
   } else {
     hop_name(o->f, p->name);
   }
-  fputs(")).\n", o->f);
+  fputs(p->instance ? "),[type_instantiation]).\n" : ")).\n", o->f);
   if (p->conjecture) {
     fprintf(o->f, "thf(n%u,negated_conjecture,( ", i);
     hop_record_term(o, p->f);

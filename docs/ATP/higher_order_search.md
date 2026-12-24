@@ -8,8 +8,9 @@ reads the problem and holds the lanes, `tools/atp_cli/hol_proof.c` prints a
 refutation and `tools/atp_cli/pc_hol.c` checks it.
 
 The input is TH0: simple types, `$o` inside terms, choice (`@+`) and no
-arithmetic. Polymorphic problems and definite descriptions (`@-`) are
-refused, and so is anything else the reader does not know. A search that
+arithmetic. A polymorphic problem enters as type instances of its formulas
+(`thf_mono.c`). Definite descriptions (`@-`) are refused, and so is anything else
+the reader does not know. A search that
 runs out of clauses starts over with more rules (`hol_wider`): first with atoms
 that have a variable at the head eligible beside larger ones, then with every
 inference and larger bounds on unification. A lane whose last search ends too
@@ -131,7 +132,9 @@ step of a proof with splits, `ho_no_model`, cites propositional clauses
 without a model.
 
 `bin/FindProof --check` checks these proofs against the original problem.
-Problem formulas are compared after normalization. A new symbol must have
+Problem formulas are compared after normalization. A type instance cites the
+formula it comes from, marked `[type_instantiation]`, and the checker builds the
+instances from the problem itself to compare (`tests/atp/native_thf_type_instances.sh`). A new symbol must have
 exactly one axiom, a definition or a witness axiom, over older symbols. For
 every other step the conclusion's variables become constants and the checker
 decides a ground question by congruence closure with beta reduction,
