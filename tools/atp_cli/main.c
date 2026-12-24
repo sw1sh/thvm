@@ -2510,6 +2510,7 @@ int main(int argc, char **argv) {
     g_cli_out = fdopen(dup(real_stdout), "w");
     fflush(stdout);
     dup2(2, 1);
+    g_atp_bench_brief = !g_cli_verbose;
   }
 
   // The whole FOF front-end -- clausify, the clausal pre-pass (up to

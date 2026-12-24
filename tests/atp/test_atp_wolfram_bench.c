@@ -243,6 +243,9 @@ void (*g_atp_bench_pre_free_hook)(AtpState *s) = NULL;
 // --proof), in-process so the environment the search runs in is the
 // no-proof one; THVM_ATP_NARROW_PROOF=1 arms it too.
 int g_atp_bench_narrow_proof = 0;
+// Wrapper request to leave out the size census of the queue: the CLI prints its
+// answer after the run's report, and the census can take seconds.
+int g_atp_bench_brief = 0;
 // Clean give-up from bench intake (the =2 exit-fast discipline).  The
 // CLI points this at its tp_giveup so direct runs print the SZS line;
 // standalone bench builds fall back to stderr + exit(1) (the schedule
@@ -2966,9 +2969,10 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
          (unsigned long long)(HEAP_NEXT - gc_from_start()));
   // The size census unpacks every queued pair, which takes seconds on a
   // large queue (LAT392-1: 248k pairs of 2,700 symbols each ran a --wall=6
-  // run to 10 s), so a run its wall stopped skips it.
-  if (s->wall_deadline_us != 0u && atp_now_us() >= s->wall_deadline_us) {
-    printf("   cp-size: skipped past the wall\n");
+  // run to 10 s), so a run its wall or its memory guard stopped skips it.
+  if (g_atp_bench_brief || st == ATP_ABORTED ||
+      (s->wall_deadline_us != 0u && atp_now_us() >= s->wall_deadline_us)) {
+    printf("   cp-size: skipped\n");
   } else {
     u32 mn = 0, mx = 0, bins[12];
     double mean = 0.0;

@@ -11,6 +11,8 @@
 #     30 s alarm grace;
 #   the default configuration with --proof: after the search stopped at
 #     the wall, a census of the 248k queued pairs ran the run to 2x the wall;
+#   the same with THVM_ATP_RSS_ABORT_MB=400: after the memory guard stopped
+#     the search before the wall, the census ran the run to 2x the wall;
 #   the same under ulimit -v 6000000: the arenas fit the address-space
 #     limit, so the run starts and prints a status by the same bound
 #     (the engine's arena map failed, after the front end's session kept
@@ -61,6 +63,8 @@ wall_case "FindProof LPO" 4500 "$FP" $BASE --ord=lpo --sym-prec=arity --wall=3 "
 wall_case "FindProof Otter" 4500 "$FP" $BASE --ord=lpo --sym-prec=const-frequency --spb-prec \
   --otter --otter-raw --ir-run-order --pop-rules-only --forward-subsume --lrs --awr=2 --wall=3 "$PROB"
 wall_case "FindProof default --proof" 4500 "$FP" --proof --szs --wall=3 "$PROB"
+wall_case "FindProof default --proof, memory guard at 400 MB" 4500 \
+  env THVM_ATP_RSS_ABORT_MB=400 "$FP" --proof --szs --wall=3 "$PROB"
 wall_case "FindProof ulimit -v 6000000" 4500 \
   bash -c 'ulimit -v 6000000 && exec "$0" "$@"' "$FP" --proof --szs --wall=3 "$PROB"
 wall_case "FindProof --schedule --proof" 7500 "$FP" --schedule --proof --szs --wall=6 "$PROB"
