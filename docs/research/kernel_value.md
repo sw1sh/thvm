@@ -123,10 +123,12 @@ a kernel after an optimization was applied to it.
 ## What the proofs found
 
 - `TTermExpr` read a REDUCE as three cells, so its axes never showed, and
-  the Wolfram Language mirror of a split (`reduceAxisShift` in
+  the Wolfram Language mirror of a split (`splitRule` in
   `wl/THVMLink/Kernel/Rewrite.wl`) shifted the axis count in place of the
   axis: `rewrite.wlt`'s UPCAST and LOCAL cross-checks against
-  `src/uop/apply_opt_dag.c` failed on it. Both now read the axes.
+  `src/uop/apply_opt_dag.c` failed on it. `TTermExpr` now shows the axes,
+  in a kernel the RANGEs the REDUCE loops, and the mirror moves them as it
+  moves every other RANGE.
 - `Total[t, n]` on a tensor summed axis n alone, the Wolfram Language's
   `Total[t, {n}]`; `Total[list, n]` sums levels 1 through n. The sum of
   squares kernel disagreed with `Total` of the symbolic list. The UpValues

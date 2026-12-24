@@ -145,7 +145,8 @@ KOptGlobal[axis_Integer] := ReplaceAll[
  *   - inner = OPT(RANGE(axis+1, innerKax, k), optKind, k)
  *   - LOCAL is special: optKind = None so inner is the bare RANGE.
  * Other RANGE leaves with axis_id > target are renumbered +1 (the
- * new inner steals id `axis+1`).  Mirrors uop_dag_apply_split in
+ * new inner steals id `axis+1`), those a kernel's REDUCE loops among
+ * them.  Mirrors uop_dag_apply_split in
  * src/uop/apply_opt_dag.c for valid opts only: that function first
  * checks tinygrad's split_targets (codegen/opt/postrange.py:14-15) and,
  * for UNROLL, that some REDUCE reduces the axis, and bails when either
@@ -165,19 +166,7 @@ splitRule[innerKax_, optKind_, axis_, k_] := With[{
     }
 ]
 
-(* REDUCE's axes, after its kind and their count, are bare NUMs (not
-   RANGE leaves), so the RANGE rules in splitRule[] don't reach them.
-   Mirror C-side apply_opt_dag.c reduce_shift_above: any red_axis > the
-   target axis shifts by +1.  Applied as a SEPARATE second pass because
-   if it lived inside splitRule[]'s rule list, ReplaceAll would match
-   the REDUCE first and stop descending into the body, leaving the
-   body's RANGE leaves un-rewritten. *)
-reduceAxisShift[axis_] := {
-    "UOP"["REDUCE", body_, kindN_, countN_, axes__] :>
-        "UOP"["REDUCE", body, kindN, countN, Sequence @@ Replace[{axes}, "NUM"[a_Integer /; a > axis] :> "NUM"[a + 1], {1}]]
-}
-
-doSplit[innerKax_, optKind_, axis_, k_][expr_] := (expr /. splitRule[innerKax, optKind, axis, k]) /. reduceAxisShift[axis]
+doSplit[innerKax_, optKind_, axis_, k_] := ReplaceAll[splitRule[innerKax, optKind, axis, k]]
 
 KOptUpcast[axis_Integer, k_Integer] := doSplit[$KaxUpcast, $OptUpcast, axis, k]
 KOptUnroll[axis_Integer, k_Integer] := doSplit[$KaxUnroll, $OptUnroll, axis, k]

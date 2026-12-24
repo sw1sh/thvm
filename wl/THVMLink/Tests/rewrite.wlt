@@ -16,30 +16,24 @@
 
 (* === fixtures =================================================== *)
 
-(* Canonical 16x16 matmul:
+(* The kernel of a 16x16 matmul, as the scheduler lifts it:
      STORE(C, m*16+n, REDUCE(MUL(A[m*16+k], B[k*16+n]), SUM, k))
-   Matches what tests/test_apply_opt_dag.c builds for the C-side
-   xvalid suite. *)
+   with m, n and k the RANGEs 0, 1 and 2.  Its REDUCE holds the RANGE it
+   loops, where TUOpReduce names a tensor's axis by number.  NOOPT=1 keeps
+   hand_opts.c from splitting it first; restored at EOF. *)
+$rewriteOldNoopt = Environment["NOOPT"];
+SetEnvironment["NOOPT" -> "1"];
 
-buildMatmul16[] := Module[{a, b, c, m, n, k, kc, addrA, addrB, addrC,
-                           loadA, loadB, mul, red},
+buildMatmul16[] := With[{x = N @ Partition[Range[256], 16]},
     TInit[];
-    a = TUOpBuffer[$UopScopeGlobal, $DTFp32, {16, 16}, 1];
-    b = TUOpBuffer[$UopScopeGlobal, $DTFp32, {16, 16}, 2];
-    c = TUOpBuffer[$UopScopeGlobal, $DTFp32, {16, 16}, 0];
-    m = TUOpRange[0, $KaxLoop,   16];
-    n = TUOpRange[1, $KaxLoop,   16];
-    k = TUOpRange[2, $KaxReduce, 16];
-    kc = TUOpIConst[16];
-    addrA = TUOpIAdd[TUOpIMul[m, kc], k];
-    addrB = TUOpIAdd[TUOpIMul[k, kc], n];
-    addrC = TUOpIAdd[TUOpIMul[m, kc], n];
-    loadA = TUOpIndexE[a, addrA];
-    loadB = TUOpIndexE[b, addrB];
-    mul = TUOpMul[loadA, loadB];
-    red = TUOpReduce[mul, 2, "SUM"];
-    TUOpStore[c, addrC, red]
+    TRealize[TTensorCreate[NumericArray[x, "Real32"]] . TTensorCreate[NumericArray[Transpose[x], "Real32"]]];
+    TKernelStoreRoot[TKernelCount[] - 1]
 ]
+
+VerificationTest[
+    Cases[TTermExpr[buildMatmul16[]], "UOP"["REDUCE", _, _, "NUM"[1], range_] :> range, {0, Infinity}],
+    {"UOP"["RANGE", "NUM"[2], "NUM"[$KaxReduce], "NUM"[16]]},
+    TestID -> "fixture-matmul-reduce-holds-its-range"]
 
 (* === xvalid driver =============================================== *)
 (* The C-side spec is passed as `op[axis, arg]` (a head-keyed triple,
@@ -146,3 +140,5 @@ VerificationTest[
         buildMatmul16],
     True,
     TestID -> "xvalid-compose-tc-global-global"]
+
+SetEnvironment["NOOPT" -> If[StringQ[$rewriteOldNoopt], $rewriteOldNoopt, None]];
