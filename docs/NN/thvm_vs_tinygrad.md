@@ -38,8 +38,6 @@ the root of a realize and, on top of that:
   fuses into its overlap-add, as in tinygrad: alone it would store every
   window's gradient. On the CPU, BLAS computes the products of a convolution and
   of both its gradients ([cpu.md](cpu.md)).
-- **a maxpool's input and the mask of its maxima**: the forward maximum and the
-  backward comparison must read one buffer.
 - **the operands a GATHER or SCATTER indexes, and a SCATTER itself**: both ops
   read storage ([gather_scatter.md](gather_scatter.md)).
 - **the bf16 decode of an fp8 weight** that a matmul reads: fused, every output
@@ -79,11 +77,11 @@ masks (`ru_shared_rng`). Two differences:
 
 | Section | thvm |
 |---|---|
-| Tensor cores (27-44) | Metal's 8x8 simdgroup matrices and CUDA's WMMA; one reduce axis only, as tinygrad's default `TC_OPT=0`. No padding, no choice between several core sizes. |
+| Tensor cores (27-44) | Metal's 8x8 simdgroup matrices (f32 or bf16 operands, or an int8 or fp8 second one) and CUDA's WMMA (16-bit operands, sides that 16 divides); one reduce axis only, as tinygrad's default `TC_OPT=0`. No padding, no choice between several core sizes. |
 | Image upcast (49-59) | none: thvm has no image dtype |
 | Matvec (61-79) | ported, same `MV_*` defaults; not on the CPU |
 | Grouping (81-90) | groups the largest reduce axis that 16 divides, where tinygrad takes the first of three; not on the CPU |
-| Masked-axis upcast (93-110) | CPU only until a GPU run checks it, as is the split of a range by its guard (`src/uop/simplify_ranges.c`) |
+| Masked-axis upcast (93-110) | CPU only until a GPU run checks it |
 | Upcasts (112-138) | ported; a reduce-heavy GPU kernel stops upcasting before its grid falls under an occupancy floor, which tinygrad does not have |
 | Unroll (140-154) | ported; not on CUDA, where it makes the compiler spill. A CPU reduction of values held in arrays unrolls past one vector ([cpu.md](cpu.md)). |
 | Last upcast (156-159) | ported |

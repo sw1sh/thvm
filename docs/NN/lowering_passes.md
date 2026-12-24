@@ -93,9 +93,10 @@ nodes get a backing buffer (kernel boundaries).  ROOT (the value the
 user asked to realize) is a seed, and so are a few values that need a
 buffer whatever reads them: the contraction of a matmul or a convolution
 (BLAS and the GPU tile kernels run it), the first half of a split reduce,
-and the operands an indexed op reads as storage.  No other reduce is one, as in tinygrad.  A convolution's data
-gradient is one only on the CPU: elsewhere its contraction fuses into the
-sum that scatters it, where alone it would store every window's gradient.
+and the operands an indexed op reads as storage.  No other reduce is one,
+as in tinygrad.  Nor is a convolution's data gradient: its contraction
+fuses into the sum that scatters it, where alone it would store every
+window's gradient.
 
 The unified rangeify walk then gives each node its ranges and realizes more nodes,
 as tinygrad does (`schedule/indexing.py:189-320`): one whose readers index it
