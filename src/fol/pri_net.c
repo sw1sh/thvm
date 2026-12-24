@@ -7,20 +7,15 @@
 // A clause is scored once, when stored.  The inputs are scored again at the first
 // selection, when the goal's symbols and the numbers of the problem are complete.
 
-#include "pri_net.h"
+// The generated file brings thvm's kernel helpers under this guard; src/codegen has them here.
+#ifndef THVM_XEXP2F
+#define THVM_XEXP2F
+#endif
+#include "pri_net_forward.c"
 
 enum { CNF_PF_OWN = 21, CNF_PF_NFEAT = CNF_PF_OWN + 6, CNF_PF_TOKS = 2048, CNF_PF_FAR = 99, CNF_PF_ROUNDS = 12 };
 enum { PNET_M = 50, PNET_LITS = 64 };
-enum { PNET_RAW = 122, PNET_V1 = 96, PNET_FAR = 30, PNET_LAYERS = 4, PNET_WIDE = 512, PNET_GLITS = 48, PNET_GTOKS = 2048 };
-
-// The net: layers of n[l] to n[l + 1] units, relu between them; input j is number idx[j] of
-// cnf_px_all.  A row of w is one input's.
-typedef struct {
-  u32    m, layers, n[PNET_LAYERS + 1];
-  u32    idx[PNET_RAW];
-  float *mean, *istd, *w[PNET_LAYERS], *b[PNET_LAYERS];
-  float *mem;                     // all of the above
-} CnfPfNet;
+enum { PNET_RAW = 122, PNET_V1 = 96, PNET_FAR = 30, PNET_GLITS = 48, PNET_GTOKS = 2048 };
 
 // What the later clauses ask about clause id, kept when it is gone.
 typedef struct {
@@ -51,7 +46,6 @@ typedef struct {
 
 struct CnfPf {
   u8        ready;
-  CnfPfNet  net;
   CnfPfSym *sym;                    // by label, nsym of them
   u32       nsym;
   // Symbols (label + 1) and variables (id | 1 << 31) by open addressing: the clause
@@ -468,43 +462,6 @@ static void cnf_pn_features(const float *f, const struct CnfPfTok *t, u32 n, flo
 
 #include "pri_net_more.c"
 
-// The net of pri_net.h: its arrays, one after the other in PNET_Q, as floats in mem.
-static u8 cnf_pf_open(struct CnfPf *p) {
-  CnfPfNet *q  = &p->net;
-  float   **at[2u + 2u * PNET_LAYERS] = {&q->mean, &q->istd};
-  size_t    n[2u + 2u * PNET_LAYERS], all = 0u;
-  u32       k = 2u;
-  q->m      = PNET_DIMS[0];
-  q->layers = PNET_DIMS[1];
-  n[0] = n[1] = q->m;
-  memcpy(q->n, PNET_DIMS + 2, sizeof PNET_DIMS - 2u * sizeof *PNET_DIMS);
-  for (u32 i = 0u; i < q->m; i++) {
-    q->idx[i] = PNET_IDX[i];
-  }
-  for (u32 l = 0u; l < q->layers; l++, k += 2u) {
-    at[k]      = &q->w[l];
-    n[k]       = (size_t)q->n[l] * q->n[l + 1u];
-    at[k + 1u] = &q->b[l];
-    n[k + 1u]  = q->n[l + 1u];
-  }
-  for (u32 i = 0u; i < k; i++) {
-    all += n[i];
-  }
-  _Static_assert(sizeof PNET_DIMS / sizeof *PNET_DIMS <= 3u + PNET_LAYERS, "the net has too many layers");
-  if (all != sizeof PNET_Q / sizeof *PNET_Q || (q->mem = (float *)malloc(all * sizeof *q->mem)) == NULL) {
-    return 0u;
-  }
-  float       *to   = q->mem;
-  const short *from = PNET_Q;
-  for (u32 i = 0u; i < k; i++) {
-    *at[i] = to;
-    for (size_t j = 0u; j < n[i]; j++) {
-      *to++ = PNET_SCALE[i] * (float)*from++;
-    }
-  }
-  return 1u;
-}
-
 static u32 cnf_pf_key(float v) {
   if (isnan(v)) {
     return UINT32_MAX;
@@ -537,7 +494,7 @@ static void cnf_pf_set(CnfState *s, u32 id) {
   u32 n = cnf_pf_toks(s->pf, cnf_clause_at(s, id));
   float x[PNET_RAW], v;
   cnf_px_all(s, id, f, n, x);
-  v = cnf_pf_net(s->pf, x);
+  cnf_net(x, &v);
   s->cpri[id] = cnf_pf_key(100000.0f - 1000.0f * v);
 }
 
@@ -607,7 +564,7 @@ fn u8 cnf_set_pri_net(CnfState *s) {
     return 0u;
   }
   s->pf = (struct CnfPf *)calloc(1u, sizeof *s->pf);
-  if (s->pf == NULL || !cnf_pf_grow(s->pf) || !cnf_pf_open(s->pf)) {
+  if (s->pf == NULL || !cnf_pf_grow(s->pf)) {
     return 0u;
   }
   return 1u;
@@ -619,7 +576,6 @@ static void cnf_pf_free(CnfState *s) {
     free(s->pf->px);
     free(s->pf->hkey);
     free(s->pf->hval);
-    free(s->pf->net.mem);
     free(s->pf->gtok);
     free(s->pf->pcount);
     free(s->pf->sym);

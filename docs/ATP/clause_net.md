@@ -2,7 +2,8 @@
 
 A clausal lane picks its next clause from two queues: by age, and by weight. In a
 lane with `net` set (`FofPpCfg`, `tools/atp_cli/fof_split.c`) a small neural net
-orders the weight queue instead (`src/fol/pri_net.c`, weights in `pri_net.h`).
+orders the weight queue instead (`src/fol/pri_net.c`, the net itself in
+`pri_net_forward.c`).
 Literal selection, ordering, simplifications and the age queue stay as they are.
 
 One lane uses it: `vamp-x-tgt-net`, `vamp-x-tgt` with ten selections by the net to
@@ -29,7 +30,15 @@ A clause is described by 122 numbers that do not name its symbols:
 - the size and shape of the problem.
 
 Each goes through log2(1 + x), then through hidden layers of 128 and 64 units to one
-value (`cnf_px_all` and `cnf_pf_net`, `src/fol/pri_net_more.c`).
+value (`cnf_px_all` in `src/fol/pri_net_more.c`, then `cnf_net`).
+
+`cnf_net` in `src/fol/pri_net_forward.c` is written by thvm from the trained net, weights
+included, and is not edited by hand ([export.md](../NN/export.md)). It needs no compiler, BLAS
+or thvm tensor code when the prover runs. For a new net:
+
+```bash
+make py && DEV=cpu PYTHONPATH=py python tools/atp_enigma/clause_net.py NET.pnf src/fol/pri_net_forward.c
+```
 
 The net was trained on finished searches to rank the clauses of a proof above the others
 that waited beside them. The searches came from a loop: search with the net so far, train

@@ -423,37 +423,6 @@ static void cnf_px_all(CnfState *s, u32 id, const float *f, u32 n, float *x) {
   cnf_px_more(s, id, f, n, x);
 }
 
-// The net's value, high for a clause to select.
-static float cnf_pf_net(const struct CnfPf *p, const float *x) {
-  const CnfPfNet *q = &p->net;
-  float  v[2][PNET_WIDE];
-  float *in = v[0], *out = v[1];
-  for (u32 j = 0u; j < q->m; j++) {
-    in[j] = (x[q->idx[j]] - q->mean[j]) * q->istd[j];
-  }
-  for (u32 l = 0u; l < q->layers; l++) {
-    u32 ni = q->n[l], no = q->n[l + 1u];
-    memcpy(out, q->b[l], no * sizeof *out);
-    for (u32 i = 0u; i < ni; i++) {
-      float        z = in[i];
-      const float *w = q->w[l] + (size_t)i * no;
-      if (z == 0.0f) {
-        continue;
-      }
-      for (u32 j = 0u; j < no; j++) {
-        out[j] += z * w[j];
-      }
-    }
-    for (u32 j = 0u; j < no && l + 1u < q->layers; j++) {
-      out[j] = out[j] > 0 ? out[j] : 0;
-    }
-    float *swap = in;
-    in  = out;
-    out = swap;
-  }
-  return in[0];
-}
-
 static void cnf_px_pop(CnfState *s, u32 id) {
   struct CnfPf *p = s->pf;
   p->sel_w += ((float)s->cweight[id] - p->sel_w) / (p->sel < 50u ? (float)p->sel + 1.0f : 50.0f);
