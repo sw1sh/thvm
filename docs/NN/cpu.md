@@ -184,6 +184,15 @@ renderer.
   pieces (`rmu_row_split_quotient`), in each of which the quotient is
   fixed and the remainder counts up. Where a condition makes a SUM add
   0, the row skips those elements.
+  A select on data reads its loads first. For a ReLU's gradient,
+  `0 < x ? g[i] : 0`, clang keeps the load of `g[i]` behind a jump, as
+  it cannot know that the load may run when not taken, so each element
+  cost a compare and a jump. Where the index stays inside the buffer
+  (`rmu_load_in_range`) the kernel prints
+  `({ __auto_type _ld0 = g[i]; 0 < x ? _ld0 : 0.0f; })`, which clang
+  vectorizes. It also needs the constants as literals (`0.0f`, nine
+  digits otherwise, which give back the bits), so only an infinity or a
+  NaN prints as a `THVM_BITCAST` of its bits.
 - [render_metal.c](../../src/codegen/render_metal.c): `cg_emit_metal`
   and `cg_emit_tile_metal`. Lifts every accepted kernel shape
   (matmul, conv2d_flat, elementwise, reduce, movement-fused) to a

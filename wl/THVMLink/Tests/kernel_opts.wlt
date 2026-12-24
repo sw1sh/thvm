@@ -422,7 +422,7 @@ VerificationTest[
     src  = TKernelSource[kid, "C"];
     post = Normal @ TTensorData @ TRealize @ TUOpAdd[TUOpMul[xT, yT], TUOpMul[TUOpConst[2.0], xT]];
     {StringCount[Last @ StringSplit[src, "void k("], "for ("],
-     StringContainsQ[src, "0x40000000"],
+     StringContainsQ[src, "2.0f"],
      AllTrue[Thread[Abs[pre - post] < 1.0*^-5], TrueQ]},
     {1, True, True},
     TestID -> "kernel-opts/codegen-upcast-expands-lanes"

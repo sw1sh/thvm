@@ -506,6 +506,52 @@ static int rmu_index_is_pure(Term t) {
       && rmu_index_is_pure(heap_read(term_val(t) + 1));
 }
 
+// The loads in the branches of a C select on data, which clang keeps behind a
+// jump: it cannot know that they may run when not taken.  Those whose index is in
+// the buffer for every value of the ranges may, so the select reads them first
+// (tinygrad names every load before its use, renderer/cstyle.py), and the loop
+// vectorizes: a ReLU's gradient.  An outer select has the nested ones' loads.
+static u32 rmu_walk_arity(u32 op);
+#define RMU_SELECT_LOADS 16u
+static int RMU_IN_SELECT = 0;
+
+static int rmu_load_in_range(Term load) {
+  Term buf = heap_read(term_val(load) + 0);
+  i64  lo, hi, numel = 1;
+  for (u32 d = 0; d < uop_buffer_ndim(buf); d++) {
+    u32 dim = uop_buffer_dim(buf, d);
+    if (kvar_extent_is_var(dim)) return 0;
+    numel *= dim;
+  }
+  return uop_buffer_inst_get(buf) != 0 && uop_int_bounds(heap_read(term_val(load) + 1), &lo, &hi)
+         && lo >= 0 && hi < numel;
+}
+
+static u32 rmu_select_loads(Term select, Term *loads) {
+  UOpWalk w = {0};
+  Term    t;
+  u32     n = 0;
+  uop_walk_push(&w, heap_read(term_val(select) + 1));
+  uop_walk_push(&w, heap_read(term_val(select) + 2));
+  while ((t = uop_walk_pop(&w)) != 0) {
+    if (rmu_hoist_lookup(t) != NULL) continue;
+    if (term_ext(t) == UOP_INDEX_E) {
+      if (!rmu_load_in_range(t) || rmu_buf_name_or_null(heap_read(term_val(t) + 0)) == NULL) continue;
+      if (n == RMU_SELECT_LOADS) {
+        n = 0;
+        break;
+      }
+      loads[n++] = t;
+      continue;
+    }
+    for (u32 i = 0, na = rmu_walk_arity(term_ext(t)); i < na; i++) {
+      uop_walk_push(&w, heap_read(term_val(t) + i));
+    }
+  }
+  uop_walk_free(&w);
+  return RMU_HOIST_N + n <= RMU_HOIST_MAX ? n : 0;
+}
+
 // 1 if `t` itself lowers an index: a difference, or a negative factor or offset.
 static int rmu_index_descends(Term t) {
   u32 op = term_ext(t);
@@ -589,6 +635,21 @@ static void rmu_emit_gpu_bitcast(Term src, u32 dst_dt, FILE *fp) {
   fputs(")))", fp);
 }
 
+// An f32 constant as a C literal, as tinygrad's (renderer/cstyle.py:27); nine
+// digits give back its bits.  In a branch, a THVM_BITCAST would keep clang from
+// making a select.
+static void rmu_emit_c_f32(u32 bits, FILE *fp) {
+  f32  v;
+  char s[32];
+  memcpy(&v, &bits, sizeof v);
+  if (!isfinite(v)) {
+    fprintf(fp, "THVM_BITCAST(float, 0x%08xu)", bits);
+    return;
+  }
+  snprintf(s, sizeof s, "%.9g", v);
+  fprintf(fp, signbit(v) ? "(%s%sf)" : "%s%sf", s, strpbrk(s, ".e") == NULL ? ".0" : "");
+}
+
 static void rmu_emit_term(Term t, FILE *fp) {
   if (RMU_HOIST_N > 0) {
     char const *hn = rmu_hoist_lookup(t);
@@ -609,9 +670,9 @@ static void rmu_emit_term(Term t, FILE *fp) {
       u32 dtype = term_ext(heap_read(loc));
       u32 bits  = (u32)term_val(heap_read(loc));
       if (dtype == DT_FP32) {
-        // Bit-exact, free of decimal formatting drift.
+        // Bit-exact.
         if (RMU_TARGET == CG_TARGET_C) {
-          fprintf(fp, "THVM_BITCAST(float, 0x%08xu)", bits);
+          rmu_emit_c_f32(bits, fp);
         } else if (RMU_TARGET == CG_TARGET_CUDA) {
           fprintf(fp, "__uint_as_float(0x%08xu)", bits);
         } else {
@@ -854,13 +915,29 @@ static void rmu_emit_term(Term t, FILE *fp) {
       Term cond = heap_read(loc + 0);
       Term tv   = heap_read(loc + 1);
       Term ev   = heap_read(loc + 2);
-      fputs("(", fp);
+      static char const *const names[RMU_SELECT_LOADS] = {
+        "_ld0", "_ld1", "_ld2",  "_ld3",  "_ld4",  "_ld5",  "_ld6",  "_ld7",
+        "_ld8", "_ld9", "_ld10", "_ld11", "_ld12", "_ld13", "_ld14", "_ld15" };
+      Term loads[RMU_SELECT_LOADS];
+      int  outer   = RMU_IN_SELECT;
+      int  on_data = RMU_TARGET == CG_TARGET_C && !outer && !rmu_index_is_pure(cond);
+      u32  n_loads = on_data ? rmu_select_loads(t, loads) : 0;
+      RMU_IN_SELECT |= on_data;
+      fputs(n_loads ? "({ " : "(", fp);
+      for (u32 i = 0; i < n_loads; i++) {
+        fprintf(fp, "__auto_type %s = ", names[i]);
+        rmu_emit_term(loads[i], fp);
+        fputs("; ", fp);
+      }
+      for (u32 i = 0; i < n_loads; i++) rmu_hoist_add(loads[i], names[i]);
       rmu_emit_term(cond, fp);
       fputs(" ? ", fp);
       rmu_emit_term(tv, fp);
       fputs(" : ", fp);
       rmu_emit_term(ev, fp);
-      fputs(")", fp);
+      fputs(n_loads ? "; })" : ")", fp);
+      RMU_HOIST_N  -= n_loads;
+      RMU_IN_SELECT = outer;
       return;
     }
     case UOP_INVALID:

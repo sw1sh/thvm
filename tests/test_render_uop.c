@@ -1598,6 +1598,27 @@ int main(void) {
     CHECK(contains(hBuf, "KB=8 */"));
   }
 
+  // out[i] = 0 < x[i] ? w[i] : 0 reads w[i] before the select, so clang needs no
+  // jump; where w is shorter than the row, its load stays behind the condition.
+  TEST_BEGIN("render-uop-c/select-reads-its-loads-first");
+  for (u32 n_w = 5; n_w <= 8; n_w += 3) {
+    u32  dims[1] = { 8 }, dims_w[1] = { n_w };
+    Term outS    = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims, 0);
+    Term inS[2]  = { uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims, 1),
+                     uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims_w, 2) };
+    Term iS      = uop_range(0, KAX_LOOP, 8);
+    Term pos     = uop_binary(UOP_CMPLT, uop_const(DT_FP32, 0), uop_index_e(inS[0], iS));
+    Term inside  = uop_int_binary(UOP_ILT, iS, uop_const(DT_INT32, n_w));
+    Term gate    = n_w < 8 ? uop_int_binary(UOP_IAND, pos, inside) : pos;
+    Term sel     = uop_iwhere(gate, uop_index_e(inS[1], iS), uop_const(DT_FP32, 0));
+    char srcS[8192];
+    fp = fmemopen(srcS, sizeof(srcS), "w");
+    cg_render_uop_kernel_c(uop_store(outS, iS, sel), "k_select", outS, inS, 2, fp);
+    fclose(fp);
+    CHECK(contains(srcS, "_ld0 = in1[") == (n_w == 8));
+    CHECK(contains(srcS, "? in1[") == (n_w < 8));
+  }
+
   // out[i] = sum_j (x[i, j] + (j < 5 ? w[j] : INVALID)) + y[i] with the
   // output axis UPCAST 4: a lane-blocked reduce, which hoists the
   // lane-invariant padded load into one local.  The local takes its
