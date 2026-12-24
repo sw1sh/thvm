@@ -293,7 +293,7 @@ a view-only no-op when contiguous-compatible).
 |-------------|--------------|
 | CPU UOp walker (`uop_walk.c`) | all |
 | CPU JIT (`jit.c`, any C compiler) | all but f16 / bf16 / fp8 (`cpu_jit_narrow_float`); the legacy C emit, which renders every kernel the linearized C renderer does not take (all without an UPCAST or UNROLL), also declines one that reads a bool buffer, because its check for an untyped input slot (`cg_render_uop_kernel_c_root`) takes DT_BOOL, which is 0, for untyped |
-| CPU BLAS (Accelerate, OpenBLAS / BLIS) | f32 and f64 matmul / matvec / dot; batched matmul and contractions f32 only |
+| CPU BLAS (Accelerate, OpenBLAS / BLIS) | f32 and f64 matmuls, batched ones and convolutions; matvec and dot run in the JIT |
 | Metal generated MSL | the types `rmu_msl_type_name` maps: f32, f16 (`half`), bf16 (`bfloat`), fp8 (bytes decoded to float), i8 / u8 / i32 / i64 |
 | Metal shader library (DAG encoder) | f32 / i32 (`metal_kernel_supported`) |
 

@@ -2067,78 +2067,10 @@ typedef struct {
 int uop_dag_classify_matmul_shape(Term root,
                                   struct KernelEntry const *ke,
                                   UopDagGemmShape *out);
-// The same for a matmul whose M, N or K runs over several axes, or whose operand
-// is read through a reshape; BLAS only.
-int uop_dag_classify_folded_gemm(Term root,
-                                 struct KernelEntry const *ke,
-                                 UopDagGemmShape *out);
 
 // The bytes a STORE writes when it writes every element of its BUFFER exactly
 // once, else 0 (uop/dag_scan.c).
 u64 uop_dag_store_full_bytes(Term store);
-
-// TRUE batched matmul: A{batch,M,K} . B{batch,K,N} -> C{batch,M,N}, the batch
-// axis present in A, B, AND the output (each batch an independent gemm) --
-// distinct from the conv-contraction's A-shared / M-side batch.  Operands may
-// be PERMUTED views (the attention heads), so ld/trans/batch-stride are read
-// straight from the per-axis address coefficients (no canonical-layout check).
-// *_span = per-batch element span (max addressed index + 1) for buffer-size
-// validation.  Routed to a loop of cblas_sgemm by blas_try_batched_gemm.
-typedef struct {
-  u32 dtype;
-  u32 a_input, b_input;
-  u32 M, N, K, batch;
-  u32 ldA, ldB, ldC;
-  u32 transA, transB;
-  u32 batch_stride_a, batch_stride_b, batch_stride_c;
-  u32 a_span, b_span, c_span;
-} UopDagBatchedGemmShape;
-
-int uop_dag_classify_batched_gemm(Term root,
-                                  struct KernelEntry const *ke,
-                                  UopDagBatchedGemmShape *out);
-
-// === Generalized contraction-shape extractor ==========================
-//
-// Covers a generalized tensor contraction of the form
-//
-//   out[M_axes, N_axes] = sum_{K} A[K_axis, N_axes] * B[M_axes, K_axis]
-//
-// (with M_axes and N_axes being compound, axis ordering arbitrary on
-// each operand).  The conv-backward x-gradient kernel
-// `out[a0,a1,a2,a3,a4,a5] = sum_{a6} W[a6,a3,a4,a5] * G[a0,a6,a1,a2]`
-// is the canonical instance: M=(a0,a1,a2), N=(a3,a4,a5), K=a6.  When
-// the strides on each side compose as a contiguous nest with at most
-// ONE outer "batch" M-axis (whose stride in B is K*inner_M, separating
-// the inner-M block from K), this dispatches as a batched cblas_sgemm
-// without materializing any permuted operand.
-//
-// Per-call GEMM layout (after batching over `batch`):
-//   sub_A : shape (K, N)                stride (ldA, 1)   -- W slice
-//   sub_B : shape (K, inner_M)          stride (ldB, 1)   -- G slice
-//   sub_C : shape (inner_M, N)          stride (ldC, 1)   -- out slice
-//   cblas_sgemm(RowMajor, Trans, NoTrans, inner_M, N, K,
-//               1, sub_B, ldB, sub_A, ldA, 0, sub_C, ldC)
-typedef struct {
-  u32 dtype;
-  u32 a_input;            // L (typically weights / "(K, N)")
-  u32 b_input;            // R (typically activations / "(M, K)" possibly batched)
-  u32 K;                  // reduce extent
-  u32 N;                  // product of N-axis extents (axes in A only)
-  u32 inner_M;            // product of M-axis extents excluding the batch axis
-  u32 batch;              // outer-loop iteration count (1 when no batch axis)
-  u32 ldA;                // leading dim for A's (K, N) slice    (== N here)
-  u32 ldB;                // leading dim for B's (K, inner_M) slice (== inner_M)
-  u32 ldC;                // leading dim for C's (inner_M, N) slice (== N)
-  u32 batch_stride_a;     // element-stride between A batches (0 if A has no batch axis)
-  u32 batch_stride_b;     // element-stride between B batches
-  u32 batch_stride_c;     // element-stride between C batches
-  u32 flags;              // reserved
-} UopDagContractionShape;
-
-int uop_dag_classify_contraction_shape(Term root,
-                                       struct KernelEntry const *ke,
-                                       UopDagContractionShape *out);
 
 // === conv2d-flat full-shape extractor ==================================
 // Inverts the conv2d-flat IDIV/IMOD address decomposition so the

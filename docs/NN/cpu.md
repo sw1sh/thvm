@@ -74,18 +74,17 @@ Compute paths:
   all been deleted; the UOp DAG walker in `uop_walk.c` is the
   primary compute path.
 - [blas.c](../../src/backend/cpu/blas.c): pattern matcher. Recognizes
-  matmul-shaped kernels (gemm, batched gemm, contraction) in
-  the lifted UOp DAG and routes them to `cblas_{s,d}gemm`. A matmul
-  whose rows, columns or sum run over several axes, or whose operand is
-  read through a reshape, is one gemm too
-  (`uop_dag_classify_folded_gemm`). Returns
-  `KDISPATCH_BLAS_GEMM` on a hit, 0 on a miss; dot and matvec kernels
-  run in the JIT.
-- [blas_slices.c](../../src/backend/cpu/blas_slices.c): the matmuls of a
-  convolution and of its two gradients, one slice of the output at a time.
-  A convolution and its weight gradient are sums of products of two loads
-  whose addresses are linear in the axes, whatever the padding, stride,
-  dilation and groups (`blas_product_shape`). An axis that only one operand
+  a matmul of two matrices in the lifted UOp DAG, with a symbolic length
+  too, and routes it to `cblas_{s,d}gemm`; every other product of two
+  loads goes to `blas_slices.c`. Returns `KDISPATCH_BLAS_GEMM` on a hit,
+  0 on a miss; dot and matvec kernels run in the JIT.
+- [blas_slices.c](../../src/backend/cpu/blas_slices.c): matmuls of more
+  axes, one slice of the output at a time: a batch of them, one whose rows,
+  columns or sum run over several axes, a convolution and its two gradients.
+  All but the last are sums of products of two loads whose addresses are
+  linear in the axes, whatever a convolution's padding, stride, dilation and
+  groups (`blas_product_shape`); the quotient and the remainder that a
+  reshape leaves in an address add up to an axis. An axis that only one operand
   reads is a row or a column of the matmul, one that both read is summed or
   else a slice. An operand that lies in its buffer as a matrix is read
   there. The windows of an image do not: they are copied to one, by a table
@@ -93,7 +92,7 @@ Compute paths:
   fails. An axis becomes a slice, or a sum of matmuls, where that saves a
   copy, and the output is cut into slices until a copy has about a million
   elements: the windows of a whole batch can take 200 MB.
-  The data gradient is a matmul inside another sum (`blas_nested_shape`).
+  A convolution's data gradient is a matmul inside another sum (`blas_nested_shape`).
   For one image, or one group of one, the inner sum over the output channels
   is an element of `A^T . B`. The route needs each address to stay in its
   column of the matrix. Interval bounds cannot show it for a window's

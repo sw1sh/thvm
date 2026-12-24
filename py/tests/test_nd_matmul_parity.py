@@ -143,5 +143,17 @@ class TestAttentionBlockParity(unittest.TestCase):
                     rng.standard_normal((B, Hd, seq, d)).astype(np.float32))
 
 
+class TestBoundLength(unittest.TestCase):
+    def test_batched_matmul_sums_the_bound_length(self):
+        """Elements past the length an axis is bound to add nothing."""
+        from thvm import Tensor, Variable
+        rng = np.random.default_rng(0)
+        a, b = rng.standard_normal((3, 9, 16)).astype(np.float32), rng.standard_normal((3, 16, 8)).astype(np.float32)
+        A, B, v = Tensor(a).realize(), Tensor(b).realize(), Variable("n", 1, 16)
+        for n in (5, 16, 1):
+            got = (A[:, :, :v.bind(n)] @ B[:, :v.bind(n)]).numpy()
+            np.testing.assert_allclose(got, a[:, :, :n] @ b[:, :n], rtol=1e-5, atol=1e-5)
+
+
 if __name__ == "__main__":
     unittest.main()

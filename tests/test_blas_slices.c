@@ -8,6 +8,7 @@
 // row of the weights is no matrix product and one whose buffer ends early is not
 // read.  The convolution, and its weight gradient summed over the batch or with the
 // batch as the output's last axis, for any padding, stride, dilation and groups.
+// Matmuls of a batch of heads that lie between an operand's rows and columns.
 #include "../src/thvm.c"
 #include "test.h"
 
@@ -28,6 +29,8 @@ typedef struct {
   u32         out;
 } Built;
 
+static u32 DT = DT_FP32;          // of every buffer
+
 static Term icst(u32 v) {
   return uop_const(DT_INT32, v);
 }
@@ -38,17 +41,20 @@ static Term imul(Term a, u32 k) {
   return uop_int_binary(UOP_IMUL, a, icst(k));
 }
 static Term buffer(u32 n, u32 slot) {
-  return uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, &n, slot);
+  return uop_buffer_inst(UOP_SCOPE_GLOBAL, DT, 1, &n, slot);
 }
 
 static u32 whole(u32 n, u32 mul) {
   Shape s = {0};
   s.ndim    = 1;
   s.dims[0] = n;
-  u32  tid = tensor_alloc(&CPU_BACKEND, s, DT_FP32);
-  f32 *v   = malloc(n * sizeof *v);
-  for (u32 i = 0; i < n; i++) v[i] = (f32)((i32)((i * mul + i / 7) % 9) - 4);
-  CPU_BACKEND.buf_write(TENS[tid].buf_id, v, (u64)n * sizeof *v);
+  u32   tid = tensor_alloc(&CPU_BACKEND, s, DT), size = dtype_itemsize(DT);
+  void *v   = malloc((size_t)n * size);
+  for (u32 i = 0; i < n; i++) {
+    i32 x = (i32)((i * mul + i / 7) % 9) - 4;
+    if (DT == DT_FP32) ((f32 *)v)[i] = (f32)x; else ((double *)v)[i] = x;
+  }
+  CPU_BACKEND.buf_write(TENS[tid].buf_id, v, (u64)n * size);
   free(v);
   return tid;
 }
@@ -80,7 +86,7 @@ static void build(Built *k, Grad c, u32 short_by) {
   k->lift[2] = mask;
   for (u32 i = 0; i < 3; i++) {
     k->tids  [i] = whole(num[i] - (i == 0 ? short_by : 0), 5 + 2 * i);
-    k->dtypes[i] = DT_FP32;
+    k->dtypes[i] = DT;
     k->numels[i] = num[i];
     k->bufs  [i] = TENS[k->tids[i]].buf_id;
   }
@@ -88,7 +94,7 @@ static void build(Built *k, Grad c, u32 short_by) {
   k->ke.input_tids             = k->tids;
   k->ke.input_dtypes           = k->dtypes;
   k->ke.input_numels           = k->numels;
-  k->ke.output_dtype           = DT_FP32;
+  k->ke.output_dtype           = DT;
   k->ke.output_numel           = n_out;
   k->ke.cached_lift.in_bufs    = k->lift;
   k->ke.cached_lift.in_cap     = 3;
@@ -106,18 +112,18 @@ static void check_built(Built *at, char const *what) {
   k.ke.input_numels        = k.numels;
   k.ke.cached_lift.in_bufs = k.lift;
   u32  got = TENS[whole(k.out, 1)].buf_id, want = TENS[whole(k.out, 1)].buf_id;
-  f32 *a = malloc(k.out * sizeof *a), *b = malloc(k.out * sizeof *b);
+  u32  size = dtype_itemsize(DT);
+  void *a = malloc((size_t)k.out * size), *b = malloc((size_t)k.out * size);
   CHECK(cpu_blas_takes(&k.ke));
   CHECK_EQ(cpu_blas_dispatch(&k.ke, k.bufs, got), KDISPATCH_BLAS_GEMM);
   CHECK_EQ(cpu_blas_dispatch(&k.ke, k.bufs, got), KDISPATCH_BLAS_GEMM);   // the split is kept
   CHECK(cpu_uop_walk(&k.ke, k.bufs, want));
-  CPU_BACKEND.buf_read(got, a, (u64)k.out * sizeof *a);
-  CPU_BACKEND.buf_read(want, b, (u64)k.out * sizeof *b);
+  CPU_BACKEND.buf_read(got, a, (u64)k.out * size);
+  CPU_BACKEND.buf_read(want, b, (u64)k.out * size);
   u32 bad = 0;
   for (u32 i = 0; i < k.out; i++) {
-    if (a[i] != b[i] && bad++ == 0) {
-      fprintf(stderr, "  %s: out[%u] BLAS %.9g, walker %.9g\n", what, i, a[i], b[i]);
-    }
+    double x = DT == DT_FP32 ? ((f32 *)a)[i] : ((double *)a)[i], y = DT == DT_FP32 ? ((f32 *)b)[i] : ((double *)b)[i];
+    if (x != y && bad++ == 0) fprintf(stderr, "  %s: out[%u] BLAS %.9g, walker %.9g\n", what, i, x, y);
   }
   CHECK_EQ(bad, 0u);
   free(a);
@@ -180,22 +186,52 @@ static void build_conv(Built *k, Conv c) {
   Term xv  = uop_index_e(X, ax);
   if (ok != 0) xv = uop_iwhere(ok, xv, uop_invalid());
   Term sum = uop_reduce_ranges(REDUCE_SUM, last ? 2 : 3, r, uop_binary(UOP_MUL, xv, uop_index_e(other, fwd ? aw : ay)));
-  if (c.relu) sum = uop_iwhere(uop_binary(UOP_CMPLT, uop_const(DT_FP32, 0), sum), sum, uop_const(DT_FP32, 0));
+  if (c.relu) sum = uop_iwhere(uop_binary(UOP_CMPLT, uop_const(DT, 0), sum), sum, uop_const(DT, 0));
   memset(k, 0, sizeof *k);
   k->lift[0] = X;
   k->lift[1] = other;
   for (u32 i = 0; i < 2; i++) {
     k->tids  [i] = whole(num[i], 5 + 2 * i);
-    k->dtypes[i] = DT_FP32;
+    k->dtypes[i] = DT;
     k->numels[i] = num[i];
     k->bufs  [i] = TENS[k->tids[i]].buf_id;
   }
   k->ke.n_inputs               = 2;
-  k->ke.output_dtype           = DT_FP32;
+  k->ke.output_dtype           = DT;
   k->ke.output_numel           = n_out;
   k->ke.cached_lift.in_cap     = 3;
   k->ke.cached_lift.n_inputs   = 2;
   k->ke.cached_lift.store_root = uop_store(out, fwd ? ay : last ? iadd(imul(aw, c.images), b) : aw, sum);
+  k->ke.cached_lift.out_buf    = out;
+  k->out                       = n_out;
+}
+
+// out[b, h, m, n] = SUM_k A[b, m, h, k] * B[b, n, h, k], or with `apart` B[b, k, h, n],
+// whose rows and columns both step over the heads.
+static void build_heads(Built *k, u32 batch, u32 heads, u32 M, u32 N, u32 K, int apart) {
+  u32  num[2] = { batch * heads * M * K, batch * heads * N * K }, n_out = batch * heads * M * N;
+  Term A = buffer(num[0], 1), B = buffer(num[1], 2), out = buffer(n_out, 0);
+  Term b = uop_range(0, KAX_LOOP, batch), h = uop_range(1, KAX_LOOP, heads), m = uop_range(2, KAX_LOOP, M);
+  Term n = uop_range(3, KAX_LOOP, N), x = uop_range(4, KAX_REDUCE, K);
+  Term a = iadd(imul(iadd(imul(iadd(imul(b, M), m), heads), h), K), x);
+  Term c = apart ? iadd(imul(iadd(imul(iadd(imul(b, K), x), heads), h), N), n)
+                 : iadd(imul(iadd(imul(iadd(imul(b, N), n), heads), h), K), x);
+  memset(k, 0, sizeof *k);
+  k->lift[0] = A;
+  k->lift[1] = B;
+  for (u32 i = 0; i < 2; i++) {
+    k->tids  [i] = whole(num[i], 5 + 2 * i);
+    k->dtypes[i] = DT;
+    k->numels[i] = num[i];
+    k->bufs  [i] = TENS[k->tids[i]].buf_id;
+  }
+  k->ke.n_inputs               = 2;
+  k->ke.output_dtype           = DT;
+  k->ke.output_numel           = n_out;
+  k->ke.cached_lift.in_cap     = 3;
+  k->ke.cached_lift.n_inputs   = 2;
+  k->ke.cached_lift.store_root = uop_store(out, iadd(imul(iadd(imul(iadd(imul(b, heads), h), M), m), N), n),
+                                           uop_reduce_ranges(REDUCE_SUM, 1, &x, uop_binary(UOP_MUL, uop_index_e(A, a), uop_index_e(B, c))));
   k->ke.cached_lift.out_buf    = out;
   k->out                       = n_out;
 }
@@ -253,7 +289,29 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("blas-slices/float64");
+  DT = DT_FP64;
+  for (u32 i = 0; i < 8; i++) {
+    Conv c = convs[i];
+    build_conv(&k, c);
+    check_built(&k, "float64, forward");
+    c.form = WEIGHT;
+    build_conv(&k, c);
+    check_built(&k, "float64, weight");
+  }
+  DT = DT_FP32;
+
+  TEST_BEGIN("blas-slices/heads");
+  for (int apart = 0; apart < 2; apart++) {
+    build_heads(&k, 3, 4, 7, 6, 16, apart);
+    check_built(&k, "heads");
+    build_heads(&k, 1, 4, 12, 12, 8, apart);
+    check_built(&k, "one batch of heads");
+  }
+
   TEST_BEGIN("blas-slices/leaves-a-narrow-product-to-the-loops");
+  build_heads(&k, 3, 4, 2, 2, 8, 0);
+  CHECK(!cpu_blas_takes(&k.ke));
   build_conv(&k, (Conv){ "depthwise", FORWARD, 3, 8, 1, 1, 11, 12, 3, 3, 1, 1, 1, 0 });
   CHECK(!cpu_blas_takes(&k.ke));
 
