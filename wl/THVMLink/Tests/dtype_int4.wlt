@@ -2,8 +2,7 @@
    Storage: 2 nibbles per byte, low nibble first.  numel is the
    logical nibble count; dtype_storage_bytes(numel) = (numel+1)/2.
    Arithmetic wraps at 4 bits; movement ops keep the logical nibble
-   order.  The CPU backend has no kernel path for packed nibbles
-   (docs/NN/dtypes.md).
+   order.  The kernels compute over bytes (docs/NN/dtypes.md).
    Dequantization at the user surface is CAST(int4_tensor, "f32"). *)
 
 (* === pack / unpack helpers === *)

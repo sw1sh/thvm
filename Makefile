@@ -97,6 +97,7 @@ TESTS := \
   $(BIN)/test_realize_assign_chain \
   $(BIN)/test_contiguous_stage \
   $(BIN)/test_realize_abort \
+  $(BIN)/test_packed_int4 \
   $(BIN)/test_autotune_correctness_gate \
   $(BIN)/test_autotune_iso_scratch \
   $(BIN)/test_autotune_iso_extent \

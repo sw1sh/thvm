@@ -366,6 +366,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "schedule/rangeify_unified.c"
 // Uses rangeify_unified.c's ru_apply_movement for tinygrad's is_expanded.
 #include "schedule/split_reduceop.c"
+#include "schedule/lower_packed.c"
 // Per-realize arena memory planner uses a TLSF suballocator.  tlsf.c
 // is standalone (no thvm globals); materialize.c uses tlsf_init /
 // tlsf_alloc / tlsf_free at the start of every emit pass.  Port of

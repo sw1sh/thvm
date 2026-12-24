@@ -2511,8 +2511,7 @@ static u32 view_resolve_inner(Term t) {
     u32 tid = (u32)term_val(t);
     // Packed nibble dtypes have no view path: materialize_root_alias's gather
     // moves whole 1, 2, 4 or 8-byte elements.  Declining sends the chain to the
-    // kernel path, which lacks packed-nibble support on the CPU backend too
-    // (docs/NN/dtypes.md).
+    // kernel path (lower_packed).
     if (tid != 0 && tid < TENS_NEXT && dtype_is_packed(TENS[tid].dtype)) return 0;
     return tid;
   }
@@ -3758,6 +3757,25 @@ static void materialize_broadcast_srcs(Term node) {
   }
 }
 
+// Set by the early rewrites when the graph holds a packed int4 / uint4 value,
+// which lower_packed then turns into bytes.
+static int MATERIALIZE_HOLDS_PACKED = 0;
+
+// 1 iff `t` is a leaf or a CAST of packed dtype, one of which is under every
+// packed value.
+static int term_names_packed(Term t) {
+  u32 dt = 0;
+  if (term_tag(t) == TAG_UOP) {
+    u32 op = term_ext(t);
+    if (op != UOP_CONST && op != UOP_CAST && op != UOP_BITCAST) {
+      return 0;
+    }
+  } else if (term_tag(t) != TAG_TEN) {
+    return 0;
+  }
+  return term_dtype_in(t, 0, &dt) && dtype_is_packed(dt);
+}
+
 // The graph the scheduler reads, rewritten in place across the UOp DAG once
 // each realize: a marker is its source, chains included, since the backward was
 // built before materialize (tinygrad's earliest_rewrites,
@@ -3767,6 +3785,7 @@ static Term materialize_early_rewrites_rec(Term term, u8 *visited, u64 cap) {
   while (term_tag(term) == TAG_UOP && op_is_marker(term_ext(term))) {
     term = term_resolve(heap_read(term_val(term) + 0));
   }
+  MATERIALIZE_HOLDS_PACKED |= term_names_packed(term);
   if (term_tag(term) != TAG_UOP) return term;
   u32 op = term_ext(term);
   if (op == UOP_KERNEL) return term;
@@ -4085,8 +4104,32 @@ static int store_target_take(u64 loc, u32 kids0, Term dst, u32 after) {
   return 1;
 }
 
+// What the packed `term` reads as once `mat`, its materialized storage
+// (lower_packed), ran: the storage under term's own dtype and shape.  term
+// itself when the storage did not compile.
+static Term materialize_packed_root(Term term, Term mat) {
+  u32   dt    = 0;
+  Shape shape = {0};
+  term_dtype_in(term, 0, &dt);
+  if (!dtype_is_packed(dt)) {
+    return mat;
+  }
+  Term out = mat;
+  if (term_tag(mat) == TAG_UOP && (term_ext(mat) == UOP_KERNEL || term_ext(mat) == UOP_AFTER)) {
+    out = heap_read(term_val(mat) + 0);
+  }
+  if (term_tag(out) != TAG_TEN || !term_shape_in(term, 0, &shape)) {
+    return term;
+  }
+  u32 tid = tensor_view_of((u32)term_val(out), view_create(shape));
+  TENS[tid].dtype = dt;
+  return materialize_after_producer(term_new(0, TAG_TEN, dt, tid));
+}
+
 fn Term thvm_materialize(Term term) {
+  MATERIALIZE_HOLDS_PACKED = 0;
   term = materialize_early_rewrites(term);
+  int holds_packed = MATERIALIZE_HOLDS_PACKED;
   HOT_MATERIALIZE_CALLS++;
   wnf_stuck_drop();
   // A REF to an atom def (a TEN, a NUM, another REF) stands for it.  Any other
@@ -4264,6 +4307,18 @@ fn Term thvm_materialize(Term term) {
         // append mutates).
         return materialize_root_alias(alias_term, jit_is_capturing());
       }
+    }
+  }
+
+  // Packed values become bytes, and the graph over them materializes instead.  One
+  // that reads a packed write still to land stays: wnf fires the write first.
+  if (holds_packed) {
+    Term low = lower_packed(term);
+    if (low == 0) {
+      return term;
+    }
+    if (low != term) {
+      return materialize_packed_root(term, thvm_materialize(low));
     }
   }
 
