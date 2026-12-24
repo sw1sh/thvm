@@ -203,6 +203,9 @@ renderer.
   tinygrad has no such form either. A maximum, another dtype, an element
   that is not next to the one before, a LOG2 or SIN call and a split
   reduce axis keep the running value.
+  Steps of 2 stay out for speed: in parts, their shuffles make the weight
+  gradient of a stride-2 convolution 2 to 4 times slower than the running
+  sums of several outputs at once.
   A load under its padding's condition does not test it again: where the
   condition of a select holds, an index that is valid under the same one
   prints as its value (`rmu_is_given`), as tinygrad's `gated_given_valid`
