@@ -4,10 +4,11 @@ C computes char and short arithmetic in an int, so int8 100 + 100 fused with a c
 200, a compare or a max read the carry too, and the same value realized first was -56, as numpy
 and PyTorch have it.  tinygrad's C kernels leave the carry; its folder (exec_alu,
 uop/ops.py:1192-1197) and its LLVM kernels wrap.  Each case runs against numpy on both CPU routes
-(the C JIT and the UOp walker) in child processes.
+(the C JIT and the UOp walker) in child processes; with DEV=metal or DEV=cuda also in this process.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_narrow_int.py -q
 """
+import os
 import unittest
 
 import numpy as np
@@ -78,6 +79,14 @@ ROUTE_CASES = [(n[5:], f) for n, f in sorted(globals().items()) if n.startswith(
 class TestBothRoutes(helpers.BothRoutes, unittest.TestCase):
     MODULE = "test_narrow_int"
     ROUTE_CASES = ROUTE_CASES
+
+
+@unittest.skipUnless(os.environ.get("DEV") in ("metal", "cuda"), "GPU kernels")
+class TestGpu(unittest.TestCase):
+    def test_values(self):
+        for name, case in ROUTE_CASES:
+            with self.subTest(case=name):
+                case()
 
 
 if __name__ == "__main__":
