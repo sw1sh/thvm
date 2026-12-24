@@ -172,6 +172,8 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "backend/cpu/buf_decref.c"
 #include "backend/cpu/buf_read.c"
 #include "backend/cpu/buf_write.c"
+#include "backend/cpu/buf_zero.c"
+#include "backend/cpu/buf_place.c"
 #include "backend/cpu/buf_copy.c"
 #include "backend/cpu/buf_pool.c"
 // codegen/ is backend-agnostic.  axis.c + apply_opt.c land first
@@ -383,6 +385,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // tinygrad-parity arc).  Loaded BEFORE interact/uop_kernel.c so
 // kernel_fire_by_id can call the capture hook.
 #include "jit/capture.c"
+#include "jit/plan.c"
 #include "jit/export.c"
 
 // === interact/ ===

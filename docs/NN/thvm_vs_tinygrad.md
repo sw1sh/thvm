@@ -20,7 +20,7 @@ repo, tinygrad paths to its `tinygrad/` package.
 | expander, devectorizer, linearizer (`codegen/__init__.py`) | none: `src/codegen/render_uop.c` applies UPCAST and UNROLL while it emits source | [tinygrad_late_passes.md](tinygrad_late_passes.md) |
 | renderers | C, Metal and CUDA from one walk (`render_uop.c`, `render_metal.c`, `src/backend/cuda/`) | tinygrad also has LLVM, PTX, NIR, WGSL, OpenCL and AMD ones |
 | `TinyJit`, graph runners | `src/jit/capture.c`: record, replay, pinned buffers; an indirect command buffer on Metal, a CUDA graph on CUDA | replays record kernels, not a rewritten schedule |
-| memory planner (`schedule/memory.py`) | whole buffers reused on Metal, an arena on the CPU and CUDA ([memory.md](memory.md)) | a JIT-captured step has no arena |
+| memory planner (`schedule/memory.py`) | whole buffers reused on Metal, an arena on the CPU and CUDA ([memory.md](memory.md)) | a JIT-captured step has an arena on the CPU only |
 | `compute_gradient` (`mixin/gradient.py`) | `src/interact/uop_grad.c`, an interaction rule ([grad.md](grad.md)) | see [Gradients](#gradients) |
 
 ## Scheduling

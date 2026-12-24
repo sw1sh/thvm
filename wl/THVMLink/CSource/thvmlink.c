@@ -558,6 +558,18 @@ EXTERN_C DLLEXPORT int thvm_wl_jit_capture_prune(WolframLibraryData libData,
   return LIBRARY_NO_ERROR;
 }
 
+// One arena for the capture's temporaries (jit_plan); the tensors the host
+// holds are pinned terms.  Called last, after the prune.  Returns the buffers
+// moved.
+EXTERN_C DLLEXPORT int thvm_wl_jit_plan(WolframLibraryData libData,
+                                        mint argc, MArgument *args,
+                                        MArgument res) {
+  (void)libData; (void)argc;
+  u32 slot = (u32)MArgument_getInteger(args[0]);
+  MArgument_setInteger(res, (mint)jit_plan(slot, NULL, 0));
+  return LIBRARY_NO_ERROR;
+}
+
 EXTERN_C DLLEXPORT int thvm_wl_jit_capture_ops(WolframLibraryData libData,
                                                mint argc, MArgument *args,
                                                MArgument res) {

@@ -225,6 +225,7 @@ class _TinyJit:
             _TH.jit_set_inputs(slot, ids)
             if self.prune:
                 _TH.jit_prune(slot)
+            _TH.jit_plan(slot)
             self.captured, self._sig = captured, sig
         else:
             if self.captured.expected_names != names:

@@ -115,6 +115,7 @@ _jit_replay_with_inputs = _bind("py_jit_replay_with_inputs", c_uint32,
                                 c_uint32, ctypes.POINTER(c_uint32), c_uint32)
 _jit_drop = _bind("py_jit_drop", None, c_uint32)
 _jit_prune = _bind("py_jit_prune", c_uint32, c_uint32)
+_jit_plan = _bind("py_jit_plan", c_uint32, c_uint32, ctypes.POINTER(c_uint64), c_uint32)
 _jit_pause = _bind("py_jit_pause", None)
 _jit_resume = _bind("py_jit_resume", None)
 _jit_op_count = _bind("py_jit_op_count", c_uint32, c_uint32)
@@ -491,9 +492,12 @@ class Thvm:
     def reclaim(self) -> None:
         """Frees each CPU or CUDA buffer no live Tensor, pin or JIT capture reaches
         (py_reclaim): safe only where live Tensors hold every term still needed."""
+        _reclaim(*self._live_terms())
+
+    @staticmethod
+    def _live_terms():
         live = list(Thvm.live_terms)
-        arr = (c_uint64 * max(len(live), 1))(*[int(x.term) for x in live])
-        _reclaim(arr, c_uint32(len(live)))
+        return (c_uint64 * max(len(live), 1))(*[int(x.term) for x in live]), c_uint32(len(live))
 
     def reclaim_if_due(self, force: bool = False) -> None:
         """reclaim() once resident bytes outgrew the last reclaim's survivors
@@ -530,6 +534,9 @@ class Thvm:
         _global_counters(out)
         return tuple(int(x) for x in out)
     def jit_prune(self, s: int) -> int: return int(_jit_prune(c_uint32(s)))
+    def jit_plan(self, s: int) -> int:
+        """Moves the capture's temporaries, which no live Tensor reads, into one arena."""
+        return int(_jit_plan(c_uint32(s), *self._live_terms()))
     def jit_pause(self) -> None: _jit_pause()
     def jit_resume(self) -> None: _jit_resume()
     def jit_op_count(self, s: int) -> int: return int(_jit_op_count(c_uint32(s)))

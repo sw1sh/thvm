@@ -60,6 +60,7 @@ $jitCaptureOpsFn := $jitCaptureOpsFn = load["thvm_wl_jit_capture_ops", {Integer}
 $jitReplayFn := $jitReplayFn = load["thvm_wl_jit_replay", {Integer}, Integer]
 $jitCaptureSetInputsFn := $jitCaptureSetInputsFn = load["thvm_wl_jit_capture_set_inputs", {Integer, {Integer, 1}}, Integer]
 $jitCapturePruneFn := $jitCapturePruneFn = load["thvm_wl_jit_capture_prune", {Integer}, Integer]
+$jitPlanFn := $jitPlanFn = load["thvm_wl_jit_plan", {Integer}, Integer]
 $jitCaptureHoldHostFn := $jitCaptureHoldHostFn = load["thvm_wl_jit_capture_hold_host", {Integer}, Integer]
 $jitReplayWithInputsFn := $jitReplayWithInputsFn = load["thvm_wl_jit_replay_with_inputs", {Integer, {Integer, 1}}, Integer]
 
@@ -142,6 +143,8 @@ jitCaptureOnce[a_Association, args_List] := Module[{slot, fnRes, inTids = jitArg
            a declared input every dispatch would count as independent of the
            inputs, so a closure called with no tensor argument is left whole. *)
         If[TrueQ[a["prune"]] && inTids =!= {}, $jitCapturePruneFn[slot]];
+        (* One arena for the temporaries of the captured call, on the CPU. *)
+        $jitPlanFn[slot];
         (* A capture whose kernels did not all run holds no result to replay. *)
         If[ $realizeErrorFn[] === "",
             <|"slot" -> slot, "result" -> fnRes|>,

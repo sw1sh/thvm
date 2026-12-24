@@ -424,6 +424,10 @@ EXPORT uint32_t py_jit_replay_with_inputs(uint32_t s, uint32_t const *new_ids,
 }
 EXPORT void     py_jit_drop(uint32_t s)     { jit_capture_drop(s); }
 EXPORT uint32_t py_jit_prune(uint32_t s)    { return jit_capture_prune(s); }
+// One arena for the capture's temporaries; roots[] is each live Tensor's term.
+EXPORT uint32_t py_jit_plan(uint32_t s, uint64_t const *roots, uint32_t n) {
+  return jit_plan(s, (Term const *)roots, n);
+}
 // Kernels realized between pause and resume dispatch but are not recorded.
 EXPORT void     py_jit_pause(void)          { jit_capture_pause(); }
 EXPORT void     py_jit_resume(void)         { jit_capture_resume(); }

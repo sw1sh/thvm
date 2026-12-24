@@ -1548,10 +1548,10 @@ static u64 jit_dispatch_output_nbytes(JitCaptureOp const *op) {
 // there), keeps its bytes.  The marks are the preserve bits, set from the
 // host's pinned terms and the definitions and cleared again by the caller.
 fn int mark_gc_preserve_host_roots(Term const *roots, u32 n);
-static int jit_host_marks_begin(void) {
+static int jit_host_marks_begin(Term const *roots, u32 n) {
   if (CPU_BUFS != NULL) cpu_buf_clear_preserved(1);
   thvm_metal_buf_clear_preserved(1);
-  return mark_gc_preserve_host_roots(NULL, 0);
+  return mark_gc_preserve_host_roots(roots, n);
 }
 static void jit_host_marks_end(void) {
   if (CPU_BUFS != NULL) cpu_buf_clear_preserved(1);
@@ -1984,7 +1984,7 @@ static void jit_capture_finalize(u32 slot, const Term *roots, u32 n_roots) {
       }
     }
   }
-  if (held != NULL && c->hold_host && jit_host_marks_begin()) {
+  if (held != NULL && c->hold_host && jit_host_marks_begin(NULL, 0)) {
     for (u32 oi = 0; oi < c->n_ops; oi++) {
       JitCaptureOp *hop = &c->ops[oi];
       if (hop->replay_skip || hop->kind != JIT_OP_DISPATCH) continue;
@@ -2611,7 +2611,7 @@ fn u32 jit_capture_prune(u32 slot) {
   // An output the host holds, in a buffer no other op writes, stays where it is:
   // the capture held it out of the packing (hold_host), the host's tensor keeps
   // it alive, and a copy would double a weight.
-  if (c->hold_host && jit_host_marks_begin()) {
+  if (c->hold_host && jit_host_marks_begin(NULL, 0)) {
     for (u32 i = 0; i < c->n_ops; i++) {
       if (!need[i] || c->ops[i].kind != JIT_OP_DISPATCH) continue;
       if (!jit_buf_host_marked(jit_dispatch_output_backend(&c->ops[i]), outs[i])) continue;

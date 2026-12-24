@@ -61,8 +61,10 @@ node reads share one arena instead, each at an offset it holds until its last
 reader has fired (`arena_compute`).  Outputs and readers are the kernels the pass
 emits (`rangeify_unified_bufferize_at`), whichever rule gave a value its buffer.
 The CPU and CUDA freelists cannot plan ahead: they move a block to a new buffer id,
-so one handed on before its first kernel launched would be allocated twice.  A
-JIT-captured step there gives each output a buffer of its own.
+so one handed on before its first kernel launched would be allocated twice.
+While a call is captured, each output there gets a buffer of its own, and the
+capture is planned as a whole when it ends ([TJit Replay
+Ownership](#tjit-replay-ownership)).
 
 The rollback covers only the buffers of the realize that just ran. The
 buffer of an older result whose `TTerm` wrapper the Wolfram Language has
@@ -232,6 +234,26 @@ from the records actually replayed.  It also reports
 `ReplayPackedDispatches`: rootless Metal tile outputs whose replay
 buffer id was rewritten to an earlier same-size temporary slot after
 capture finalization.
+
+On the CPU a capture's temporaries share one arena (`jit_plan`,
+[src/jit/plan.c](../../src/jit/plan.c)), as tinygrad plans the memory of a
+whole captured call (`engine/jit.py` `jit_lower`, `schedule/memory.py`).  The
+wrapper calls it last, after it has declared the inputs and pruned.  A buffer
+lives from the first captured op that touches it to the last, and buffers that
+never live together share bytes, so a capture holds what lives at one time.
+A temporary keeps its buffer id and only its storage moves, since every CPU
+kernel looks its buffers up as it launches.  These keep their own storage:
+
+- a buffer that a live Tensor, a pin or a definition reaches;
+- the declared inputs, the arguments of a custom kernel, and a buffer that
+  another capture retains;
+- one whose first captured use is not the kernel that makes it, as it brings
+  bytes from before the call.
+
+A kernel that writes only part of its output finds the bytes of another value
+there and not zeros, so a replay zeroes that output first.  A capture that also
+runs kernels on a GPU is not planned: Metal and CUDA reuse whole buffers
+instead, as follows.
 
 Replay slot packing is deliberately conservative:
 
