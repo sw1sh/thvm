@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* szs.wls -- the ProoVer competition entry point: check ONE TSTP proof and
+(* szs.wls - the ProoVer competition entry point: check ONE TSTP proof and
    emit its SZS verdict line. This is the single fixed command the organizers
    run per problem.
 

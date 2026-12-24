@@ -10,7 +10,7 @@ SetUsage[TFromNet, "TFromNet[net$, x$] converts a Wolfram NeuralNetworks layer (
 TFromNet[net$, ids$] for a token-encoder net traverses the NetChain / NetGraph over a 1-indexed token-id list and returns the {seq, vocab} logits TTerm (e.g. GPT-2 inference, with the tied token-embedding LM head appended).
 TFromNet[net$] infers the input shape from the net's InputPorts and returns a TLam whose bound variable carries that shape annotation; the lifted forward runs and serves inference at that shape. On a token-LM NetChain it instead returns a reusable forward fwd$ with fwd$[onehot$] the applied forward.
 TFromNet[net$, onehot$] for a token-LM NetChain applies the fixed-sequence forward to a {maxSeq, vocab} one-hot TTerm: the variable-length id gather becomes onehot$ . tokenTable so the whole forward has a fixed shape (maxSeq is the one-hot's own sequence length). Build it once under TJit and pass each step's fresh one-hot; TJit replays the cached dispatch and rebinds the one-hot, causal masking keeping the padded tail inert."];
-SetUsage[TToNet, "TToNet[lam$] best-effort reconstructs a NetChain from the graph of a TFromNet[net]-built LAM (no net is stored). It recognises the standard layer sub-DAG signatures (Linear / Elementwise ReLU / Softmax / Flatten), reading each layer's weights off the graph leaves, and infers the input dimension from the first Linear weight. Returns a Failure for a body with a conv / pool / unrecognised op, whose im2col lowering does not round-trip cleanly."];
+SetUsage[TToNet, "TToNet[lam$] best-effort reconstructs a NetChain from the graph of a TFromNet[net]-built LAM (no net is stored). It recognises the standard layer sub-DAG signatures (Linear / Elementwise ReLU / Softmax / Reshape / Flatten), reading each layer's weights off the graph leaves, and takes the input shape from the bound variable. Returns a Failure for a body with a conv / pool / unrecognised op, whose im2col lowering does not round-trip cleanly."];
 SetUsage[TNetParams, "TNetParams[lam$] returns the trainable weight handles (float-leaf TTerms) of a TFromNet[net] LAM, in the C leaf-walk's stable order. The LAM's bound input is a hole and is excluded, leaving exactly the weights baked into the forward; TGrad differentiates every reachable float leaf and TNetTrain updates them in place. As in tinygrad's get_parameters, an applied forward TFromNet[net, x] has a concrete input baked in and no distinguished parameters, so lift with TFromNet[net] instead."];
 SetUsage[TNetParamInfo, "TNetParamInfo[lam$] returns the trainable weight handles of a TFromNet[net] LAM paired with best-effort provenance, as a list of <|\"Term\", \"Layer\", \"Param\"|> associations. Without a stored net the Layer is Missing[\"NotStored\"] and Param is inferred from the handle's shape (rank-2+ gives \"Weights\", rank-1 gives \"Biases\"); TNetParams[lam$] returns the same handles without provenance."];
 SetUsage[TNetInitialize, "TNetInitialize[lam$] re-initialises the trainable weights of a TFromNet[net] LAM in place: Glorot for weight matrices, ones for normalisation scalings, zeros for biases. Installed as the NetInitialize UpValue on TTerms."];
@@ -44,7 +44,7 @@ TLayerWeights[layer_] := NetExtract[layer, #] & /@ $layerParams[Head[layer]]
    trainable weights are identified from the GRAPH afterwards (TNetParams =
    the body's float-leaf TEN terms), matching tinygrad's removal of
    requires_grad: TGrad auto-grads every reachable float leaf, and the param
-   list decides what updates -- no Sow-provenance, no registry. *)
+   list decides what updates - no Sow-provenance, no registry. *)
 TLayerToTensors[layer_] := TTensorCreate /@ TLayerWeights[layer]
 
 (* === forward dispatch =================================== *)
@@ -52,22 +52,41 @@ TLayerToTensors[layer_] := TTensorCreate /@ TLayerWeights[layer]
 (* Promote a rank-1 input {in} to {1, in} so TMatVec's EXPAND has
    the rank it needs.  Returns x unchanged if it's already at least
    rank 2.  Uses tUopShape so it works on intermediate UOP terms
-   (post-Flatten in a chain), and TUOpReshape for the rank bump --
+   (post-Flatten in a chain), and TUOpReshape for the rank bump -
    no TTensorData copy required. *)
 asRowVec[x_TTerm] := With[{shape = tUopShape[x]},
     If[Length[shape] === 1, TUOpReshape[x, {1, shape[[1]]}], x]
 ]
 
+(* The batch axes of an input of the given shape: those before the layer's own
+   input shape, {} for a single example.  A layer that reports no shape (it is
+   not part of an initialized net), or another one, takes default. *)
+batchAxes[layer_, shape_, default_] := With[{in = shapeFromPort[NetExtract[layer, "Input"]]},
+    If[in =!= $Failed && Length[shape] >= Length[in] && Take[shape, -Length[in]] === in, Drop[shape, -Length[in]], default]
+]
+
 (* LinearLayer weight from TLayerToTensors is {out, in} (Wolfram
-   convention).  Rank-preserving: a single {in} vector goes through
-   the TMatVec path (-> {out}); a batched {B, in} input goes through
-   the batched TLinear with the transposed weight {in, out} (-> {B, out}),
-   keeping the leading batch axis instead of collapsing it. *)
-fromLayer[LinearLayer, layer_, x_TTerm] := Module[{wArr, bArr, w},
+   convention).  The layer flattens each example, whatever its rank, and
+   gives it the layer's output shape. *)
+fromLayer[LinearLayer, layer_, x_TTerm] := Module[{shape, batch, out, y},
+    shape = tUopShape[x];
+    batch = batchAxes[layer, shape, Drop[shape, -1]];
+    y = linearVectors[
+        layer,
+        If[Length[shape] > Length[batch] + 1, TUOpReshape[x, Append[batch, Times @@ Drop[shape, Length[batch]]]], x]
+    ];
+    out = shapeFromPort[NetExtract[layer, "Output"]];
+    If[MatchQ[out, {_, __}] && Head[y] === TTerm, TUOpReshape[y, Join[batch, out]], y]
+]
+
+(* A single {in} vector goes through the TMatVec path (-> {out}); a batched
+   {B, in} input goes through the batched TLinear with the transposed weight
+   {in, out} (-> {B, out}), keeping the batch axis. *)
+linearVectors[layer_, x_] := Module[{wArr, bArr, w},
     wArr = NetExtract[layer, "Weights"];
     bArr = NetExtract[layer, "Biases"];
     w = TTensorCreate[wArr];
-    (* A biasless LinearLayer (Biases -> None) is just the matmul -- e.g.
+    (* A biasless LinearLayer (Biases -> None) is just the matmul - e.g.
        GPT-2's tied classifier head in the "LanguageModeling" net.  Feeding
        TTensorCreate[None] as a bias poisons the lift, so branch on it. *)
     If[ bArr === None,
@@ -88,27 +107,23 @@ $elementwiseDispatch = <|Identity -> TIdentity, (#1 #1 &) -> TSquare, (-#1 &) ->
 (* ReshapeLayer[shape]: target shape via `NetExtract[layer, "Output"]`.
    Note that for a rank-1 target (e.g. ReshapeLayer[{6}]) NetExtract
    returns a bare Integer; wrap into {n} so TUOpReshape always sees
-   a dim list.  Forward only; no grad rule for RESHAPE yet. *)
+   a dim list. *)
 fromLayer[ReshapeLayer, layer_, x_TTerm] := With[{out = NetExtract[layer, "Output"]},
-    TUOpReshape[x, If[ListQ[out], out, {out}]]
+    TUOpReshape[x, Join[batchAxes[layer, tUopShape[x], {}], If[ListQ[out], out, {out}]]]
 ]
 
-(* FlattenLayer[]: collapse a single example {C, H, W} to rank-1.  On a
-   batched rank-4 feature map {B, C, H, W} keep the leading batch axis
-   ({B, C, H, W} -> {B, C*H*W}) so the batch survives into the linear
-   head; otherwise the whole map (batch included) would fuse into one
-   vector.  Sizes the output via tUopShape so it works on intermediate
-   UOP terms in a chain (an uninitialised FlattenLayer reports
-   {Automatic}, useless for sizing).  Forward only. *)
-fromLayer[FlattenLayer, _, x_TTerm] := With[{shape = tUopShape[x]},
-    If[ Length[shape] >= 4,
-        TUOpReshape[x, {First[shape], Times @@ Rest[shape]}],
-        TUOpReshape[x, {Times @@ shape}]
-    ]
+(* FlattenLayer[level]: flatten each example to the layer's level and keep the
+   batch axes.  A layer outside an initialized net reports no input shape; a
+   rank-4 input to it is then a batch {B, C, H, W} of feature maps. *)
+fromLayer[FlattenLayer, layer_, x_TTerm] := Module[{shape, batch, out},
+    shape = tUopShape[x];
+    batch = batchAxes[layer, shape, If[Length[shape] >= 4, Take[shape, 1], {}]];
+    out = NetExtract[FlattenLayer[NetExtract[layer, "Level"], "Input" -> Drop[shape, Length[batch]]], "Output"];
+    TUOpReshape[x, Join[batch, If[ListQ[out], out, {out}]]]
 ]
 
 (* SoftmaxLayer: forward only, stable softmax along the LAST axis (the
-   class axis) -- TSoftmax's default. *)
+   class axis) - TSoftmax's default. *)
 fromLayer[SoftmaxLayer, _, x_TTerm] := TSoftmax[x]
 
 (* PoolingLayer non-overlapping (Stride == KernelSize), 2-D Max only.
@@ -117,7 +132,7 @@ fromLayer[SoftmaxLayer, _, x_TTerm] := TSoftmax[x]
        {..., H, W} -> {..., H/kh, kh, W/kw, kw}
        REDUCE the kh axis, then the (now innermost) kw axis -> {..., H/kh, W/kw}
    Refuses overlapping pooling, non-Max functions, or inputs that are
-   neither rank-3 nor rank-4 with a Failure -- those need PERMUTE /
+   neither rank-3 nor rank-4 with a Failure - those need PERMUTE /
    multi-axis grad support not yet present. *)
 fromLayer[PoolingLayer, layer_, x_TTerm] := Module[{kSize, stride, fn, shape, h, w, kh, kw},
     fn = NetExtract[layer, "Function"];
@@ -143,7 +158,7 @@ fromLayer[PoolingLayer, layer_, x_TTerm] := Module[{kSize, stride, fn, shape, h,
    lookup first (fast path for `Tanh`, `Identity`, etc.).  If the
    layer carries an arbitrary Function body (e.g. GPT-2's tanh-form
    GELU `0.5 (#1 (1 + Tanh[0.797885 (#1 + 0.044715 #1^3)])) &`),
-   apply the function directly to the TTerm input -- the WL Plus
+   apply the function directly to the TTerm input - the WL Plus
    / Times / Power[t, n_Integer] / Tanh UpValues installed in
    Tensor.wl construct the equivalent UOp graph automatically. *)
 fromLayer[ElementwiseLayer, layer_, x_TTerm] := Module[{f, op, applied},
@@ -172,7 +187,7 @@ fromLayer[NormalizationLayer, layer_, x_TTerm] := Module[{gamma, beta},
    Scaling = gamma, Biases = beta are the trainable params; the layer's
    MovingMean / MovingVariance (inference running stats) are not used
    here, so a forward built this way always normalises with batch stats
-   -- correct for training, and used for batch-wise evaluation too. *)
+   - correct for training, and used for batch-wise evaluation too. *)
 fromLayer[BatchNormalizationLayer, layer_, x_TTerm] := Module[{gamma, beta},
     {gamma, beta} = TLayerToTensors[layer];
     TBatchNormTrain[x, gamma, beta]
@@ -184,9 +199,9 @@ fromLayer[DropoutLayer, _, x_TTerm] := x
 (* SequenceLastLayer: take the last element along the leading (sequence)
    axis, {seq, ...} -> {...}.  A last-row gather, lowered like TEmbedding:
    shrink axis 0 to its final slot and drop the resulting unit axis.  (The
-   fixed-sequence LM lift drops this layer rather than folding it -- its
+   fixed-sequence LM lift drops this layer rather than folding it - its
    padded window reads logits at the running length, not the last padded
-   row -- so this case serves the variable-length TFromNet[net, ids] path,
+   row - so this case serves the variable-length TFromNet[net, ids] path,
    where the last position IS the last real token.) *)
 fromLayer[SequenceLastLayer, _, x_TTerm] := With[{shape = tUopShape[x]},
     With[{ranges = ReplacePart[{0, #} & /@ shape, 1 -> {shape[[1]] - 1, shape[[1]]}]},
@@ -216,7 +231,7 @@ fromLayer[EmbeddingLayer, _, _TTerm] := Failure["NotImplemented", <|"Message" ->
 fromLayer[ThreadingLayer, layer_, xs_List] := Module[{f, isPlus, isTimes},
     f = NetExtract[layer, "Function"];
     (* HoldPattern keeps the Slot-pattern literal from evaluating as a real
-       Function -- a bare Function[Plus[Slot[_]..]] trips Function::slot. *)
+       Function - a bare Function[Plus[Slot[_]..]] trips Function::slot. *)
     isPlus = f === Plus || MatchQ[f, HoldPattern[Function[Plus[Slot[_]..]]]];
     isTimes = f === Times || MatchQ[f, HoldPattern[Function[Times[Slot[_]..]]]];
     Which[
@@ -232,7 +247,7 @@ fromLayer[ThreadingLayer, layer_, xs_List] := Module[{f, isPlus, isTimes},
 (* NetMapOperator[innerNet] applies innerNet to each element along
    the leading axis of the input.  For NetMapOperator[LinearLayer]
    on {seq, in} input: produces {seq, out}; this is exactly TLinear
-   on the whole batched tensor (no per-position loop needed -- the
+   on the whole batched tensor (no per-position loop needed - the
    matmul broadcasts along the seq axis automatically).  Wolfram's
    LinearLayer carries Weights of shape {out, in} and Biases {out};
    the matmul we want is `x . W^T + b`, so transpose the weights
@@ -248,7 +263,7 @@ $linearTransposedCache = <||>
 
 (* Lookup's default arg is NOT held, so the classic
    Lookup[cache, key, cache[key] = ...] idiom recomputes (and overwrites)
-   the slot on every call -- defeating the cache.  Guard on KeyExistsQ so
+   the slot on every call - defeating the cache.  Guard on KeyExistsQ so
    the transpose runs only on the first sighting of a layer. *)
 linearTransposedTensor[layer_LinearLayer] := With[{key = layer},
     If[ KeyExistsQ[$linearTransposedCache, key],
@@ -277,7 +292,7 @@ fromLayer[NetMapOperator, layer_, x_TTerm] := Module[{inner},
    1-indexed axis `n`.  GPT-2's attention NetGraph catenates its 12 per-head
    {seq, 64} outputs into {seq, 768} at Level -> 2 (the feature axis).  thvm has
    no STACK / CAT op, so place each input into its column slice of the output via
-   TUOpPad (zero-pad before/after along the concat axis) and sum -- the headStitch
+   TUOpPad (zero-pad before/after along the concat axis) and sum - the headStitch
    idiom generalised to arbitrary widths.  The concat axis is a feature axis
    (literal), so the PAD is safe even when another axis is symbolic. *)
 fromLayer[CatenateLayer, layer_, xs_List] := Module[{axis, rank, widths, offsets, total},
@@ -302,10 +317,10 @@ fromLayer[SequenceIndicesLayer, _, _] := Failure["NotImplemented", <|"Message" -
    encodes multi-head attention STRUCTURALLY as N parallel per-head sub-NetGraphs
    (each a q/k/v LinearLayer projection 768->64 + a single-head AttentionLayer)
    feeding a CatenateLayer + an output LinearLayer.  Walking that literally lifts
-   144 single-head attentions + a PAD catenate per block -- a kernel explosion.
+   144 single-head attentions + a PAD catenate per block - a kernel explosion.
    Instead RECOGNISE the pattern and emit ONE TMultiHeadAttention over the full
    {dim, dim} Q/K/V projections (the N per-head {dHead, dim} weights stacked
-   row-wise, so column block h is head h -- the layout TMultiHeadAttention's
+   row-wise, so column block h is head h - the layout TMultiHeadAttention's
    reshape-to-heads split expects).  Bit-identical to the per-head walk; a handful
    of fusable kernels instead of ~2000.  Self-attention only: fires when the
    graph's Input + Query ports collapse to a single TTerm (getInput fan-out). *)
@@ -403,7 +418,7 @@ fromLayer[NetGraph, g_, input_] := Module[{childAssoc, topNodes, lg, rawEdges, p
         (* GPT-2 self-attention: a sub-NetGraph with several input ports
            (Input + Query) all fed by the SAME predecessor (the pre-norm
            residual stream).  Collapse identical predecessors to one term so
-           the sub-NetGraph receives a single input it fans to every port --
+           the sub-NetGraph receives a single input it fans to every port -
            NOT a multi-element List its inner 0-pred nodes would mis-read. *)
         distinct = DeleteDuplicates[predTerms];
         Which[
@@ -413,7 +428,7 @@ fromLayer[NetGraph, g_, input_] := Module[{childAssoc, topNodes, lg, rawEdges, p
                predecessor (distinct == 1) or the NetGraph's OWN input port fanned
                to every port (distinct == 0, e.g. the per-head sub-NetGraphs whose
                Input + Query both read the attention graph's input).  Pass that one
-               term so the sub-net fans it to every port -- NOT a multi-element
+               term so the sub-net fans it to every port - NOT a multi-element
                List its inner 0-pred nodes would mis-read.  Genuine multi-input
                combine layers (ThreadingLayer / AttentionLayer) take the
                residual-pad branch below instead. *)
@@ -434,7 +449,7 @@ fromLayer[NetGraph, g_, input_] := Module[{childAssoc, topNodes, lg, rawEdges, p
 
 (* DECODE context: when set, the AttentionLayer dispatch
    below routes through TDecodeAttend (the single-query KV-cache fork) instead
-   of TMultiHeadAttention -- the ONLY cache-aware op in the block; everything
+   of TMultiHeadAttention - the ONLY cache-aware op in the block; everything
    else (LayerNorm / GELU MLP / residual) is ordinary {1, dim}.  $decodeAttn is
    an Association <|"k" -> {kCache..}, "v" -> {vCache..}, "posVid", "lenVid",
    "scale", "idx"|>; `idx` is a mutable per-step block counter advanced by each
@@ -447,13 +462,13 @@ $decodeAttn = None
    single-head dot-product attention with optional masking.  We
    map it to TAttention (Q @ K^T / sqrt(d_k) softmax @ V).  Note
    that GPT-2's NetModel uses 12 separate AttentionLayers (one
-   per head) inside a NetGraph that catenates their outputs --
+   per head) inside a NetGraph that catenates their outputs -
    the top-level NetGraph dispatch above handles the fan-out
    plus catenate, and each per-head AttentionLayer dispatches
    here.  Multi-input: takes {Q, K, V} as a List of TTerms.
 
    Mask handling: AttentionLayer can carry a "Mask" option;
-   we don't read it here -- callers supply the mask via the
+   we don't read it here - callers supply the mask via the
    q,k,v packing (or use TMultiHeadAttention[..., mask] directly
    when not going through TFromNet).
 
@@ -516,7 +531,7 @@ fromLayer[AttentionLayer, layer_, qkv_List] /; Length[qkv] === 3 := Module[{q, k
 fromLayer[AttentionLayer, _, _] := Failure["NotImplemented", <|"Message" -> "AttentionLayer expects {Q, K, V} TTerm triple via NetGraph multi-input dispatch"|>]
 
 (* ConvolutionLayer 2-D, stride 1, no padding/dilation.  Forward
-   only -- interact_grad has no rule for UOP_CONV2D yet.  Inputs
+   only - interact_grad has no rule for UOP_CONV2D yet.  Inputs
    are channels-first {C_in, H, W}; weights {C_out, C_in, kh, kw};
    bias {C_out}; output {C_out, H-kh+1, W-kw+1}.
 
@@ -596,7 +611,7 @@ allLayers[net_] := If[ MatchQ[Head[net], NetChain | NetGraph | NetMapOperator],
    with the LARGEST vocab axis (GPT-2's token embed {50257,768} vs the smaller
    positional {1024,768}), or None.  Returns the layer's NATIVE NumericArray
    (NOT Normal'd to a nested list) so TTensorCreate shares its buffer zero-copy
-   on CPU -- a Normal + NumericArray repack would copy the {50257,768} table
+   on CPU - a Normal + NumericArray repack would copy the {50257,768} table
    (~154MB) twice. *)
 tokenEmbeddingArray[net_] := Module[{embs, weights},
     embs = Cases[allLayers[net], _EmbeddingLayer];
@@ -624,7 +639,7 @@ TFromNet[layer_, ids_List] := TFromLayer[layer, ids]
    or the port shape is symbolic / unspecified.  LinearLayer's
    "Input -> 4" reports as the bare integer 4; wrap as {4}.  When the
    port is a NetEncoder (e.g. NetModel["LeNet"]'s Image input), the
-   net-level port reports the encoder, not the array shape -- fall back
+   net-level port reports the encoder, not the array shape - fall back
    to the first layer's concrete input-port shape, which is the array
    the encoder feeds (the array TFromNet actually lifts over). *)
 shapeFromPort[raw_] := Which[
@@ -647,7 +662,7 @@ netInputShape[net_] := Module[{ports, raw, shape},
     $Failed
 ]
 
-(* TFromNet[net]: no input argument -- builds a TLam whose bound
+(* TFromNet[net]: no input argument - builds a TLam whose bound
    variable carries the net's input shape, body = TFromNet[net, x].
    Returns a Failure (with TFromNet::noinput) if the input shape can't
    be inferred.  TLamShape is HoldAll, so we substitute the shape
@@ -663,20 +678,20 @@ netInputShape[net_] := Module[{ports, raw, shape},
    lifts the batched forward directly. *)
 (* Token-LM fixed-sequence forward over a {maxSeq, vocab} ONE-HOT input.
    The variable-length id gather is replaced by `onehot . tokenTable` so the
-   WHOLE graph -- embedding, blocks, tied head -- has a FIXED shape; lifting
+   WHOLE graph - embedding, blocks, tied head - has a FIXED shape; lifting
    it is a constant ~20s (the 12-block traversal, not compute) so it is meant
    to be built ONCE and reused via TJit (capture once + replay, rebinding the
    one-hot per step).  Token embedding = onehot . tokenTable; positional =
    the first maxSeq rows of the positional table (positions 0..maxSeq-1 are
    constant, no per-step gather); tied LM head = hidden . tokenTable^T.
    Causal masking in the blocks plus reading the logits at the current length
-   keep the padded tail inert.  `onehot` is any {maxSeq, vocab} TTerm -- a
+   keep the padded tail inert.  `onehot` is any {maxSeq, vocab} TTerm - a
    concrete one-hot (the applied forward) or a bound VAR (the TLam form). *)
 tokenLmForward[net_, onehot_, maxSeq_Integer] := Module[{tokTable, posTable, dim, restLayers, outDims, needsHead, tokT, posT, x, hidden},
     tokTable = tokenEmbeddingArray[net];
     posTable = positionEmbeddingArray[net];
     dim = Last[Dimensions[tokTable]];
-    (* Drop layer 1 (the embedding -- replaced by the one-hot matmul
+    (* Drop layer 1 (the embedding - replaced by the one-hot matmul
        below) and any SequenceLastLayer: the fixed window emits ALL
        positions' logits so the per-step read can pick the running
        length, whereas SequenceLastLayer would collapse to the last
@@ -686,8 +701,8 @@ tokenLmForward[net_, onehot_, maxSeq_Integer] := Module[{tokTable, posTable, dim
     (* Append the tied token-embedding LM head ONLY when the folded net
        still outputs the {seq, dim} hidden state (the base GPT-2 model,
        whose head is the tied projection, not a layer).  An LM net that
-       already carries the classifier -- NetModel[{..,"Task"->
-       "LanguageModeling"}] or NetDrop[lm,-1] -- outputs {seq, vocab}
+       already carries the classifier - NetModel[{..,"Task"->
+       "LanguageModeling"}] or NetDrop[lm,-1] - outputs {seq, vocab}
        logits, so a manual head would double-project.  Detect host-side
        from the output port. *)
     outDims = Cases[Flatten @ {First @ Values @ Quiet @ Information[net, "OutputPorts"]}, _Integer];
@@ -706,7 +721,7 @@ tokenLmForward[net_, onehot_, maxSeq_Integer] := Module[{tokTable, posTable, dim
     posT = If[ symLeadingQ[onehot],
         With[{vid = symVid[First @ tUopShape[onehot]]},
             (* Mark axis 0 symbolic on the host LEAF, THEN wrap in COPY:
-               TSymbolicAxis must see a buffer-backed leaf -- applied to a
+               TSymbolicAxis must see a buffer-backed leaf - applied to a
                UOP_COPY node it collapses the shape to rank 0. *)
             TUOpCopy[TSymbolicAxis[TTensorCreateHost[posTable[[1 ;; TKVarHi[vid]]]], 0, vid]]
         ]
@@ -718,7 +733,7 @@ tokenLmForward[net_, onehot_, maxSeq_Integer] := Module[{tokTable, posTable, dim
     If[ needsHead, hidden . Transpose[tokT], hidden]
 ]
 
-(* tokenLmDecodeStep[net, oneHotRow, kCaches, vCaches, posVid, lenVid] -- the
+(* tokenLmDecodeStep[net, oneHotRow, kCaches, vCaches, posVid, lenVid] - the
    single-token DECODE forward.  Process ONE new token (a {1, vocab} one-hot)
    through GPT-2's blocks, each block APPENDING its new K/V into the persistent
    per-block cache (kCaches[[b]], vCaches[[b]]) and ATTENDING the single query
@@ -729,7 +744,7 @@ tokenLmForward[net_, onehot_, maxSeq_Integer] := Module[{tokTable, posTable, dim
          shrink-decode path).  x = oneHotRow . tokT + posRow ({1, dim}).
      (b) the 12 blocks fold ordinarily (LayerNorm / GELU MLP / residual are all
          literal {1, dim}), but the attention layer in each block routes through
-         TDecodeAttend over THAT block's cache -- arranged by Block-scoping
+         TDecodeAttend over THAT block's cache - arranged by Block-scoping
          $decodeAttn (the per-block cache + kvars + a mutable block counter that
          fromLayer[AttentionLayer] advances) around the fold.
      (c) head: x . Transpose[tokT] -> {1, vocab}.
@@ -775,13 +790,13 @@ tokenLmDecodeStep[net_, oneHotRow_TTerm, kCaches_List, vCaches_List, posVid_Inte
     If[ needsHead, hidden . Transpose[tokT], hidden]
 ]
 
-(* TDecodeStep[net, oneHotRow, state] -- the public per-step decode entry.
+(* TDecodeStep[net, oneHotRow, state] - the public per-step decode entry.
    `state` is <|"kCaches" -> {..12..}, "vCaches" -> {..12..}, "posVid", "lenVid"|>
    (the persistent per-block KV caches + the two position kvars, both set per
    step via TKVarSet before TRealize).  Returns the {1, vocab} logits TTerm. *)
 TDecodeStep[net_, oneHotRow_TTerm, state_Association] := tokenLmDecodeStep[net, oneHotRow, state["kCaches"], state["vCaches"], state["posVid"], state["lenVid"]]
 
-(* TDecodeStep[net, oneHotRow, posRow, state] -- the posRow-as-INPUT decode
+(* TDecodeStep[net, oneHotRow, posRow, state] - the posRow-as-INPUT decode
    forward for the TJit driver: identical to the 3-arg form except the {1, dim}
    positional row is supplied as a rebindable INPUT (`posRow`) rather than an
    in-graph kvar shrink, so a TJit capture replays it per step.  posVid still
@@ -789,7 +804,7 @@ TDecodeStep[net_, oneHotRow_TTerm, state_Association] := tokenLmDecodeStep[net, 
    length.  Pass posRow = TTensorCreate[N@{posTable[[pos + 1]]}] each step. *)
 TDecodeStep[net_, oneHotRow_TTerm, posRow_TTerm, state_Association] := tokenLmDecodeStep[net, oneHotRow, state["kCaches"], state["vCaches"], state["posVid"], state["lenVid"], posRow]
 
-(* TDecodeInit[net] -- allocate an incremental-decode session.
+(* TDecodeInit[net] - allocate an incremental-decode session.
    One zeroed {nCtx, dim} KV cache per block (one per AttentionLayer the decode
    fold visits, since fromLayer[AttentionLayer] advances $decodeAttn["idx"] once
    per attention hit and indexes kCaches[[idx]]), the two position kvars, the
@@ -819,21 +834,21 @@ TDecodeInit[net_] := Module[{tokTable, posTable, dim, nCtx, nBlocks},
 ]
 
 (* posRow at position `pos` (0-indexed): the {1, dim} positional row, a HOST
-   slice of the session's position table -- the per-step input the captured TJit
+   slice of the session's position table - the per-step input the captured TJit
    closure rebinds (replacing the in-graph kvar shrink, which would freeze the
    capture-time position -> positionless echo). *)
 decodePosRow[state_Association, pos_Integer] := TTensorCreate[N @ {Normal @ state["posTable"][[pos + 1]]}]
 
-(* TDecodeNext[net, state, tokenId] -- one decode step.  Sets the position kvars
+(* TDecodeNext[net, state, tokenId] - one decode step.  Sets the position kvars
    (posVid drives the cache append offset, rebinding at fire; lenVid the prefix
    length), feeds `tokenId` as a {1, vocab} one-hot, and runs the decode forward
    through a TJit closure captured ONCE over {oneHotRow, posRow} on the first
-   call and replayed after -- CONSTANT memory (no per-step re-lift), output
+   call and replayed after - CONSTANT memory (no per-step re-lift), output
    token-identical to a fresh forward.  Returns the updated state with `pos`
    advanced, the greedy next-token `token` (argmax, 0-indexed), and the `logits`.
    Chain with NestList over a prompt then its own `token` to generate.  (Per-step
-   latency is currently gated by the host cache-read gather -- the symbolic cache
-   reads replay as JIT_OP_GATHER -- so it is constant-memory, not yet faster than
+   latency is currently gated by the host cache-read gather - the symbolic cache
+   reads replay as JIT_OP_GATHER - so it is constant-memory, not yet faster than
    the fixed-window forward; routing those reads through on-device kernels is the
    open speed follow-up.) *)
 TDecodeNext[net_, state_Association, tokenId_Integer] := Module[{oneHotRow, posRow, fn, logits, st},
@@ -849,14 +864,14 @@ TDecodeNext[net_, state_Association, tokenId_Integer] := Module[{oneHotRow, posR
 ]
 
 (* True when `oneHot` is a {seq, vocab} one-hot over net's token vocabulary
-   -- the input shape that selects the fixed-sequence LM forward. *)
+   - the input shape that selects the fixed-sequence LM forward. *)
 tokenLmOneHotQ[net_, oneHot_TTerm] := With[{emb = tokenEmbeddingArray[net]},
     emb =!= None && MatchQ[tUopShape[oneHot], {_Integer, First[Dimensions[emb]]}]
 ]
 tokenLmOneHotQ[_, _] := False
 
 (* TFromNet[net, oneHot]: the fixed-sequence forward APPLIED to a {maxSeq,
-   vocab} one-hot.  maxSeq is the one-hot's own sequence length -- no integer
+   vocab} one-hot.  maxSeq is the one-hot's own sequence length - no integer
    knob.  Build it ONCE under TJit (TJit[TRealize@TWnf@TFromNet[net, #] &])
    and generate by passing each step's fresh one-hot; TJit replays + rebinds
    it.  Takes precedence over the generic NetChain/x_TTerm fold (its guard is
@@ -864,8 +879,8 @@ tokenLmOneHotQ[_, _] := False
 TFromNet[net_NetChain, oneHot_TTerm] /; tokenLmOneHotQ[net, oneHot] := tokenLmForward[net, oneHot, First[tUopShape[oneHot]]]
 
 (* TFromNet[net] for a token-LM NetChain: a reusable forward you apply to a
-   one-hot -- fwd = TFromNet[net]; fwd[onehot] builds at the one-hot's shape.
-   (A non-NetChain token net -- a bare EmbeddingLayer -- has no blocks and
+   one-hot - fwd = TFromNet[net]; fwd[onehot] builds at the one-hot's shape.
+   (A non-NetChain token net - a bare EmbeddingLayer - has no blocks and
    still guides to the 2-arg id graph form.) *)
 TFromNet[net_NetChain] /; tokenEmbeddingArray[net] =!= None := oneHot |-> TFromNet[net, oneHot]
 
@@ -885,7 +900,7 @@ TFromNet[net_] := With[{shape = netInputShape[net]},
    is excluded for free. *)
 lamBodyTerm[lam_TTerm] := THeapRead[TTermVal[lam]]
 
-(* TNetParams[lam]: the trainable weight handles derived from the GRAPH --
+(* TNetParams[lam]: the trainable weight handles derived from the GRAPH -
    the float-leaf TEN terms of the lifted LAM's body, in the C leaf-walk's
    stable order.  These are the very tensors baked into the forward, so TSet
    updates and TGrad cotangents flow back into it.  Same handles the old
@@ -893,7 +908,7 @@ lamBodyTerm[lam_TTerm] := THeapRead[TTermVal[lam]]
 
    A network's parameters come from its STRUCTURE, not from analysing a
    realized graph: the LAM's bound input is a TAG_VAR (a hole, never a float
-   TEN), so it is excluded for free, leaving exactly the weights -- the same
+   TEN), so it is excluded for free, leaving exactly the weights - the same
    way tinygrad's get_parameters walks the model object's Tensor attributes
    and never sees the input, which is only ever an argument (nn/state.py:112).
    An APPLIED forward TFromNet[net, x] (x a concrete TEN) is an evaluation,
@@ -915,8 +930,8 @@ paramKindFromShape[shape_List] := If[Length[shape] >= 2, "Weights", "Biases"]
 paramInfoOf[handles_List] := (t |-> <|"Term" -> t, "Layer" -> Missing["NotStored"], "Param" -> paramKindFromShape[TTensorShape[t]]|>) /@ handles
 TNetParamInfo[lam_TTerm] := paramInfoOf[TNetParams[lam]]
 
-(* TNetInitialize[lam]: re-initialise the trainable weights IN PLACE --
-   Glorot for weight matrices, zeros for biases -- straight into each
+(* TNetInitialize[lam]: re-initialise the trainable weights IN PLACE -
+   Glorot for weight matrices, zeros for biases - straight into each
    parameter tensor's buffer, derived from the graph's float leaves.
    Installed as the NetInitialize UpValue on TTerms. *)
 initParams[handles_List] := (
@@ -928,20 +943,19 @@ TTerm /: NetInitialize[lam_TTerm] := TNetInitialize[lam]
 (* A lifted LAM runs only at its lifted input shape (the movement-op dims and
    the conv / Flatten rank branch bake the input shape in), so it serves
    inference at that shape.  Re-batching a lifted conv lam net-free needs
-   shape re-inference on the baked DAG -- a follow-up; to train over varying
+   shape re-inference on the baked DAG - a follow-up; to train over varying
    batch sizes, pass the NetChain to TNetTrain, which lifts the batched
    forward directly. *)
 
 (* === TToNet[lam]: best-effort graph -> NetChain reconstruction ===========
    No net is stored, so this re-derives a NetChain from the lifted body's UOP
-   structure for the standard layer signatures (Linear / ReLU-Elementwise /
-   Softmax).  Each layer T-constructor lowers to a fixed sub-DAG (see fromLayer
-   / TLinear / TReLU / TSoftmax above); we peel those signatures from the
-   output back to the bound VAR.  Conv / Pool lower to a deep im2col movement
+   structure for the standard layer signatures (Linear / Ramp / Softmax /
+   Reshape / Flatten).  Each layer T-constructor lowers to a fixed sub-DAG (see
+   fromLayer / TLinear / TReLU / TSoftmax above); we peel those signatures from
+   the output back to the bound VAR.  Conv / Pool lower to a deep im2col movement
    chain that does not round-trip cleanly; a body containing one (or any
    unrecognised op) returns a clear Failure (best-effort, per the API).
-   NetChain re-infers the input dimension from the first Linear layer's
-   weight, so no stored input shape is needed.  Not on the training path. *)
+   The input shape is the bound variable's.  Not on the training path. *)
 
 (* heap accessors over a UOP/TEN term *)
 uTag[t_] := $termTagFn[ttermRaw[t]]
@@ -951,19 +965,22 @@ uIsUop[t_, op_] := uTag[t] === $TagUOP && uExt[t] === op
 uIsTen[t_] := uTag[t] === $TagTEN
 
 (* strip a RESHAPE / EXPAND / PERMUTE wrapper chain down to the core term *)
-unwrapMove[t_] := If[ uTag[t] === $TagUOP && MemberQ[{$UopReshape, $UopExpand, $UopPermute}, uExt[t]],
-    unwrapMove[uChild[t, 0]], t
-]
+unwrapMove[t_, ops_ : {$UopReshape, $UopExpand, $UopPermute}] := If[uTag[t] === $TagUOP && MemberQ[ops, uExt[t]], unwrapMove[uChild[t, 0], ops], t]
+
+(* the constant 0, broadcast to any shape *)
+uIsZero[t_] := With[{c = unwrapMove[t]}, uIsUop[c, $UopConst] && TTermVal[uChild[c, 0]] === 0]
 
 (* host array of a TEN term *)
 tenArray[t_] := Normal @ TTensorData[t]
 
-(* peelLayer[t]: {layer, innerTerm} for a recognised trailing layer, else $Failed.
+(* peelLayer[t]: {layers, innerTerm} for a recognised trailing layer, else $Failed.
+   The layers run from the output back; a Linear layer that reads an input of
+   higher rank comes with the FlattenLayer it needs.
    Linear:  ADD[REDUCE[MUL[EXPAND RESHAPE inner, EXPAND RESHAPE PERMUTE W]], EXPAND RESHAPE b]
-   ReLU:    MUL[CMPLT[EXPAND CONST(0), inner], inner]
-   Tanh:    (TTanh chain) -- recognised by its TANH-free sigmoid assembly is
-            hard to invert, so only the explicit cases above + Softmax/Flatten. *)
-peelLayer[t_] := Module[{red, mul, wMove, bMove, w, bias, wArr, inL, inR, inner},
+   ReLU:    IWHERE[CMPLT[EXPAND RESHAPE CONST(0), inner], inner, EXPAND RESHAPE CONST(0)]
+   Tanh:    (TTanh chain) - recognised by its TANH-free sigmoid assembly is
+            hard to invert, so only the explicit cases above + Softmax. *)
+peelLayer[t_] := Module[{red, mul, bMove, w, bias, wArr, inL, inR, inner, cond},
     Which[
         (* LinearLayer: ADD[REDUCE[MUL[EXPAND RESHAPE in, EXPAND RESHAPE PERMUTE W]],
                              EXPAND RESHAPE bias] *)
@@ -971,24 +988,35 @@ peelLayer[t_] := Module[{red, mul, wMove, bMove, w, bias, wArr, inL, inR, inner}
             inL = unwrapMove[uChild[mul, 0]];
             inR = unwrapMove[uChild[mul, 1]];
             (* one operand unwraps to the weight TEN, the other to the input
-               (the prior layer's output, movement-unwrapped for the next peel) *)
+               (the prior layer's output) *)
             Which[
-                uIsTen[inR] && ! uIsTen[inL], w = inR; inner = inL,
-                uIsTen[inL] && ! uIsTen[inR], w = inL; inner = inR,
+                uIsTen[inR] && ! uIsTen[inL], w = inR; inner = uChild[mul, 0],
+                uIsTen[inL] && ! uIsTen[inR], w = inL; inner = uChild[mul, 1],
                 True, Return[$Failed]];
+            inner = unwrapMove[inner, {$UopReshape, $UopExpand}];
             bias = bMove;
             (* unwrapMove strips the PERMUTE too, so `w` is the ORIGINAL
-               {out,in} layer weight TEN -- exactly what LinearLayer wants. *)
+               {out,in} layer weight TEN - exactly what LinearLayer wants. *)
             wArr = tenArray[w];
-            {LinearLayer[First[Dimensions[wArr]], "Weights" -> wArr, "Biases" -> tenArray[bias]], inner}
+            If[Times @@ tUopShape[inner] =!= Last[Dimensions[wArr]], Return[$Failed]];
+            {
+                {
+                    LinearLayer[First[Dimensions[wArr]], "Weights" -> wArr, "Biases" -> tenArray[bias]],
+                    If[Length[tUopShape[inner]] > 1, FlattenLayer[], Nothing]
+                },
+                inner
+            }
         ,
-        (* ReLU: MUL[CMPLT[EXPAND CONST(0), inner], inner] *)
-        uIsUop[t, $UopMul] && uIsUop[uChild[t, 0], $UopCmplt],
-            {ElementwiseLayer[Ramp], unwrapMove[uChild[t, 1]]}
+        (* ReLU: where(0 < inner, inner, 0) *)
+        uIsUop[t, $UopIWhere] && uIsUop[(cond = uChild[t, 0]), $UopCmplt] && uIsZero[uChild[cond, 0]] && uIsZero[uChild[t, 2]] && TTermSame[uChild[cond, 1], uChild[t, 1]],
+            {{ElementwiseLayer[Ramp]}, uChild[t, 1]}
+        ,
+        uIsUop[t, $UopReshape],
+            {{If[Length[tUopShape[t]] === 1, FlattenLayer[], ReshapeLayer[tUopShape[t]]]}, uChild[t, 0]}
         ,
         (* SoftmaxLayer: TSoftmax root = MUL[exp(x-max), EXPAND RECIP sum] *)
         uIsUop[t, $UopMul] && uIsUop[uChild[t, 1], $UopExpand] && uIsUop[uChild[uChild[t, 1], 0], $UopRecip],
-            {SoftmaxLayer[], softmaxInner[t]}
+            {{SoftmaxLayer[]}, softmaxInner[t]}
         ,
         True, $Failed
     ]
@@ -1015,13 +1043,13 @@ TToNet[lam_TTerm] := Module[{body, layers, t, step, guard},
         guard += 1;
         step = peelLayer[t];
         If[ step === $Failed,
-            Return @ Failure["TToNetUnsupported", <|"Message" -> "TToNet: graph layer not reconstructible " <> "(conv / pool / unrecognised op); best-effort recovery " <> "supports Linear / Elementwise / Softmax / Flatten only."|>]];
-        AppendTo[layers, First[step]];
+            Return @ Failure["TToNetUnsupported", <|"Message" -> "TToNet: graph layer not reconstructible " <> "(conv / pool / unrecognised op); best-effort recovery " <> "supports Linear / Ramp / Softmax / Reshape / Flatten only."|>]];
+        layers = Join[layers, First[step]];
         t = Last[step]
     ];
     If[ uTag[t] =!= $TagVAR,
         Return @ Failure["TToNetUnsupported", <|"Message" -> "TToNet: did not reach the input variable."|>]];
-    NetChain[Reverse[layers]]
+    NetChain[Reverse[layers], "Input" -> Replace[tUopShape[t], {n_} :> n]]
 ]
 TToNet[x_] := thvmFailure[TToNet::lam, x]
 TToNet::lam = "TToNet takes the TTerm that TFromNet[net] lifts; `1` is not a TTerm.";

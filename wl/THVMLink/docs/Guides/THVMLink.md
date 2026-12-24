@@ -121,11 +121,15 @@ THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an
 - `TGlorot` random weights for a layer, scaled by its number of inputs
 - `TJit` a closure that records the kernels a function dispatches and replays them
 - `TBench` timing and memory measurements of a training step
+- `TBenchReport` the result of `TBench` as a column of labeled lines
+- `TBenchExport` the report of a `TBench` result written to a text file
 - `FluxGenerate` an image generated from a text prompt by a text-to-image model
+- `TSpeechSynthesize` synthesize speech from text, dispatching to a text-to-speech model
 - `PhononSynthesize` speech synthesized from English text by a text-to-speech model
 - `TSpeak` text spoken through the system's audio player
 - `SpeakText` a player that reads a text aloud and highlights each word as it is spoken
 - `TVoiceStyleData` the voices a text-to-speech model can speak in
+- `TSpeechRecognize` recognize speech from audio, dispatching to a speech-to-text model
 - `WhisperRecognize` the text of speech, recognized by a speech-to-text model
 
 ### Runtime contexts and snapshots
@@ -136,6 +140,12 @@ THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an
 - `TContextSnapshot` a snapshot of the runtime as an expression
 - `TInitialize` restore a snapshot into the runtime
 - `TContextStrip` a snapshot with the data of each tensor replaced by its shape
+- `TContextToTermTree` the term tree of a snapshot, read without a live runtime
+- `TContextNew` allocate a new runtime context
+- `TContextDestroy` free a runtime context
+- `TContextCurrent` the context the runtime is using
+- `TContextList` the allocated contexts
+- `TInContext` evaluate an expression with a given context current
 
 ### Equational theorem proving
 
@@ -173,7 +183,7 @@ THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an
 - `TEproverProof` run the E prover on a problem file
 - `TWaldmeisterProof` run the Waldmeister prover on a problem file
 - `TVampireProofObject`, `TTweeProofObject`, `TEproverProofObject`, `TWaldmeisterProofObject` a proof from an external prover in the form of the runtime's proofs
-- `TSZSDerivationToProofObject` a proof from a derivation in the SZS output format
+- `TSZSDerivationToProofObject` a proof from a derivation in the SZS (Sutcliffe-Zimmer-Schulz) output format
 
 ### Learned proof guidance
 

@@ -14,7 +14,7 @@
 // Raised 2048 -> 65536: a cold JIT capture of the Krea DiT holds a WL TTerm
 // wrapper per cached weight (~500) PLUS per realized velocity-net intermediate
 // (~800), well past 2048.  Beyond the old cap extern_pin_term SILENTLY DROPPED
-// the excess, so mark_gc_preserve never reached those buffers -- the
+// the excess, so mark_gc_preserve never reached those buffers; the
 // capture-recycle mark-park sweep then parked a still-live weight/intermediate
 // and the replay read a recycled buffer (wrong image).  The capture-sweep's
 // mark_heap_rooted_preserve overlay now backstops correctness regardless of
@@ -53,7 +53,7 @@ fn void extern_pin_clear(void) {
 // extern_pin_handle_drop(handle_id) which releases the pin.
 //
 // WL's ManagedLibraryExpression ids are monotonically increasing
-// across the entire kernel session -- once a long-running test
+// across the entire kernel session; once a long-running test
 // suite or notebook drives the counter past the array cap, every
 // subsequent associate would silently drop, breaking the pin /
 // GC contract.  We grow the backing array on demand instead.
@@ -62,11 +62,24 @@ static Term *EXTERN_PIN_HANDLES = NULL;
 static u64   EXTERN_PIN_HANDLE_CAP = 0;
 
 static void extern_pin_handle_reserve(u64 id) {
-  if (id < EXTERN_PIN_HANDLE_CAP) return;
-  u64 new_cap = EXTERN_PIN_HANDLE_CAP > 0 ? EXTERN_PIN_HANDLE_CAP : 8192;
-  while (id >= new_cap) new_cap *= 2;
-  EXTERN_PIN_HANDLES = (Term *)realloc(EXTERN_PIN_HANDLES, new_cap * sizeof(Term));
-  for (u64 i = EXTERN_PIN_HANDLE_CAP; i < new_cap; i++) EXTERN_PIN_HANDLES[i] = 0;
+  if (id < EXTERN_PIN_HANDLE_CAP) {
+    return;
+  }
+  u64 new_cap = EXTERN_PIN_HANDLE_CAP > 0 ? EXTERN_PIN_HANDLE_CAP : 8192u;
+  while (id >= new_cap) {
+    if (new_cap > (u64)SIZE_MAX / sizeof(Term) / 2u) {
+      thvm_fatal("extern_pin_handle_reserve: handle table size overflow");
+    }
+    new_cap *= 2u;
+  }
+  Term *grown = (Term *)realloc(EXTERN_PIN_HANDLES, (size_t)new_cap * sizeof(Term));
+  if (grown == NULL) {
+    thvm_fatal("extern_pin_handle_reserve: out of memory");
+  }
+  EXTERN_PIN_HANDLES = grown;
+  for (u64 i = EXTERN_PIN_HANDLE_CAP; i < new_cap; i++) {
+    EXTERN_PIN_HANDLES[i] = 0;
+  }
   EXTERN_PIN_HANDLE_CAP = new_cap;
 }
 

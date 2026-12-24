@@ -57,8 +57,8 @@ Two phases measured separately:
 | Metal | decode (ms/tok)         | **incorrect** (see below) | 262 ms | - |
 
 Notes:
-* thvm CPU **decode** (423 ms/tok min) is the competitive number -- within
-  1.4x of tinygrad.  It grows mildly with context (405 -> 600 ms over 15
+* The fastest thvm CPU **decode** took 423 ms/token, about 1.4x the
+  tinygrad time.  It grows mildly with context (405 -> 600 ms over 15
   steps) because each `start_pos` value triggers a thvm recompile
   (`Variable` = recompile-per-value); tinygrad reuses one symbolic kernel
   and stays flat.
@@ -100,6 +100,6 @@ PYTHONPATH=/root/tinygrad DEV=CUDA JIT=0 /root/tgvenv/bin/python \
 
 ## Files
 
-* `thvm_gpt2.py` -- gpt2.py with imports swapped to thvm (logic identical).
-* `bench_log.py` -- local BenchEvent/WallTimeEvent shim (tinygrad extra).
-* `bench.py`     -- ms/token + tokens/sec harness.
+* `thvm_gpt2.py` runs the same model as `gpt2.py` with thvm imports.
+* `bench_log.py` provides local versions of tinygrad's `BenchEvent` and `WallTimeEvent`.
+* `bench.py` measures milliseconds per token and tokens per second.

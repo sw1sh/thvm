@@ -5,7 +5,9 @@
 // A cross build without Apple's SDK (zig cc -target aarch64-macos, for the
 // paclet's FindProof) has no vecLib and runs without BLAS.
 #if defined(__APPLE__) && __has_include(<vecLib/cblas_new.h>)
-#define ACCELERATE_NEW_LAPACK
+#ifndef ACCELERATE_NEW_LAPACK
+#define ACCELERATE_NEW_LAPACK 1
+#endif
 // The cblas sub-header, not the Accelerate.h umbrella: Xcode 26 SDKs ship a
 // Sparse header that fails to compile from C.
 #include <vecLib/cblas_new.h>

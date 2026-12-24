@@ -1,9 +1,9 @@
 #!/usr/bin/env wolframscript
-(* term.wls -- pool / profiling sweep across canonical workloads.
+(* term.wls - pool / profiling sweep across canonical workloads.
 
    Run via:  wolframscript -f wl/Examples/_pool_profile/term.wls
 
-   Workloads (each at T=1, 2, 4, 8 -- WNF and NF baselines for T=1):
+   Workloads (each at T=1, 2, 4, 8 - WNF and NF baselines for T=1):
 
      chain    n=1000, 5000, 10000     ADDs in a single dependency chain.
                                        Serial; T>1 spawns workers idly.
@@ -17,7 +17,7 @@
      mixed    n=100, 500, 1000        Alternating APP-LAM + OP2.
 
    Print one line per (workload, threads).  No correctness assertions
-   here -- the runtime tests cover that. *)
+   here - the runtime tests cover that. *)
 
 PacletDirectoryLoad["wl/THVMLink"];
 Get["WolframInstitute`THVMLink`"];
@@ -84,7 +84,7 @@ mixed[n_] := Module[{t = TNum[0]},
 (* ---- Sweep ---- *)
 
 Print[StringRepeat["=", 70]];
-Print["pool profile sweep -- THVMLink ", $Version];
+Print["pool profile sweep - THVMLink ", $Version];
 Print[StringRepeat["=", 70]];
 
 println[];

@@ -1,4 +1,4 @@
-(* shape.wlt -- WL-side shape inference (`tUopShape`) over UOP
+(* shape.wlt - WL-side shape inference (`tUopShape`) over UOP
    graphs.  Mirrors materialize_in_env.c's output-shape branch so
    layer dispatchers can size operations on intermediate UOPs
    without going through TTensorShape (which only handles TAG_TEN). *)

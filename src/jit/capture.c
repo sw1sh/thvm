@@ -313,6 +313,7 @@ static u64 JIT_CAPRELEASE_DBG_REJ_REFS        = 0;
 static u64 JIT_CAPRELEASE_DBG_REJ_NOTRETAINED = 0;
 static u64 JIT_CAPRELEASE_DBG_REJ_NOTWRITTEN  = 0;
 
+#ifdef THVM_HAS_METAL
 static int jit_caprecycle_enabled(void) {
   static int known = 0, on = 1;
   if (!known) {
@@ -322,6 +323,7 @@ static int jit_caprecycle_enabled(void) {
   }
   return on;
 }
+#endif
 
 // Forget the pass pool's entries; the buffers stay pinned for replay.
 fn void jit_caprecycle_drain(void) {
@@ -648,6 +650,7 @@ fn void jit_capture_resume(void) {
 // Claim a free slot: its id (>= 1), or 0 when all are in use.  The WL TJit
 // closure holds it until jit_capture_drop.
 fn u32 jit_capture_begin(void) {
+  realize_error_clear();
   for (u32 i = 1; i <= JIT_CAPTURE_NSLOTS - 1; i++) {
     if (!JIT_CAPTURES[i].in_use) {
       if (JIT_CAPTURES[i].ops == NULL) {
@@ -749,10 +752,12 @@ fn u32 jit_capture_op_count(u32 slot) {
   return JIT_CAPTURES[slot].n_ops;
 }
 
+#ifdef THVM_HAS_METAL
 static int jit_metal_graph_replay_enabled(void) {
   char const *e = getenv("THVM_METAL_GRAPH_REPLAY");
   return e == NULL || e[0] != '0';
 }
+#endif
 
 // THVM_JIT_TRACE_CAPTURE (default on; =0 in the process environment disables):
 // Metal recording skips the eager submits, and one replay after finalize fills
@@ -764,6 +769,7 @@ fn int jit_trace_capture_enabled(void) {
   return (e == NULL || e[0] != '0');
 }
 
+#ifdef THVM_HAS_METAL
 static u32 jit_metal_graph_max_dispatches(void) {
   static int known = 0;
   static u32 limit = 256;
@@ -779,11 +785,14 @@ static u32 jit_metal_graph_max_dispatches(void) {
   }
   return limit;
 }
+#endif
 
+#if defined(THVM_HAS_METAL) || defined(THVM_HAS_CUDA)
 static int jit_replay_pack_enabled(void) {
   char const *e = getenv("THVM_JIT_REPLAY_PACK");
   return e == NULL || e[0] != '0';
 }
+#endif
 
 // THVM_JIT_STATIC_PACK=1: tinygrad's offline planner (engine/memory.py) over
 // every capture-internal buffer.  Liveness in a record is static and replay
@@ -797,6 +806,7 @@ static int jit_static_pack_enabled(void) {
   return e != NULL && e[0] == '1';
 }
 
+#ifdef THVM_HAS_METAL
 // THVM_JIT_GRAPH_FORCE_ICB=1 batches a buffer-recycling capture into the ICB
 // anyway.  tinygrad's MetalGraph orders such writes with setBarrier
 // (runtime/graph/metal.py:39), but its recycled buffers are slices of one
@@ -813,6 +823,7 @@ static int jit_metal_graph_force_icb(void) {
   }
   return v;
 }
+#endif
 
 // The lifted DAG's UOp count for jit_capture_export_ops, leaves excluded.  A
 // shared node counts once per use; the walk stops at depth 256.
@@ -964,7 +975,8 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
       u32 n_axes = uop_reduce_n_axes(t);
       h = uop_content_mix(h, (u64)n_axes);
       for (u32 i = 0; i < n_axes; i++) {
-        h = uop_content_mix(h, (u64)uop_reduce_axis(t, i));
+        h = uop_content_mix(h, uop_reduce_is_ranged(t) ? uop_content_hash_rec(uop_reduce_slot(t, i), depth + 1)
+                                                       : (u64)uop_reduce_axis(t, i));
       }
       h = uop_content_mix(h, uop_content_hash_rec(uop_reduce_src(t), depth + 1));
       break;
@@ -981,6 +993,15 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
       for (u32 i = 0; i < nr; i++) {
         h = uop_content_mix(h,
               uop_content_hash_rec(uop_bufferize_range_at(t, i), depth + 1));
+      }
+      break;
+    }
+
+    case UOP_INDEX: {
+      u32 n = uop_src_count(t);
+      h = uop_content_mix(h, (u64)n);
+      for (u32 i = 0; i < n; i++) {
+        h = uop_content_mix(h, uop_content_hash_rec(uop_src_at(t, i), depth + 1));
       }
       break;
     }
@@ -1504,6 +1525,7 @@ static void jit_capture_sink_assigns(JitCapture *c, Term root) {
   }
 }
 
+#if defined(THVM_HAS_METAL) || defined(THVM_HAS_CUDA)
 // A dispatch's output size from its KernelEntry, valid after the eager buffer
 // is freed; it matches the eager alloc, so exact-size reuse lines up.
 static u64 jit_dispatch_output_nbytes(JitCaptureOp const *op) {
@@ -1518,6 +1540,7 @@ static u64 jit_dispatch_output_nbytes(JitCaptureOp const *op) {
   }
   return dtype_storage_bytes(ke->output_dtype, ke->output_numel);
 }
+#endif
 
 // The host's tensors.  tinygrad holds every buffer a live Tensor reaches out of
 // its memory planner (engine/jit.py:161, held_bufs over all_tensors): a tensor
@@ -2429,8 +2452,6 @@ static u32 jit_replay_try_metal_graph_run(u32 slot, JitCapture *c, u32 start) {
 }
 #endif
 
-fn u32 jit_replay(u32 slot);
-
 // The buffer ids the JIT-input tensors had at capture, in argument order, set
 // by the wrapper after jit_capture_end; jit_replay_with_inputs substitutes
 // them away (tinygrad input_replace, engine/jit.py:124).
@@ -2854,9 +2875,13 @@ fn u32 jit_replay_with_inputs(u32 slot, u32 const *new_ids, u32 n) {
   return jit_replay(slot);
 }
 
+static void jit_replay_ops(JitCapture *c);
+
 // Re-run the captured ops against their recorded buffers; the caller writes
-// fresh input bytes beforehand.  Returns the op count, 0 for an unused slot.
+// fresh input bytes beforehand.  Returns the op count, 0 for an unused slot or
+// when a kernel did not run (thvm_realize_error() says which).
 fn u32 jit_replay(u32 slot) {
+  realize_error_clear();
   if (slot == 0 || slot >= JIT_CAPTURE_NSLOTS) return 0;
   JitCapture *c = &JIT_CAPTURES[slot];
   if (!c->in_use)    return 0;
@@ -2912,6 +2937,20 @@ fn u32 jit_replay(u32 slot) {
   }
 #endif
 
+  jit_replay_ops(c);
+#ifdef THVM_HAS_CUDA
+  // A capture runs nothing, so one that did not become a graph leaves the ops to
+  // run one by one.
+  if (cuda_capturing && cuda_jit_graph_capture_end_and_launch(slot) != 0) {
+    (void)kernel_failed_take();
+    jit_replay_ops(c);
+  }
+#endif
+  backend_dispatch_end_all();
+  return realize_kernel_failed() ? 0 : c->n_ops;
+}
+
+static void jit_replay_ops(JitCapture *c) {
   for (u32 i = 0; i < c->n_ops;) {
 #ifdef THVM_HAS_METAL
     u32 serial_run = jit_replay_try_metal_serial_run(c, i);
@@ -2919,7 +2958,7 @@ fn u32 jit_replay(u32 slot) {
       i += serial_run;
       continue;
     }
-    u32 metal_run = jit_replay_try_metal_graph_run(slot, c, i);
+    u32 metal_run = jit_replay_try_metal_graph_run((u32)(c - JIT_CAPTURES), c, i);
     if (metal_run != 0) {
       i += metal_run;
       continue;
@@ -2958,6 +2997,8 @@ fn u32 jit_replay(u32 slot) {
           HOT_KERNEL_FIRES++;
           HOT_JIT_REPLAY_DISPATCHES++;
           ITRS++;
+        } else {
+          kernel_failed_note(op->kid);
         }
         break;
       }
@@ -3043,16 +3084,6 @@ fn u32 jit_replay(u32 slot) {
     }
     i++;
   }
-#ifdef THVM_HAS_CUDA
-  if (cuda_capturing) {
-    if (cuda_jit_graph_capture_end_and_launch(slot) != 0) {
-      fprintf(stderr, "thvm: CUDA graph capture failed for JIT slot %u; the "
-                      "replayed results may be missing\n", slot);
-    }
-  }
-#endif
-  backend_dispatch_end_all();
-  return c->n_ops;
 }
 
 // Called on (re)initialization to drop a prior session's captures.

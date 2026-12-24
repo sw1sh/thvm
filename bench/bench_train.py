@@ -5,8 +5,8 @@ Consolidates the ad-hoc /tmp bench scripts used during the pipeline perf
 work into one stable, parameterized harness so milestone verification stops
 re-deriving it each session.
 
-Reports warm-min / warm-mean wall time, loss, peak device bytes (Metal/CUDA),
-and -- with THVM_KERNEL_PROFILE=1 -- the per-step kernel count.
+Report minimum and mean warm times, loss and peak device bytes (Metal/CUDA).
+Set THVM_KERNEL_PROFILE=1 to report per-step kernel counts.
 
 Env knobs (read at import-time by the C runtime, so set them in the shell):
   DEV=cpu|cuda|metal          backend (default cpu)
@@ -16,12 +16,13 @@ Env knobs (read at import-time by the C runtime, so set them in the shell):
   NITER=<int>                  iterations (default 12; warm = iters[2:])
 
 Always uses opt.zero_grad() (thvm accumulates into the C-side grad slot; a bare
-`p.grad = None` would pile gradients across steps -- see bb24342d).
+`p.grad = None` would pile gradients across steps, see bb24342d).
 """
+from pathlib import Path
 import os, sys, time, ctypes
 import numpy as np
 
-sys.path.insert(0, os.environ.get("THVM_PY", "py"))
+sys.path.insert(0, os.environ.get("THVM_PY", str(Path(__file__).resolve().parents[1] / "py")))
 from thvm import Tensor, nn
 from thvm.helpers import TRAINING
 from thvm.thvm import Thvm
@@ -108,12 +109,9 @@ def schedule_kernels():
     """Honest per-step kernel count: one plain eager fwd+bwd+optimizer realize,
     measured as the KERNELS-registry delta.
 
-    This is the metric for verifying scheduling/fusion milestones. The JIT warm
-    path and the THVM_KERNEL_PROFILE "N kernels with samples" line both UNION the
-    eager-built kernels with the capture-rebuilt set, roughly doubling the count
-    (the 207-vs-113 inflation that derailed an earlier audit -- the duplication is
-    JIT dispatch redundancy, not a fusion gap). A clean eager step does not pay
-    that, so it reflects what the scheduler actually fuses."""
+    The JIT warm path and THVM_KERNEL_PROFILE count both the eager kernels
+    and those rebuilt during capture (207 versus 113 in one measurement).
+    Counting one eager step isolates the scheduler's fusion decisions."""
     feed()
     k0 = _TH.kernel_count()
     logits = xSlot.sequential(layers)

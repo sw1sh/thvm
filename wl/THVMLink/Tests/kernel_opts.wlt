@@ -1,4 +1,4 @@
-(* kernel_opts.wlt -- TOpt + TKernelOpts + TKernelApplyOpt surface +
+(* kernel_opts.wlt - TOpt + TKernelOpts + TKernelApplyOpt surface +
    the C-side KernelAxes scaffold under it (Phase 16).
 
    Covers:
@@ -15,7 +15,7 @@
 (* This suite exercises the bare axis scaffold + the apply-opt machinery.
    tinygrad's hand_coded_optimizations (hand_opts.c) is ON by default and
    pre-UPCASTs even tiny kernels, which masks the clean baseline these tests
-   assert -- so the whole file runs with NOOPT=1.  hand_opts itself is
+   assert - so the whole file runs with NOOPT=1.  hand_opts itself is
    covered by the faithful-CPU parity path, not here.  Restored at EOF. *)
 $kOptsOldNoopt = Environment["NOOPT"];
 SetEnvironment["NOOPT" -> "1"];
@@ -554,26 +554,21 @@ VerificationTest[
        the direct MSL buffer-argument budget.  Otherwise they drop to
        the per-op Metal interpreter even though each split subtree is
        tile-renderable. *)
-    Module[{oldBackend, oldTile, oldCap, restore, xs, out, rows, kinds},
+    Module[{oldBackend, oldTile, restore, xs, out, rows, kinds},
         If[ ! metalQ[], Return[{True, True, True, ConstantArray[595., 4]}, Module]];
         oldBackend = Environment["DEV"];
         oldTile    = Environment["THVM_TILE"];
-        oldCap     = Environment["THVM_METAL_FUSION_MAX_INPUTS"];
         restore[] := (
             If[StringQ[oldBackend],
                 SetEnvironment["DEV" -> oldBackend],
                 SetEnvironment["DEV" -> ""]];
             If[StringQ[oldTile],
                 SetEnvironment["THVM_TILE" -> oldTile],
-                SetEnvironment["THVM_TILE" -> ""]];
-            If[StringQ[oldCap],
-                SetEnvironment["THVM_METAL_FUSION_MAX_INPUTS" -> oldCap],
-                SetEnvironment["THVM_METAL_FUSION_MAX_INPUTS" -> ""]]
+                SetEnvironment["THVM_TILE" -> ""]]
         );
         Internal`WithLocalSettings[
             SetEnvironment["DEV" -> "metal"];
-            SetEnvironment["THVM_TILE" -> "1"];
-            SetEnvironment["THVM_METAL_FUSION_MAX_INPUTS" -> "30"],
+            SetEnvironment["THVM_TILE" -> "1"],
             TInit[];
             xs = Table[
                 TTensorCreate @ NumericArray[ConstantArray[N[i], {4}], "Real32"],
@@ -593,31 +588,26 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* The fan-in cap also has to split movement-wrapped ADD trees.
+    (* The buffer limit also has to split movement-wrapped ADD trees.
        beautiful-mnist Adam updates can put RESHAPE wrappers between
        the oversized ADD subtree and the realized boundary; splitting
        only ADD/MUL children leaves a >30-input tile graph that falls
        through to metal-op. *)
-    Module[{oldBackend, oldTile, oldCap, restore, xs, ys, out, rows, kinds},
+    Module[{oldBackend, oldTile, restore, xs, ys, out, rows, kinds},
         If[ ! metalQ[], Return[{True, True, True, ConstantArray[595., 4]}, Module]];
         oldBackend = Environment["DEV"];
         oldTile    = Environment["THVM_TILE"];
-        oldCap     = Environment["THVM_METAL_FUSION_MAX_INPUTS"];
         restore[] := (
             If[StringQ[oldBackend],
                 SetEnvironment["DEV" -> oldBackend],
                 SetEnvironment["DEV" -> ""]];
             If[StringQ[oldTile],
                 SetEnvironment["THVM_TILE" -> oldTile],
-                SetEnvironment["THVM_TILE" -> ""]];
-            If[StringQ[oldCap],
-                SetEnvironment["THVM_METAL_FUSION_MAX_INPUTS" -> oldCap],
-                SetEnvironment["THVM_METAL_FUSION_MAX_INPUTS" -> ""]]
+                SetEnvironment["THVM_TILE" -> ""]]
         );
         Internal`WithLocalSettings[
             SetEnvironment["DEV" -> "metal"];
-            SetEnvironment["THVM_TILE" -> "1"];
-            SetEnvironment["THVM_METAL_FUSION_MAX_INPUTS" -> "30"],
+            SetEnvironment["THVM_TILE" -> "1"],
             TInit[];
             xs = Table[
                 TTensorCreate @ NumericArray[
@@ -642,26 +632,21 @@ VerificationTest[
     (* A large broadcast view with multiple consumers should not be
        materialized as a global Metal buffer when each consumer can
        inline the EXPAND address expression. *)
-    Module[{oldBackend, oldTile, oldInline, restore, base, shared,
+    Module[{oldBackend, oldTile, restore, base, shared,
             out, data, hasExpandKernel},
         oldBackend = Environment["DEV"];
         oldTile    = Environment["THVM_TILE"];
-        oldInline  = Environment["THVM_INLINE_MULTI_CONSUMER_EXPAND"];
         restore[] := (
             If[StringQ[oldBackend],
                 SetEnvironment["DEV" -> oldBackend],
                 SetEnvironment["DEV" -> ""]];
             If[StringQ[oldTile],
                 SetEnvironment["THVM_TILE" -> oldTile],
-                SetEnvironment["THVM_TILE" -> ""]];
-            If[StringQ[oldInline],
-                SetEnvironment["THVM_INLINE_MULTI_CONSUMER_EXPAND" -> oldInline],
-                SetEnvironment["THVM_INLINE_MULTI_CONSUMER_EXPAND" -> ""]]
+                SetEnvironment["THVM_TILE" -> ""]]
         );
         Internal`WithLocalSettings[
             SetEnvironment["DEV" -> "metal"];
-            SetEnvironment["THVM_TILE" -> "1"];
-            SetEnvironment["THVM_INLINE_MULTI_CONSUMER_EXPAND" -> ""],
+            SetEnvironment["THVM_TILE" -> "1"],
             TInit[];
             base = TTensorCreate @ NumericArray[N @ Range[4], "Real32"];
             shared = TUOpExpand[TUOpReshape[base, {1, 4}], {16, 4}];
@@ -953,7 +938,7 @@ VerificationTest[
        was deleted in commit 4a7431b7 (Phase 4b/2); each kernel now
        owns its `_local_schedule`.  Program-key equality still drives
        autotune-unique dedup, but applied_opts no longer cross-propagate
-       between kids -- kid2 stays at baseline after kid1.applied_opts
+       between kids - kid2 stays at baseline after kid1.applied_opts
        grows.  TKernelAutotuneUnique below is the surviving dedup
        observation. *)
     TRealize @ TUOpReduce[xT, 0, "SUM"];

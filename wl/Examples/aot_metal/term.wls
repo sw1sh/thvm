@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* term.wls -- AOT-on-Metal walk-through.
+(* term.wls - AOT-on-Metal walk-through.
 
    Run via:  wolframscript -f wl/Examples/aot_metal/term.wls
 
@@ -8,7 +8,7 @@
    CPU.  Verify they all produce the same answer.  Time the hot
    path so users can see where Metal wins (or loses).
 
-   This file is illustrative -- the wlt regression suite at
+   This file is illustrative - the wlt regression suite at
    wl/THVMLink/Tests/aot_metal.wlt is the source of truth for
    correctness.  See docs/core/aot_metal.md for the manual.
 *)
@@ -89,7 +89,7 @@ println[];
 
 Print["For tiny defs Metal is dominated by ~190 us kernel-launch"];
 Print["overhead.  GPU wins when you batch many independent reductions"];
-Print["per launch -- demonstrated below."];
+Print["per launch - demonstrated below."];
 println[];
 
 (* === Batch dispatch (iter QQ) ===

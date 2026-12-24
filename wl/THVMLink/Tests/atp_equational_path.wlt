@@ -1,4 +1,4 @@
-(* atp_equational_path.wlt -- VerificationTest specs for TFindEquationalPath,
+(* atp_equational_path.wlt - VerificationTest specs for TFindEquationalPath,
    the replacement-path surface ported from the Wolfram Function Repository
    FindEquationalPath (ATP_EquationalPath.wl).  All eight properties are
    exercised on a one-sided re-association proof: the path that fully

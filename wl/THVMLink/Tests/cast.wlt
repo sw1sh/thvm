@@ -1,4 +1,4 @@
-(* cast.wlt -- value-preserving CAST UOP across the wired dtypes.
+(* cast.wlt - value-preserving CAST UOP across the wired dtypes.
    Phase E.  Each case checks that TUOpCast routes through the
    to_fp32_lane / from_fp32_lane primitives correctly: int->int
    sign / zero extension, int<->float (fptosi / sitofp), float<->
@@ -150,7 +150,7 @@ VerificationTest[
 
 VerificationTest[
     (* CAST(x, x.dtype) -> x.  Verify by checking the raw Term value
-       is unchanged -- TUOpCast returns the source as-is when the
+       is unchanged - TUOpCast returns the source as-is when the
        target dtype already matches. *)
     TInit[]; TReset[];
     a = TTensorCreate @ NumericArray[{1, 2, 3}, "Integer32"];

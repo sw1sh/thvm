@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* train.wls -- LeNet on a fixed MNIST sample, K Adam steps in
+(* train.wls - LeNet on a fixed MNIST sample, K Adam steps in
    the in-backend lazy surface.  Every weight stays a TTerm
    handle from init through the loop; gradients come from
    TGrad list form (multi-target VJP, forward kernels shared across

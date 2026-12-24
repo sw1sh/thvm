@@ -383,16 +383,31 @@ static void *wnf_pool_persistent_main(void *arg_) {
 
 // Spawn workers 1..n-1, once.
 static void wnf_pool_ensure_workers(WnfPool *p) {
-  if (p->ctl.spawned || p->n <= 1) return;
+  if (p->ctl.spawned || p->n <= 1) {
+    return;
+  }
   pthread_mutex_init(&p->ctl.mu, NULL);
   pthread_cond_init(&p->ctl.start_cond, NULL);
   pthread_cond_init(&p->ctl.done_cond, NULL);
   for (u32 t = 1; t < p->n; t++) {
     PersistentWorkerArg *arg = (PersistentWorkerArg *)malloc(sizeof *arg);
-    arg->pool = p;
-    arg->tid  = t;
-    pthread_create(&p->ctl.pthreads[t], NULL,
-                   wnf_pool_persistent_main, arg);
+    if (arg == NULL || (arg->pool = p, arg->tid = t,
+        pthread_create(&p->ctl.pthreads[t], NULL,
+                       wnf_pool_persistent_main, arg) != 0)) {
+      free(arg);
+      pthread_mutex_lock(&p->ctl.mu);
+      p->ctl.shutdown = 1;
+      pthread_cond_broadcast(&p->ctl.start_cond);
+      pthread_mutex_unlock(&p->ctl.mu);
+      for (u32 j = 1; j < t; j++) {
+        pthread_join(p->ctl.pthreads[j], NULL);
+      }
+      pthread_mutex_destroy(&p->ctl.mu);
+      pthread_cond_destroy(&p->ctl.start_cond);
+      pthread_cond_destroy(&p->ctl.done_cond);
+      p->ctl.shutdown = 0;
+      thvm_fatal("wnf_pool_ensure_workers: failed to spawn worker thread");
+    }
   }
   p->ctl.spawned = 1;
 }

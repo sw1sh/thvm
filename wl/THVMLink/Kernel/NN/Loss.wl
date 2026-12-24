@@ -22,7 +22,7 @@ Begin["`Private`"];
    pipelines. *)
 TCrossEntropyLoss[pred_TTerm, target_TTerm] := - Total[target * Log[pred + TUOpConst[1.*^-7]]]
 
-(* TCategoricalCrossEntropy[logits, targetOneHot] -- categorical
+(* TCategoricalCrossEntropy[logits, targetOneHot] - categorical
    cross-entropy from logits with a one-hot target.  loss =
    log(sum(exp(logits))) - sum(target * logits), reduced along the
    LAST axis (the class axis); for rank-2 batched inputs the

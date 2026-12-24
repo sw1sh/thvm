@@ -1,8 +1,8 @@
 #!/usr/bin/env wolframscript
-(* memory-probe.wls -- report the memory + KernelEntry footprint
+(* memory-probe.wls - report the memory + KernelEntry footprint
    of one LeNet training step (forward + backward + 1 Adam update).
 
-   Mirrors verify.wls's setup but doesn't run all 4 steps -- the
+   Mirrors verify.wls's setup but doesn't run all 4 steps - the
    goal is to characterise per-step memory usage so we know what
    reuse / lifetime tracking would need to handle.  Numbers feed
    into docs/NN/memory.md.
@@ -109,7 +109,7 @@ debugPrint["  Kernels  : ", TKernelCount[]];
    Top-5-largest / top-5-longest-lived bufs + status histogram +
    active-backend label, derived from the live KERNELS / TENS /
    {CPU,Metal}_BUFS state via static topological-depth analysis.
-   No new runtime probes -- this is a snapshot of state already
+   No new runtime probes - this is a snapshot of state already
    exposed by mp1's bridge tables. *)
 debugPrint[""];
 debugPrint @ ToString[TMemoryPlanReport[TMemoryPlan[]], OutputForm];

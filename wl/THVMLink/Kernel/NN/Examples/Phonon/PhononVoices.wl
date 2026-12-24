@@ -1,4 +1,4 @@
-(* PhononVoices.wl -- the English voices of Gradium's voice catalogue for Phonon.
+(* PhononVoices.wl - the English voices of Gradium's voice catalogue for Phonon.
 
    The catalogue is gradium/phonon-voices (Apache 2.0); these are its 37 voices of the locales
    characters, en-gb, en-us.  Each is a file of voice frames in the format of the model's default voice,

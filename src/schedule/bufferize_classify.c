@@ -2,12 +2,10 @@
 // (their own kernel) ahead of the unified rangeify pass.
 //
 // The walk records each UOp's consumers (BUFFERIZE_NODES, CMAP_LL).  The root,
-// multi-consumer nodes, REDUCEs and a few correctness cases are seeded, then
-// named rules unmark the REDUCEs that may fuse: realize conservatively and
-// remove by rule, as tinygrad's remove_bufferize does
-// (schedule/rangeify.py:50-102).  materialize reads each node's `realized`
-// bit.  The classification only reads the heap; run_rangeify_unified, called
-// last, builds BUFFERIZE terms.
+// contractions and a few correctness cases are seeded; the unified walk realizes
+// the rest from their ranges, as tinygrad does (schedule/indexing.py:189-325).
+// The classification only reads the heap; run_rangeify_unified, called last,
+// builds BUFFERIZE terms.
 
 // UOpInfo, CMapNode and the table caps are declared in thvm.h.
 
@@ -70,7 +68,6 @@ static u32 bufferize_node_get_or_add(u64 loc, u8 op) {
   BUFFERIZE_NODES[idx].reasons        = 0;
   BUFFERIZE_NODES[idx].cmap_head      = 0xFFFFFFFFu;
   BUFFERIZE_NODES[idx].op             = op;
-  BUFFERIZE_NODES[idx].realized       = 0;
   bufferize_node_hash_insert(loc, idx);
   return idx;
 }
@@ -104,21 +101,6 @@ static void bufferize_node_mark(UOpInfo *info, u32 reason) {
   if (info == NULL) {
     return;
   }
-  info->realized = 1;
-  info->reasons |= reason;
-}
-
-static void bufferize_node_unmark(UOpInfo *info, u32 reason) {
-  if (info == NULL) {
-    return;
-  }
-  // A matmul REDUCE stays realized: as its own kernel it reaches the GEMM
-  // dispatch (BLAS, tensor cores).
-  if (info->reasons & BUFFERIZE_REASON_MATMUL) {
-    info->reasons |= reason;
-    return;
-  }
-  info->realized = 0;
   info->reasons |= reason;
 }
 
@@ -159,18 +141,17 @@ static void bufferize_walk_rec(Term t, u8 *visited) {
   bufferize_node_get_or_add(loc, op);
 
   u8 ar = uop_arity(op);
-  // Dedup children by loc -- repeated refs (MUL[x, x]) count as
+  // Dedup children by loc; repeated refs (MUL[x, x]) count as
   // a single consumer.
   u64 seen[MAX_UOP_SRC] = {0};
   u8  n_seen = 0;
   for (u8 i = 0; i < ar; i++) {
-    // Resolve as visit() (materialize.c) does, so both walks agree on the
-    // boundaries.
+    // Resolve as the topo sort (materialize.c) does, so both walks agree on
+    // the boundaries.
     Term raw = heap_read(loc + i);
     Term child = term_resolve(raw);
     u8 ctag = term_tag(child);
-    // A DP child adds only a cmap edge to the UOp behind it, no consumer
-    // count, so it never triggers the MULTI seed.
+    // A DP child adds only a cmap edge to the UOp behind it, no consumer count.
     if (ctag == TAG_DP0 || ctag == TAG_DP1) {
       u64 dp_vis[32];
       u32 dp_n = 0;
@@ -201,323 +182,13 @@ static void bufferize_walk_rec(Term t, u8 *visited) {
   }
 }
 
-// True iff t is a CONST under at most 8 EXPAND / RESHAPE / PERMUTE / CAST /
-// BITCAST wrappers, as in `mean = reduce / N`, which Tensor.wl (liftNumeric,
-// broadcastScalar) lowers to MUL(reduce, EXPAND(CONST(1/N))).
-static int bufferize_term_is_broadcast_of_const(Term t, u32 depth) {
-  if (depth > 8) return 0;
-  t = term_resolve(t);
-  if (term_tag(t) != TAG_UOP) return 0;
-  u8 op = term_ext(t);
-  u64 loc = term_val(t);
-  if (op == UOP_CONST) return 1;
-  if (op == UOP_EXPAND || op == UOP_RESHAPE || op == UOP_PERMUTE
-   || op == UOP_CAST   || op == UOP_BITCAST) {
-    Term src = term_resolve(heap_read(loc));
-    return bufferize_term_is_broadcast_of_const(src, depth + 1);
-  }
-  return 0;
-}
-
-// The loc of child_loc's only UOp parent in BUFFERIZE_NODES, or 0 for none
-// or several (a linear scan).
-static u64 bufferize_unique_uop_parent(u64 child_loc) {
-  u64 found = 0;
-  for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
-    u64 ploc = BUFFERIZE_NODES[i].loc;
-    u8  pop  = BUFFERIZE_NODES[i].op;
-    if (ploc == child_loc) continue;
-    u8 ar = uop_arity(pop);
-    int hits = 0;
-    for (u8 j = 0; j < ar; j++) {
-      Term c = term_resolve(heap_read(ploc + j));
-      if (term_tag(c) != TAG_UOP) continue;
-      if (term_val(c) == child_loc) { hits = 1; break; }
-    }
-    if (hits) {
-      if (found != 0) return 0;     // 2+ parents: bail
-      found = ploc;
-    }
-  }
-  return found;
-}
-
-// A scalar unary: NEG, RECIP, SQRT, EXP2 or LOG2.
-static u8 const bufferize_upat_scalar_unary_alt[] = {
-  UOP_NEG, UOP_RECIP, UOP_SQRT, UOP_EXP2, UOP_LOG2, UOP_SIN, 0
-};
-static UPat const bufferize_upat_scalar_unary = {
-  0, 1, 0, -1, NULL, bufferize_upat_scalar_unary_alt
-};
-
-// A layout-only movement (RESHAPE, PERMUTE), which keeps the value at every
-// coordinate.
-static u8 const bufferize_upat_movement_passthrough_alt[] = {
-  UOP_RESHAPE, UOP_PERMUTE, 0
-};
-static UPat const bufferize_upat_movement_passthrough = {
-  0, 1, 0, -1, NULL, bufferize_upat_movement_passthrough_alt
-};
-
-// Any movement op; each keeps its source at heap[loc + 0].
-static u8 const bufferize_upat_movement_any_alt[] = {
-  UOP_RESHAPE, UOP_PERMUTE, UOP_EXPAND, UOP_PAD, UOP_SHRINK, UOP_FLIP, 0
-};
-static UPat const bufferize_upat_movement_any = {
-  0, 1, 0, -1, NULL, bufferize_upat_movement_any_alt
-};
-
-// ADD or MUL with both operands bound, for the const-sibling test.
-static u8 const bufferize_upat_alu2_alt[] = {UOP_ADD, UOP_MUL, 0};
-static UPat const bufferize_upat_alu2_children[2] = {
+// MUL with both operands bound, for the matmul test.
+static UPat const bufferize_upat_mul_children[2] = {
   {0, 0xFF, 0, 0, NULL, NULL},
   {0, 0xFF, 0, 1, NULL, NULL},
 };
-static UPat const bufferize_upat_alu2 = {
-  0, 2, 0, -1, bufferize_upat_alu2_children, bufferize_upat_alu2_alt
-};
-
-// True iff the node at `cur` keeps the post-reduce value per coordinate: a
-// scalar unary, a RESHAPE / PERMUTE, or an ADD / MUL with a (broadcast)
-// CONST operand.
-static int bufferize_chain_hop_is_scalar_preserving(u64 cur, u8 pop) {
-  Term cur_term = term_new(0, TAG_UOP, pop, cur);
-  if (upat_match(&bufferize_upat_scalar_unary, cur_term, NULL)) return 1;
-  if (upat_match(&bufferize_upat_movement_passthrough, cur_term, NULL)) return 1;
-  Term bindings[UPAT_NUM_BINDINGS] = {0};
-  if (upat_match(&bufferize_upat_alu2, cur_term, bindings)) {
-    if (bufferize_term_is_broadcast_of_const(bindings[0], 0)) return 1;
-    if (bufferize_term_is_broadcast_of_const(bindings[1], 0)) return 1;
-  }
-  return 0;
-}
-
-// 1 iff child_loc has a parent and every parent's chain reaches an EXPAND
-// through scalar-preserving hops; asked at the reduce and at a shared
-// mid-chain node (a BatchNorm mean feeds forward and backward).
-static int bufferize_chain_walk_all_parents_is_broadcast(
-    u64 child_loc, u32 hops_left);
-
-// Follows the chain up from parent_loc to an EXPAND, branching at a
-// multi-consumer node; hops_left bounds it.
-static int bufferize_chain_walk_is_broadcast(u64 parent_loc, u32 hops_left) {
-  u64 cur = parent_loc;
-  while (hops_left > 0) {
-    u32 idx = bufferize_info_find(cur);
-    if (idx == 0xFFFFFFFFu) return 0;
-    u8 pop = BUFFERIZE_NODES[idx].op;
-    if (pop == UOP_EXPAND) return 1;
-    if (!bufferize_chain_hop_is_scalar_preserving(cur, pop)) return 0;
-    u64 next = bufferize_unique_uop_parent(cur);
-    if (next == 0) {
-      return bufferize_chain_walk_all_parents_is_broadcast(cur, hops_left - 1);
-    }
-    cur = next;
-    hops_left--;
-  }
-  return 0;
-}
-
-static int bufferize_chain_walk_all_parents_is_broadcast(
-    u64 child_loc, u32 hops_left) {
-  if (hops_left == 0) return 0;
-  u32 n_parents = 0;
-  for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
-    u64 ploc = BUFFERIZE_NODES[i].loc;
-    if (ploc == child_loc) continue;
-    u8  pop  = BUFFERIZE_NODES[i].op;
-    u8  ar   = uop_arity(pop);
-    int hits = 0;
-    for (u8 j = 0; j < ar; j++) {
-      Term c = term_resolve(heap_read(ploc + j));
-      if (term_tag(c) == TAG_UOP && term_val(c) == child_loc) {
-        hits = 1; break;
-      }
-    }
-    if (!hits) continue;
-    if (!bufferize_chain_walk_is_broadcast(ploc, hops_left)) return 0;
-    n_parents++;
-  }
-  return n_parents > 0;
-}
-
-// 1 iff every consumer chain of the REDUCE broadcasts it back, the softmax
-// sum and BatchNorm mean idiom:
-//   REDUCE -> (scalar unary | RESHAPE | PERMUTE | ADD/MUL by const)* -> EXPAND
-static int bufferize_reduce_consumer_is_broadcast_chain(u64 reduce_loc) {
-  return bufferize_chain_walk_all_parents_is_broadcast(reduce_loc, 8);
-}
-
-
-// 1 iff the REDUCE at loc leads, through single-consumer non-matmul REDUCEs,
-// to a still-realized REDUCE (the chain's kernel root).  The reduce-chain
-// unmark asks this, not the consumer's own flag, which it may already have
-// cleared in a chain of 3+ reduces.
-static int bufferize_reduce_consumer_in_realized_chain(u64 loc, u32 hops_left) {
-  while (hops_left-- > 0) {
-    u32 idx = bufferize_info_find(loc);
-    if (idx == 0xFFFFFFFFu) return 0;
-    if (BUFFERIZE_NODES[idx].op != UOP_REDUCE) return 0;
-    if (BUFFERIZE_NODES[idx].reasons & BUFFERIZE_REASON_MATMUL) return 0;
-    if (BUFFERIZE_NODES[idx].realized) return 1;        // reached chain root
-    if (BUFFERIZE_NODES[idx].consumer_count != 1) return 0;
-    u64 cons[1];
-    if (bufferize_consumers_for_loc(loc, cons, 1) != 1) return 0;
-    loc = cons[0];                                      // mid-chain: keep walking
-  }
-  return 0;
-}
-
-// True iff the node at loc is an epilogue that may fuse into the REDUCE at
-// reduce_loc: a unary elementwise op, or a binary one whose other operand is
-// a broadcast scalar, so it iterates exactly the reduce's output ranges (the
-// optimizer's `(1-b1)*g`).  Reduce and epilogue then share one kernel, as in
-// tinygrad; visit() (materialize.c) takes a REDUCE mid-kernel.
-static int bufferize_is_scalar_preserving_epilogue(u64 loc, u64 reduce_loc) {
-  u32 idx = bufferize_info_find(loc);
-  if (idx == 0xFFFFFFFFu) return 0;
-  u8 op = BUFFERIZE_NODES[idx].op;
-  if (uop_is_unary_elementwise(op)) return 1;
-  if (!uop_is_binary_elementwise(op)) return 0;
-  Term a = term_resolve(heap_read(loc + 0));
-  Term b = term_resolve(heap_read(loc + 1));
-  u64 a_loc = (term_tag(a) == TAG_UOP) ? term_val(a) : 0;
-  u64 b_loc = (term_tag(b) == TAG_UOP) ? term_val(b) : 0;
-  int a_is_reduce = (a_loc == reduce_loc);
-  int b_is_reduce = (b_loc == reduce_loc);
-  if (a_is_reduce == b_is_reduce) return 0;          // both or neither
-  Term other = a_is_reduce ? b : a;
-  // The other operand is a CONST, or a 1-element TEN behind movement ops (a
-  // scalar the py bridge realizes before broadcasting): one load either way.
-  int saw_movement = 0;
-  for (u32 hops = 0; hops < 8; hops++) {
-    if (term_tag(other) == TAG_TEN) {
-      Shape lsh = {0};
-      if (!saw_movement) return 0;               // a same-shape buffer, not scalar
-      if (!term_shape_in(other, 0, &lsh)) return 0;
-      u64 numel = 1;
-      for (u32 d = 0; d < lsh.ndim; d++) numel *= lsh.dims[d];
-      return numel == 1;
-    }
-    if (term_tag(other) != TAG_UOP) return 0;
-    u8 oop = term_ext(other);
-    if (oop == UOP_CONST) return 1;
-    if (!uop_is_movement(oop)) return 0;
-    saw_movement = 1;
-    other = term_resolve(heap_read(term_val(other) + 0));   // movement src
-  }
-  return 0;
-}
-
-// Fan-in cap: the Metal renderer declines a kernel with more than 30 inputs
-// (render_metal.c cg_emit_via_uop), so a wide ADD/MUL tree (an Adam update, a
-// BatchNorm-train backward) is split: its largest elementwise or movement
-// child realizes until the boundary has at most `cap` input leaves or no such
-// child is left.
-static int bufferize_metal_tile_fanin_cap_enabled(void) {
-#ifdef THVM_HAS_CUDA
-  // Opt-in on CUDA (THVM_CUDA_FANIN_CAP=1): its renderer takes any number of
-  // inputs, and a split has faulted there (CUDA_ERROR_ILLEGAL_ADDRESS).
-  if (CUDA_READY) {
-    char const *ce = getenv("THVM_CUDA_FANIN_CAP");
-    return ce != NULL && ce[0] == '1';
-  }
-#endif
-  char const *tile = getenv("THVM_TILE");
-  return thvm_dev_name_is(getenv("DEV"), "metal")
-      && tile != NULL && tile[0] == '1';
-}
-
-static u32 bufferize_metal_tile_fanin_cap(void) {
-  char const *e = getenv("THVM_METAL_FUSION_MAX_INPUTS");
-  if (e != NULL && e[0] != '\0') {
-    unsigned long v = strtoul(e, NULL, 10);
-    if (v >= 2 && v <= 30) {
-      return (u32)v;
-    }
-  }
-  return 24;
-}
-
-static int bufferize_fanin_split_child_op(u8 op) {
-  return uop_is_unary_elementwise(op) || uop_is_binary_elementwise(op)
-      || uop_is_ternary_elementwise(op)
-      || op == UOP_CAST    || op == UOP_BITCAST
-      || op == UOP_RESHAPE || op == UOP_PERMUTE || op == UOP_EXPAND
-      || op == UOP_PAD     || op == UOP_SHRINK  || op == UOP_FLIP;
-}
-
-static u32 bufferize_fanin_uop_count(u64 loc, u64 boundary_root, u32 cap);
-
-static u32 bufferize_fanin_term_count(Term t, u64 boundary_root, u32 cap) {
-  t = term_resolve(t);
-  if (term_tag(t) == TAG_TEN) return 1;
-  if (term_tag(t) == TAG_VAR) return 1;
-  if (term_tag(t) != TAG_UOP) return 0;
-  if (term_ext(t) == UOP_KERNEL) return 1;
-  return bufferize_fanin_uop_count(term_val(t), boundary_root, cap);
-}
-
-static u32 bufferize_fanin_uop_count(u64 loc, u64 boundary_root, u32 cap) {
-  if (loc >= HEAP_NEXT) return 1;
-  u32 idx = bufferize_info_find(loc);
-  if (idx == 0xFFFFFFFFu) return 1;
-  UOpInfo *info = &BUFFERIZE_NODES[idx];
-  if (loc != boundary_root && info->realized) return 1;
-  if (info->op == UOP_CONST) return 0;
-
-  u8  ar = uop_arity(info->op);
-  u32 total = 0;
-  u32 child_idx  [MAX_UOP_SRC] = {0};
-  u32 child_count[MAX_UOP_SRC] = {0};
-  for (u8 i = 0; i < ar; i++) {
-    child_idx[i] = 0xFFFFFFFFu;
-    Term child = term_resolve(heap_read(loc + i));
-    child_count[i] = bufferize_fanin_term_count(child, boundary_root, cap);
-    total += child_count[i];
-    if (term_tag(child) == TAG_UOP && term_ext(child) != UOP_KERNEL) {
-      child_idx[i] = bufferize_info_find(term_val(child));
-    }
-  }
-
-  while (total > cap) {
-    u8  best = 0xFF;
-    u32 best_size = 1;
-    for (u8 i = 0; i < ar; i++) {
-      u32 cidx = child_idx[i];
-      if (cidx == 0xFFFFFFFFu) continue;
-      if (child_count[i] <= best_size) continue;
-      if (!bufferize_fanin_split_child_op(BUFFERIZE_NODES[cidx].op)) continue;
-      best = i;
-      best_size = child_count[i];
-    }
-    if (best == 0xFF) break;
-    UOpInfo *child_info = &BUFFERIZE_NODES[child_idx[best]];
-    bufferize_node_mark(child_info, BUFFERIZE_REASON_FANIN_CAP);
-    total = total - child_count[best] + 1;
-    child_count[best] = 1;
-  }
-  return total;
-}
-
-static void bufferize_rule_metal_tile_fanin_cap(Term root) {
-  if (!bufferize_metal_tile_fanin_cap_enabled()) return;
-  if (term_tag(root) != TAG_UOP || term_ext(root) == UOP_KERNEL) return;
-  u32 cap = bufferize_metal_tile_fanin_cap();
-  for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
-    if (!BUFFERIZE_NODES[i].realized) continue;
-    bufferize_fanin_uop_count(BUFFERIZE_NODES[i].loc, BUFFERIZE_NODES[i].loc,
-                              cap);
-  }
-}
-
-// MUL with both operands bound, for the matmul test.
-static UPat const bufferize_upat_mul_children[2] = {
-  {0, 0xFF, 0, 0, NULL},
-  {0, 0xFF, 0, 1, NULL},
-};
 static UPat const bufferize_upat_mul = {
-  UOP_MUL, 2, 0, -1, bufferize_upat_mul_children
+  UOP_MUL, 2, 0, -1, bufferize_upat_mul_children, NULL
 };
 
 // True iff the movement chain at t carries the signature of tinygrad's
@@ -541,24 +212,6 @@ static int bufferize_chain_has_pool_merge(Term t) {
       }
     }
     cur = src;
-  }
-  return 0;
-}
-
-// True iff the node is an EXPAND or one sits within hop_cap movement hops
-// under its slot 0, as on a conv backward's `_pool` unfold, which must stay a
-// view so the downstream reduce can index it.
-static int bufferize_node_has_expand_in_movement_chain(u64 node_loc,
-                                                       u8 node_op,
-                                                       u32 hop_cap) {
-  if (node_op == UOP_EXPAND) return 1;
-  Term cur = term_resolve(heap_read(node_loc + 0));
-  for (u32 hops = 0; hops < hop_cap; hops++) {
-    if (term_tag(cur) != TAG_UOP) return 0;
-    u8 op = term_ext(cur);
-    if (op == UOP_EXPAND) return 1;
-    if (!uop_is_movement(op)) return 0;
-    cur = term_resolve(heap_read(term_val(cur) + 0));
   }
   return 0;
 }
@@ -636,12 +289,15 @@ static int bufferize_reduce_reads_realized_pool(u64 reduce_loc, u32 hop_cap) {
     u8 op = term_ext(cur);
     if (op == UOP_KERNEL) continue;
     u32 cidx = bufferize_info_find(term_val(cur));
-    int rz = (cidx != 0xFFFFFFFFu && BUFFERIZE_NODES[cidx].realized);
-    if (rz && saw_expand && op != UOP_EXPAND) return 1;
-    if (op == UOP_EXPAND) saw_expand = 1;
-    // A realized node before any EXPAND is another kernel's output.
-    if (rz && !saw_expand) continue;
     int is_movement = uop_is_movement(op);
+    // A seed, or a computed value with other readers (a layer's activation, which
+    // the forward pass reads too).
+    int stored = cidx != 0xFFFFFFFFu && (BUFFERIZE_NODES[cidx].reasons != 0
+        || (!is_movement && BUFFERIZE_NODES[cidx].consumer_count > 1));
+    if (stored && saw_expand) return 1;
+    if (op == UOP_EXPAND) saw_expand = 1;
+    // A buffer before any EXPAND is another kernel's output.
+    if (stored) continue;
     int is_ew = uop_is_unary_elementwise(op)
              || uop_is_binary_elementwise(op)
              || uop_is_ternary_elementwise(op);
@@ -654,59 +310,120 @@ static int bufferize_reduce_reads_realized_pool(u64 reduce_loc, u32 hop_cap) {
   return 0;
 }
 
-// True iff the REDUCE at reduce_loc is a matmul to keep realized for the GEMM
-// dispatch: a REDUCE of MUL(a, b) with a != b, unless it is a conv contraction.
-static int bufferize_uop_is_matmul(u64 reduce_loc) {
-  Term mul = term_resolve(heap_read(reduce_loc + 0));
-  Term bindings[UPAT_NUM_BINDINGS] = {0};
-  int is_mul   = upat_match(&bufferize_upat_mul, mul, bindings);
-  int distinct = is_mul && (term_val(bindings[0]) != term_val(bindings[1]));
-  // A conv-backward contraction, whose operands lack the unfold signature,
-  // fuses into its scatter-reduce.
-  if (is_mul && distinct
-      && bufferize_reduce_feeds_scatter_reduce(reduce_loc, 32)) {
-    return 0;
+// Follows `t` down through its views.  loops[a] is the set of loops (one REDUCE's
+// source axes, as bits) that axis a of `t` moves with, and is updated to the axes
+// of the value: an EXPANDed axis moves with none, an axis of a RESHAPE with all of
+// the group it splits or merges.
+static void bufferize_loops_through_views(Term t, u32 loops[MAX_DIM]) {
+  Shape out;
+  for (t = term_resolve(t); term_tag(t) == TAG_UOP && uop_is_movement(term_ext(t));) {
+    u64   loc         = term_val(t);
+    u32   below[MAX_DIM] = {0};
+    Shape in;
+    if (!term_shape_in(t, 0, &out) || !term_shape_in(term_resolve(heap_read(loc)), 0, &in)) {
+      return;
+    }
+    switch (term_ext(t)) {
+      case UOP_EXPAND:
+        for (u32 b = 0, pad = out.ndim - in.ndim; b < in.ndim; b++) {
+          below[b] = in.dims[b] == out.dims[b + pad] ? loops[b + pad] : 0;
+        }
+        break;
+      case UOP_PERMUTE:
+        for (u32 a = 0; a < out.ndim; a++) {
+          below[term_val(heap_read(loc + 2 + a))] = loops[a];
+        }
+        break;
+      case UOP_RESHAPE:
+        for (u32 a = 0, b = 0; a < out.ndim && b < in.ndim;) {
+          u32 a0 = a, b0 = b, moves = 0;
+          u64 pa = out.dims[a++], pb = in.dims[b++];
+          while (pa != pb && (pa < pb ? a < out.ndim : b < in.ndim)) {
+            if (pa < pb) {
+              pa *= out.dims[a++];
+            } else {
+              pb *= in.dims[b++];
+            }
+          }
+          for (u32 k = a0; k < a; k++) {
+            moves |= loops[k];
+          }
+          for (u32 k = b0; k < b; k++) {
+            below[k] = in.dims[k] == 1 ? 0 : moves;
+          }
+        }
+        break;
+      default:
+        memcpy(below, loops, sizeof below);
+    }
+    memcpy(loops, below, sizeof below);
+    t = term_resolve(heap_read(loc));
   }
-  // A forward conv contraction fuses as a reduce over the strided unfold
-  // view on every backend, as in tinygrad: a contiguous im2col would be the
-  // dominant peak-memory cost.
-  if (is_mul && distinct
-      && (bufferize_chain_has_pool_merge(bindings[0])
-          || bufferize_chain_has_pool_merge(bindings[1]))) {
-    return 0;
-  }
-
-  return is_mul && distinct;
 }
 
-// True iff the node's sources reach a REDUCE through elementwise and movement
-// ops before any realized node: a reduce epilogue, which tinygrad recomputes
-// in each consumer rather than realizing.
-static int bufferize_elementwise_src_has_reduce(u64 loc, u32 depth) {
-  if (depth > 32) return 0;
-  if (loc >= HEAP_NEXT) return 0;
-  u32 idx = bufferize_info_find(loc);
-  if (idx == 0xFFFFFFFFu) return 0;
-  u8 op = BUFFERIZE_NODES[idx].op;
-  u8 ar = uop_arity(op);
-  for (u8 s = 0; s < ar; s++) {
-    Term ch = term_resolve(heap_read(loc + s));
-    if (term_tag(ch) != TAG_UOP) continue;
-    u8 cop = term_ext(ch);
-    if (cop == UOP_KERNEL) continue;
-    u64 cloc = term_val(ch);
-    if (cop == UOP_REDUCE) return 1;
-    // A realized child is another kernel's output.
-    u32 cidx = bufferize_info_find(cloc);
-    if (cidx != 0xFFFFFFFFu && BUFFERIZE_NODES[cidx].realized) continue;
-    int child_ew = uop_is_unary_elementwise(cop)
-                || uop_is_binary_elementwise(cop)
-                || uop_is_ternary_elementwise(cop);
-    if (child_ew || uop_is_movement(cop)) {
-      if (bufferize_elementwise_src_has_reduce(cloc, depth + 1)) return 1;
+// True iff the REDUCE at reduce_loc is a contraction, into ab[0..1] its operands
+// when given: a sum of MUL(a, b) with a != b, one of which moves with a summed axis
+// and is read again along an output axis, as each operand of a matmul is
+// (rangeify_unified.c's rb_is_contraction, before the walk has ranges).
+static int bufferize_reduce_contracts(u64 reduce_loc, Term *ab) {
+  Term  bindings[UPAT_NUM_BINDINGS] = {0};
+  Term  red = term_new(0, TAG_UOP, UOP_REDUCE, reduce_loc);
+  Term  mul = term_resolve(heap_read(reduce_loc + 0));
+  Shape src;
+  if ((u32)term_val(heap_read(reduce_loc + 1)) != REDUCE_SUM
+      || !upat_match(&bufferize_upat_mul, mul, bindings)
+      || bindings[0] == bindings[1]
+      || !term_shape_in(mul, 0, &src)) {
+    return 0;
+  }
+  u32 summed = 0, output = 0;
+  for (u32 k = 0; k < uop_reduce_n_axes(red); k++) {
+    summed |= 1u << uop_reduce_axis(red, k);
+  }
+  for (u32 a = 0; a < src.ndim; a++) {
+    output |= src.dims[a] == 1 ? 0 : (1u << a) & ~summed;
+  }
+  for (u32 s = 0; s < 2; s++) {
+    u32 loops[MAX_DIM] = {0}, moves = 0;
+    for (u32 a = 0; a < src.ndim; a++) {
+      loops[a] = src.dims[a] == 1 ? 0 : 1u << a;
+    }
+    bufferize_loops_through_views(bindings[s], loops);
+    for (u32 a = 0; a < MAX_DIM; a++) {
+      moves |= loops[a];
+    }
+    if ((moves & summed) && (output & ~moves)) {
+      if (ab != NULL) {
+        ab[0] = bindings[0];
+        ab[1] = bindings[1];
+      }
+      return 1;
     }
   }
   return 0;
+}
+
+// True iff the REDUCE at reduce_loc is a contraction with a kernel of its own, which
+// the GEMM paths (BLAS, the Metal and CUDA tile kernels) run several times faster
+// than a loop that also adds a bias.  A conv-backward one fuses into its
+// scatter-reduce, as in tinygrad: alone it would store every window's gradient.
+// The CPU pays that when the contraction reads a buffer through the unfold
+// (bufferize_reduce_reads_realized_pool), BLAS being that much faster there.
+static int bufferize_reduce_for_gemm(u64 reduce_loc) {
+  return bufferize_reduce_contracts(reduce_loc, NULL)
+      && (!bufferize_reduce_feeds_scatter_reduce(reduce_loc, 32)
+          || (CURRENT_BACKEND == &CPU_BACKEND
+              && bufferize_reduce_reads_realized_pool(reduce_loc, 12)));
+}
+
+// True iff such a contraction is a matmul, none of whose operands is a conv's
+// unfold view.
+static int bufferize_uop_is_matmul(u64 reduce_loc) {
+  Term ab[2];
+  return bufferize_reduce_contracts(reduce_loc, ab)
+      && !bufferize_reduce_feeds_scatter_reduce(reduce_loc, 32)
+      && !bufferize_chain_has_pool_merge(ab[0])
+      && !bufferize_chain_has_pool_merge(ab[1]);
 }
 
 // The first compute node under loc's movement chain (the activation a window
@@ -726,8 +443,8 @@ static u64 bufferize_movement_compute_source(u64 loc, u32 depth) {
 
 // Realize what an indexed op's storage operand `t` reads (see
 // BUFFERIZE_REASON_INDEXED_SRC): nothing when the operand is structural,
-// else the compute source under its view chain -- never the view itself, as
-// the MAXPOOL_INPUT seed -- or, when the chain holds a PAD, the operand node.
+// else the compute source under its view chain; never the view itself, as
+// the MAXPOOL_INPUT seed; or, when the chain holds a PAD, the operand node.
 static void bufferize_seed_indexed_operand(Term t) {
   Term r = term_resolve(t);
   if (term_tag(r) != TAG_UOP || uop_indexed_operand_is_structural(r)) {
@@ -749,20 +466,18 @@ static void bufferize_seed_indexed_operand(Term t) {
   if (idx == 0xFFFFFFFFu) {
     return;
   }
-  bufferize_node_mark(&BUFFERIZE_NODES[idx], BUFFERIZE_REASON_MULTI);
   bufferize_node_mark(&BUFFERIZE_NODES[idx], BUFFERIZE_REASON_INDEXED_SRC);
 }
 
 // A GATHER reads slot 0 as storage; a SCATTER is its own kernel and reads
-// slots 1 and 2 as storage.  Runs after every rule that can unmark, so no
-// later rule drops these correctness realizes.
+// slots 1 and 2 as storage.  Runs after bufferize_rule_bufferless, so that rule
+// drops none of these correctness realizes.
 static void bufferize_seed_indexed_operands(void) {
   for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
     UOpInfo *info = &BUFFERIZE_NODES[i];
     if (info->op == UOP_GATHER) {
       bufferize_seed_indexed_operand(heap_read(info->loc + 0));
     } else if (info->op == UOP_SCATTER) {
-      bufferize_node_mark(info, BUFFERIZE_REASON_MULTI);
       bufferize_node_mark(info, BUFFERIZE_REASON_SCATTER);
       bufferize_seed_indexed_operand(heap_read(info->loc + 1));
       bufferize_seed_indexed_operand(heap_read(info->loc + 2));
@@ -1039,7 +754,7 @@ static int bufferize_reduce_is_contraction(u64 reduce_loc) {
   if (term_tag(mul) != TAG_UOP || term_ext(mul) != UOP_MUL) return 0;
   Term a = term_resolve(heap_read(term_val(mul) + 0));
   Term b = term_resolve(heap_read(term_val(mul) + 1));
-  if (term_val(a) == term_val(b)) return 0;           // x*x, the RMSNorm mean
+  if (a == b) return 0;                               // x*x, the RMSNorm mean
   return bufferize_operand_is_nonconst(a, 0) && bufferize_operand_is_nonconst(b, 0);
 }
 
@@ -1095,7 +810,7 @@ static void bufferize_reject_packed(void) {
     UOpInfo const *info = &BUFFERIZE_NODES[i];
     u32 dt = 0;
     if (term_dtype_in(term_new(0, TAG_UOP, info->op, info->loc), 0, &dt) && dtype_is_packed(dt)) {
-      bufferize_packed_fatal(info->realized ? "computes a buffer" : "computes a value", dt);
+      bufferize_packed_fatal(info->reasons != 0 ? "computes a buffer" : "computes a value", dt);
     }
     u32 n = uop_arity(info->op);
     for (u32 j = 0; j < n; j++) {
@@ -1133,26 +848,22 @@ fn int bufferize_reads_no_buffer(u64 loc, u8 op) {
   return bufferize_reads_no_buffer_rec(term_new(0, TAG_UOP, op, loc), &budget);
 }
 
-// tinygrad keeps a bufferize only while a reduce under it reads a buffer
-// (remove_bufferize, schedule/rangeify.py:281-288), so a reduce over constants,
-// such as an arange's running sum, fuses into each consumer, where
-// pm_reduce_simplify folds it to index math.  A node seeded only as a REDUCE or
-// a multi-consumer one that reads no buffer stays unrealized for the
-// per-kernel fold (uop_reduce_arange_collapse); run_rangeify_unified skips
-// its ending-range realize too.
-static void bufferize_rule_bufferless(Term root) {
+// A reduce over constants, such as an arange's running sum, fuses into each
+// consumer, where pm_reduce_simplify folds it to index math: tinygrad keeps no
+// buffer whose value reads none (remove_bufferize, schedule/rangeify.py:46-102).
+// So a node seeded only as a REDUCE that reads no buffer is no seed, and
+// ru_keeps_buffer drops a buffer the walk gives it.
+static void bufferize_rule_bufferless(void) {
   for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
     UOpInfo *info = &BUFFERIZE_NODES[i];
-    if (!info->realized || info->loc == term_val(root)) continue;
-    if (info->reasons & ~(BUFFERIZE_REASON_MULTI | BUFFERIZE_REASON_REDUCE | BUFFERIZE_REASON_INLINE)) continue;
-    if (bufferize_reads_no_buffer(info->loc, info->op)) {
-      bufferize_node_unmark(info, BUFFERIZE_REASON_INLINE);
+    if (info->reasons == BUFFERIZE_REASON_REDUCE && bufferize_reads_no_buffer(info->loc, info->op)) {
+      info->reasons = 0;
     }
   }
 }
 
-// The schedule entry point: walk the DAG at root, seed the boundaries, run
-// the unmark rules, then the unified rangeify pass.
+// The schedule entry point: walk the DAG at root, seed the boundaries, then
+// run the unified rangeify pass.
 fn void bufferize_classify(Term root) {
   bufferize_info_clear();
   if (term_tag(root) != TAG_UOP || term_ext(root) == UOP_KERNEL) {
@@ -1174,8 +885,7 @@ fn void bufferize_classify(Term root) {
 
     // Seeds.  tinygrad's pm_generate_realize_map realizes only STOREs and a
     // few srcs (schedule/indexing.py:45-54) and derives the rest in
-    // run_rangeify; thvm seeds more, and ru_seed_boundary_holds
-    // (rangeify_unified.c) names the seeds the unified walk starts from.
+    // run_rangeify; thvm seeds a few more.
     for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
       UOpInfo *info = &BUFFERIZE_NODES[i];
       if (bufferize_fp8_cast_feeds_matmul(info)) {
@@ -1186,25 +896,6 @@ fn void bufferize_classify(Term root) {
       }
       // For a contraction REDUCE, its RMSNorm operands realize.
       (void)bufferize_rmsnorm_feeds_matmul(info);
-      if (info->consumer_count >= 2) {
-        // MULTI, except for a movement op or a reduce epilogue with an EXPAND
-        // on it or under its slot 0: realized, that broadcast (the `_pool`
-        // unfold) materializes the whole expanded tensor, while tinygrad keeps
-        // it a view and recomputes the epilogue per consumer.  Other shared
-        // nodes realize, so a backward `_pool` reads a buffer, not a recompute.
-        int ew = uop_is_unary_elementwise(info->op)
-              || uop_is_binary_elementwise(info->op)
-              || uop_is_ternary_elementwise(info->op);
-        int src_has_reduce = ew
-            && bufferize_elementwise_src_has_reduce(info->loc, 0);
-        int skip_movement = uop_is_movement(info->op);
-        int fuse_realize_boundary =
-            !bufferize_node_has_expand_in_movement_chain(info->loc, info->op, 6);
-        if (fuse_realize_boundary
-            || (!(ew && src_has_reduce) && !skip_movement)) {
-          bufferize_node_mark(info, BUFFERIZE_REASON_MULTI);
-        }
-      }
       // Each REDUCE_MAX realizes the activation under its window view: the
       // forward max and the backward argmax mask both read it, and two fused
       // recomputes can disagree at a tie (count 0, then RECIP(0) is NaN).
@@ -1220,32 +911,20 @@ fn void bufferize_classify(Term root) {
           if (act_loc != 0) {
             u32 aidx = bufferize_info_find(act_loc);
             if (aidx != 0xFFFFFFFFu) {
-              bufferize_node_mark(&BUFFERIZE_NODES[aidx], BUFFERIZE_REASON_MULTI);
-              bufferize_node_mark(&BUFFERIZE_NODES[aidx],
-                                  BUFFERIZE_REASON_MAXPOOL_INPUT);
+              bufferize_node_mark(&BUFFERIZE_NODES[aidx], BUFFERIZE_REASON_MAXPOOL_INPUT);
             }
           }
         }
       }
-      if (info->op == UOP_REDUCE) {
-        // A matmul REDUCE realizes for good (BUFFERIZE_REASON_MATMUL); any
-        // other gets a seed the unmark rules below may drop.
+      // tinygrad seeds no REDUCE: one is a buffer only where ranges end or its
+      // consumers' ranges differ (schedule/indexing.py:217-276).  Two are buffers
+      // here whatever the walk finds: a contraction for the GEMM paths and the
+      // first half of a split reduce.
+      if (info->op == UOP_REDUCE
+          && (split_reduceop_keeps(info->loc) || bufferize_reduce_for_gemm(info->loc))) {
+        bufferize_node_mark(info, BUFFERIZE_REASON_REDUCE);
         if (bufferize_uop_is_matmul(info->loc)) {
-          bufferize_node_mark(info, BUFFERIZE_REASON_REDUCE);
           bufferize_node_mark(info, BUFFERIZE_REASON_MATMUL);
-        } else {
-          // A conv-backward contraction gets no seed and fuses into its
-          // scatter-reduce, unless it reads a realized activation through
-          // the unfold (bufferize_reduce_reads_realized_pool).
-          int skip_seed = 0;
-          if (!skip_seed
-              && bufferize_reduce_feeds_scatter_reduce(info->loc, 32)) {
-            if (!bufferize_reduce_reads_realized_pool(info->loc, 12))
-              skip_seed = 1;
-          }
-          if (!skip_seed) {
-            bufferize_node_mark(info, BUFFERIZE_REASON_REDUCE);
-          }
         }
       }
       // The maxpool argmax mask and its normalized form realize whatever
@@ -1253,93 +932,10 @@ fn void bufferize_classify(Term root) {
       // makes the unified walk keep them.
       if (bufferize_node_is_maxpool_mask(info->loc, info->op)
           || bufferize_node_is_maxpool_mask_norm(info->loc, info->op)) {
-        bufferize_node_mark(info, BUFFERIZE_REASON_MULTI);
         bufferize_node_mark(info, BUFFERIZE_REASON_MAXPOOL_MASK);
       }
     }
-    // Softmax-style unmark: a REDUCE every consumer chain of which broadcasts
-    // it back (bufferize_reduce_consumer_is_broadcast_chain) fuses inline.
-    // tinygrad seeds no REDUCE; a reduce realizes there only where ranges end
-    // (schedule/indexing.py:270-277).
-    for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
-      UOpInfo *info = &BUFFERIZE_NODES[i];
-      if (info->op != UOP_REDUCE) continue;
-      if (!info->realized) continue;
-      if (info->reasons & BUFFERIZE_REASON_MATMUL) continue;
-      if (!bufferize_reduce_consumer_is_broadcast_chain(info->loc)) continue;
-      bufferize_node_unmark(info, BUFFERIZE_REASON_INLINE);
-    }
-    // Reduce-chain unmark: a REDUCE whose only consumer is a same-kind REDUCE
-    // of a realized chain fuses into it.
-    for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
-      UOpInfo *info = &BUFFERIZE_NODES[i];
-      if (info->op != UOP_REDUCE) continue;
-      if (!info->realized) continue;
-      if (info->reasons & BUFFERIZE_REASON_MATMUL) continue;
-      if (info->consumer_count != 1) continue;
-      if (split_reduceop_keeps(info->loc)) continue;
-      u64 consumer_locs[1];
-      u32 n_cons = bufferize_consumers_for_loc(info->loc, consumer_locs, 1);
-      if (n_cons != 1) continue;
-      u32 cidx = bufferize_info_find(consumer_locs[0]);
-      if (cidx == 0xFFFFFFFFu) continue;
-      if (BUFFERIZE_NODES[cidx].op != UOP_REDUCE) continue;
-      // The consumer may be a mid-chain reduce this loop already unmarked.
-      if (!BUFFERIZE_NODES[cidx].realized
-          && !bufferize_reduce_consumer_in_realized_chain(consumer_locs[0], 16))
-        continue;
-      // The outer REDUCE must read this one, possibly behind fired DP cells,
-      // which the CPU walker resolves (term_resolve in uwalk_eval_*).
-      u64 visited[8];
-      u32 n_visited = 0;
-      Term outer_src = bufferize_unwrap_dp(heap_read(consumer_locs[0] + 0),
-                                            visited, &n_visited, 8, 16);
-      if (outer_src == 0 || term_tag(outer_src) != TAG_UOP) continue;
-      if (term_val(outer_src) != info->loc) continue;
-      // Only a same-kind chain fuses: inlined into a SUM, a MAX loses its own
-      // accumulator.  tinygrad fuses no such chain, as it keeps every reduce
-      // that reads a buffer realized (remove_bufferize,
-      // schedule/rangeify.py:87-96).
-      u32 inner_kind = (u32)term_val(heap_read(info->loc + 1));
-      u32 outer_kind = (u32)term_val(heap_read(consumer_locs[0] + 1));
-      if (inner_kind != outer_kind) continue;
-      bufferize_node_unmark(info, BUFFERIZE_REASON_INLINE);
-    }
-    // Reduce-epilogue unmark: a non-matmul REDUCE whose only consumer is a
-    // realized epilogue of the same shape fuses into it, saving a store, a
-    // reload and a launch (bufferize_is_scalar_preserving_epilogue).
-    for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
-      UOpInfo *info = &BUFFERIZE_NODES[i];
-      if (info->op != UOP_REDUCE) continue;
-      if (!info->realized) continue;
-      if (info->reasons & BUFFERIZE_REASON_MATMUL) continue;
-      if (info->consumer_count != 1) continue;
-      u64 consumer_locs[1];
-      u32 n_cons = bufferize_consumers_for_loc(info->loc, consumer_locs, 1);
-      if (n_cons != 1) continue;
-      u32 cidx = bufferize_info_find(consumer_locs[0]);
-      if (cidx == 0xFFFFFFFFu) continue;
-      if (!BUFFERIZE_NODES[cidx].realized) continue;
-      if (!bufferize_is_scalar_preserving_epilogue(consumer_locs[0],
-                                                    info->loc))
-        continue;
-      Shape rsh = {0};
-      Shape csh = {0};
-      Term rt = term_new(0, TAG_UOP, info->op, info->loc);
-      Term ct = term_new(0, TAG_UOP, BUFFERIZE_NODES[cidx].op,
-                         consumer_locs[0]);
-      if (!term_shape_in(rt, 0, &rsh) || !term_shape_in(ct, 0, &csh))
-        continue;
-      if (rsh.ndim != csh.ndim) continue;
-      int same = 1;
-      for (u32 d = 0; d < rsh.ndim; d++)
-        if (rsh.dims[d] != csh.dims[d]) { same = 0; break; }
-      if (!same) continue;
-      bufferize_node_unmark(info, BUFFERIZE_REASON_INLINE);
-    }
-    bufferize_rule_bufferless(root);
-    // After the unmark rules, so the fan-in split sees the final boundaries.
-    bufferize_rule_metal_tile_fanin_cap(root);
+    bufferize_rule_bufferless();
     bufferize_seed_indexed_operands();
     bufferize_reject_packed();
     // The unified walk writes RU_RANGE_MAP / RU_REALIZE_MAP and the

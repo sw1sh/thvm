@@ -7,7 +7,7 @@ stays consistent), and **inspectability** (the multiway / causal / branchial
 views show the reduction as it happens).
 
 The task: given a boolean formula, find which variable assignments satisfy
-it -- by evaluating the formula over a *superposition* of all assignments
+it - by evaluating the formula over a *superposition* of all assignments
 and collapsing to the models.
 
 Run cells top-to-bottom. The default `make wl` builds a trace-enabled dylib,
@@ -54,7 +54,7 @@ band[a_, b_] := TOp2["*", a, b]
 bor[a_, b_] := bnot[band[bnot[a], bnot[b]]]
 ```
 
-A **bit** is a superposition of both values -- a single term that *is* `0`
+A **bit** is a superposition of both values - a single term that *is* `0`
 and `1` at the same time. `TSup[{0, 1}]` builds it.
 
 ```wolfram
@@ -73,7 +73,7 @@ TTermVal /@ TCollapse[bit[]]
 
 Apply `NOT` to a bit. The negation slides into each branch of the
 superposition (the `OP2-SUP` interaction), so one term computes both
-results -- `{1, 0}`.
+results - `{1, 0}`.
 
 ```wolfram
 TReset[];
@@ -83,7 +83,7 @@ TTermVal /@ TCollapse[bnot[bit[]]]
 ## Sharing keeps a variable consistent
 
 Here is the subtle, important part. Consider `x AND x` where `x` is a single
-bit used **twice**. We want the two uses to agree -- `x` is one variable, so
+bit used **twice**. We want the two uses to agree - `x` is one variable, so
 each world should pick one value for it. The answer must be `{0, 1}` (the
 diagonal `0&0=0`, `1&1=1`), *not* the cross-product `{0&0, 0&1, 1&0, 1&1} =
 {0,0,0,1}`.
@@ -93,7 +93,7 @@ TReset[];
 TTermVal /@ TCollapse[TLam[x, band[x, x]][bit[]]]
 ```
 
-`{0, 1}` -- consistent. The IC mechanism behind this is *same-label
+`{0, 1}` - consistent. The IC mechanism behind this is *same-label
 annihilation*: when the lambda's binder is used more than once, the runtime
 inserts an auto-`DUP` to fan the argument out; collapsing pairs the two
 projections diagonally (the `DUP-SUP-ANN` rule), so the shared `x` resolves
@@ -118,12 +118,12 @@ TMultiwayGraph[satSteps, "Branchial" -> True, "PlotLegends" -> Automatic, ImageS
 
 Reading the graph from the top:
 
-- **`APP-LAM`** (blue, `TERM`) -- the two beta-reductions substitute the bits.
-- **`OP2-SUP`** (orange, `SLIDE`) -- the `*` slides into each superposition.
-- **`DUP-SUP-COM`** (teal, `SPLIT`) -- the two *independent* bits cross-
+- **`APP-LAM`** (blue, `TERM`) - the two beta-reductions substitute the bits.
+- **`OP2-SUP`** (orange, `SLIDE`) - the `*` slides into each superposition.
+- **`DUP-SUP-COM`** (teal, `SPLIT`) - the two *independent* bits cross-
   product: this is where the world count fans from 2 to 4.
-- **`DUP-NUM`** (grey, `DIST`) -- a number copies into both projections.
-- **`OP2-NUM-NUM`** (blue, `TERM`) -- the final folds, `0`/`1`.
+- **`DUP-NUM`** (grey, `DIST`) - a number copies into both projections.
+- **`OP2-NUM-NUM`** (blue, `TERM`) - the final folds, `0`/`1`.
 
 The four worlds `{0,0,0,1}` converge to the two distinct canonical values
 `{0, 1}` at the bottom.
@@ -144,7 +144,7 @@ TMultiwayGraph[shareSteps, "Branchial" -> True, ImageSize -> 700]
 The decisive edge is **`DUP-SUP-ANN`** (red, `MERGE`). Where two independent
 bits *commute* (`DUP-SUP-COM`, teal, fanning out), a single shared bit
 *annihilates* (`DUP-SUP-ANN`, red, pairing in). That red edge is the
-consistency rule -- it is why `x AND x` has two leaves, not four.
+consistency rule - it is why `x AND x` has two leaves, not four.
 
 ## The causal view: sharing is a DAG
 
@@ -195,12 +195,12 @@ worlds, reduction is *slice evolution*, and `TCollapse` is an *observer* that
 reads out the leaves. The boolean model-finder is a multicomputation whose
 worlds are the variable assignments:
 
-- **Parallelism** -- the superposed bits explore all `2^n` assignments in one
+- **Parallelism** - the superposed bits explore all `2^n` assignments in one
   term; `OP2-SUP` / `DUP-SUP-COM` are the branchings.
-- **Sharing** -- a variable reused across clauses is one auto-`DUP`; the
+- **Sharing** - a variable reused across clauses is one auto-`DUP`; the
   `DUP-SUP-ANN` pairing keeps it consistent (the causal graph is a DAG, not a
   tree).
-- **Inspectability** -- the multiway graph is the assignment lattice, the
+- **Inspectability** - the multiway graph is the assignment lattice, the
   branchial edges link simultaneous worlds, and the causal graph exposes the
   sharing structure.
 

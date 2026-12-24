@@ -311,6 +311,20 @@ fn void gc_embedded_lane_end(const GcLane *saved) {
 #endif
 fn u64 gc_from_start(void)   { return GC_FROM_START; }
 fn u64 gc_from_end(void)     { return GC_FROM_END; }
+
+// The host's heap_end() inside an ahead-of-time module (src/aot/worker.c),
+// whose collector state is its own and stays unset; 0 elsewhere.
+static u64 HEAP_HOST_END = 0;
+
+fn void heap_host_end_set(u64 end) { HEAP_HOST_END = end; }
+
+// First cell past the ones an allocation may take.
+fn u64 heap_end(void) {
+  if (gc_enabled()) {
+    return gc_from_end();
+  }
+  return HEAP_HOST_END != 0 ? HEAP_HOST_END : thvm_heap_cells();
+}
 fn u64 gc_live_start(void)   { return gc_enabled() ? gc_space_base(GC_FROM_START) : 0; }
 
 // States of the unforced ALOs this collection moves: their chain entries name
@@ -529,9 +543,6 @@ static void gc_evacuate_side_tables(u64 *alloc) {
     KernelEntry *ke = &KERNELS[k];
     if (ke->source_uop != 0) {
       ke->source_uop = gc_evacuate(ke->source_uop, alloc);
-    }
-    if (ke->compute_bufferize != 0) {
-      ke->compute_bufferize = gc_evacuate(ke->compute_bufferize, alloc);
     }
     if (ke->post_write != 0) {
       ke->post_write = gc_evacuate(ke->post_write, alloc);

@@ -1,4 +1,4 @@
-(* Tokenizer.wl -- DeepSeek-V2-Lite byte-level BPE tokenizer for thvm, a
+(* Tokenizer.wl - DeepSeek-V2-Lite byte-level BPE tokenizer for thvm, a
    faithful pure-Wolfram port of the HuggingFace `tokenizers` fast tokenizer
    described by the model's tokenizer.json.  Byte-exact against
    transformers AutoTokenizer (encode with add_special_tokens=False, and the
@@ -81,7 +81,7 @@ dsvTokenizer[jsonPath_String] := dsvTokenizer[jsonPath] = Block[{
 (* === pre-tokenization ============================================ *)
 
 (* Isolated split keeping the matched delimiter as its own piece and dropping
-   empty gaps -- the HuggingFace "Isolated" behavior.  Digits isolates each
+   empty gaps - the HuggingFace "Isolated" behavior.  Digits isolates each
    ASCII digit (individual_digits=true). *)
 dsvSplitPiece[piece_, re_RegularExpression] := StringSplit[piece, m : re :> m]
 

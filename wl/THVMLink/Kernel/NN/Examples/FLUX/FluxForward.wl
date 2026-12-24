@@ -1,8 +1,8 @@
-(* FluxForward.wl -- a compact FLUX.2-klein-4B forward for thvm.
+(* FluxForward.wl - a compact FLUX.2-klein-4B forward for thvm.
 
    The tinygrad `examples/stable_diffusion.py` shape: read the named bf16
    tensors out of the diffusers safetensors and wire ops, looped over the
-   block config -- NOT a hand-exported per-block NetGraph.  Get-loaded
+   block config - NOT a hand-exported per-block NetGraph.  Get-loaded
    after WolframInstitute`THVMLink` (uses the public TUOp* surface + the NN library).
    Architecture + tensor names: docs/NN/flux_forward_spec.md.
 
@@ -33,7 +33,7 @@ Begin["`Private`"];
        folded into the matmul's address computation:
        (1) no separate transpose dispatch in the JIT-captured/replayed velocity
            stream (a view carries no compute), and
-       (2) no second resident W^T buffer -- the weight is held ONCE on the
+       (2) no second resident W^T buffer - the weight is held ONCE on the
            device (~weights-on-disk).  The earlier pre-transpose kept BOTH the
            {out,in} upload AND the realised {in,out} W^T (~2x the weight bytes:
            the flux-generate buffer OOM).
@@ -46,7 +46,7 @@ Begin["`Private`"];
    operand is a transpose-view (NOT-TC-TEMPLATE) and falls to the naive
    one-warp-per-16x16 path (~5 TFLOPS on H100); a contiguous bf16 B is recognised
    and fires the tiled WMMA GEMM (Krea velNet cold denoise 94.5s -> 26.6s).  The
-   default (no env) keeps the runtime Transpose-view -- Metal's simdgroup TC path
+   default (no env) keeps the runtime Transpose-view - Metal's simdgroup TC path
    handles it directly, so this is a CUDA-only lever.  TRADEOFF: the per-call
    TRealize@Transpose materialises a contiguous {in,out} bf16 weight the capture
    retains (~24GB across the velNet), so a served warm gen needs the ~3GB
@@ -85,13 +85,13 @@ fxLinearFused[x_, q_Association] := fxLinear[x, q]
        the simdgroup tensor-core tiled path, then a separate per-output-channel
        scale multiply dequantises.  Metal has no int8 MMA, so this is a
        cold-load / memory optimisation (~half the weight bytes), not a warm
-       compute win -- the cast->bf16 runs the same bf16 MMA rate. --- *)
+       compute win - the cast->bf16 runs the same bf16 MMA rate. --- *)
 (* A weight is q8-quantisable iff it is a 2-D matrix both of whose dims are
-   >= 2048 (the per-block QKV/out/MLP projections -- the warm-hot bulk + ~all the
+   >= 2048 (the per-block QKV/out/MLP projections - the warm-hot bulk + ~all the
    resident bytes) AND it is consumed by fxLinear.  The temb-fed linears
    (modulation, norm_out, timestep_embedder) go through fxModLinear, which uses
-   the weight directly (Transpose / Dimensions) -- an int8 Association would break
-   it -- and their input temb carries a symbolic-M kvar (no resolvable dequant row
+   the weight directly (Transpose / Dimensions) - an int8 Association would break
+   it - and their input temb carries a symbolic-M kvar (no resolvable dequant row
    count); they are tiny M=1 matmuls with no q8 payoff, so leave them bf16. *)
 fxQuantizableQ[name_String, dims_List] := Length[dims] === 2 && Min[dims] >= 2048 && ! StringContainsQ[name, "modulation" | "norm_out" | "timestep_embedder"];
 
@@ -123,13 +123,13 @@ fxQuantizeWeight[w_TTerm] := With[{shape = Dimensions[w]},
 fxLinear[x_, q_Association] := Module[{xr, mm, outShape},
     (* Realise x FIRST: x may be an unreduced symbolic Plus (a gated residual / a
        modulation `ln*(sc+1)+sh`), whose Dimensions is {2} (arg count), not its
-       tensor shape.  TRealize collapses it to a concrete TTerm -- the bf16 path
+       tensor shape.  TRealize collapses it to a concrete TTerm - the bf16 path
        does this implicitly inside the matmul; q8 needs the realised handle for the
        output-shape query too. *)
     xr = TRealize[x];
     mm = TRealize @ TMatMul[xr, Transpose[TUOpCast[q["q"], "bf16"]]];
     (* Output {S, outd}: seq rows from the realised INPUT (a concrete-M block
-       activation -- the Dimensions[xr] fxModulate relies on), out-dim from the
+       activation - the Dimensions[xr] fxModulate relies on), out-dim from the
        kvar-free realised int8 weight.  Dimensions[mm] is $Failed under capture
        (the realised-matmul term carries no shape).  q8 is gated to linears fed a
        concrete-M activation; the temb-fed ones (symbolic-M) are excluded upstream. *)
@@ -170,7 +170,7 @@ fxGateAdd[x_, gate_, y_] := With[{s = Dimensions[y]}, x + TUOpExpand[gate, s] * 
 
        Returns {img, txt}.  The two streams share the joint-attention sub-DAG
        (concat Q/K/V -> RoPE -> attention -> softmax), so realize them TOGETHER
-       -- TRealize[{img, txt}] -- not per root.  A per-root realize re-lifts the
+       - TRealize[{img, txt}] - not per root.  A per-root realize re-lifts the
        shared chain into a duplicate kernel set (94 vs 58 kernels/block; same
        output). --- *)
 fxDoubleBlock[img0_, txt0_, mods_, ropeCos_, ropeSin_, W_, cfg_] := Module[{h, dh, eps, scale, simg, stxt, dim, imgN, txtN, qi, ki, vi, qt, kt, vt, Q, K, V, rc, rs, ctx, ctxT, ctxI, img, txt, imgN2, txtN2},
@@ -214,7 +214,7 @@ fxSingleBlock[x0_, mod_, ropeCos_, ropeSin_, W_, cfg_] := Module[{h, dh, eps, sc
     xn     = fxModulate[x0, mod["shift"], mod["scale"], eps];
     (* realize the fused projection: qkv + mlp are both shrinks of it, so the
        attention and MLP paths would otherwise each re-lift this big matmul into
-       the final fused concat+to_out matmul -- the deepest DAG in the model,
+       the final fused concat+to_out matmul - the deepest DAG in the model,
        which overflows the recursive lift walk.  A leaf read cuts both paths. *)
     qkvmlp = TRealize @ fxLinear[xn, W["to_qkv_mlp_proj"]];        (* {S, 3*dim + 2*mlp} *)
     qkvw   = Dimensions[qkvmlp][[2]];
@@ -242,7 +242,7 @@ fxSingleBlock[x0_, mod_, ropeCos_, ropeSin_, W_, cfg_] := Module[{h, dh, eps, sc
        leading axis SYMBOLIC (kvar), which declines the Metal ICB for the WHOLE
        captured velocity stream -> per-op dispatch (~5x slower replay, profiled).
        Pad to a CONCRETE M=8 (row 0 = the real timestep, rows 1-7 zero), matmul,
-       take row 0 -- the matmul carries no kvar, so the ICB batches the big
+       take row 0 - the matmul carries no kvar, so the ICB batches the big
        projections.  The 8x M is a tiny matmul (modW is small vs the projections),
        and rows 1-7 (zeros) cost nothing downstream. --- *)
 (* M=1 temb modulation: pad {1,dim} to a CONCRETE M=8 (Join 7 zero rows) so the
@@ -251,7 +251,7 @@ fxSingleBlock[x0_, mod_, ropeCos_, ropeSin_, W_, cfg_] := Module[{h, dh, eps, sc
    ({out,dim}, a realized contiguous tensor with a fixed concrete shape), NOT from
    v: v is the captured temb whose LEADING axis is a symbolic-M kvar, so
    Dimensions[v]/TTensorDType[v] return $Failed/Missing in a JIT capture (the kvar
-   is unresolved at graph-build time) -- which poisons the whole modulation.  w is
+   is unresolved at graph-build time) - which poisons the whole modulation.  w is
    kvar-free, so TLastDim[w]/TDType[w] are always concrete. *)
 fxModLinear[v_, w_] := TMatMul[Join[v, TZeros[{7, Last[Dimensions[w]]}], 1], Transpose[w]][[1 ;; 1]]
 
@@ -338,7 +338,7 @@ fxTransformer[hidden0_, enc0_, temb_, ropeCos_, ropeSin_, wf_, cfg_] := Module[{
        joint-attention sub-DAG (concat Q/K/V -> RoPE -> attention -> softmax),
        and a per-root TRealize re-lifts that whole shared chain into a second
        identical kernel set (94 kernels/block).  One bundled pass dedups it to
-       58 -- byte-identical output, ~38% fewer dispatches. *)
+       58 - byte-identical output, ~38% fewer dispatches. *)
     Do[ With[{r = TRealize @ fxDoubleBlock[hidden, enc, mods, ropeCos, ropeSin, fxDblW[wf, i], cfg]},
             hidden = r[[1]];  enc = r[[2]]], {i, 0, nD - 1}];
     hidden = TRealize @ Join[enc, hidden, 1];                             (* {S_txt+S_img, dim} *)

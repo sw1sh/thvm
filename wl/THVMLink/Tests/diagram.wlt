@@ -1,10 +1,10 @@
-(* diagram.wlt -- regression tests for THeapDiagram (Diagram.wl).
+(* diagram.wlt - regression tests for THeapDiagram (Diagram.wl).
 
    Pins down node / port topology for the patterns the user has
    complained about so refactors can't silently regress them:
 
      - root term held externally still surfaces its principal port
-       (`p<base>`) as a DiagramNetwork output -- APP not "missing a
+       (`p<base>`) as a DiagramNetwork output - APP not "missing a
        port" when there's no in-heap consumer
      - DUP renders both projection outputs even when neither has an
        in-heap consumer (always-fork rendering)
@@ -81,7 +81,7 @@ VerificationTest[
         {
             sup["InputArity"] === 2,
             sup["OutputArity"] === 1,
-            (* SUP and OP2 share var0 -- the LAM binder wire *)
+            (* SUP and OP2 share var0 - the LAM binder wire *)
             Intersection[
                 Through[sup["Ports"]["Name"]],
                 Through[op2["Ports"]["Name"]]] === {"var0"},
@@ -93,7 +93,7 @@ VerificationTest[
     TestID -> "THeapDiagram: post-APP_LAM SUP body renders as compound wired via var<binder>"
 ]
 
-(* === TSup[1, 2] + 3 -- the canonical OP2-SUP commute example.
+(* === TSup[1, 2] + 3 - the canonical OP2-SUP commute example.
    No LAM, no enclosing DUP: just OP2 wrapping a SUP and a NUM.
    The initial diagram is a plain OP2 + SUP + NUMs network. *)
 VerificationTest[
@@ -115,7 +115,7 @@ VerificationTest[
         }
     ],
     {True, True, True, True, True},
-    TestID -> "THeapDiagram: TSup[1, 2] + 3 -- OP2 wired into SUP + NUM 3"
+    TestID -> "THeapDiagram: TSup[1, 2] + 3 - OP2 wired into SUP + NUM 3"
 ]
 
 (* === post-DUP_SUP_ANN: both branches visible (sibling auto-seeded).
@@ -139,8 +139,8 @@ VerificationTest[
    `e = TGrad[2 x, x]` for x = TTensorCreate[...] yields a
    $DupGradFlag-marked DP1 projection wrapping
    MUL(EXPAND(CONST), TEN).  The DUP wrapper renders as GRAD
-   (with the orange grad style).  All five nodes -- GRAD, MUL,
-   EXPAND, TEN, CONST -- must appear; in particular the TEN
+   (with the orange grad style).  All five nodes - GRAD, MUL,
+   EXPAND, TEN, CONST - must appear; in particular the TEN
    handle (the user's tensor) must not be silently dropped. *)
 VerificationTest[
     TInit[];
@@ -163,7 +163,7 @@ VerificationTest[
 ]
 
 (* === per-step topology for `TLam[x, x + 3][TSup[1, 2]]`.
-   No enclosing DUP -- the active term itself updates step-to-step
+   No enclosing DUP - the active term itself updates step-to-step
    and each step's diagram should reflect ONLY the currently live
    subgraph (dead APP/LAM cleaned out, no stale references from the
    original APP seed leaking forward). *)
@@ -187,7 +187,7 @@ VerificationTest[
         Sort @ {"SUP", "OP2 +", "NUM", "NUM", "NUM"},                 (* step 5: first OP2_NUM_NUM *)
         Sort @ {"SUP", "NUM", "NUM"}                                  (* step 6: final *)
     },
-    TestID -> "TMultiTrace[lam[x, x + 3][sup[1, 2]]] -- per-step node-label sets"
+    TestID -> "TMultiTrace[lam[x, x + 3][sup[1, 2]]] - per-step node-label sets"
 ]
 
 (* Wires: a key topology invariant is that VAR(0) in the OP2 body
@@ -203,7 +203,7 @@ VerificationTest[
         sup = findOne[d, "SUP"];
         {
             (* var0 IS the wire connecting OP2's slot 0 to the SUP's
-               principal -- the LAM's binder was substituted with the
+               principal - the LAM's binder was substituted with the
                SUP arg. *)
             MemberQ[Through[op2["Ports"]["Name"]], "var0"],
             MemberQ[Through[sup["Ports"]["Name"]], "var0"],

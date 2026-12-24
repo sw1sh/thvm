@@ -30,7 +30,7 @@ TInContext[ctx, Module[{wt, wfT, ca, rope, rc, rs, tembFn, velJit, mk, e1, z1, t
   (* replay on SAME A *)
   {d1, o1} = AbsoluteTiming[Normal @ velJit[mk[1, simg, 128], mk[2, stxt, 7680], tembFn[0.9]]];
   pr["replay(same A)  ", Round[d1, 0.01], " s  mean=", Round[Mean[Flatten[o1]], 0.0001], "  vs-warm maxabs=", Round[Max[Abs[Flatten[o1]-Flatten[o0]]],0.0001]];
-  (* replay on DIFFERENT B -- output MUST change *)
+  (* replay on DIFFERENT B - output MUST change *)
   {d2, o2} = AbsoluteTiming[Normal @ velJit[mk[7, simg, 128], mk[8, stxt, 7680], tembFn[0.3]]];
   pr["replay(diff B)  ", Round[d2, 0.01], " s  mean=", Round[Mean[Flatten[o2]], 0.0001], "  vs-A maxabs=", Round[Max[Abs[Flatten[o2]-Flatten[o0]]],0.0001]];
   (* direct (non-jit) forward on B for ground truth *)

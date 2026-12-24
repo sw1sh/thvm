@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* kernel-introspect.wls -- end-to-end walkthrough of thvm's
+(* kernel-introspect.wls - end-to-end walkthrough of thvm's
    kernel-pipeline introspection surface.
 
    Every stage of the materialise + dispatch pipeline is observable
@@ -48,7 +48,7 @@ a = TGlorot[{8, 16}];
 b = TGlorot[{8, 16}];
 c = TGlorot[{8, 16}];
 
-(* (a + b) * c via the WL UpValues -- lowers to TUOpMul + TUOpAdd. *)
+(* (a + b) * c via the WL UpValues - lowers to TUOpMul + TUOpAdd. *)
 expr = (a + b) * c;
 Print["  expression: (a + b) * c   (a, b, c : {8, 16})"];
 Print["  expr term head: ", Head[expr]];
@@ -143,7 +143,7 @@ srcC = TKernelSource[kid, "C"];
 Print["  C source (length ", StringLength[srcC], "):"];
 If[ StringLength[srcC] > 0,
     Print[indent[srcC, "    | "]],
-    Print["    (interpreter fallback -- program contains REDUCE / movement)"]];
+    Print["    (interpreter fallback - program contains REDUCE / movement)"]];
 
 Print[""];
 srcM = TKernelSource[kid, "Metal"];
@@ -202,7 +202,7 @@ Print["  GFlopsPerSec:    ", NumberForm[prof["GFlopsPerSec"], {6, 2}]];
 Print["  JitDylibPath:    ", prof["JitDylibPath"]];
 Print[""];
 
-(* TProfileAll[] -- profile snapshot keyed by kid for every live kernel. *)
+(* TProfileAll[] - profile snapshot keyed by kid for every live kernel. *)
 all = TProfileAll[];
 Print["  TProfileAll[] keys (live kids): ", Sort @ Keys[all]];
 Print[""];

@@ -1,4 +1,4 @@
-(* dtype_int8.wlt -- arithmetic + movement on signed-int8 tensors.
+(* dtype_int8.wlt - arithmetic + movement on signed-int8 tensors.
    Verifies the Phase B integer-family kernel path (CPU interpret +
    per-dtype switch) and the WL bridge for the Integer8 NumericArray
    carrier.  Wrap-around at the int8 boundary (-128..127) is the key

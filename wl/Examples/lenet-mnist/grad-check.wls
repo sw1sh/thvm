@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* grad-check.wls -- LeNet end-to-end forward + grad smoke test.
+(* grad-check.wls - LeNet end-to-end forward + grad smoke test.
    Verifies that the FULL chain (Conv -> ReLU -> MaxPool -> Conv ->
    ReLU -> MaxPool -> Flatten -> Linear -> ReLU -> Linear -> Softmax
    + CrossEntropyLoss) materializes correctly forward AND that

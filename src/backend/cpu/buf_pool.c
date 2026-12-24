@@ -97,13 +97,11 @@ fn void cpu_buf_clear_preserved_arena_views(u32 wm) {
   }
 }
 
-fn void cpu_buf_mark_freeable(u32 buf_id) {
-  if (CPU_BUFS == NULL) return;
-  if (buf_id == 0 || buf_id >= CPU_BUFS_NEXT) return;
-  CPU_BUFS[buf_id].freeable = 1;
-}
-
 fn void cpu_buf_clear_freeable(u32 wm) {
-  if (wm < 1) wm = 1;
-  for (u64 i = wm; i < CPU_BUFS_NEXT; i++) CPU_BUFS[i].freeable = 0;
+  if (wm < 1) {
+    wm = 1;
+  }
+  for (u64 i = wm; i < CPU_BUFS_NEXT; i++) {
+    CPU_BUFS[i].freeable = 0;
+  }
 }

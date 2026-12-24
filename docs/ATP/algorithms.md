@@ -31,10 +31,10 @@ Knuth-Bendix **completion** is the procedure for constructing such a
 convergent system from `E`:
 
 1. **Orient.** Pick a reduction ordering `>`. For each equation
-   `l ≈ r`, if `l > r` orient as `l → r`, if `r > l` orient as
-   `r → l`. Equations where neither side dominates are *unorientable*.
-2. **Generate critical pairs.** When two rules `l₁ → r₁` and
-   `l₂ → r₂` have an overlap (a position `p` in `l₁` such that
+   `l ≈ r`, if `l > r` orient as `l -> r`, if `r > l` orient as
+   `r -> l`. Equations where neither side dominates are *unorientable*.
+2. **Generate critical pairs.** When two rules `l₁ -> r₁` and
+   `l₂ -> r₂` have an overlap (a position `p` in `l₁` such that
    `l₁|ₚ` unifies with `l₂` under MGU `σ`), the *critical pair*
    `⟨σ(l₁[r₂]ₚ), σ(r₁)⟩` may not be joinable in the current rule set.
 3. **Add or close.** Normalize the CP's two sides. If they're equal,
@@ -64,7 +64,7 @@ equation as unorientable.
 
 ### Knuth-Bendix Ordering (KBO)
 
-KBO is parameterized by a per-symbol weight function `w : Σ → ℕ` and a
+KBO is parameterized by a per-symbol weight function `w : Σ -> ℕ` and a
 total precedence `>` on `Σ`, plus a variable weight `w(x) ∈ ℕ`. Define
 the weight of a term:
 
@@ -159,7 +159,7 @@ CTR cells in the IC heap as needed.
 ### Unification
 
 `thvm_unify(s, t, &subst)` in `src/unify/_.c` returns the MGU. Occur-
-check enforced (no `x ↦ f(x)` cycles). Used by superposition at every
+check enforced (no `x |-> f(x)` cycles). Used by superposition at every
 position-pair in the two rules.
 
 `thvm_unify_apply` and `thvm_rename_vars` (renaming the second rule
@@ -168,7 +168,7 @@ calls.
 
 ## Critical pairs and superposition
 
-For two rules `l₁ → r₁` and `l₂ → r₂` (renamed to disjoint variables),
+For two rules `l₁ -> r₁` and `l₂ -> r₂` (renamed to disjoint variables),
 a *critical overlap* exists at a non-variable position `p` of `l₁`
 if `l₁|ₚ` and `l₂` unify under MGU `σ`. The *critical pair* is:
 
@@ -185,7 +185,7 @@ Implementation: `src/cp/_.c` enumerates positions and calls
 `thvm_critical_pairs_pair` per pair; the ATP-internal driver is
 `atp_overlap_ij` in `src/atp/cp_gen.c`. For unfailing completion the
 enumeration runs in both directions for unorientable rules (both
-`l₁→r₁` and `r₁→l₁` faces).
+`l₁->r₁` and `r₁->l₁` faces).
 
 ## Normalization (rewriting to fixpoint)
 
@@ -196,7 +196,7 @@ Two normalize strategies:
 
 * **Ordered** (`atp_rewrite_normalize_ordered` in
   `src/atp/ordered_rewrite.c`): every rewrite step
-  is order-gated. A rule `l→r` rewrites `s` to `s[σ(r)]ₚ` only if
+  is order-gated. A rule `l->r` rewrites `s` to `s[σ(r)]ₚ` only if
   `σ(l) > σ(r)` under the ordering, i.e. the rewrite is strictly
   decreasing. This is the standard *ordered rewriting* used during
   saturation when unorientable equations are in play: the equation's
@@ -285,7 +285,7 @@ The driver is `thvm_atp_step(s)` in `src/atp/rerank.c`. One step:
    current rule set. If they reach the same NF, the CP is joinable:
    return `ATP_RUNNING` and pop the next one.
 3. **Orient.** Compare the NFs under the ordering. If
-   `lhs > rhs`, orient as `lhs → rhs`; if `rhs > lhs`, swap and
+   `lhs > rhs`, orient as `lhs -> rhs`; if `rhs > lhs`, swap and
    orient. Otherwise the equation is unorientable: store both sides
    with `r_orient[k] = 0` and increment `n_unorient`.
 4. **Commit-as-rule.** Append to `s->lhs[], s->rhs[], r_orient[],

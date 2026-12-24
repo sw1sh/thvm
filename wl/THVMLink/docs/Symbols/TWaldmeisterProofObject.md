@@ -22,7 +22,7 @@ RelatedTutorials: ["[The Waldmeister Method in THVMLink](Waldmeister)", "[Method
 - [TWaldmeisterProofObject]() runs [TWaldmeisterProof]() and converts its proof with [TSZSDerivationToProofObject]().
 - The form <code>[TWaldmeisterProofObject]()["*theory*", "*theorem*"]</code> writes the problem from the axioms of the theory and the theorem to a temporary file.
 - The steps of the proof are keyed as in the proofs of [TFindProof](): `{"Axiom", n}`, `{"Hypothesis", n}`, `{"CriticalPairLemma", n}`, `{"SubstitutionLemma", n}` and `{"Conclusion", 1}`.
-- With the default `"LiftToProofObject" -> True`, the formulas are parsed into expressions and the result is a [ProofObject](). With `"LiftToProofObject" -> False`, the result is an Association with the keys `"Backend"`, `"Status"`, `"Goal"`, `"Axioms"`, `"ProofDataset"`, `"ProofLength"` and `"RuleHistogram"`, with the formulas as Waldmeister writes them.
+- With the default `"LiftToProofObject" -> True`, the formulas are parsed into expressions and the result is a [ProofObject](). With `"LiftToProofObject" -> False`, the result is an [Association]() with the keys `"Backend"`, `"Status"`, `"Goal"`, `"Axioms"`, `"ProofDataset"`, `"ProofLength"` and `"RuleHistogram"`, with the formulas as Waldmeister writes them.
 - When Waldmeister finds no proof, the result is <code>[Failure]()["ExternalNoProof", …]</code>, whose `"Status"` is `"Failed"`, or `"TimedOut"` when Waldmeister was stopped at the time limit.
 - A *file* that does not exist issues the message `TWaldmeisterProof::badfile` and gives a [Failure](); a theorem that the theory does not have issues `TFindProof::nothm` and gives a [Failure]().
 - <code>[TFindProof]()["*theorem*", "*theory*", [Method]() -> "WaldmeisterProcess"]</code> gives the same result.
@@ -47,7 +47,7 @@ TWaldmeisterProofObject["AbelianGroupAxioms", "InverseOfInverse"]
 
 <!-- => a ProofObject summary box, logic EquationalLogic -->
 
-With `"LiftToProofObject" -> False`, the result is an Association of the steps, with the formulas as Waldmeister writes them:
+With `"LiftToProofObject" -> False`, the result is an [Association]() of the steps, with the formulas as Waldmeister writes them:
 
 ```wl
 TWaldmeisterProofObject["AbelianGroupAxioms", "InverseOfInverse", "LiftToProofObject" -> False]
@@ -105,7 +105,7 @@ TWaldmeisterProofObject["RobbinsAxioms", "DoubleNegation", TimeConstraint -> 1]
 
 ### LiftToProofObject
 
-With `"LiftToProofObject" -> False`, the result is an Association rather than a [ProofObject]():
+With `"LiftToProofObject" -> False`, the result is an [Association]() rather than a [ProofObject]():
 
 ```wl
 TWaldmeisterProofObject["GroupAxioms", "LeftIdentity", "LiftToProofObject" -> False]["Backend"]

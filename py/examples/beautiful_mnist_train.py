@@ -4,7 +4,7 @@
 Companion to beautiful_mnist_thvm.py (the literal import-swap).  That one
 mirrors tinygrad's script verbatim; this one is the same model + Adam but
 with a BATCHED test-accuracy eval (thvm's conv still materializes its
-im2col, so a single full-test forward at batch 10000 is infeasible -- the
+im2col, so a single full-test forward at batch 10000 is infeasible - the
 literal script's unbatched eval OOMs on that, a separate under-fusion
 issue from the memory leak).
 

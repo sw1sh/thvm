@@ -20,7 +20,7 @@ class TestAutoGradAllFloatLeaves(unittest.TestCase):
     x = Tensor(np.array([2.0, 3.0], dtype=np.float32))
     y = (x * x).sum()
     y.backward()
-    self.assertIsNotNone(x.grad, ".grad is None -- auto-grad did not reach leaf")
+    self.assertIsNotNone(x.grad, ".grad is None - auto-grad did not reach leaf")
     np.testing.assert_allclose(x.grad.numpy(), [4.0, 6.0], rtol=1e-5)
 
   def test_every_reached_leaf_gets_grad(self):
@@ -36,7 +36,7 @@ class TestAutoGradAllFloatLeaves(unittest.TestCase):
 
   def test_out_of_scope_leaf_has_no_grad(self):
     # A leaf NOT reached by the loss term gets no gradient (backward only
-    # fills .grad for in-scope leaves -- tinygrad's all_tensors-in-scope
+    # fills .grad for in-scope leaves - tinygrad's all_tensors-in-scope
     # filter over the term graph).
     x = Tensor(np.array([2.0, 3.0], dtype=np.float32))
     other = Tensor(np.array([9.0, 9.0], dtype=np.float32))

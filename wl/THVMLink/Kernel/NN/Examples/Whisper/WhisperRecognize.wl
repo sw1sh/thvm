@@ -1,4 +1,4 @@
-(* WhisperRecognize.wl -- WhisperRecognize: speech to text with OpenAI's Whisper (openai/whisper-*, MIT)
+(* WhisperRecognize.wl - WhisperRecognize: speech to text with OpenAI's Whisper (openai/whisper-*, MIT)
    on thvm.
 
    The audio is read and brought to 16 kHz mono (SpeechRecognize.wl), cut into 30-second segments, and

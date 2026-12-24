@@ -13,9 +13,6 @@
 #define AOT_MAX_THREADS    64
 // Global queue capacity in tasks; only SEED rounds push into it.
 #define AOT_PARALLEL_BUF_CAP (4u * 1024u * 1024u)
-// Each SPLIT level parks one sibling on the serial stack, so this bounds the
-// recursion depth (not checked).
-#define AOT_SERIAL_STACK_CAP 256
 #define AOT_SEED_ROUNDS    64    // as in Bend2; ends SEED if CALLs keep it flat
 
 // CTR builders with term_new_ctr's layout (src/term/new_ctr.c) that allocate
@@ -72,13 +69,33 @@ static inline Term aot_make_ctrn(u32 label, u32 n, const Term *children) {
   return term_new(0, TAG_CTR, label, loc);
 }
 
+// One side (TAG_DP0 or TAG_DP1) of a dup of `body`.  A copy of an atom needs no
+// dup, so the cell the two sides share is made only for the rest, by the side
+// emitted first.
+static inline Term aot_dup_side(u8 tag, u32 label, u64 *cell, Term body) {
+  switch (term_tag(body)) {
+    case TAG_NUM:
+    case TAG_ERA:
+    case TAG_REF: {
+      return body;
+    }
+    default: {
+      if (*cell == 0) {
+        *cell = aot_heap_alloc(1);
+        heap_set(*cell, body);
+      }
+      return term_new(0, tag, label, *cell);
+    }
+  }
+}
+
 // _Atomic fields take atomic_*_explicit: clang rejects __atomic_* on them.
 typedef struct {
   pthread_mutex_t mu;
   pthread_cond_t  cv;
   _Atomic u32     cnt;     // # workers arrived in current generation
   _Atomic u32     gen;     // bumped each release; workers wait on it
-  u32             total;
+  _Atomic u32     total;
   _Bool           spin_only;  // never sleep on the condvar
 } AotBarrier;
 
@@ -139,6 +156,75 @@ static void aot_barrier_wait(AotBarrier *b) {
   pthread_mutex_unlock(&b->mu);
 }
 
+// A LIFO of tasks.  Each SPLIT level parks one sibling, so it is as deep as the
+// recursion: it starts in the frame, moves to the C heap when that is full, and
+// ends a recursion past AOT_STACK_MAX tasks (160 MB).
+#define AOT_STACK_INLINE 256u
+#define AOT_STACK_MAX    (1u << 22)
+
+typedef struct {
+  AotTask *at;
+  u32      n;
+  u32      cap;
+  AotTask  inline_at[AOT_STACK_INLINE];
+} AotStack;
+
+// This thread's stack on the C heap, or NULL.  A run that thvm_fatal jumps out
+// of leaves it behind, and the next one frees it.
+static __thread AotTask *AOT_STACK_BLOCK = NULL;
+
+static inline void aot_stack_free(void) {
+  free(AOT_STACK_BLOCK);
+  AOT_STACK_BLOCK = NULL;
+}
+
+static inline void aot_stack_init(AotStack *s) {
+  aot_stack_free();
+  s->at  = s->inline_at;
+  s->n   = 0;
+  s->cap = AOT_STACK_INLINE;
+}
+
+static void aot_stack_grow(AotStack *s) {
+  if (s->cap >= AOT_STACK_MAX) {
+    thvm_fatal("aot: the recursion is more than 4194304 tasks deep");
+  }
+  AotTask *at = (AotTask *)malloc(2 * (size_t)s->cap * sizeof(AotTask));
+  if (at == NULL) {
+    thvm_fatal("aot: out of memory for the task stack");
+  }
+  memcpy(at, s->at, (size_t)s->n * sizeof(AotTask));
+  aot_stack_free();
+  AOT_STACK_BLOCK = at;
+  s->at   = at;
+  s->cap *= 2;
+}
+
+// Runs the top task; its children, at most two, take its place.
+static inline void aot_stack_step(AotProgram *program, AotStack *s) {
+  AotTask   t = s->at[--s->n];
+  AotResult r = program->dispatch(program, &t);
+  if (s->n + 2 > s->cap) {
+    aot_stack_grow(s);
+  }
+  switch (r.tag) {
+    case AOT_R_SPLIT: {
+      // t1 below t0, so t0 runs first.
+      s->at[s->n++] = r.t1;
+      s->at[s->n++] = r.t0;
+      break;
+    }
+    case AOT_R_CALL: {
+      s->at[s->n++] = r.t0;
+      break;
+    }
+    default: {
+      aot_resolve(program, t.ret, r.val, s->at, &s->n);
+      break;
+    }
+  }
+}
+
 typedef struct {
   AotProgram   *program;
   AotTask      *task_buf;          // capacity AOT_PARALLEL_BUF_CAP
@@ -155,39 +241,22 @@ typedef struct {
 } AotWorkerArg;
 
 fn Term aot_run_serial(AotProgram *program, AotTask root_task) {
-  AotTask stack[AOT_SERIAL_STACK_CAP];
-  u32     sp = 0;
-  u32     out_n;
+  AotStack stack;
+  aot_stack_init(&stack);
 
   aot_heap_tl_reset();
 
   atomic_store_explicit(&program->done, 0, memory_order_relaxed);
-  stack[sp++] = root_task;
+  stack.at[stack.n++] = root_task;
 
-  while (sp > 0 &&
+  while (stack.n > 0 &&
          !atomic_load_explicit(&program->done, memory_order_acquire)) {
-    AotTask t = stack[--sp];
-    AotResult r = program->dispatch(program, &t);
-    if (r.tag == AOT_R_VALUE) {
-      out_n = 0;
-      aot_resolve(program, t.ret, r.val, stack + sp, &out_n);
-      sp += out_n;
-      continue;
-    }
-    if (r.tag == AOT_R_SPLIT) {
-      // Push t1 then t0 so t0 dispatches first (LIFO).
-      stack[sp++] = r.t1;
-      stack[sp++] = r.t0;
-      continue;
-    }
-    // AOT_R_CALL
-    stack[sp++] = r.t0;
+    aot_stack_step(program, &stack);
   }
+  aot_stack_free();
+  aot_heap_tl_release();
   return program->result;
 }
-
-// WORK's per-task stack; like AOT_SERIAL_STACK_CAP it bounds recursion depth.
-#define AOT_LOCAL_STACK_CAP   256u
 
 // SEED pushes are staged per worker and copied to the global queue with one
 // fetch_add on task_cnt_new per flush.  LOCAL_CAP leaves room past FLUSH_AT for
@@ -263,28 +332,14 @@ static void aot_worker_phase(AotRun *run, u32 cur_cnt, u32 inline_mode,
       continue;
     }
 
-    AotTask lstk[AOT_LOCAL_STACK_CAP];
-    u32 lsp = 0;
-    lstk[lsp++] = t;
-    while (lsp > 0) {
-      AotTask cur = lstk[--lsp];
-      AotResult r = run->program->dispatch(run->program, &cur);
-      if (r.tag == AOT_R_SPLIT) {
-        // Push t1 first so t0 runs first, as in aot_run_serial.
-        lstk[lsp++] = r.t1;
-        lstk[lsp++] = r.t0;
-        continue;
-      }
-      if (r.tag == AOT_R_CALL) {
-        lstk[lsp++] = r.t0;
-        continue;
-      }
-      // Children of a cont this worker fires land on its local stack.
-      u32 resolve_n = 0;
-      aot_resolve(run->program, cur.ret, r.val,
-                  lstk + lsp, &resolve_n);
-      lsp += resolve_n;
+    // Children of a cont this worker fires land on its own stack.
+    AotStack stack;
+    aot_stack_init(&stack);
+    stack.at[stack.n++] = t;
+    while (stack.n > 0) {
+      aot_stack_step(run->program, &stack);
     }
+    aot_stack_free();
     }  // end for (u32 i = base; i < end; i++)
   }  // end while (1) outer batch loop
 
@@ -398,9 +453,16 @@ fn Term aot_run_parallel(AotProgram *program, AotTask root_task,
     args[i].run = &run;
     args[i].tid = i;
   }
-  for (u32 i = 1; i < n_threads; i++) {
-    pthread_create(&threads[i], NULL, aot_worker_main, &args[i]);
+  u32 started = 1;
+  while (started < n_threads &&
+         pthread_create(&threads[started], NULL, aot_worker_main, &args[started]) == 0) {
+    started++;
   }
+  // When the system refuses a thread, the run goes on with the ones it has: none
+  // passes the first barrier before this thread arrives there.
+  n_threads         = started;
+  run.n_threads     = started;
+  run.barrier.total = started;
   aot_worker_main(&args[0]);
   for (u32 i = 1; i < n_threads; i++) {
     pthread_join(threads[i], NULL);
@@ -409,6 +471,26 @@ fn Term aot_run_parallel(AotProgram *program, AotTask root_task,
   aot_barrier_destroy(&run.barrier);
   free(run.task_buf);
   return program->result;
+}
+
+// What a module gets from the host: its copies of the runtime's globals are its
+// own, and only the TContext is shared.
+typedef struct {
+  TContext *ctx;
+  u64       heap_end;
+  jmp_buf  *exhaust_jmp;   // where the host's thvm_fatal returns to, or NULL
+} AotHost;
+
+// A module's entry.  A worker thread cannot jump to the host's frame, so a
+// fatal error returns to the host from a serial run alone.
+fn Term aot_run_hosted(AotProgram *program, const AotHost *host, AotTask root_task,
+                       u32 n_threads) {
+  CURRENT_CTX           = host->ctx;
+  CURRENT_WNF_STATE     = &CURRENT_CTX->wnf_state;
+  thvm_heap_exhaust_jmp = n_threads <= 1 ? host->exhaust_jmp : NULL;
+  heap_host_end_set(host->heap_end);
+  thvm_register_core_prims();
+  return aot_run_parallel(program, root_task, n_threads);
 }
 
 fn Term aot_run(AotProgram *program, AotTask root_task) {

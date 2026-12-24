@@ -36,8 +36,9 @@ int main(void) {
   Term d = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor(dims, 1));
 
   Term add_ab = uop_binary(UOP_ADD, a, b);
-  Term k1_res = thvm_materialize(add_ab);
+  thvm_materialize(add_ab);
   u32 k1 = KERNELS_NEXT - 1;
+  Term k1_res = term_new(0, TAG_TEN, DT_FP32, KERNELS[k1].output_tid);
 
   Term mul1 = uop_binary(UOP_MUL, k1_res, c);
   thvm_materialize(mul1);

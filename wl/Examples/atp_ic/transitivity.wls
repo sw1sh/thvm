@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* atp_ic/transitivity.wls -- toy IC-native equational ATP.
+(* atp_ic/transitivity.wls - toy IC-native equational ATP.
 
    Goal: prove `a == c` from `{a == b, b == c}` by reducing a TDef
    whose normal form is a SUP-tree of NUM(0)/NUM(1) leaves; True

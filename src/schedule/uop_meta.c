@@ -8,6 +8,7 @@ fn u8 uop_arity(u8 op) {
     case UOP_RANGE:    // heap = [NUM(axis_id), NUM(axis_type), NUM(extent)]
     case UOP_INVALID:  // heap = [NUM(0)] sentinel
     case UOP_DEFINE_VAR:  // heap = [NUM(packed_extent)]
+    case UOP_INDEX:       // a scheduled read: uop_operand_count sees its sources
       return 0;
     // OPT = [target, NUM(kind), NUM(factor)].
     case UOP_OPT:
@@ -150,9 +151,11 @@ static int term_shape_in_inner(Term t, u32 env_id, Shape *out) {
   return ok;
 }
 
-// Broadcast as tinygrad's spec defines it (spec/tinyspec.tex:283): right-align
-// the shapes and take the per-axis max.
-static void shape_broadcast2(Shape const *a, Shape const *b, Shape *out) {
+// Broadcast as tinygrad does (_broadcast_shape, uop/ops.py:80-88): right-align
+// the shapes, and an axis of extent 1 takes the other's.  0 when an axis has two
+// extents other than 1; `out` then has the larger.
+static int shape_broadcast2(Shape const *a, Shape const *b, Shape *out) {
+  int ok = 1;
   u32 nd = a->ndim > b->ndim ? a->ndim : b->ndim;
   for (u32 i = 0; i < MAX_DIM; i++) out->dims[i] = 0;
   out->ndim = nd;
@@ -160,8 +163,14 @@ static void shape_broadcast2(Shape const *a, Shape const *b, Shape *out) {
     // The i-th axis from the end; a missing axis is 1.
     u32 da = (i < a->ndim) ? a->dims[a->ndim - 1 - i] : 1;
     u32 db = (i < b->ndim) ? b->dims[b->ndim - 1 - i] : 1;
-    out->dims[nd - 1 - i] = da >= db ? da : db;
+    if (da == 1 || db == 1) {
+      out->dims[nd - 1 - i] = da == 1 ? db : da;
+    } else {
+      out->dims[nd - 1 - i] = da >= db ? da : db;
+      ok = ok && da == db;
+    }
   }
+  return ok;
 }
 
 static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {
@@ -176,8 +185,7 @@ static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {
       if (lam_shape_lookup(loc, &s)) { *out = s; return 1; }
     }
   }
-  // Resolve as visit() (materialize.c) does, so a substituted VAR yields
-  // its argument.
+  // A substituted VAR yields its argument.
   t = term_resolve(t);
   u8 tag = term_tag(t);
   if (tag == TAG_TEN) {
@@ -225,7 +233,7 @@ static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {
   }
   if (uop_is_ternary_elementwise(op)) {
     // The broadcast of cond, then and else.
-    Shape acc; int have = 0;
+    Shape acc = {0}; int have = 0;
     for (u32 k = 0; k < 3; k++) {
       Shape s;
       if (!term_shape_in(heap_read(loc + k), 0, &s)) continue;
@@ -273,13 +281,17 @@ static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {
     Shape cs; if (!term_shape_in(heap_read(loc), 0, &cs)) return 0;
     // Drops every reduced axis, as tinygrad's REDUCE shape does
     // (uop/ops.py:433-437).
-    if (cs.ndim == 0) return 0;
-    Term t = term_new(0, TAG_UOP, op, loc);
-    u32 n_axes = uop_reduce_n_axes(t);
+    if (cs.ndim == 0) {
+      return 0;
+    }
+    Term red = term_new(0, TAG_UOP, op, loc);
+    u32 n_axes = uop_reduce_n_axes(red);
     u8 drop[MAX_DIM] = {0};
     for (u32 ai = 0; ai < n_axes; ai++) {
-      u32 ax = uop_reduce_axis(t, ai);
-      if (ax < cs.ndim) drop[ax] = 1;
+      u32 ax = uop_reduce_axis(red, ai);
+      if (ax < cs.ndim) {
+        drop[ax] = 1;
+      }
     }
     u32 dst = 0;
     for (u32 i = 0; i < cs.ndim; i++) {
@@ -339,10 +351,10 @@ fn int term_dtype_in(Term t, u32 env_id, u32 *out) {
       Term src0 = heap_read(loc);
       return term_dtype_in(src0, env_id, out);
     }
-    // INDEX_E has its buffer's dtype.  The f32 default would trip
+    // An INDEX or INDEX_E has its buffer's dtype.  The f32 default would trip
     // uop_bitcast's itemsize check when graph_rewrite rebuilds a sub-32-bit
     // BITCAST over it (f16 -> u16, fp8 -> u8).
-    if (op == UOP_INDEX_E) {
+    if (op == UOP_INDEX || op == UOP_INDEX_E) {
       Term buf = heap_read(loc + 0);
       return term_dtype_in(buf, env_id, out);
     }
@@ -432,8 +444,7 @@ static u64 shape_numel_u32(Shape const *s) {
 }
 
 // Describes in *out the single REDUCE equivalent to the chain of same-kind
-// REDUCEs at root, which visit() (materialize.c) then emits as one kernel;
-// 0 when there is none.  A SUM or PROD chain must consume its axes inner to outer,
+// REDUCEs at root, which is then emitted as one kernel; 0 when there is none.  A SUM or PROD chain must consume its axes inner to outer,
 // so the fused loop keeps the chain's row-major combine order.
 static int reduce_chain_collect(Term root, ReduceChainInfo *out) {
   memset(out, 0, sizeof(*out));

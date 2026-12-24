@@ -97,23 +97,14 @@ static void aot_cg_heap_term2(AotEmit *e, const char *out_var,
     indent, out_var, tag_macro, ext, out_var);
 }
 
-// DP projection of a dup cell already emitted (found in the dup memo).
-static void aot_cg_dp_share(AotEmit *e, const char *out_var,
-                             const char *indent,
-                             const char *tag_macro, u32 label,
-                             const char *cell_name) {
-  aot_emit_fmt(e,
-    "%sTerm %s = term_new(0, %s, %u, %s);\n",
-    indent, out_var, tag_macro, label, cell_name);
-}
-
-// Source dup_loc -> C name of its runtime cell, so DP0 and DP1 of one dup share
-// it.  Past the cap each projection gets its own cell and copy of the body.
+// Source dup_loc -> C names of its runtime cell and body, so both sides of one
+// dup share them.  Past the cap each side gets its own cell and copy of the body.
 #define AOT_DUP_MEMO_CAP  32
 
 typedef struct {
   u64  src_loc;        // source dup_loc (book heap loc of the dup)
   char var_name[24];   // runtime C var name (e.g., "dup_3_loc")
+  char body_name[64];  // the body's C expression
 } AotDupMemoEntry;
 
 // Conts are emitted mid-walk as top-level functions, hence their own buffer,
@@ -128,25 +119,30 @@ typedef struct {
   AotDupMemoEntry  dup_memo[AOT_DUP_MEMO_CAP];
   u32              dup_memo_n;
   u32              dup_fresh;    // monotonic counter for dup_K names
+  _Bool            refused;      // a node has no C form; refused_tag is its tag
+  u32              refused_tag;
 } AotProgState;
 
-// The memoed cell name for src_loc, or NULL.
-static const char *aot_dup_memo_find(AotProgState *st, u64 src_loc) {
+// The memo entry for src_loc, or NULL.
+static const AotDupMemoEntry *aot_dup_memo_find(AotProgState *st, u64 src_loc) {
   for (u32 i = 0; i < st->dup_memo_n; i++) {
     if (st->dup_memo[i].src_loc == src_loc) {
-      return st->dup_memo[i].var_name;
+      return &st->dup_memo[i];
     }
   }
   return NULL;
 }
 
 static void aot_dup_memo_push(AotProgState *st, u64 src_loc,
-                              const char *var_name) {
+                              const char *var_name, const char *body_name) {
   if (st->dup_memo_n >= AOT_DUP_MEMO_CAP) return;
   st->dup_memo[st->dup_memo_n].src_loc = src_loc;
   snprintf(st->dup_memo[st->dup_memo_n].var_name,
            sizeof st->dup_memo[st->dup_memo_n].var_name,
            "%s", var_name);
+  snprintf(st->dup_memo[st->dup_memo_n].body_name,
+           sizeof st->dup_memo[st->dup_memo_n].body_name,
+           "%s", body_name);
   st->dup_memo_n++;
 }
 
@@ -206,13 +202,20 @@ static u32 aot_nested_fresh = 0;   // the dvN names of nested dispatches
 // aot_value_fresh rather than one more parameter on every value-expr call.
 static AotProgState *aot_current_st = NULL;
 
+static void aot_emit_refuse(u8 tag) {
+  if (aot_current_st != NULL && !aot_current_st->refused) {
+    aot_current_st->refused     = 1;
+    aot_current_st->refused_tag = tag;
+  }
+}
+
 static const char *aot_emit_value_expr(AotEmit *e, Term term,
                                        AotBindings *bind,
                                        const char *indent);
 
 // Emits the declarations that rebuild a book term at run time and returns its
-// C expression in out_buf (a v_K temp or an inline expression); unsupported
-// tags become ERA with a marker comment.
+// C expression in out_buf (a v_K temp or an inline expression); a node with no C
+// form, or a variable with no binder, refuses the program.
 static const char *aot_emit_value_expr_named(AotEmit *e, Term term,
                                              AotBindings *bind,
                                              const char *indent,
@@ -234,10 +237,8 @@ static const char *aot_emit_value_expr_named(AotEmit *e, Term term,
       if (bound != NULL) {
         snprintf(out_buf, out_cap, "%s", bound);
       } else {
-        aot_emit_fmt(e,
-          "%sTerm %s = term_new(0, TAG_ERA, 0, 0);"
-                "  /* unbound TVar(%llu) -- emit-time bug */\n",
-          indent, out_buf, (unsigned long long)loc);
+        aot_emit_refuse(tag);
+        snprintf(out_buf, out_cap, "0");
       }
       return out_buf;
     }
@@ -249,19 +250,21 @@ static const char *aot_emit_value_expr_named(AotEmit *e, Term term,
       snprintf(out_buf, out_cap, "term_new(0, TAG_ERA, 0, 0)");
       return out_buf;
     }
+    // A def holds its projections as BJ0 / BJ1; the module makes plain ones.
+    case TAG_BJ0:
+    case TAG_BJ1:
     case TAG_DP0:
     case TAG_DP1: {
       u64 dup_loc = term_val(term);
       u32 label   = term_ext(term);
-      const char *tag_macro = (tag == TAG_DP0) ? "TAG_DP0" : "TAG_DP1";
-      const char *cell_name = (aot_current_st != NULL)
+      const char *tag_macro = (tag == TAG_DP0 || tag == TAG_BJ0) ? "TAG_DP0" : "TAG_DP1";
+      const AotDupMemoEntry *memo = (aot_current_st != NULL)
           ? aot_dup_memo_find(aot_current_st, dup_loc) : NULL;
-      if (cell_name != NULL) {
-        aot_cg_dp_share(e, out_buf, indent, tag_macro, label, cell_name);
+      if (memo != NULL) {
+        aot_emit_fmt(e, "%sTerm %s = aot_dup_side(%s, %u, &%s, %s);\n",
+                     indent, out_buf, tag_macro, label, memo->var_name, memo->body_name);
         return out_buf;
       }
-      // First projection: the cell is named dup_K_loc, not
-      // aot_cg_heap_term1's <out_var>_loc, so the sibling can find it.
       Term body = book_read(dup_loc);
       char body_buf[64];
       const char *body_var = aot_emit_value_expr_named(
@@ -270,17 +273,15 @@ static const char *aot_emit_value_expr_named(AotEmit *e, Term term,
       if (aot_current_st != NULL) {
         snprintf(cell_buf, sizeof cell_buf, "dup_%u_loc",
                  aot_current_st->dup_fresh++);
-        aot_dup_memo_push(aot_current_st, dup_loc, cell_buf);
+        aot_dup_memo_push(aot_current_st, dup_loc, cell_buf, body_var);
       } else {
         snprintf(cell_buf, sizeof cell_buf, "%s_loc", out_buf);
       }
       aot_emit_fmt(e,
-        "%su64 %s = aot_heap_alloc(1);\n"
-        "%sheap_set(%s, %s);\n"
-        "%sTerm %s = term_new(0, %s, %u, %s);\n",
+        "%su64 %s = 0;\n"
+        "%sTerm %s = aot_dup_side(%s, %u, &%s, %s);\n",
         indent, cell_buf,
-        indent, cell_buf, body_var,
-        indent, out_buf, tag_macro, label, cell_buf);
+        indent, out_buf, tag_macro, label, cell_buf, body_var);
       return out_buf;
     }
     case TAG_CTR: {
@@ -405,22 +406,22 @@ static const char *aot_emit_value_expr_named(AotEmit *e, Term term,
         indent, out_buf, loc_name);
       return out_buf;
     }
+    case TAG_MAT:
     case TAG_APP: {
-      // An APP no dispatch or self-call shape took: built for the runtime.
+      // One that no dispatch or self-call shape took: built for the runtime.
       u64 loc = term_val(term);
       char b0[64], b1[64];
       const char *fv = aot_emit_value_expr_named(
           e, book_read(loc + 0), bind, indent, b0, sizeof b0);
       const char *av = aot_emit_value_expr_named(
           e, book_read(loc + 1), bind, indent, b1, sizeof b1);
-      aot_cg_heap_term2(e, out_buf, indent, "TAG_APP", 0, fv, av);
+      aot_cg_heap_term2(e, out_buf, indent, tag == TAG_APP ? "TAG_APP" : "TAG_MAT",
+                        term_ext(term), fv, av);
       return out_buf;
     }
     default: {
-      aot_emit_fmt(e,
-        "%sTerm %s = term_new(0, TAG_ERA, 0, 0);"
-              "  /* unsupported tag %u in value position */\n",
-        indent, out_buf, tag);
+      aot_emit_refuse(tag);
+      snprintf(out_buf, out_cap, "0");
       return out_buf;
     }
   }
@@ -691,7 +692,8 @@ static void aot_emit_arm_handler(AotProgState *st, Term handler,
   u8 cursor_tag = term_tag(cursor);
   _Bool needs_force = (cursor_tag == TAG_APP || cursor_tag == TAG_OP2 ||
                        cursor_tag == TAG_REF || cursor_tag == TAG_MAT ||
-                       cursor_tag == TAG_DP0 || cursor_tag == TAG_DP1);
+                       cursor_tag == TAG_DP0 || cursor_tag == TAG_DP1 ||
+                       cursor_tag == TAG_BJ0 || cursor_tag == TAG_BJ1);
   if (needs_force) {
     aot_emit_fmt(st->body,
       "%sTerm rv = %s;\n"
@@ -883,8 +885,9 @@ static _Bool aot_body_contains_pri(Term term, u32 depth) {
   }
 }
 
-// The program's C source (caller frees), or NULL.  It has no #includes: it is
-// compiled after the runtime (src/thvm.c, or build.c's embedded copy).
+// The program's C source (caller frees), or NULL for an unset def or one with a
+// node that has no C form.  It has no #includes: it is compiled after the
+// runtime (src/thvm.c, or build.c's embedded copy).
 fn char *thvm_aot_emit_program(u32 def_id, const char *name) {
   if (def_id >= DEFS_CAP) return NULL;
   Term root = DEFS[def_id];
@@ -933,6 +936,16 @@ fn char *thvm_aot_emit_program(u32 def_id, const char *name) {
         "  /* fallback: value expression body */\n"
         "  return aot_make_value(%s);\n", rv);
     }
+  }
+
+  aot_current_st = NULL;
+  if (st.refused) {
+    fprintf(stderr, "thvm_aot_emit_program: %s holds a term (tag %u) that has no compiled form\n",
+            name, st.refused_tag);
+    free(body_buf.buf);
+    free(cont_buf.buf);
+    free(final_buf.buf);
+    return NULL;
   }
 
   aot_emit_fmt(&final_buf,
@@ -1000,7 +1013,6 @@ fn char *thvm_aot_emit_program(u32 def_id, const char *name) {
 
   free(body_buf.buf);
   free(cont_buf.buf);
-  aot_current_st = NULL;
   return final_buf.buf;
 }
 

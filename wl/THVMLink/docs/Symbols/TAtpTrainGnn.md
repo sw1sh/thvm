@@ -22,8 +22,8 @@ RelatedTutorials: ["[Learned Guidance: a GNN for Critical-Pair Selection](GnnGui
 
 ## Details & Options
 
-- *dataset* is an Association with the keys `"Graphs"`, a list of [TAtpCpGraph]() graphs, and `"Labels"`, `1` for a lemma of a proof and `0` otherwise, as [TAtpGraphDataset]() gives.
-- [TAtpTrainGnn]() trains a graph convolutional network (GCN) with THVMLink's own tensor runtime, and gives an Association with the keys `"Model"`, `"TrainAUC"`, `"LossStart"`, `"LossEnd"`, `"NPos"` and `"NNeg"`.
+- *dataset* is an [Association]() with the keys `"Graphs"`, a list of [TAtpCpGraph]() graphs, and `"Labels"`, `1` for a lemma of a proof and `0` otherwise, as [TAtpGraphDataset]() gives.
+- [TAtpTrainGnn]() trains a graph convolutional network (GCN) with THVMLink's own tensor runtime, and gives an [Association]() with the keys `"Model"`, `"TrainAUC"`, `"LossStart"`, `"LossEnd"`, `"NPos"` and `"NNeg"`.
 - The network passes messages between neighboring nodes for `"Rounds"` rounds, averages over the nodes of each graph, and reads out two outputs, for relevant and not relevant. It is trained on the labels with the cross-entropy loss and the Adam optimizer.
 - `"Model"` is the form that [TAtpGnnScore]() and [TAtpSetGnnScorer]() take, and that [TAtpSaveGnnScorer]() saves.
 - `"TrainAUC"` is the area under the receiver operating characteristic (ROC) curve of the scores on the training graphs, and `"LossStart"` and `"LossEnd"` are the loss before and after training.

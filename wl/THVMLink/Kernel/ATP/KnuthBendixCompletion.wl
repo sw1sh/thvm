@@ -49,7 +49,7 @@ TKnuthBendixCompletion[axioms_List, term : Except[_List | Automatic | _Rule | _R
 TKnuthBendixCompletion[axioms_List, term : Except[_List | Automatic | _Rule | _RuleDelayed], order : _List | Automatic, opts : OptionsPattern[]] :=
     kbcComplete[axioms, term, order, opts];
 
-kbcComplete[axiomsIn_List, term_, order_, opts___] := Catch[
+kbcComplete[axiomsIn_List, term_, order_, opts___] := atpReleasingHeap[Catch[
     Module[{method, maxSteps, wall, axioms, goal, cRes, steps, nf},
         If[ order =!= Automatic && ! kbcOrderQ[order],
             Throw[atpFailure[TKnuthBendixCompletion::badord, order], "TATPError"]];
@@ -84,7 +84,7 @@ kbcComplete[axiomsIn_List, term_, order_, opts___] := Catch[
                 True, l == r]]]
     ],
     "TATPError"
-];
+]];
 
 (* One completion run of the axioms, with the goal goal == c when goal is not
    None.  The problem is encoded afresh each time: a run that runs out of heap

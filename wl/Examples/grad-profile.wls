@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* grad-profile.wls -- snapshot heap / kernel state across nested
+(* grad-profile.wls - snapshot heap / kernel state across nested
    TGrad rounds.  Uses TProfile + TProfileReport from THVMLink.
    Run as:  wolframscript -f wl/Examples/grad-profile.wls
 *)

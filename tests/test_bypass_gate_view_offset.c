@@ -1,16 +1,16 @@
 // test_bypass_gate_view_offset.c -- a kernel whose addresses compose an
 // input's view marks that input, so no backend applies the view twice.
 //
-// The walker rewrite composes an input's view (a SHRINK's offset, say) into
-// the kernel's addresses over the underlying buffer, and the chain-fold scan
-// marks those slots input_chain_composed so the backends bind the raw buffer.
+// Rangeify composes an input tensor's own view (a realized slice's offset, say)
+// into the kernel's addresses over the underlying buffer, and the kernel marks
+// those slots input_chain_composed so the backends bind the raw buffer.
 // When that mark was withheld, the UOp walker biased such a slot's pointer by
 // its view offset a second time: a GPT-2 decode step (a token's row through
 // W.shrink, plus a broadcast position term, summed for the layernorm mean)
 // read a row twice as far down the table, past its end.
 //
-// y = sum_j (W[t, j] + s), with W[t] a SHRINK view of W and s a broadcast
-// scalar.  Integer-valued data, so the sum is exact on both backends.  Run as is (C JIT) and with
+// y = sum_j (W[t, j] + s), with W[t] a view tensor of W's buffer or a SHRINK of
+// W, which reads W itself, and s a broadcast scalar.  Integer-valued data, so the sum is exact on both backends.  Run as is (C JIT) and with
 // THVM_CPU_JIT_WARMUP=1000000000 (the walker).
 #include "../src/thvm.c"
 #include "test.h"
@@ -34,7 +34,7 @@ static Term ten(u32 tid) {
   return term_new(0, TAG_TEN, DT_FP32, tid);
 }
 
-static void row_sum_case(u32 t) {
+static void row_sum_case(u32 t, int as_tensor) {
   f32 w[V * D], s1[1] = { 3.0f };
   for (u32 q = 0; q < V * D; q++) {
     w[q] = (f32)((i32)(q % 11u) - 5);
@@ -42,6 +42,9 @@ static void row_sum_case(u32 t) {
   u32 wd[2] = { V, D }, sd[1] = { 1 }, row[2] = { 1, D }, ones[2] = { 1, 1 };
   u32 be[4] = { t, t + 1, 0, D };
   Term tok = uop_shrink(ten(mk(2, wd, w)), 2, be);
+  if (as_tensor) {
+    tok = ten(view_resolve(tok));
+  }
   Term s   = uop_expand(uop_reshape(ten(mk(1, sd, s1)), 2, ones), 2, row);
   Term y   = uop_reduce(REDUCE_SUM, 1, uop_binary(UOP_ADD, tok, s));
   f32 want = 0.0f;
@@ -79,7 +82,7 @@ static void row_sum_case(u32 t) {
       }
     }
   }
-  CHECK(offset_slots >= 1);
+  CHECK_EQ(offset_slots, (u32)as_tensor);
   CHECK_EQ(marked, offset_slots);
 }
 
@@ -87,7 +90,8 @@ int main(void) {
   thvm_init();
   TEST_BEGIN("bypass-gate-view-offset/row-sum");
   for (u32 t = 1; t < V; t++) {
-    row_sum_case(t);
+    row_sum_case(t, 0);
+    row_sum_case(t, 1);
   }
   thvm_free();
   TEST_REPORT();

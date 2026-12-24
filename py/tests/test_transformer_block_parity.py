@@ -1,12 +1,12 @@
 """End-to-end transformer-block parity vs tinygrad (the spec).
 
 Validates the integration that this session's three fixes enabled:
-  * 6a313307 -- equal-extent softmax/attention (positional-axis fix)
-  * 19badcc0 -- N-D batched matmul + grouped conv (Q@K^T and attn@V)
-  * f1919062 -- Muon optimizer (Newton-Schulz)
+  * 6a313307 - equal-extent softmax/attention (positional-axis fix)
+  * 19badcc0 - N-D batched matmul + grouped conv (Q@K^T and attn@V)
+  * f1919062 - Muon optimizer (Newton-Schulz)
 
-A minimal transformer encoder block is built TWICE -- once from thvm's
-Tensor + nn primitives, once from tinygrad -- with byte-identical weights
+A minimal transformer encoder block is built TWICE - once from thvm's
+Tensor + nn primitives, once from tinygrad - with byte-identical weights
 copied via .numpy(), and forward/backward are compared.
 
 Block (batch=2, seq=8, d_model=16, n_heads=2, d_ff=32):
@@ -17,13 +17,13 @@ Block (batch=2, seq=8, d_model=16, n_heads=2, d_ff=32):
 thvm.nn supplies Linear + LayerNorm. Multi-head attention has no nn layer,
 so it is built from Tensor ops (reshape/getitem/permute for head-splitting,
 N-D matmul for Q@K^T and attn@V, softmax, transpose). NO primitive is
-missing -- every op the block needs exists.
+missing - every op the block needs exists.
 
 VALIDATION RESULT (this is a *validation* workflow; bugs are reported, not
 fixed here):
 
   A NEW integration bug is pinned by test_forward_parity /
-  test_backward_parity. It is *not* in any single committed fix -- the
+  test_backward_parity. It is *not* in any single committed fix - the
   standalone attention test (test_nd_matmul_parity) passes. The bug only
   triggers when a batched matmul consumes an *un-realized SHRINK/getitem
   view of another matmul's output*:
@@ -36,7 +36,7 @@ fixed here):
   shrink offset/stride and computes the wrong scores (rel ~4 vs numpy
   ground truth; tinygrad is exact). Inserting a realize barrier on q/k/v
   (test_realize_barrier_fixes_scores) makes the forward match ground truth
-  exactly -- proving it is a fusion-time movement-op bug, NOT a math error
+  exactly - proving it is a fusion-time movement-op bug, NOT a math error
   in matmul/softmax/layernorm themselves.
 
   Pinned minimal repro (no attention, no softmax needed):
@@ -92,7 +92,7 @@ def _make_weights(seed=0):
 def _block(Tn, leaf, W, X, realize_qkv=False):
     """Build + run the transformer block with backend Tn (constructed leaves
     via `leaf`). Returns (out, param_dict, x_leaf). If realize_qkv, force a
-    realize barrier on q/k/v -- which sidesteps the fusion bug (forward then
+    realize barrier on q/k/v - which sidesteps the fusion bug (forward then
     matches ground truth) but detaches autograd in thvm, so it is only used
     to *demonstrate* the bug, never on the grad path."""
     p = {k: leaf(v) for k, v in W.items()}
@@ -185,7 +185,7 @@ class TestTransformerBlockParity(unittest.TestCase):
 
     def test_realize_barrier_fixes_scores(self):
         """Diagnostic: with a realize barrier on q/k/v, the thvm forward
-        matches numpy ground truth exactly -- proving the bug is fusion-time
+        matches numpy ground truth exactly - proving the bug is fusion-time
         movement-op index dropping, NOT a math error in matmul/softmax/ln.
         (PASSES today; documents the root cause for the fix workflow.)"""
         oth, _, _ = self._thvm(realize_qkv=True)
@@ -239,7 +239,7 @@ class TestTransformerTrain(unittest.TestCase):
     forward (residual + LayerNorm + 2-layer MLP), with both Adam and Muon,
     vs tinygrad.  Because the FULL block's attention forward is wrong (the
     pinned fused batched-matmul-over-getitem bug), full-block training goes
-    NaN by step 1 (see test_full_block_train_goes_nan_step1) -- so a
+    NaN by step 1 (see test_full_block_train_goes_nan_step1) - so a
     tinygrad-comparable *full*-block descent is impossible at HEAD and is
     NOT what these tests assert.  Instead they validate the Adam/Muon +
     layernorm-bwd + matmul-bwd machinery the session enabled descends a
@@ -254,7 +254,7 @@ class TestTransformerTrain(unittest.TestCase):
     'explode after step 0 / fail to finish in minutes'.  It is a CONSTANT
     ~16s/step (the buggy fused-attention grad graph is just expensive to
     realize); step 1 produces NaN, it does not hang.  No per-step
-    graph-growth pathology exists -- the correct-forward sub-block below
+    graph-growth pathology exists - the correct-forward sub-block below
     realizes in ~0.07s/step (Adam) after a one-time compile."""
 
     def setUp(self):

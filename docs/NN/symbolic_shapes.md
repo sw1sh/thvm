@@ -1,8 +1,9 @@
 # Symbolic shapes
 
 A tensor dimension whose extent is a runtime variable (a "kvar"), as
-tinygrad's `Variable("s", lo, hi)`. Not neuro-symbolic AI; for that see
-[../symbolic/](../symbolic/).
+tinygrad's `Variable("s", lo, hi)`. Not neuro-symbolic artificial intelligence
+(AI); those primers live in the sibling brain-arc repo under
+`external/brain/docs/symbolic/`.
 
 ## What a symbolic dimension is
 

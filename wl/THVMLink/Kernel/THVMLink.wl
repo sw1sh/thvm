@@ -367,7 +367,7 @@ $libCpu = FileNameJoin[{$libDir, "THVMLink" <> Switch[$OperatingSystem,
 
 (* On a Linux x86-64 box with an NVIDIA driver present, prefer the CUDA-enabled
    library (THVMLink-cuda.so, built by `make wl-linux-cuda`).  It links
-   libcuda/libnvrtc, so LibraryLoad fails to dlopen it on a CPU-only box --
+   libcuda/libnvrtc, so LibraryLoad fails to dlopen it on a CPU-only box -
    detect that and fall back to the CPU THVMLink.so.  One published paclet thus
    serves both GPU pods (CUDA backend, DEV=cuda) and CPU-only Linux. *)
 $libCuda = FileNameJoin[{$libDir, "THVMLink-cuda.so"}];
@@ -490,6 +490,9 @@ $UopCopy = 52;
 (* UOP_GATHER / UOP_SCATTER: indexed read and indexed combine along one
    axis (src/uop/gather.c, src/uop/scatter.c). *)
 $UopGather = 53; $UopScatter = 54;
+$UopIOr = 41; $UopIXor = 42; $UopDetach = 43; $UopIShl = 44;
+$UopPow = 45; $UopThreefry = 46; $UopContiguousBackward = 47;
+$UopIShr = 51; $UopSin = 55;
 (* UOP_BUFFER scope tag.  Mirrors UOP_SCOPE_GLOBAL/LOCAL/REG in src/thvm.h:
    GLOBAL = device memory (Tensor argument default), LOCAL = threadgroup-
    shared, REG = per-thread fragment. *)
@@ -543,9 +546,19 @@ $uopNames = <|
     37 -> "STORE",
     38 -> "AFTER",
     39 -> "OPT",
+    40 -> "BUFFERIZE",
+    41 -> "IOR",
+    42 -> "IXOR",
+    43 -> "DETACH",
+    44 -> "ISHL",
+    45 -> "POW",
+    46 -> "THREEFRY",
+    47 -> "CONTIGUOUS_BACKWARD",
+    51 -> "ISHR",
     52 -> "COPY",
     53 -> "GATHER",
-    54 -> "SCATTER"
+    54 -> "SCATTER",
+    55 -> "SIN"
 |>;
 
 (* Reduce-kind constants *)
@@ -1170,6 +1183,11 @@ uopCellCount[op_] := Switch[op,
     $UopStore, 3,
     $UopAfter, 2,
     $UopOpt, 3,
+    $UopCast | $UopBitcast, 2,
+    $UopCopy | $UopSin | $UopDetach | $UopContiguousBackward, 1,
+    $UopIOr | $UopIXor | $UopIShl | $UopIShr | $UopPow | $UopThreefry, 2,
+    $UopGather, 3,
+    $UopScatter, 6,
     _, 0
 ]
 
@@ -1385,9 +1403,19 @@ TTermSame[a_Integer, b_Integer] := (ensureInit[]; $termEqStructFn[a, b] === 1)
    (curried lambdas, TIfZero, etc.) skip materialize; it'd be
    a no-op anyway.  See src/interact/app_lam.c. *)
 SetAttributes[TLam, HoldAll]
-TLam[x_Symbol, body_] := With[{loc = THeapAlloc[1]},
-    THeapSet[loc, numCoerce[Function[x, body][TVarFor[loc]]]];
-    packTerm[0, $TagLAM, $lamSealExtFn[loc, 0], loc]
+TLam[x_Symbol, body_] := lamOver[TVarFor[THeapAlloc[1]], Function[x, body]]
+
+(* The lambda whose binder var names, over the body bodyFn gives for it.  A realize in the body may
+   collect, which moves the binder's cell: the pinned var keeps it, and its location is read only
+   once the body is built.  A body that could not be built gives its Failure. *)
+lamOver[var_TTerm, bodyFn_] := With[{body = numCoerce[bodyFn[var]]},
+    If[ FailureQ[body],
+        body,
+        With[{loc = TTermVal[var]},
+            THeapSet[loc, body];
+            packTerm[0, $TagLAM, $lamSealExtFn[loc, 0], loc]
+        ]
+    ]
 ]
 
 (* 1-arg form: `TLam[body]` is a lambda whose binder is unused.
@@ -1396,10 +1424,7 @@ TLam[x_Symbol, body_] := With[{loc = THeapAlloc[1]},
    MatChain default arms (`TLam[TEra[]]`), MAT-NUM handlers that
    return a constant, and any "thunk" pattern.  HoldAll preserves
    any heap-side construction inside `body` until evaluated. *)
-TLam[body_] := With[{loc = THeapAlloc[1]},
-    THeapSet[loc, numCoerce[body]];
-    packTerm[0, $TagLAM, $lamSealExtFn[loc, 0], loc]
-]
+TLam[body_] := lamOver[TVarFor[THeapAlloc[1]], Function[unusedBinder, body]]
 
 (* TLamShape[shape_list, x, body] is an explicit shape annotation
    for the bound variable.  Useful when the body needs to
@@ -1409,10 +1434,11 @@ TLam[body_] := With[{loc = THeapAlloc[1]},
    use TLam and the JIT path will infer the shape from the
    first applied argument. *)
 SetAttributes[TLamShape, HoldAll]
-TLamShape[shape_List, x_Symbol, body_] := With[{loc = THeapAlloc[1]},
-    WolframInstitute`THVMLink`Private`$lamShapeSetFn[loc, shape];
-    THeapSet[loc, numCoerce[Function[x, body][TVarFor[loc]]]];
-    packTerm[0, $TagLAM, $lamSealExtFn[loc, 0], loc]
+TLamShape[shape_List, x_Symbol, body_] := lamOver[shapedVar[shape], Function[x, body]]
+
+shapedVar[shape_List] := With[{loc = THeapAlloc[1]},
+    $lamShapeSetFn[loc, shape];
+    TVarFor[loc]
 ]
 
 (* Sugar: TTerm[ctx, id][arg] == TApp[TTerm[ctx, id], arg] lets the
@@ -1487,7 +1513,7 @@ EndPackage[];
    Anything under a Kernel/.../Examples/ directory is SKIPPED here: the
    example models (Kernel/NN/Examples/, context WolframInstitute`THVMLink`Examples`)
    are opt-in via Get["WolframInstitute`THVMLink`Examples`"], which runs their
-   own loader (Examples.wl) -- so the heavy example code and its FLUX-specific
+   own loader (Examples.wl) - so the heavy example code and its FLUX-specific
    memory env tuning never load with the base paclet. *)
 (* Quiet the sibling-file loader's Get calls against General::shdw:
    parse-time shdw messages don't go through Message[] (they're emitted

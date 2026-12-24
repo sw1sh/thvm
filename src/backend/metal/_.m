@@ -1,4 +1,4 @@
-// backend/metal/_.m -- Metal backend, Objective-C edition.
+// backend/metal/_.m: Metal backend, Objective-C edition.
 //
 // Compiled separately from the single-TU C runtime; the umbrella
 // src/thvm.c includes thvm.h which forward-declares METAL_BACKEND
@@ -42,8 +42,8 @@ static u32                  METAL_ENCODING_DEPTH = 0;
 // encode the next realize while the GPU runs this one (the queue executes
 // committed buffers in order, so the next realize's kernels still see this
 // one's outputs without a CPU sync).  The deferred-decref free of THIS batch's
-// buffers waits until this buffer completes -- which the NEXT flush forces
-// before it frees -- so a buffer is never freed while the GPU still reads it.
+// buffers waits until this buffer completes; which the NEXT flush forces
+// before it frees; so a buffer is never freed while the GPU still reads it.
 // A host read (buf_read) or an explicit drain waits on the pending buffer.
 static id<MTLCommandBuffer> METAL_PENDING_CMD = nil;
 static u32                 *METAL_PENDING_DECREFS = NULL;
@@ -65,7 +65,7 @@ static u64 METAL_PEAK_DEFERRED_BYTES = 0;
 
 // GPU-time accumulator: every batch flush (metal_dispatch_flush) and
 // every standalone command-buffer submit waits on the command buffer,
-// then reads [cmd GPUEndTime] - [cmd GPUStartTime] -- Apple's
+// then reads [cmd GPUEndTime] - [cmd GPUStartTime]; Apple's
 // wall-clock GPU execution time for that buffer.  We sum the
 // microseconds across the process here.  The WL surface TMetalGpuTime[]
 // reads {METAL_GPU_US_TOTAL, METAL_GPU_FLUSH_COUNT}; the
@@ -81,12 +81,12 @@ static u64 METAL_GPU_FLUSH_COUNT = 0;
 // [GPUEndTime]-[GPUStartTime] to METAL_PEROP_CUR_KID, the kid set at the
 // top of metal_dispatch_kernel.  The result is a real per-kernel GPU-us
 // breakdown (vs. the batched path, where one flush covers ~25 kernels).
-// Costs more dispatch overhead -- profile only.
+// Costs more dispatch overhead; profile only.
 //
 // Triggered by THVM_METAL_PROFILE_PEROP=1 OR by THVM_KERNEL_PROFILE=N:
 // the kernel-profile dump prints a gpu_us column, and without per-op
 // command buffers every batched-replay kernel would get the same
-// wall/n_ops average there -- useless for ranking.  Routing the profile
+// wall/n_ops average there; useless for ranking.  Routing the profile
 // run through this path makes those numbers TRUE per-kernel GPU times.
 static int metal_perop_enabled(void) {
   static int known = 0;
@@ -135,8 +135,10 @@ static const char *metal_metallib_path(void) {
       size_t dirlen = (size_t)(slash - info.dli_fname) + 1;
       if (dirlen + sizeof("default.metallib") <= sizeof(sibling)) {
         memcpy(sibling, info.dli_fname, dirlen);
-        strcpy(sibling + dirlen, "default.metallib");
-        if (access(sibling, R_OK) == 0) return sibling;
+        memcpy(sibling + dirlen, "default.metallib", sizeof("default.metallib"));
+        if (access(sibling, R_OK) == 0) {
+          return sibling;
+        }
       }
     }
   }
@@ -243,21 +245,26 @@ static void metal_dispatch_flush(void) {
       METAL_FLUSH_COMMITS++;
       METAL_PENDING_CMD = cmd;
       // Move the current deferred-decref list into the pending slot (it must
-      // not be freed until THIS buffer completes -- the next drain).
+      // not be freed until THIS buffer completes; the next drain).
       u32 n = METAL_DEFER_DECREF_LEN;
       if (n > METAL_PENDING_DECREF_CAP) {
-        METAL_PENDING_DECREFS = (u32 *)realloc(METAL_PENDING_DECREFS,
-                                               (size_t)n * sizeof(u32));
-        METAL_PENDING_DECREF_CAP = METAL_PENDING_DECREFS ? n : 0;
+        u32 *grown = (u32 *)realloc(METAL_PENDING_DECREFS,
+                                    (size_t)n * sizeof(u32));
+        if (grown != NULL) {
+          METAL_PENDING_DECREFS = grown;
+          METAL_PENDING_DECREF_CAP = n;
+        }
       }
-      if (METAL_PENDING_DECREFS != NULL) {
+      if (METAL_PENDING_DECREFS != NULL && n <= METAL_PENDING_DECREF_CAP) {
         memcpy(METAL_PENDING_DECREFS, METAL_DEFER_DECREFS, (size_t)n * sizeof(u32));
         METAL_PENDING_DECREF_LEN = n;
       } else {
         // realloc failed: fall back to freeing now (after a wait for safety).
         [cmd waitUntilCompleted];
         METAL_PENDING_CMD = nil;
-        for (u32 i = 0; i < n; i++) metal_buf_decref(METAL_DEFER_DECREFS[i]);
+        for (u32 i = 0; i < n; i++) {
+          metal_buf_decref(METAL_DEFER_DECREFS[i]);
+        }
       }
       METAL_DEFER_DECREF_LEN = 0;
       METAL_DEFER_DECREF_BYTES = 0;
@@ -324,11 +331,10 @@ static void metal_submit_if_standalone(id<MTLCommandBuffer> cmd) {
 }
 
 // Forward decls for the JIT counters: definitions live inside the
-// METAL_JIT_CACHE block further down, but metal_init / metal_shutdown
+// METAL_JIT_PSOS block further down, but metal_init / metal_shutdown
 // (defined just below) need to read and reset them.
 static u64 METAL_JIT_BUILD_HITS;
 static u64 METAL_JIT_BUILD_MISSES;
-static u64 METAL_JIT_BUILD_BYPASS;
 static u64 METAL_JIT_BUILD_COMPILE_US;
 // Persistent on-disk PSO cache counters.  Disk-hit = MTLBinaryArchive
 // load + pipeline-state-from-archive succeeded (avoided AIR->GPU
@@ -351,7 +357,7 @@ static u64 METAL_LIB_CACHE_BYTES_W;
 // Zero-copy disk-mmap wrap counters (THVM_METAL_PSO_CACHE_STATS dump): how
 // many weights wrapped, total bytes faulted resident, and the wall time the
 // synchronous fault-in loop cost.  This is the cold-start "weight realization"
-// the FLUX session pays at first forward -- measured, not guessed.
+// the FLUX session pays at first forward; measured, not guessed.
 static u64 METAL_ZC_WRAPS;
 static u64 METAL_ZC_FAULT_BYTES;
 static u64 METAL_ZC_FAULT_US;
@@ -368,9 +374,8 @@ static void metal_pso_cache_init(void);
 static int metal_init(void) {
   // Idempotent re-init: a prior metal_init already created the device,
   // queue, and loaded the metallib, and metal_shutdown deliberately kept
-  // them alive.  Skip the (disk) metallib reload -- just re-arm the
-  // per-session counters + PSO cache dir.  This makes TInit-per-episode
-  // cheap on Metal (issue #1, Metal follow-up).
+  // them alive.  Skip the disk metallib reload and re-arm the per-session
+  // counters and PSO cache dir so TInit-per-episode stays cheap on Metal.
   if (METAL_DEVICE != nil && METAL_QUEUE != nil && METAL_LIB != nil) {
     METAL_FREELIST_LEN = 0;
     METAL_BATCH_CMD    = nil;
@@ -448,10 +453,10 @@ static u64           AOT_METAL_HEAP_LEN = 0;
 // ("no buffer").  ARC owns each MTLBuffer via the strong reference
 // in METAL_BUFS[].  Refcounts are tracked separately so that
 // multiple TenDescs can share the same underlying buffer (view
-// aliasing) -- mirrors the CPU backend's CpuBuf table.
+// aliasing); mirrors the CPU backend's CpuBuf table.
 //
 // Apple Silicon's MTLResourceStorageModeShared lets the CPU access
-// buffer contents directly (no blit required) -- buf_read/write
+// buffer contents directly (no blit required); buf_read/write
 // just memcpy through `buffer.contents`.
 
 #define METAL_BUFS_CAP (1ULL << 16)
@@ -471,7 +476,7 @@ typedef struct {
   u8            jit_pinned;
   // borrowed: this MTLBuffer wraps host pages we do NOT own (a disk-mmap
   // safetensors weight wrapped via newBufferWithBytesNoCopy + deallocator:nil
-  // -- see thvm_metal_buf_wrap_external).  The underlying bytes belong to the
+  // see thvm_metal_buf_wrap_external).  The underlying bytes belong to the
   // CPU-side DiskMap mmap; freeing this slot must only drop the MTLBuffer's
   // ARC ref (which, with deallocator:nil, leaves the mmap pages untouched) and
   // must NEVER park the buffer on the recycle freelist (freelist_try_pop would
@@ -483,7 +488,7 @@ typedef struct {
   // MTLBuffer is wrapped over the page-aligned DiskMap base, so the weight's
   // first byte sits `minor` bytes in (minor = file byte_offset % PAGESIZE).
   // Every kernel input bind applies this via [enc setBuffer:buf offset:..],
-  // so the kernel's contiguous index 0 lands on the weight -- the codegen
+  // so the kernel's contiguous index 0 lands on the weight; the codegen
   // never sees the page-alignment padding.  0 for ordinary device buffers.
   u64           byte_offset;
   // host_base: the page-aligned host pointer a borrowed wrap covers (the
@@ -491,12 +496,12 @@ typedef struct {
   // DEDUP: a repeat wrap of the same mmap region returns the existing slot
   // (incref) instead of creating a second MTLBuffer over the same pages.
   // Without this, re-realizing a weight (eager forward, per-block replay)
-  // wires the same 7.75GB into the GPU page table again and again -- the
+  // wires the same 7.75GB into the GPU page table again and again; the
   // 100GB+ accumulation blowup.  NULL for ordinary device buffers.
   void         *host_base;
   // owns_data: 1 for a buffer this slot allocated (newBufferWithLength) and
   // must release; 0 for an arena VIEW (shares another slot's MTLBuffer at a
-  // byte_offset -- the arena slot owns it, the view must NOT nil .buf or it
+  // byte_offset; the arena slot owns it, the view must NOT nil .buf or it
   // drops the shared MTLBuffer out from under every sibling view).  Borrowed
   // wraps own their wrapper object (deallocator:nil leaves the mmap pages),
   // so they keep owns_data == 1.  Mirror of CudaBuf.owns_data
@@ -539,7 +544,7 @@ static void metal_record_memory_peak(void) {
   u64 retained = 0;
   for (u32 i = 1; i < METAL_BUFS_NEXT; i++) {
     if (METAL_BUFS[i].buf == nil) continue;
-    // A borrowed wrapper holds NO device-owned bytes -- it aliases host mmap
+    // A borrowed wrapper holds NO device-owned bytes; it aliases host mmap
     // pages already resident (and accounted) on the CPU side.  Counting it
     // toward the device live/retained footprint would double-count the
     // weight and falsely trip the THVM_MAX_LIVE_BYTES ceiling.
@@ -551,7 +556,7 @@ static void metal_record_memory_peak(void) {
   }
   // Backstop: abort rather than thrash the host if the total Metal
   // buffer footprint blows past the ceiling.  See thvm_live_byte_ceiling
-  // (src/thvm.h) -- a cold JIT capture pins its working set of kernel
+  // (src/thvm.h); a cold JIT capture pins its working set of kernel
   // outputs; the replay memory planner (jit_capture_pack_replay_temporaries)
   // recycles dead-lifetime intermediates AND drops their live-heap refs so the
   // resident set is bounded to the live working set, but a high-batch-size /
@@ -561,9 +566,9 @@ static void metal_record_memory_peak(void) {
     u64 ceiling = thvm_live_byte_ceiling();
     if (ceiling != 0 && retained > ceiling) {
       // Emergency reclaim before failing: free every recyclable (refcount==0)
-      // freelist buffer -- a cold JIT capture parks recyclable kernel outputs
+      // freelist buffer; a cold JIT capture parks recyclable kernel outputs
       // here, so freeing them may drop a large-ImageSize gen back under the
-      // ceiling -- then recompute retained.
+      // ceiling; then recompute retained.
       u32 fln = METAL_FREELIST_LEN;
       for (u32 fi = 0; fi < fln; fi++) {
         u32 bid = METAL_FREELIST[fi];
@@ -592,7 +597,7 @@ static void metal_record_memory_peak(void) {
       // Death census: aggregate the live set by buffer size so the culprit
       // class (weights vs a specific intermediate shape) is visible in the
       // abort log.  Top size-classes by total bytes; pinned split shows how
-      // much a JIT capture holds.  One-shot on the fatal path -- no env gate.
+      // much a JIT capture holds.  One-shot on the fatal path; no env gate.
       {
         enum { CENSUS_CAP = 64 };
         u64 sz[CENSUS_CAP]; u64 tot[CENSUS_CAP]; u32 cnt[CENSUS_CAP];
@@ -625,12 +630,12 @@ static void metal_record_memory_peak(void) {
       }
       // fp8-in-tile eligibility census: names how many fp8 matmuls kept the
       // cast lazy (in-tile, no transient) vs fell back to the transient, and
-      // WHY -- so a real-gen OOM shows whether the transients are the filler.
+      // WHY; so a real-gen OOM shows whether the transients are the filler.
       thvm_fp8_elig_dump();
       // Recoverable: when a LibraryLink entry has armed thvm_heap_exhaust_jmp,
       // longjmp back so it returns LIBRARY_FUNCTION_ERROR (the WolframKernel
       // survives); only a bare run (no setjmp armed) exit(1)s.  Inlined rather
-      // than calling thvm_fatal() -- that symbol is static to the core TU and
+      // than calling thvm_fatal(); that symbol is static to the core TU and
       // not visible to this separately-compiled Metal backend object; the jmp
       // hook + flag are extern globals, so they link.
       if (thvm_heap_exhaust_jmp != NULL) {
@@ -690,7 +695,7 @@ static int metal_buf_freelist_push_impl(u32 buf_id) {
   if (buf_id == 0 || buf_id >= METAL_BUFS_NEXT) return 0;
   if (METAL_BUFS[buf_id].jit_pinned) return 0;   // held by an active JIT capture
   if (METAL_BUFS[buf_id].borrowed)   return 0;   // wraps mmap pages we don't own
-  // Never recycle an arena VIEW (it owns no storage -- its .buf is the parent
+  // Never recycle an arena VIEW (it owns no storage; its .buf is the parent
   // arena's MTLBuffer at a byte_offset; a freelist pop would memset+rehand the
   // shared bytes as a fresh tensor) nor the arena allocation itself (sized to
   // one realize's working set, freed wholesale at end-of-realize; parking it
@@ -827,7 +832,7 @@ static u32 metal_buf_grab_slot(void) {
 
 // Non-static handle for the per-realize arena planner (materialize.c, a
 // separate TU): allocate a plain device buffer of `nbytes` and mark it as
-// the arena ALLOCATION -- skip_freelist so end-of-realize frees it wholesale
+// the arena ALLOCATION; skip_freelist so end-of-realize frees it wholesale
 // rather than parking a one-pass-sized slot for a later best-fit to snag.
 // Returns the buf_id (0 on failure).  Mirror of materialize.c's CUDA arena
 // branch (cuda_buf_alloc + CUDA_BUFS[id].skip_freelist = 1) and
@@ -849,7 +854,7 @@ u32 thvm_metal_buf_arena_alloc(u64 nbytes) {
 // its window of the shared buffer; Apple's hazard tracking serialises two
 // accesses that alias WITHIN one MTLBuffer, which is what makes ICB-replayed
 // buffer RECYCLES correct (a separate-MTLBuffer recycle is not ordered by the
-// per-command [cmd setBarrier] on Apple9 -- the whole reason for the arena).
+// per-command [cmd setBarrier] on Apple9; the whole reason for the arena).
 // Mirror: backend/cuda/buf_alloc.c:116-124 (cuda_buf_alloc_arena_view) and
 // tinygrad ops_metal.py:192 (_offset returns MetalBuffer(buf.buf, size,
 // offset)) + schedule/memory.py:59 (SLICE into the shared arena).
@@ -992,7 +997,7 @@ static void zc_parallel_touch(char const *base, u64 len, u64 page) {
 // (the weight starts `minor` bytes past the page-aligned base); it is stored
 // as the slot's byte_offset and applied at every kernel input bind so the
 // kernel's contiguous index 0 lands on the weight.  The returned slot is
-// flagged `borrowed` -- metal_buf_free only drops the MTLBuffer's ARC ref
+// flagged `borrowed`; metal_buf_free only drops the MTLBuffer's ARC ref
 // (deallocator:nil leaves the bytes alone) and the freelist never recycles it.
 //
 // Returns 0 on failure (no device, mis-aligned ptr, minor >= maplen, table
@@ -1061,8 +1066,8 @@ u32 thvm_metal_buf_wrap_external(void *page_base, u64 maplen, u64 minor,
   // handler that reads a lazy file-backed mmap from the SSD: a never-touched
   // (e.g. THVM_MMAP_NO_WILLNEED) page reads as ZERO on the GPU.  We must force
   // every page in before the GPU reads it.  This costs ~1x the weight's bytes
-  // of host residency -- unavoidable, since the GPU reads these very pages in
-  // unified memory -- but stays zero-copy: NO separate device buffer + NO host
+  // of host residency; unavoidable, since the GPU reads these very pages in
+  // unified memory; but stays zero-copy: NO separate device buffer + NO host
   // staging copy.  The pages can be dropped (MADV_DONTNEED) after last use.
   //
   // The dominant FLUX cold cost is THIS fault-in (608 weights, ~12.7 GB):
@@ -1071,7 +1076,7 @@ u32 thvm_metal_buf_wrap_external(void *page_base, u64 maplen, u64 minor,
   // (~570 MB/s = 22 s).  Issuing MADV_WILLNEED on JUST this weight's region
   // first kicks off the kernel's async readahead for the exact pages the touch
   // loop is about to read, pipelining the SSD reads (~1.7 GB/s = 7.6 s) WITHOUT
-  // the whole-file fault the file-level WILLNEED would cost -- RSS stays bounded
+  // the whole-file fault the file-level WILLNEED would cost; RSS stays bounded
   // to the wrapped weights.  madvise is a hint, so the touch loop still
   // guarantees residency before the GPU bind.
   //
@@ -1080,7 +1085,7 @@ u32 thvm_metal_buf_wrap_external(void *page_base, u64 maplen, u64 minor,
   // streamed the file in): a strided 1-byte-per-page walk of 12.7 GB still
   // costs ~3.8 s of pure RAM bandwidth + TLB churn for nothing.  mincore()
   // reports which pages are already resident, so we touch ONLY the non-resident
-  // ones -- a fully-prefetched/warm weight set faults in ~0 (just the mincore
+  // ones; a fully-prefetched/warm weight set faults in ~0 (just the mincore
   // scan), while a genuinely cold page still gets forced in.
   if (!loaded) {
     u64 t0 = cg_now_us();
@@ -1089,7 +1094,7 @@ u32 thvm_metal_buf_wrap_external(void *page_base, u64 maplen, u64 minor,
     // mincore FIRST: which pages are already resident (warm cache, e.g. after
     // the background TDiskPrefetchAsync streamed the file in)?  The
     // page-table-walking madvise(MADV_WILLNEED) is itself ~0.4 us/MB on macOS
-    // (5+ s over 12.7 GB) EVEN when every page is already resident -- pure
+    // (5+ s over 12.7 GB) EVEN when every page is already resident; pure
     // overhead on a prefetched weight set.  So issue it ONLY when mincore finds
     // a non-resident page, scoped to the whole region (it kicks the kernel's
     // async readahead for the genuinely-cold pages); the touch loop below then
@@ -1106,7 +1111,7 @@ u32 thvm_metal_buf_wrap_external(void *page_base, u64 maplen, u64 minor,
       if (missing != 0) {
         tMad = cg_now_us();
         // A large mostly-missing region (weights evicted between prefetch and
-        // fault-in): re-fault the WHOLE region with PARALLEL threads -- N
+        // fault-in): re-fault the WHOLE region with PARALLEL threads; N
         // concurrent fault streams hit ~full SSD bandwidth, vs the serial
         // madvise readahead's ~1.7 GB/s.  Re-touching the few resident pages
         // is cheap RAM bandwidth.  A sparse miss (a handful of pages) stays
@@ -1140,22 +1145,21 @@ u32 thvm_metal_buf_wrap_external(void *page_base, u64 maplen, u64 minor,
 
   // KILL-SAFE DEFAULT: copy the weight into a DRIVER-OWNED MTLBuffer instead
   // of zero-copy wrapping the process's mmap pages.  A SIGKILL of the process
-  // mid-GPU-work tears down its address space -- including these mmap pages --
-  // while committed command buffers still read them; the firmware then spins
-  // on faulting reads forever (Device Utilization pinned at 100%, no owning
-  // process, no watchdog recovery; only a sleep/wake cycle or reboot clears
-  // it -- the 2026-07-18 incident).  A driver-owned copy survives client death:
-  // the kernel driver retires the dead client's work against still-valid
-  // memory and the GPU goes idle.  Cost: one memcpy at load; RSS is a wash
-  // (the wrap path faulted the same pages resident anyway, and the source
-  // pages are MADV_DONTNEED'd right after the copy).  THVM_METAL_MMAP_WRAP=1
-  // (process env) restores the zero-copy wrap for workflows that stream
-  // weights through TDiskDropWeight re-wraps.
+  // mid-GPU-work tears down its address space (including these mmap pages)
+  // while committed command buffers still read them; the firmware can then
+  // spin on faulting reads at 100% GPU utilization without watchdog recovery.
+  // A driver-owned copy survives client death: the kernel driver retires the
+  // dead client's work against still-valid memory and the GPU goes idle.
+  // Cost: one memcpy at load; RSS is a wash (the wrap path faulted the same
+  // pages resident anyway, and the source pages are MADV_DONTNEED'd right
+  // after the copy).  THVM_METAL_MMAP_WRAP=1 (process env) restores the
+  // zero-copy wrap for workflows that stream weights through TDiskDropWeight
+  // re-wraps.
   u64 tWrap0 = cg_now_us();
   if (loaded) {
     // Read from the file above.
   } else if (wrap_optin) {
-    // Zero-copy wrap (id<MTLBuffer> -- `id` here is the Objective-C
+    // Zero-copy wrap (id<MTLBuffer>; `id` here is the Objective-C
     // generic-object keyword, so the slot index below is named `slot`, not
     // `id`).  deallocator:nil keeps these mmap pages owned by the CPU-side
     // DiskMap; ARC only owns the wrapper.
@@ -1184,7 +1188,7 @@ u32 thvm_metal_buf_wrap_external(void *page_base, u64 maplen, u64 minor,
   }
 
   // Reuse a vacated slot (buf == nil, refcount 0) before bumping NEXT, like
-  // metal_buf_alloc -- but NEVER the recycle freelist (those carry live
+  // metal_buf_alloc; but NEVER the recycle freelist (those carry live
   // device bytes; a borrowed wrapper must start from a clean slot).
   u32 slot = 0;
   for (u32 i = 1; i < METAL_BUFS_NEXT; i++) {
@@ -1224,7 +1228,7 @@ void thvm_metal_buf_freelist_push(u32 buf_id) {
 }
 
 // Public one-shot decref for a single-use transient (the fp8->bf16 cast a
-// matmul consumed this realize -- see materialize.c thvm_free_fp8_transients).
+// matmul consumed this realize; see materialize.c thvm_free_fp8_transients).
 // Drops one refcount; frees / freelists the slot at zero like any decref.
 void thvm_metal_buf_decref_one(u32 buf_id) {
   metal_buf_decref(buf_id);
@@ -1322,11 +1326,11 @@ static void metal_buf_free(u32 buf_id) {
   u32 parent = METAL_BUFS[buf_id].parent_buf_id;
   // Nilling .buf drops THIS slot's ARC strong ref to the MTLBuffer.  For an
   // owning slot (owns_data == 1) that is the last ref and ARC frees the
-  // MTLBuffer object -- for a borrowed wrapper (deallocator:nil) only the
+  // MTLBuffer object; for a borrowed wrapper (deallocator:nil) only the
   // wrapper, never the mmap pages; for a plain device buffer the bytes.  For
   // an arena VIEW (owns_data == 0) the parent slot still strongly references
   // the SAME shared MTLBuffer, so niling the view's copy of the pointer
-  // releases only the view's retain -- the allocation survives until the
+  // releases only the view's retain; the allocation survives until the
   // parent's own refcount hits zero (the chained decref below).  Mirror of
   // CudaBuf.owns_data (backend/cuda/buf_free.c:16) and tinygrad's
   // MetalBuffer(buf.buf, ...) sharing in ops_metal.py:192.
@@ -1369,7 +1373,7 @@ static void metal_buf_decref(u32 buf_id) {
   if (--METAL_BUFS[buf_id].refcount != 0) {
     // Online refcount-death recycling (THVM_JIT_STATIC_PACK): a jit_pinned
     // buffer whose refcount just fell to 1 has only the active capture's own
-    // retain left -- its last live TenDesc is gone, so no future record op can
+    // retain left; its last live TenDesc is gone, so no future record op can
     // read it.  Offer it to the capture-recycle pool for same-size reuse by a
     // later output; the hook re-checks the static-pack gate + retained-by-
     // active-slot + rewritten-by-a-recorded-dispatch before parking, and no-ops
@@ -1388,13 +1392,13 @@ static void metal_buf_decref(u32 buf_id) {
 // Capture-time mark-park sweep (called from thvm_realize's normal exit, after
 // mark_gc_preserve marked TRUE reachability and BEFORE jit_capture_mark_
 // preserved blankets every retained buffer): a jit_pinned buffer that is
-// still unpreserved is a dead captured intermediate -- unreachable from the
-// result, every WL-held wrapper, DEFS, and the heap TAG_TEN overlay -- by the
+// still unpreserved is a dead captured intermediate; unreachable from the
+// result, every WL-held wrapper, DEFS, and the heap TAG_TEN overlay; by the
 // same proof thvm_realize_fwd_reclaim uses to HARD-FREE such buffers when not
 // capturing.  Offer each to the capture-recycle release pool (an extern fn
 // pointer into the core TU; its guards re-check retained-by-active-slot and
 // rewritten-by-a-recorded-dispatch before parking).  The buffer is never
-// freed here -- the replay still rewrites it in place.
+// freed here; the replay still rewrites it in place.
 void thvm_metal_buf_park_unpreserved_pinned(void) {
   if (thvm_metal_caprelease_hook == NULL) return;
   for (u32 i = 1; i < METAL_BUFS_NEXT; i++) {
@@ -1454,7 +1458,7 @@ static int metal_buf_read(u32 buf_id, void *dst, u64 nbytes) {
 // command buffer via a blit fillBuffer.  Metal's automatic hazard tracking
 // (MTLHazardTrackingModeTracked, the default for newBufferWithLength) orders
 // this fill BEFORE the immediately-following compute dispatch that writes the
-// same buffer -- no host sync, no flush.  Used by the JIT replay loop to clear
+// same buffer; no host sync, no flush.  Used by the JIT replay loop to clear
 // a RECYCLED (replay_packed) output slot before its producer fires, so a
 // kernel that writes fewer elements than the slot holds (a partial / windowed
 // store) leaves zeros in the unwritten region rather than the prior occupant's
@@ -1544,7 +1548,7 @@ void thvm_metal_buf_get(u32 i, u64 *nbytes_out, u32 *refcount_out) {
 // Richer per-buffer dump for memory diagnostics: lets the WL bridge
 // classify non-borrowed footprint (activation pinning vs uploaded weight
 // copies that defeat ZEROCOPY borrowing) by buffer size + flags.  Slot
-// flags only (no tensor shape -- that lives in the heap's TAG_TEN, not the
+// flags only (no tensor shape; that lives in the heap's TAG_TEN, not the
 // MetalBuf); nbytes + borrowed already discriminate weight-shaped vs
 // activation-shaped allocations.
 void thvm_metal_buf_get_ex(u32 i, u64 *nbytes_out, u32 *refcount_out,
@@ -1590,7 +1594,7 @@ int thvm_metal_buf_is_preserved(u32 buf_id) {
 void metal_buf_jit_pin(u32 buf_id) {
   if (buf_id == 0 || buf_id >= METAL_BUFS_NEXT) return;
   // A pin request for an already-freed (nil) slot means a buffer a live
-  // capture still references was hard-freed out from under it -- the silent
+  // capture still references was hard-freed out from under it; the silent
   // no-op here is exactly how the FLUX weight ended up bound as a nil
   // MTLBuffer at replay.  The JIT finalize now keeps such a buffer's incref
   // through the recording->finalize boundary (jit_capture_release_retained_
@@ -1650,7 +1654,7 @@ void thvm_metal_buf_clear_preserved(u32 wm) {
 // the forward-only reclaim in thvm_realize: after mark_gc_preserve marks the
 // buffers reachable from the live root set (the realize result + WL's
 // EXTERN_PINNED_TERMS + DEFS), this reclaims buffers that survived an EARLIER
-// realize's watermark rollback but are now unreachable -- e.g. a per-layer
+// realize's watermark rollback but are now unreachable; e.g. a per-layer
 // eager weight upload that was momentarily WL-reachable (so preserved) during
 // its layer's realize, then dropped, leaving it stranded below every later
 // realize's watermark.  Returns the byte count freed.  The caller is
@@ -1669,7 +1673,7 @@ u64 thvm_metal_buf_free_unpreserved_all(void) {
     // still reference the slot; freeing it would alias on reuse (see
     // thvm_metal_buf_pool_rollback_with_preserve).  The mark pass also can't
     // see the wrap's CPU-side mmap as a device root, so a borrowed buf is
-    // ALWAYS unpreserved here -- skip it explicitly.
+    // ALWAYS unpreserved here; skip it explicitly.
     if (METAL_BUFS[i].borrowed) continue;
     freed += METAL_BUFS[i].nbytes;
     if (!metal_buf_freelist_push_impl(i)) {
@@ -1747,19 +1751,18 @@ static void metal_shutdown(void) {
   metal_dispatch_flush();
   // JIT counters: opt-in dump on shutdown so bench scripts can see
   // how much of a run's wall time was spent in MTLLibrary compiles
-  // vs cache hits.  Read-only -- counters are reset by
+  // vs cache hits.  Read-only; counters are reset by
   // metal_init below.
   if (getenv("THVM_METAL_JIT_STATS")) {
     fprintf(stderr,
-            "thvm: metal_jit stats -- hits=%llu misses=%llu bypass=%llu compile_us=%llu\n",
+            "thvm: metal_jit stats -- hits=%llu misses=%llu compile_us=%llu\n",
             (unsigned long long)METAL_JIT_BUILD_HITS,
             (unsigned long long)METAL_JIT_BUILD_MISSES,
-            (unsigned long long)METAL_JIT_BUILD_BYPASS,
             (unsigned long long)METAL_JIT_BUILD_COMPILE_US);
   }
   // Persistent PSO cache stats: separate env-var so bench scripts can
   // opt in to disk I/O reporting without the verbose JIT stats above.
-  // Format must stay stable -- bench drivers grep for the
+  // Format must stay stable; bench drivers grep for the
   // "metal_pso_cache stats" prefix.
   if (getenv("THVM_METAL_PSO_CACHE_STATS")) {
     fprintf(stderr,
@@ -1775,10 +1778,9 @@ static void metal_shutdown(void) {
             (unsigned long long)METAL_LIB_CACHE_BYTES_R,
             (unsigned long long)METAL_LIB_CACHE_BYTES_W);
     fprintf(stderr,
-            "thvm: metal_jit_build stats -- hits=%llu misses=%llu bypass=%llu compile_ms=%llu\n",
+            "thvm: metal_jit_build stats -- hits=%llu misses=%llu compile_ms=%llu\n",
             (unsigned long long)METAL_JIT_BUILD_HITS,
             (unsigned long long)METAL_JIT_BUILD_MISSES,
-            (unsigned long long)METAL_JIT_BUILD_BYPASS,
             (unsigned long long)(METAL_JIT_BUILD_COMPILE_US / 1000));
     fprintf(stderr,
             "thvm: metal_zerocopy stats -- wraps=%llu fault_MB=%llu fault_ms=%llu\n",
@@ -1818,7 +1820,7 @@ static void metal_shutdown(void) {
   METAL_BUFS_NEXT = 1;
   // Drop every cached PSO.  The preserved MTLLibrary stays valid, so
   // these would survive too, but a fresh session rebuilds them lazily
-  // from the live lib on first dispatch (cheap, in-memory -- no disk
+  // from the live lib on first dispatch (cheap, in-memory; no disk
   // reload) and clearing keeps teardown state simple.  The metal_jit
   // PSO cache is reset just below.
   for (u32 op = 0; op < UOP_COUNT; op++)
@@ -1834,20 +1836,18 @@ static void metal_shutdown(void) {
   // Phase 7 iter BB: drop the cached AOT book_heap MTLBuffer wrapper
   // before the host frees the underlying book_heap pages on
   // thvm_free.  The cached buffer's MTLBuffer object outlives the
-  // backing memory otherwise -- harmless under ARC's lazy release
+  // backing memory otherwise; harmless under ARC's lazy release
   // unless someone reuses it post-shutdown.
   AOT_METAL_HEAP_BUF = nil;
   AOT_METAL_HEAP_PTR = NULL;
   AOT_METAL_HEAP_LEN = 0;
   // Deliberately keep METAL_DEVICE / METAL_QUEUE / METAL_LIB alive across
   // teardown.  The device is a process singleton and the metallib is an
-  // immutable on-disk blob, so reloading them on every TInit (the only
-  // mid-session reclaim path on Metal before TReset[] worked) re-ran
-  // newLibraryWithURL from disk once per episode (issue #1, Metal
-  // follow-up).  metal_init
-  // reuses them when already loaded; only the per-session buffer table,
-  // PSO/jit caches, and the AOT book-heap wrapper (nil'd above, since the
-  // book pages are remapped) are torn down here.
+  // immutable on-disk blob, so keeping them loaded avoids re-running
+  // newLibraryWithURL from disk on every TInit.  metal_init reuses them
+  // when already loaded; only the per-session buffer table, PSO/jit caches,
+  // and the AOT book-heap wrapper (nil'd above, since the book pages are
+  // remapped) are torn down here.
 }
 
 // === metal_jit: fused-program shaders ==================================
@@ -1855,25 +1855,20 @@ static void metal_shutdown(void) {
 // PSO cache shared by metal_tile_jit_build (UOp-DAG renderer path).
 // Compiles render_uop output to an MTLLibrary at first dispatch and
 // caches the resulting MTLComputePipelineState by program hash.
-// Open-addressing cache layout matches src/backend/cpu/jit.c.
 //
 // Cache miss: cg_emit_tile_metal -> [MTLDevice newLibraryWithSource:
 //   options:error:] -> [lib newFunctionWithName:@"k"] ->
-//   [device newComputePipelineStateWithFunction:].  The PSO lives in
-//   METAL_JIT_PSOS (ARC strong) so it survives the cache slot's
-//   weak-style id<MTLComputePipelineState> reference.
+//   [device newComputePipelineStateWithFunction:].  METAL_JIT_PSOS holds
+//   every PSO until shutdown, as tinygrad's compiled programs do: an
+//   indirect command buffer (metal_graph_build) does not retain the PSOs of
+//   its commands, and a later PSO takes the place of a freed one.
 //
 // Buffer-binding convention (matches render_uop's prologue):
 //   buffer(0)              : output (device float *)
 //   buffer(1..1+n_in-1)    : inputs (device const float *)
 // Dispatch shape comes from cg_tile_metal_dispatch_shape.
 
-#define METAL_JIT_CACHE_CAP 256
-typedef struct {
-  u64 key;   // 0 = empty
-} MetalJitSlot;
-static MetalJitSlot                METAL_JIT_CACHE[METAL_JIT_CACHE_CAP];
-static id<MTLComputePipelineState> METAL_JIT_PSOS [METAL_JIT_CACHE_CAP];
+static NSMutableDictionary<NSNumber *, id<MTLComputePipelineState>> *METAL_JIT_PSOS;
 
 // Per-process counters for the JIT pipeline.  Storage forward-declared
 // near metal_init; metal_tile_jit_build (UOp-DAG renderer path) bumps
@@ -1881,7 +1876,6 @@ static id<MTLComputePipelineState> METAL_JIT_PSOS [METAL_JIT_CACHE_CAP];
 fn void thvm_metal_jit_counters_reset(void) {
   METAL_JIT_BUILD_HITS        = 0;
   METAL_JIT_BUILD_MISSES      = 0;
-  METAL_JIT_BUILD_BYPASS      = 0;
   METAL_JIT_BUILD_COMPILE_US  = 0;
   METAL_JIT_BUILD_DISK_HITS   = 0;
   METAL_JIT_BUILD_DISK_MISSES = 0;
@@ -1896,10 +1890,14 @@ fn void thvm_metal_jit_counters_reset(void) {
 // Forward-declared as metal_jit_cache_reset_impl above; called from
 // metal_shutdown so the next metal_init starts with a clean slate.
 static void metal_jit_cache_reset_impl(void) {
-  for (u32 i = 0; i < METAL_JIT_CACHE_CAP; i++) {
-    METAL_JIT_CACHE[i].key = 0;
-    METAL_JIT_PSOS [i]     = nil;
+  METAL_JIT_PSOS = nil;
+}
+
+static void metal_jit_cache_put(u64 key, id<MTLComputePipelineState> pso) {
+  if (METAL_JIT_PSOS == nil) {
+    METAL_JIT_PSOS = [NSMutableDictionary dictionary];
   }
+  METAL_JIT_PSOS[@(key)] = pso;
 }
 
 // === Persistent on-disk PSO cache =====================================
@@ -1921,9 +1919,9 @@ static void metal_jit_cache_reset_impl(void) {
 // during normal use.
 //
 // Env vars:
-//   THVM_METAL_PSO_CACHE=0           -- disable entirely
-//   THVM_METAL_PSO_CACHE_DIR=<path>  -- override default dir
-//   THVM_METAL_PSO_CACHE_STATS=1     -- dump counters on shutdown
+//   THVM_METAL_PSO_CACHE=0          ; disable entirely
+//   THVM_METAL_PSO_CACHE_DIR=<path> ; override default dir
+//   THVM_METAL_PSO_CACHE_STATS=1    ; dump counters on shutdown
 //
 // Apple-API gotcha: MTLBinaryArchive caches the AIR->GPU backend
 // compile, not MSL->AIR.  We still call newLibraryWithSource: +
@@ -2046,7 +2044,7 @@ static int metal_pso_cache_path(u64 key, char *out, size_t cap) {
 // MTLPipelineOptionFailOnBinaryArchiveMiss so a miss inside the
 // archive falls through to fresh compile.  On any failure (no file,
 // corrupt, function-name mismatch), returns nil and the caller falls
-// through to the fresh-build path -- which will also rewrite the
+// through to the fresh-build path; which will also rewrite the
 // corrupt entry.
 //
 // `mtlFn` must already be constructed from the freshly-compiled
@@ -2060,7 +2058,7 @@ metal_pso_cache_try_load(u64 key,
   char path[METAL_PSO_CACHE_PATH_MAX];
   if (metal_pso_cache_path(key, path, sizeof(path)) != 0) return nil;
   struct stat st;
-  if (stat(path, &st) != 0) return nil;  // miss -- silent
+  if (stat(path, &st) != 0) return nil;  // miss; silent
   if (!S_ISREG(st.st_mode) || st.st_size <= 0) return nil;
 
   NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
@@ -2093,7 +2091,7 @@ metal_pso_cache_try_load(u64 key,
   [desc setBinaryArchives:nil];
   if (pso == nil) {
     // Archive opened but doesn't contain a matching pipeline.  Treat
-    // as a miss -- the fresh-build path will rebuild and overwrite.
+    // as a miss; the fresh-build path will rebuild and overwrite.
     return nil;
   }
   METAL_JIT_BUILD_DISK_BYTES_R += (u64)st.st_size;
@@ -2115,7 +2113,7 @@ static void metal_pso_cache_store(u64 key,
   struct stat existing;
   if (stat(path, &existing) == 0 && S_ISREG(existing.st_mode)
       && existing.st_size > 0) {
-    // Still bump the byte counter? No -- caller already counted on
+    // Still bump the byte counter? No; caller already counted on
     // read.  Bail.
     return;
   }
@@ -2178,23 +2176,10 @@ u64 thvm_metal_jit_compile_us(void)         { return METAL_JIT_BUILD_COMPILE_US;
 // Drop just the in-memory PSO cache (simulating a fresh process for
 // the test); leaves on-disk files intact.  Public so test code can
 // drive a synthetic warm-restart without metal_shutdown nilling the
-// device.
+// device.  The graphs go too: their commands name those PSOs.
 void thvm_metal_jit_drop_in_memory_psos(void) {
+  metal_graph_cache_reset_impl();
   metal_jit_cache_reset_impl();
-}
-
-// Open-addressing probe: returns the slot the key lives in, or the
-// first empty slot the key could be installed into.  NULL only on
-// table-full (which we treat as cache-bypass below).
-static u32 metal_jit_lookup_idx(u64 key) {
-  u32 h = (u32)(key ^ (key >> 32));
-  h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
-  for (u32 probe = 0; probe < METAL_JIT_CACHE_CAP; probe++) {
-    u32 i = (h + probe) & (METAL_JIT_CACHE_CAP - 1);
-    if (METAL_JIT_CACHE[i].key == key) return i;
-    if (METAL_JIT_CACHE[i].key == 0)   return i;
-  }
-  return (u32)-1;
 }
 
 static u32 metal_tendesc_strided_index(TenDesc const *t, u32 flat_idx);
@@ -2347,7 +2332,7 @@ static int metal_gather_strided(u32 dst_buf_id, u32 src_buf_id,
   if (numel == 0) return -1;
 
   // Collect the chain in apply order: public view, then prior_views[nviews-1..0]
-  // -- exactly metal_tendesc_strided_index's composition order.
+  // exactly metal_tendesc_strided_index's composition order.
   View const *chain[GATHER_MAX_VIEWS + 1];
   u32 nchain = 0;
   chain[nchain++] = &d->view;
@@ -2454,7 +2439,7 @@ static int metal_gather_encode_on(id<MTLComputeCommandEncoder> enc,
 
 // Compute-shader zero fill for the serial replay: zeroes a recycled slot's
 // [byte_offset, nbytes) window on the SAME serial encoder (a blit fill would
-// force an encoder switch per zero -- the DSV2 capture zeroes ~half its
+// force an encoder switch per zero; the DSV2 capture zeroes ~half its
 // outputs).  One thread clears 256 bytes through 32-bit stores; the bytes left
 // over, and a window at an offset that is not a multiple of 4, go one byte per
 // thread.  PSOs compiled once via the shared source cache.
@@ -2520,7 +2505,7 @@ static u64 metal_tile_jit_hash(KernelEntry const *ke) {
   // numel comes through setBytes:; the kernel's input_numels[] /
   // output_numel CHANGE per BS but the MSL string does not.  We must
   // therefore exclude those numels from the hash whenever the kernel
-  // is symbolic-shape -- otherwise BS=4 and BS=32 hash to different
+  // is symbolic-shape; otherwise BS=4 and BS=32 hash to different
   // slots and we re-compile for every BS.
   //
   // Input/output numels are excluded for symbolic kernels (below) for
@@ -2540,7 +2525,7 @@ static u64 metal_tile_jit_hash(KernelEntry const *ke) {
   // under relocation: two structurally-identical kernels hash equal
   // (they SHOULD share a PSO); two distinct kernels hash distinct
   // (covering op codes, const bits, dtypes, shapes, axis types, applied
-  // opts, transpose flags, child structure -- recursively).
+  // opts, transpose flags, child structure; recursively).
   if (ke->cached_lift.store_root != 0) {
     u64 content = uop_dag_content_hash(ke->cached_lift.store_root);
     h ^= content; h *= 0x100000001b3ULL;
@@ -2582,7 +2567,7 @@ static u64 metal_tile_jit_hash(KernelEntry const *ke) {
 // private MTLCodeGenService compiles MSL -> a .metallib byte blob in-process,
 // which we disk-cache and reload via [MTLDevice newLibraryWithData:].  That
 // skips the MSL->AIR frontend that [MTLDevice newLibraryWithSource:] re-runs
-// on every cold start -- ~1.5s per tile kernel, ~100s total for FLUX's 70
+// on every cold start; ~1.5s per tile kernel, ~100s total for FLUX's 70
 // distinct matmul/attention shaders.  newLibraryWithSource: stays as the
 // fallback when the service or cache dir is unavailable.
 //
@@ -2616,7 +2601,7 @@ static int            METAL_CGS_READY = -1;    // -1 unprobed, 0 unavailable, 1 
 // `READY == 1` FALSE -> skipped the disk cache -> newLibraryWithSource fallback
 // -> NEVER persisted the .metallib.  At gen scale (50-100 DiT kernels compiled
 // in one parallel cold pass) almost every kernel raced during init and never
-// landed on disk, so EVERY run recompiled via MTLCompiler (~2-3 min) -- the
+// landed on disk, so EVERY run recompiled via MTLCompiler (~2-3 min); the
 // capture timeout.  pthread_once makes every concurrent caller BLOCK until the
 // single init completes, then all observe the FINAL READY (0 or 1).
 static pthread_once_t METAL_CGS_ONCE = PTHREAD_ONCE_INIT;
@@ -2629,17 +2614,17 @@ static void metal_cgs_init_once(void) {
   MtlCgsBuildFn  build  = (MtlCgsBuildFn)dlsym(RTLD_DEFAULT, "MTLCodeGenServiceBuildRequest");
   if (create == NULL || build == NULL) {
     // RTLD_LOCAL (NOT RTLD_GLOBAL): MTLCompiler.framework bundles its OWN copy
-    // of LLVM.  RTLD_GLOBAL promotes that LLVM's symbols -- including its
-    // `llvm::cl` CommandLine static registrations (the `-h`/`-help` option) --
+    // of LLVM.  RTLD_GLOBAL promotes that LLVM's symbols; including its
+    // `llvm::cl` CommandLine static registrations (the `-h`/`-help` option);
     // into the global namespace, where they collide with the LLVM the host
     // process already links (the WolframKernel's own LLVM), aborting mid-run
     // with `CommandLine Error: Option 'h' registered more than once!` on the
     // next LLVM static-init.  We only need the MTLCodeGenService* symbols, and
     // `dlsym(h, ...)` resolves them on the returned HANDLE regardless of
-    // GLOBAL/LOCAL -- GLOBAL only controls whether OTHER libraries see these
+    // GLOBAL/LOCAL; GLOBAL only controls whether OTHER libraries see these
     // symbols, which we never want.  Keeping the framework's LLVM private to
     // this handle prevents the double-registration.  (When the symbols are
-    // already reachable via RTLD_DEFAULT -- Metal pre-loaded MTLCompiler -- this
+    // already reachable via RTLD_DEFAULT (Metal pre-loaded MTLCompiler) this
     // branch never runs, which is why the crash only surfaces on hosts where
     // the lazy dlopen actually fires.)
     void *h = dlopen("/System/Library/PrivateFrameworks/MTLCompiler.framework/MTLCompiler",
@@ -2800,7 +2785,7 @@ static id<MTLComputePipelineState> metal_tile_jit_build(KernelEntry const *ke,
   char *src = cg_emit_tile_metal(ke);
   if (src == NULL) return nil;
   // THVM_DUMP_TILE_JIT_SRC=2 (or "all"): dump the generated MSL for
-  // every tile-jit'd kernel up front, tagged with kid -- lets you see
+  // every tile-jit'd kernel up front, tagged with kid; lets you see
   // whether conv matmuls picked the simdgroup_matrix template or fell
   // back to the scalar accumulator.  THVM_DUMP_TILE_JIT_SRC=1 dumps
   // only on compile failure (below).
@@ -2815,7 +2800,7 @@ static id<MTLComputePipelineState> metal_tile_jit_build(KernelEntry const *ke,
   NSError *err = nil;
   // The library comes from the on-disk .metallib cache (newLibraryWithData:)
   // when warm, else a fresh MTLCodeGenService / newLibraryWithSource: compile.
-  // metal_lib_for_src pins MSL 3.1 (the `bfloat` floor -- macOS 14+; tinygrad
+  // metal_lib_for_src pins MSL 3.1 (the `bfloat` floor; macOS 14+; tinygrad
   // ops_metal.py:88) for both the service params and the source fallback.
   int lib_via_data = 0;
   id<MTLLibrary> lib = metal_lib_for_src(src, &err, &lib_via_data);
@@ -2845,7 +2830,7 @@ static id<MTLComputePipelineState> metal_tile_jit_build(KernelEntry const *ke,
   // that case fall through to the fresh-build path below.  Skip the
   // archive entirely when the library came from newLibraryWithData
   // (the .metallib cache): those functions don't key-match a
-  // source-built archive, so the lookup just misses + churns disk --
+  // source-built archive, so the lookup just misses + churns disk;
   // a fresh newComputePipelineState is the same cost (measured).
   int try_archive = !lib_via_data;
   id<MTLComputePipelineState> pso =
@@ -2869,21 +2854,15 @@ static id<MTLComputePipelineState> metal_tile_jit_build(KernelEntry const *ke,
       return nil;
     }
     // Capture the freshly-built PSO into the on-disk archive for
-    // future warm restarts.  Non-fatal on failure -- the in-memory
+    // future warm restarts.  Non-fatal on failure; the in-memory
     // PSO above is still usable for this process.  Only meaningful for
     // source-compiled libs (see try_archive above).
     if (try_archive) metal_pso_cache_store(key, desc);
   }
   (void)from_disk;
   METAL_JIT_BUILD_COMPILE_US += cg_now_us() - t0;
-  u32 idx = metal_jit_lookup_idx(key);
-  if (idx != (u32)-1) {
-    METAL_JIT_CACHE[idx].key = key;
-    METAL_JIT_PSOS [idx]     = pso;
-    METAL_JIT_BUILD_MISSES++;
-  } else {
-    METAL_JIT_BUILD_BYPASS++;
-  }
+  metal_jit_cache_put(key, pso);
+  METAL_JIT_BUILD_MISSES++;
   return pso;
 }
 
@@ -3011,10 +2990,10 @@ static int metal_tile_jit_encode(KernelEntry *ke,
 
 static id<MTLComputePipelineState> metal_tile_jit_pipeline(KernelEntry *ke) {
   u64 key = metal_tile_jit_hash(ke);
-  u32 idx = metal_jit_lookup_idx(key);
-  if (idx != (u32)-1 && METAL_JIT_CACHE[idx].key == key) {
+  id<MTLComputePipelineState> pso = METAL_JIT_PSOS[@(key)];
+  if (pso != nil) {
     METAL_JIT_BUILD_HITS++;
-    return METAL_JIT_PSOS[idx];
+    return pso;
   }
   return metal_tile_jit_build(ke, key);
 }
@@ -3033,13 +3012,12 @@ static id<MTLComputePipelineState> metal_tile_jit_pipeline(KernelEntry *ke) {
 // This mirrors cpu_jit_precompile_range (src/backend/cpu/jit.c): at realize
 // (and JIT-capture finalize), collect every Metal-routed tile kernel in the
 // emitted range whose PSO isn't already cached, render its MSL serially (the
-// renderer hash-conses into the shared heap -- NOT thread-safe), dedup by the
+// renderer hash-conses into the shared heap; NOT thread-safe), dedup by the
 // existing metal_tile_jit_hash, then compile the deduped set CONCURRENTLY via
 // dispatch_apply.  newLibraryWithSource: / MTLCodeGenService / newComputePipe-
 // lineStateWithFunction: are all thread-safe and run off the GPU command
 // stream, so N shaders compile in one ncores-wide pass.  The PSOs are then
-// installed serially into METAL_JIT_CACHE (open-addressing table -- single
-// writer), so the subsequent serial dispatch loop is all cache hits.
+// installed serially into METAL_JIT_PSOS (single writer), so the subsequent serial dispatch loop is all cache hits.
 //
 // Idempotent + hash-keyed: re-calling with the growing kernel range each
 // realize iteration only ever compiles not-yet-cached shaders, and the
@@ -3056,8 +3034,8 @@ typedef struct {
 
 // Build the MTLLibrary + MTLComputePipelineState for one job's already-
 // rendered MSL.  This is metal_tile_jit_build's compile half, factored out so
-// it can run on a worker thread WITHOUT touching the shared METAL_JIT_CACHE
-// table (the caller installs serially).  Thread-safe: each Metal compile API
+// it can run on a worker thread WITHOUT touching the shared METAL_JIT_PSOS
+// (the caller installs serially).  Thread-safe: each Metal compile API
 // is independent + the disk caches are per-key files (atomic tmp+rename).
 static id<MTLComputePipelineState>
 metal_precompile_build_one(u64 key, char const *src) {
@@ -3096,7 +3074,7 @@ void thvm_metal_precompile_range(u32 kid_lo, u32 kid_hi) {
   }
   // When parallel is disabled we normally do nothing (the lazy per-dispatch
   // serial compile handles every kernel).  BUT with the DBG timer on we still
-  // run -- driving the SAME compiles serially in a timed loop -- so the
+  // run (driving the SAME compiles serially in a timed loop) so the
   // serial-vs-parallel pool wall is an in-process, apples-to-apples
   // measurement.  The work is idempotent (it just pre-populates the PSO cache
   // the lazy path would build anyway), so this is measurement-only, not a
@@ -3124,25 +3102,24 @@ void thvm_metal_precompile_range(u32 kid_lo, u32 kid_hi) {
     // Only kernels that will dispatch on the Metal backend.
     if (ke->output_tid == 0 || ke->output_tid >= TENS_NEXT) continue;
     if (TENS[ke->output_tid].backend != &METAL_BACKEND) continue;
-    // Must be tile-eligible -- the only Metal path that goes through the
+    // Must be tile-eligible; the only Metal path that goes through the
     // newLibraryWithSource: JIT compile (MPS / DAG-encoder paths don't).
     u32 tg = 0, tt = 0;
     if (!cg_tile_metal_dispatch_shape(ke, &tg, &tt)) continue;
 
     // Apply the SAME first-fire opt decision the dispatch path applies so the
-    // rendered source -- and its hash -- match what metal_tile_jit_pipeline
+    // rendered source (and its hash) match what metal_tile_jit_pipeline
     // will look up.  Idempotent (hand_coded_done guard).  Returns 0 for
     // autotune kernels (store_root rewritten at fire time AFTER hand_opts, so a
-    // pre-rendered hash wouldn't match) -- leave those to the lazy compile.
+    // pre-rendered hash wouldn't match); leave those to the lazy compile.
     if (!thvm_kernel_apply_first_fire_opts(ke)) continue;
 
     u64 key = metal_tile_jit_hash(ke);
     // Already resolved in the in-memory PSO cache?  Skip.
-    u32 idx = metal_jit_lookup_idx(key);
-    if (idx != (u32)-1 && METAL_JIT_CACHE[idx].key == key) continue;
+    if (METAL_JIT_PSOS[@(key)] != nil) continue;
 
     // De-dup the batch by hash (two structurally-identical kernels share a
-    // PSO -- compile once).
+    // PSO; compile once).
     int dup = 0;
     for (u32 i = 0; i < njobs; i++) if (jobs[i].key == key) { dup = 1; break; }
     if (dup) continue;
@@ -3185,11 +3162,7 @@ void thvm_metal_precompile_range(u32 kid_lo, u32 kid_hi) {
     free(jobs[i].src);
     jobs[i].src = NULL;
     if (jobs[i].pso == nil) continue;
-    u32 idx = metal_jit_lookup_idx(jobs[i].key);
-    if (idx == (u32)-1) continue;     // table full -- lazy path handles it
-    if (METAL_JIT_CACHE[idx].key == jobs[i].key) continue;  // raced -> already in
-    METAL_JIT_CACHE[idx].key = jobs[i].key;
-    METAL_JIT_PSOS [idx]     = jobs[i].pso;
+    metal_jit_cache_put(jobs[i].key, jobs[i].pso);
     installed++;
   }
 
@@ -3208,7 +3181,7 @@ static u64 METAL_GRAPH_KEYS[METAL_GRAPH_CACHE_CAP];
 static id<MTLIndirectCommandBuffer> METAL_GRAPH_ICBS[METAL_GRAPH_CACHE_CAP];
 static id<MTLBuffer> METAL_GRAPH_CFG_BUFS[METAL_GRAPH_CACHE_CAP];
 
-// ICB cache hit/miss tally (THVM_ICB_STATS=1) -- a cache MISS rebuilds the
+// ICB cache hit/miss tally (THVM_ICB_STATS=1); a cache MISS rebuilds the
 // whole indirect command buffer (the slow warm path); a HIT replays the
 // pre-baked one.  Profiling whether the FLUX warm replays hit or rebuild.
 static u64 G_ICB_HITS = 0, G_ICB_MISSES = 0;
@@ -3447,8 +3420,8 @@ static id<MTLIndirectCommandBuffer> metal_graph_build(
     int needs_cfg = 0;
     if (!cg_tile_metal_dispatch_shape(ke, &groups_x, &threads_x)) return nil;
     // The ICB indirect-command API has no setBytes: equivalent, so a kernel
-    // that needs per-dispatch kvar (symbolic-dim) scalars -- which the per-op
-    // tile path binds via setBytes (metal_tile_jit_encode) -- cannot be encoded
+    // that needs per-dispatch kvar (symbolic-dim) scalars; which the per-op
+    // tile path binds via setBytes (metal_tile_jit_encode); cannot be encoded
     // here.  Decline the whole graph; the per-op replay binds them correctly.
     {
       u32 kv_used[KVAR_USED_CAP];
@@ -3586,10 +3559,10 @@ int thvm_metal_jit_replay_run(u32 slot, u32 start_op,
   // single batched ICB execution with N per-op encoder dispatches; each
   // cmd buffer commits + waits, then we read cmd.GPUEndTime -
   // cmd.GPUStartTime for true per-kernel GPU time.  Costs ~5-10x more
-  // dispatch overhead than the batched path -- only for profile runs.
+  // dispatch overhead than the batched path; only for profile runs.
   // Without this, the batched fallback below records the same averaged
   // wall value (elapsed/n_ops) for every kernel and leaves gpu_us at
-  // zero -- both misleading for per-kernel rankings.  Here wall time is
+  // zero; both misleading for per-kernel rankings.  Here wall time is
   // the real per-op encode+execute span and gpu_us the true GPU span.
   if (metal_perop_enabled()) {
     for (u32 i = 0; i < n_ops; i++) {
@@ -3738,14 +3711,14 @@ static int metal_kernel_has_applied_opt(struct KernelEntry const *ke, u8 op) {
 
 // === DAG-side per-op encoder ========================================
 //
-// Walks ke->cached_lift.store_root (a UOP_STORE produced by
-// kernel_lift_to_uop) and emits one MTLComputeCommandEncoder per
-// UOp tree node so Metal hazard-tracks reads/writes across encoders.
+// Walks ke->cached_lift.store_root (a UOP_STORE) and emits one
+// MTLComputeCommandEncoder per UOp tree node so Metal hazard-tracks
+// reads/writes across encoders.
 // Fires when the lift succeeded (cached_lift.store_root != 0) AND
 // metal_tile_jit_encode declined.
 //
-// metal_pipeline_for(opcode, dtype) -- the table that resolves a
-// (UOP_*, dtype) pair to an MTLComputePipelineState -- handles the
+// metal_pipeline_for(opcode, dtype); the table that resolves a
+// (UOP_*, dtype) pair to an MTLComputePipelineState; handles the
 // shader lookup.
 
 #define DAG_ENCODE_MAX_VISITED 256u
@@ -3890,7 +3863,7 @@ static u32 dag_enc_value(DagEncCtx *c, Term v, u32 dst_buf_id) {
     if (cached != 0) return cached;
   }
   if (op == UOP_INDEX_E) {
-    // INDEX_E(buf, addr) -- in lifted multi-output kernels the buffer
+    // INDEX_E(buf, addr); in lifted multi-output kernels the buffer
     // is always an input UOP_BUFFER (instance >= 1) and addr is the
     // single full-numel UOP_RANGE.  Resolve to the input slot's
     // effective Metal buf id directly; no shader call needed.
@@ -3907,7 +3880,7 @@ static u32 dag_enc_value(DagEncCtx *c, Term v, u32 dst_buf_id) {
     if (dst_buf_id != 0) {
       // STORE wants its value in dst_buf_id but the value is an input
       // load.  Encode as a "binary ADD with a zero CONST" or
-      // equivalent shader call -- but multi-output kernels don't emit
+      // equivalent shader call; but multi-output kernels don't emit
       // a STORE whose value is a bare INDEX_E (that's a trivial copy;
       // the splice planner doesn't generate them).  Bail to legacy
       // for safety.
@@ -3953,7 +3926,7 @@ static u32 dag_enc_value(DagEncCtx *c, Term v, u32 dst_buf_id) {
     return bid;
   }
   // Unsupported op (REDUCE, movement, CAST, IWHERE, etc.).  The lift's
-  // multi-output path doesn't generate these -- bail to legacy for
+  // multi-output path doesn't generate these; bail to legacy for
   // any future widening.
   return 0;
 }
@@ -4016,7 +3989,7 @@ static int dag_enc_emit_node(DagEncCtx *c, Term node, u32 primary_out_buf_id) {
 
 // Public entry point: encode the lifted DAG.  Returns 1 on success
 // (caller submits the command buffer + cleans up); 0 if the encoder
-// declined (unsupported op shape, alloc failure, etc.) -- callers
+// declined (unsupported op shape, alloc failure, etc.); callers
 // have no further fallback and must surface the failure.  Releases
 // its own intermediate buffer allocations on either path.
 //
@@ -4040,7 +4013,7 @@ static int dag_metal_encode_kernel(KernelEntry *ke,
   if (ctx.dtype != DT_FP32 && ctx.dtype != DT_INT32) return 0;
   int ok = dag_enc_emit_node(&ctx, root, out_buf_id);
   // Release our intermediates regardless of outcome.  When ok==0 the
-  // caller will fall back to the legacy encoder -- that path doesn't
+  // caller will fall back to the legacy encoder; that path doesn't
   // touch our partial dispatches (Metal command buffers stay in build
   // mode until commit; nothing executed yet) so dropping the buffers
   // here keeps the leak count flat.
@@ -4055,24 +4028,24 @@ static int dag_metal_encode_kernel(KernelEntry *ke,
 // Mirrors the CPU backend's cblas dispatch (backend/cpu/blas.c): the same
 // uop_dag_classify_matmul_shape classifier recovers (M, N, K, a/b slot,
 // ldA/ldB, transA/transB), then we hand the operands to Apple's vendor
-// GEMM -- here MPSMatrixMultiplication instead of cblas_sgemm.  The custom
+// GEMM; here MPSMatrixMultiplication instead of cblas_sgemm.  The custom
 // simdgroup_matrix tiled kernel tops out ~6 TFLOP/s on the FLUX projection
 // shapes; MPS hits ~11-13 TFLOP/s (~2x), which is what drops the single-
 // block projections enough for the 4-step FLUX sampler to clear 3 s warm.
 //
 // dtype: FLUX activations + weights are bf16, but MPSMatrixMultiplication
-// on this OS (Tahoe 26 / M3) ASSERTS on MPSDataTypeBFloat16 -- it accepts
+// on this OS (Tahoe 26 / M3) ASSERTS on MPSDataTypeBFloat16; it accepts
 // only Float32 / Float16 / Int8 / Int16.  So we convert the bf16 operands
 // to a working dtype (f16 by default, f32 selectable) via tiny runtime-
 // compiled conversion kernels, run MPS, then convert the result back to
 // bf16.  The B (weight) operand is JIT-pinned + constant across the 4
 // replay steps, so its converted copy is cached by source MTLBuffer
-// identity -- only A (small activation) + C (output) reconvert per step.
+// identity; only A (small activation) + C (output) reconvert per step.
 //
 // JIT integration: an MPS op cannot be encoded into an MTLIndirectCommand
 // (the ICB API has no MPS equivalent), so the batched metal-graph replay
 // path (jit_replay_try_metal_graph_run) BREAKS on a kernel whose dispatch
-// kind is KDISPATCH_METAL_MPS -- it falls to the per-op replay loop, which
+// kind is KDISPATCH_METAL_MPS; it falls to the per-op replay loop, which
 // calls metal_dispatch_kernel here, encoding conversions + MPS into the
 // current (batched) command buffer.  Eager (non-JIT) realize hits the same
 // path.
@@ -4093,13 +4066,13 @@ static int metal_mps_dtype_f32(void) {
 // Master gate: THVM_METAL_MPS=1 opts into MPS (A/B bisection knob, mirrors
 // THVM_CPU_BLAS_DISABLE).  DEFAULT OFF: MPS is faster per-matmul on a single
 // eager GEMM ({768,3072}x{3072,27648}: 20ms custom -> 12ms MPS), but it
-// shatters the JIT replay's single-command-buffer batching -- MPSMatrix-
+// shatters the JIT replay's single-command-buffer batching; MPSMatrix-
 // Multiplication encodeToCommandBuffer needs its own command buffer, so each
 // matmul becomes a standalone commit+wait round-trip.  On the FLUX 4-step
 // replay (40 big matmuls/forward) that regressed warm 857ms -> 3002ms/step
 // (3.5x SLOWER).  The custom simdgroup_matrix tiled kernel batches into the
 // one replay command buffer and wins.  To make MPS a net win it must encode
-// into METAL_BATCH_CMD (no per-dispatch submit) -- until then, opt-in only.
+// into METAL_BATCH_CMD (no per-dispatch submit); until then, opt-in only.
 static int metal_mps_enabled(void) {
   static int slot = -1;
   if (slot == -1) {
@@ -4111,7 +4084,7 @@ static int metal_mps_enabled(void) {
 
 // Minimum MAC count (M*N*K) to route to MPS.  Below this the MPS setup +
 // conversion overhead outweighs the per-kernel speedup, so the custom
-// tiled / per-op kernel wins.  Default 64M MACs (e.g. 256x256x1024) --
+// tiled / per-op kernel wins.  Default 64M MACs (e.g. 256x256x1024);
 // well below the FLUX projections (768*3072*27648 = 65 GMAC) but above
 // attention-tile-sized matmuls.
 static u64 metal_mps_min_macs(void) {
@@ -4366,7 +4339,7 @@ static int metal_try_mps_gemm(KernelEntry *ke, u32 *in_buf_ids,
         A_src, A_tmp, g.M * g.K);
     A_work = A_tmp;
   } else if (!work_f32) {
-    // f32 input but f16 working dtype -- convert down.  (Uncommon; FLUX is
+    // f32 input but f16 working dtype; convert down.  (Uncommon; FLUX is
     // bf16.  Decline rather than add an f32->f16 kernel for a non-path.)
     return 0;
   }
@@ -4385,7 +4358,7 @@ static int metal_try_mps_gemm(KernelEntry *ke, u32 *in_buf_ids,
   id<MTLBuffer> C_work = C_dst;
   id<MTLBuffer> C_tmp  = nil;
   if (!out_is_f32) {
-    // bf16 output (or f16 working over an f32 output -- but we declined
+    // bf16 output (or f16 working over an f32 output; but we declined
     // that above) -> MPS writes a working-dtype temp, then we convert it
     // to the bf16 output buffer.
     C_tmp = [METAL_DEVICE newBufferWithLength:(NSUInteger)g.M * g.N * esz
@@ -4393,7 +4366,7 @@ static int metal_try_mps_gemm(KernelEntry *ke, u32 *in_buf_ids,
     if (C_tmp == nil) return 0;
     C_work = C_tmp;
   } else if (work_f32) {
-    // f32 in, f32 out, f32 working -- MPS writes straight to C_dst.
+    // f32 in, f32 out, f32 working; MPS writes straight to C_dst.
     C_work = C_dst;
   } else {
     return 0;
@@ -4444,7 +4417,7 @@ static int metal_try_mps_gemm(KernelEntry *ke, u32 *in_buf_ids,
 // caller-supplied MSL source through the SAME metal_lib_for_src disk cache
 // the tile-jit path uses, build an MTLComputePipelineState, cache it by
 // (source hash ^ entry name) so JIT replays / repeat fires don't recompile,
-// then encode ONE dispatchThreadgroups on the batch's command buffer --
+// then encode ONE dispatchThreadgroups on the batch's command buffer;
 // reusing the metal_command_buffer / metal_submit_if_standalone lifecycle
 // exactly as metal_gather_strided and the tile path do.
 //
@@ -4492,9 +4465,9 @@ static u64 metal_custom_key(KernelEntry const *ke) {
   return h | (1ULL << 63);
 }
 
-// Open-addressing probe (matches metal_jit_lookup_idx): the slot the key
-// lives in, or the first empty slot it could install into.  (u32)-1 only on
-// table-full (treated as cache-bypass -- rebuild every dispatch, still sound).
+// Open-addressing probe: the slot the key lives in, or the first empty slot it
+// could install into.  (u32)-1 only on table-full (treated as cache-bypass;
+// rebuild every dispatch, still sound: the encoder retains the pipeline).
 static u32 metal_custom_lookup_idx(u64 key) {
   u32 h = (u32)(key ^ (key >> 32));
   h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
@@ -4549,7 +4522,7 @@ static id<MTLComputePipelineState> metal_custom_pipeline(KernelEntry const *ke,
 
 // Encode one raw custom kernel onto a CALLER-OWNED encoder: PSO (compiled /
 // cached on first use), buffer binds with per-slot byte offsets, primary-out
-// override, dispatch.  No encoder lifecycle, no submit -- the per-op
+// override, dispatch.  No encoder lifecycle, no submit; the per-op
 // dispatcher wraps this in its own encoder; the serial-replay path
 // (thvm_metal_serial_run) encodes a whole captured step onto ONE serial
 // encoder.  Returns 0 on success, -1 on any decline.
@@ -4632,7 +4605,7 @@ static int metal_custom_dispatch(struct KernelEntry *ke,
 // onto ONE MTLDispatchTypeSerial compute encoder and submit them as ONE
 // command buffer.  Serial dispatch type executes the commands in encode
 // order with implicit barriers, so the captured step's data chain (including
-// the WAW scratch recycling that declines the ICB on M3 -- setBarrier there
+// the WAW scratch recycling that declines the ICB on M3; setBarrier there
 // is unreliable, see jit_metal_graph_force_icb) is ordered BY CONSTRUCTION.
 // This removes the per-op path's dominant replay costs: one encoder + one
 // commit instead of an encoder create/end + hazard boundary per kernel
@@ -4643,16 +4616,16 @@ static int metal_custom_dispatch(struct KernelEntry *ke,
 // (shape from custom_grid/block), 2 = strided gather (out_buf_id = dst,
 // in_buf_ids[0] = src, gshells[i] = the view shell).  zero_first[i] != 0
 // zeroes the out slot (compute fill on the same encoder) before the dispatch
-// -- the replay mirror of the pop-time gpu_zero for packer-recycled slots.
+// the replay mirror of the pop-time gpu_zero for packer-recycled slots.
 // Returns 0 with all n commands committed + completed, -1 to decline (nothing
-// committed -- the caller falls back to per-op replay for the whole run).
+// committed; the caller falls back to per-op replay for the whole run).
 int thvm_metal_serial_run(JitReplayDispatch const *recs, u32 n,
                           u8 const *kinds, u8 const *zero_first,
                           u32 const *groups_x, u32 const *threads_x,
                           TenDesc const *gshells) {
   if (METAL_DEVICE == nil || METAL_QUEUE == nil || n == 0) return -1;
   // Order with any open per-op batch: commit it (non-blocking) so its work
-  // precedes this run in queue order.  Skip when nothing is batched -- the
+  // precedes this run in queue order.  Skip when nothing is batched; the
   // flush would otherwise drain the pending buffer (the PREVIOUS serial run)
   // and serialize back-to-back runs.
   if (METAL_BATCH_CMD != nil) metal_dispatch_flush();
@@ -4704,7 +4677,7 @@ int thvm_metal_serial_run(JitReplayDispatch const *recs, u32 n,
   [cmd commit];
   // Pipeline: wait the PREVIOUS pending buffer only (it had this run's whole
   // encode time to finish, so the wait is ~zero warm), then hand THIS buffer
-  // to the pending slot -- host reads and flushes wait on it through the
+  // to the pending slot; host reads and flushes wait on it through the
   // existing metal_drain_pending, exactly like a batch flush.
   metal_drain_pending();
   METAL_PENDING_CMD = cmd;
@@ -4727,7 +4700,7 @@ static int metal_dispatch_kernel(struct KernelEntry *ke, u32 *in_buf_ids, u32 ou
   // Bound the deferred-decref backlog *between* kernels.  Within a
   // batched step the DAG-side per-op encoder materializes one
   // MTLBuffer per intermediate UOp and decref_after_batch's them all
-  // -- but those decrefs run with METAL_ENCODING_DEPTH > 0, so the
+  // but those decrefs run with METAL_ENCODING_DEPTH > 0, so the
   // limit-exceeded flush in metal_buf_alloc / metal_buf_decref_after_batch
   // never fires and the backlog grows without bound (observed: 2.2 GB
   // of deferred buffers at BS=32, ~35 GB projected at BS=512).  Here,
@@ -4795,7 +4768,7 @@ static int metal_dispatch_kernel(struct KernelEntry *ke, u32 *in_buf_ids, u32 ou
   // pre-mat.  Doing it eagerly here (gated only on !tile_supported,
   // i.e. tile *eligibility*) was the conv-im2col Metal bug:
   // cg_tile_metal_dispatch_shape says "yes eligible" for the
-  // im2col reduce kernel but metal_tile_jit_encode then bails --
+  // im2col reduce kernel but metal_tile_jit_encode then bails;
   // and the per-op fall-through read the raw strided SHRINK-patch
   // buffers as if contiguous, computing garbage.
   u32 effective_buf_ids[ke->n_inputs ? ke->n_inputs : 1];
@@ -4868,10 +4841,9 @@ static int metal_dispatch_kernel(struct KernelEntry *ke, u32 *in_buf_ids, u32 ou
     u32 tid = ke->input_tids[i];
     TenDesc const *td = (tid != 0 && tid < TENS_NEXT) ? &TENS[tid] : NULL;
     // When rangeify folded this input's ShapeTracker chain into the
-    // kernel INDEX (input_chain_composed -- the LOAD composes the full
+    // kernel INDEX (input_chain_composed; the LOAD composes the full
     // chain, public view + every inner offset/stride, over the raw
-    // buffer), there is nothing to materialise: skip the gather entirely
-    // (mirrors cpu_premat_chained_input's early return).
+    // buffer), there is nothing to materialise: skip the gather entirely.
     int chain_composed = (ke->input_chain_composed != NULL
                           && ke->input_chain_composed[i]);
     int needs_premat = (td != NULL && !chain_composed
@@ -4935,7 +4907,7 @@ static int metal_dispatch_kernel(struct KernelEntry *ke, u32 *in_buf_ids, u32 ou
 // matches what the first ICB replay (or per-op fallback) actually dispatches.
 //
 // Returns the stamped KDispatchKind.  Pure: no command buffer, no buffer
-// allocation, no GPU submit -- just the same eligibility predicates.
+// allocation, no GPU submit; just the same eligibility predicates.
 int thvm_metal_kernel_route_classify(struct KernelEntry *ke, u32 *in_buf_ids,
                                      u32 out_buf_id) {
   if (METAL_DEVICE == nil || ke == NULL) return KDISPATCH_NONE;
@@ -4967,7 +4939,7 @@ int thvm_metal_kernel_route_classify(struct KernelEntry *ke, u32 *in_buf_ids,
       }
     }
   }
-  // Tile path: the generated-tile kernel -- the ICB-batchable route.  Gate
+  // Tile path: the generated-tile kernel; the ICB-batchable route.  Gate
   // matches metal_dispatch_kernel exactly (tile enabled AND dispatch shape
   // resolves).  metal_tile_jit_encode can still bail for a few shapes the per-op
   // path declines, but cg_tile_metal_dispatch_shape is the same eligibility test
@@ -4994,7 +4966,7 @@ int thvm_metal_kernel_route_classify(struct KernelEntry *ke, u32 *in_buf_ids,
 // the resulting MTLBuffer and re-use across calls; invalidate if the
 // (pointer, length) pair changes (e.g., after thvm_free + thvm_init).
 // Globals AOT_METAL_HEAP_{BUF,PTR,LEN} are forward-declared near
-// metal_shutdown -- it nils them on shutdown to drop ARC's strong
+// metal_shutdown; it nils them on shutdown to drop ARC's strong
 // ref before the host frees book_heap's backing pages.
 
 static id<MTLBuffer> aot_metal_heap_buf(Term *book_heap, u64 book_cells) {
@@ -5150,7 +5122,7 @@ Term thvm_aot_metal_mat_app(Term *book_heap, u64 book_cells,
 // Batch variant: fold N independent OP2 redexes in one dispatch.
 // Caller supplies an array of root_locs (length n_roots) and a
 // preallocated result_out array (length n_roots).  Returns 0 on
-// success, -1 on failure.  Demonstrates the parallelism unlock --
+// success, -1 on failure.  Demonstrates the parallelism unlock;
 // kernel launch overhead amortized over N folds.
 static id<MTLComputePipelineState> AOT_OP2_BATCH_PSO = nil;
 
@@ -5227,8 +5199,7 @@ extern char *thvm_aot_metal_emit(uint32_t def_id, const char *name);
 
 #define AOT_METAL_PSO_CAP 32
 // Parallel arrays so ARC retains the PSO via the strong array slot
-// (file-static id arrays are __strong by default).  Mirrors the
-// METAL_JIT_CACHE / METAL_JIT_PSOS pattern above.
+// (file-static id arrays are __strong by default).
 static uint64_t                    AOT_METAL_PSO_HASHES[AOT_METAL_PSO_CAP];
 static id<MTLComputePipelineState> AOT_METAL_PSO_OBJS  [AOT_METAL_PSO_CAP];
 static uint32_t                    AOT_METAL_PSO_N = 0;
@@ -5252,17 +5223,13 @@ aot_metal_pso_get(uint64_t hash, const char *name, const char *src) {
     return nil;
   }
 
-  // Write src -> /tmp/thvm_aot_metal_<hash>.metal, run xcrun
-  // metal -c then xcrun metallib.  We could shave latency by
+  // Write the source to /tmp, run xcrun metal -c then xcrun
+  // metallib.  We could shave latency by
   // calling [device newLibraryWithSource:options:error:] (in-process
   // compile) but the offline metallib path matches our existing
   // build/default.metallib pipeline and produces a re-loadable
   // artifact for inspection.
-  char src_path[256], air_path[256], lib_path[256];
-  snprintf(src_path, sizeof src_path,
-           "/tmp/thvm_aot_metal_%016llx.metal", hash);
-  snprintf(air_path, sizeof air_path,
-           "/tmp/thvm_aot_metal_%016llx.air", hash);
+  char lib_path[256];
   snprintf(lib_path, sizeof lib_path,
            "/tmp/thvm_aot_metal_%016llx.metallib", hash);
 
@@ -5273,6 +5240,16 @@ aot_metal_pso_get(uint64_t hash, const char *name, const char *src) {
   // same-session repeat calls; this handles fresh-session repeats.
   struct stat lib_stat;
   if (stat(lib_path, &lib_stat) != 0 || lib_stat.st_size == 0) {
+    // Built under names of this process's own, then renamed into place: another
+    // process sees the whole metallib or none.
+    char src_path[256], air_path[256], tmp_path[256];
+    int  pid = (int)getpid();
+    snprintf(src_path, sizeof src_path,
+             "/tmp/thvm_aot_metal_%016llx.%d.metal", hash, pid);
+    snprintf(air_path, sizeof air_path,
+             "/tmp/thvm_aot_metal_%016llx.%d.air", hash, pid);
+    snprintf(tmp_path, sizeof tmp_path,
+             "/tmp/thvm_aot_metal_%016llx.%d.metallib", hash, pid);
     FILE *f = fopen(src_path, "w");
     if (!f) {
       fprintf(stderr, "thvm aot-metal: cannot write %s\n", src_path);
@@ -5285,11 +5262,19 @@ aot_metal_pso_get(uint64_t hash, const char *name, const char *src) {
     snprintf(cmd, sizeof cmd,
       "xcrun -sdk macosx metal -c %s -o %s 2>&1 && "
       "xcrun -sdk macosx metallib %s -o %s 2>&1",
-      src_path, air_path, air_path, lib_path);
+      src_path, air_path, air_path, tmp_path);
     int rc = system(cmd);
+    remove(air_path);
     if (rc != 0) {
       fprintf(stderr, "thvm aot-metal: xcrun metal/metallib failed (rc=%d) for %s\n",
               rc, src_path);
+      remove(tmp_path);
+      return nil;
+    }
+    remove(src_path);
+    if (rename(tmp_path, lib_path) != 0) {
+      fprintf(stderr, "thvm aot-metal: cannot write %s\n", lib_path);
+      remove(tmp_path);
       return nil;
     }
   }
@@ -5429,7 +5414,7 @@ Term thvm_aot_metal_compile_and_run(const char *name, u32 def_id,
   // kernels without bouncing through dyn heap.
   extern Term thvm_aot_migrate_book_to_dyn(Term root);
   uint8_t result_tag = (uint8_t)((result >> 56) & 0x7F);
-  // Re-check env every call -- cached static would mean a later
+  // Re-check env every call; cached static would mean a later
   // SetEnvironment["THVM_AOT_METAL_KEEP_BOOK" -> "1"] inside the same
   // process (e.g., a TestReport mid-suite) wouldn't take effect.
   const char *keep_book_env = getenv("THVM_AOT_METAL_KEEP_BOOK");
@@ -5520,7 +5505,7 @@ u64 thvm_aot_metal_ic_collapse(Term root, u32 depth,
   // n * arena_size cells past iter Z's book_next.  Arena size
   // scales with available headroom; cap raised to 32K cells now
   // that BOOK_CAP=64M cells (512 MiB).  Earlier 1024-cell cap was
-  // the bottleneck preventing V>=4 reductions from completing --
+  // the bottleneck preventing V>=4 reductions from completing;
   // each per-thread reduction needs ~5K-20K cells for the redirect
   // cascade through DUP-LAM/DUP-SUP fires on shared cells.
   uint64_t headroom = (book_cells > book_next_u32)
@@ -5948,7 +5933,7 @@ int thvm_aot_metal_sp_run(
   }
 
   // Copy final values from in_buf (last update written to out_buf,
-  // then loop ends -- but only if converged; otherwise in_buf has
+  // then loop ends; but only if converged; otherwise in_buf has
   // the latest because we swap).  Actually after swap, in_buf is
   // the latest iter's output.  On convergence, we wrote into out_buf
   // (which is at this point the iteration's output buffer).
@@ -6096,7 +6081,7 @@ int thvm_aot_metal_sp_solve(
     }
 
     if (n_active_clauses == 0) {
-      // SAT -- copy assignment, set unfixed to +1 (default).
+      // SAT; copy assignment, set unfixed to +1 (default).
       for (uint32_t v = 0; v < n_vars; v++) {
         out_assignment[v] = assign[v] == 0 ? 1 : assign[v];
       }
@@ -6114,8 +6099,18 @@ int thvm_aot_metal_sp_solve(
       // dense indices, encode active clauses (with falsified lits
       // dropped).  Run bitmask, find first SAT assignment, fill in
       // the original var indices.
-      int32_t *var_remap = (int32_t *)malloc(n_vars * sizeof(int32_t));
-      uint32_t *unfixed_orig = (uint32_t *)malloc(n_unfixed * sizeof(uint32_t));
+      int32_t *var_remap = (int32_t *)malloc((n_vars ? (size_t)n_vars : 1u) * sizeof(int32_t));
+      uint32_t *unfixed_orig = (uint32_t *)malloc((n_unfixed ? (size_t)n_unfixed : 1u) * sizeof(uint32_t));
+      uint32_t *pos_masks = (uint32_t *)malloc((size_t)n_active_clauses * sizeof(uint32_t));
+      uint32_t *neg_masks = (uint32_t *)malloc((size_t)n_active_clauses * sizeof(uint32_t));
+      uint64_t n_leaves = 1ULL << n_unfixed;
+      uint32_t *res = (uint32_t *)malloc((size_t)n_leaves * sizeof(uint32_t));
+      if (!var_remap || !unfixed_orig || !pos_masks || !neg_masks || !res) {
+        free(res); free(pos_masks); free(neg_masks);
+        free(var_remap); free(unfixed_orig);
+        free(assign); free(clause_active);
+        return -2;
+      }
       uint32_t r = 0;
       for (uint32_t v = 0; v < n_vars; v++) {
         if (assign[v] == 0) {
@@ -6127,28 +6122,32 @@ int thvm_aot_metal_sp_solve(
         }
       }
       // Build pos/neg bitmasks per active clause.
-      uint32_t *pos_masks = (uint32_t *)malloc(n_active_clauses * sizeof(uint32_t));
-      uint32_t *neg_masks = (uint32_t *)malloc(n_active_clauses * sizeof(uint32_t));
       uint32_t ci = 0;
       for (uint32_t c = 0; c < n_clauses; c++) {
-        if (!clause_active[c]) continue;
+        if (!clause_active[c]) {
+          continue;
+        }
         uint32_t pm = 0, nm = 0;
         for (uint32_t k = cnf_bounds[c]; k < cnf_bounds[c + 1]; k++) {
           int32_t lit = cnf_lits[k];
           uint32_t v = (lit > 0) ? (uint32_t)(lit - 1) : (uint32_t)(-lit - 1);
-          if (assign[v] != 0) continue;  // falsified, drop
+          if (assign[v] != 0) {
+            continue;  // falsified, drop
+          }
           uint32_t bit = 1u << var_remap[v];
-          if (lit > 0) pm |= bit; else nm |= bit;
+          if (lit > 0) {
+            pm |= bit;
+          } else {
+            nm |= bit;
+          }
         }
         pos_masks[ci] = pm;
         neg_masks[ci] = nm;
         ci++;
       }
-      uint64_t n_leaves = 1ULL << n_unfixed;
       extern u64 thvm_aot_metal_cnf_bitmask(const uint32_t *, const uint32_t *,
                                               uint32_t, uint32_t,
                                               uint32_t *, u64);
-      uint32_t *res = (uint32_t *)malloc(n_leaves * sizeof(uint32_t));
       u64 nout = thvm_aot_metal_cnf_bitmask(pos_masks, neg_masks,
                                              n_active_clauses, n_unfixed,
                                              res, n_leaves);
@@ -6182,27 +6181,43 @@ int thvm_aot_metal_sp_solve(
     }
 
     // Build CSR + edge arrays for the active formula.
-    uint32_t *edges_clause = (uint32_t *)malloc(n_edges * sizeof(uint32_t));
-    uint32_t *edges_var    = (uint32_t *)malloc(n_edges * sizeof(uint32_t));
-    uint8_t  *edges_sign   = (uint8_t  *)malloc(n_edges * sizeof(uint8_t));
-    uint32_t *clause_off   = (uint32_t *)malloc((n_active_clauses + 1) * sizeof(uint32_t));
-    uint32_t *clause_flat  = (uint32_t *)malloc(n_edges * sizeof(uint32_t));
-    uint32_t *var_off      = (uint32_t *)malloc((n_vars + 1) * sizeof(uint32_t));
-    uint32_t *var_flat     = (uint32_t *)malloc(n_edges * sizeof(uint32_t));
-    float    *eta_out      = (float    *)malloc(n_edges * sizeof(float));
-    float    *w_pos        = (float    *)malloc(n_vars * sizeof(float));
-    float    *w_neg        = (float    *)malloc(n_vars * sizeof(float));
-    float    *bias         = (float    *)malloc(n_vars * sizeof(float));
+    size_t edge_alloc = n_edges ? (size_t)n_edges : 1u;
+    size_t var_alloc  = n_vars  ? (size_t)n_vars  : 1u;
+    uint32_t *edges_clause = (uint32_t *)malloc(edge_alloc * sizeof(uint32_t));
+    uint32_t *edges_var    = (uint32_t *)malloc(edge_alloc * sizeof(uint32_t));
+    uint8_t  *edges_sign   = (uint8_t  *)malloc(edge_alloc * sizeof(uint8_t));
+    uint32_t *clause_off   = (uint32_t *)malloc(((size_t)n_active_clauses + 1u) * sizeof(uint32_t));
+    uint32_t *clause_flat  = (uint32_t *)malloc(edge_alloc * sizeof(uint32_t));
+    uint32_t *var_off      = (uint32_t *)malloc(((size_t)n_vars + 1u) * sizeof(uint32_t));
+    uint32_t *var_flat     = (uint32_t *)malloc(edge_alloc * sizeof(uint32_t));
+    float    *eta_out      = (float    *)malloc(edge_alloc * sizeof(float));
+    float    *w_pos        = (float    *)malloc(var_alloc * sizeof(float));
+    float    *w_neg        = (float    *)malloc(var_alloc * sizeof(float));
+    float    *bias         = (float    *)malloc(var_alloc * sizeof(float));
+    uint32_t *vc           = (uint32_t *)malloc(var_alloc * sizeof(uint32_t));
+    if (!edges_clause || !edges_var || !edges_sign || !clause_off || !clause_flat
+        || !var_off || !var_flat || !eta_out || !w_pos || !w_neg || !bias || !vc) {
+      free(vc);
+      free(edges_clause); free(edges_var); free(edges_sign);
+      free(clause_off); free(clause_flat); free(var_off); free(var_flat);
+      free(eta_out); free(w_pos); free(w_neg); free(bias);
+      free(assign); free(clause_active);
+      return -2;
+    }
 
     uint32_t e = 0;
     uint32_t ac = 0;
     clause_off[0] = 0;
     for (uint32_t c = 0; c < n_clauses; c++) {
-      if (!clause_active[c]) continue;
+      if (!clause_active[c]) {
+        continue;
+      }
       for (uint32_t k = cnf_bounds[c]; k < cnf_bounds[c + 1]; k++) {
         int32_t lit = cnf_lits[k];
         uint32_t v = (lit > 0) ? (uint32_t)(lit - 1) : (uint32_t)(-lit - 1);
-        if (assign[v] != 0) continue;
+        if (assign[v] != 0) {
+          continue;
+        }
         edges_clause[e] = ac;
         edges_var[e]    = v;
         edges_sign[e]   = (lit > 0) ? 0u : 1u;
@@ -6213,11 +6228,18 @@ int thvm_aot_metal_sp_solve(
       clause_off[ac] = e;
     }
     // Build var->edges CSR.
-    for (uint32_t v = 0; v <= n_vars; v++) var_off[v] = 0;
-    for (uint32_t ee = 0; ee < n_edges; ee++) var_off[edges_var[ee] + 1]++;
-    for (uint32_t v = 1; v <= n_vars; v++) var_off[v] += var_off[v - 1];
-    uint32_t *vc = (uint32_t *)malloc(n_vars * sizeof(uint32_t));
-    for (uint32_t v = 0; v < n_vars; v++) vc[v] = var_off[v];
+    for (uint32_t v = 0; v <= n_vars; v++) {
+      var_off[v] = 0;
+    }
+    for (uint32_t ee = 0; ee < n_edges; ee++) {
+      var_off[edges_var[ee] + 1]++;
+    }
+    for (uint32_t v = 1; v <= n_vars; v++) {
+      var_off[v] += var_off[v - 1];
+    }
+    for (uint32_t v = 0; v < n_vars; v++) {
+      vc[v] = var_off[v];
+    }
     for (uint32_t ee = 0; ee < n_edges; ee++) {
       var_flat[vc[edges_var[ee]]++] = ee;
     }

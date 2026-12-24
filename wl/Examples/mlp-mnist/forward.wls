@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* forward.wls -- 2-layer fully-connected MLP forward inference on a
+(* forward.wls - 2-layer fully-connected MLP forward inference on a
    single MNIST sample.  Pure forward; no backprop.  Validates that
    Flatten -> Linear -> ReLU -> Linear -> Softmax all materialize
    correctly and that TCrossEntropyLoss produces a finite scalar.

@@ -9,7 +9,7 @@ vertex, each `VAR` is absorbed into a wire labelled `var`, and each
 Display formatting (the summary boxes that render `THeap[...]`,
 `TTermInfo[...]`, etc. in a notebook) lives in a separate
 [wl/THVMLink/Kernel/Format.wl](../../wl/THVMLink/Kernel/Format.wl)
-sibling file -- see [wl.md](wl.md#summary-boxes-formatwl).
+sibling file - see [wl.md](wl.md#summary-boxes-formatwl).
 
 For the underlying heap layout, see [heap.md](heap.md). For how the
 WL paclet exposes the C runtime, see [wl.md](wl.md).
@@ -24,7 +24,7 @@ WL paclet exposes the C runtime, see [wl.md](wl.md).
   It contributes an edge from whichever agent's port owns the cell
   to the LAM at args base `B`, labelled `var`.
 - **ERA is a small circle.** A cell containing `ERA` is rendered as a
-  tiny unlabelled disk on the incoming edge -- it marks the port as
+  tiny unlabelled disk on the incoming edge - it marks the port as
   consumed by an eraser.
 - **Heapless terms are invisible.** A LAM, APP, SUP, DUP, or ERA
   held only as a WL return value (a 64-bit `Term` integer that is
@@ -62,7 +62,7 @@ matching against another `SUP` / `DUP`).
 Each example below shows the WL constructor, the resulting heap
 state, and the picture `THeapGraph[]` produces. The mermaid renders
 on GitHub. Runnable counterparts of every example live under
-[wl/Examples/](../../wl/Examples/) -- one folder per example, each
+[wl/Examples/](../../wl/Examples/) - one folder per example, each
 holding a minimal `term.wl` and the rendered `graph.png` regenerated
 by `make wl-examples` (or
 [wl/Examples/run.wls](../../wl/Examples/run.wls) directly). A couple of
@@ -86,7 +86,7 @@ flowchart LR
     L -- var --> L
 ```
 
-The body cell holds `VAR(val=0)` -- a wire from the LAM's body port
+The body cell holds `VAR(val=0)` - a wire from the LAM's body port
 back to its own binder, the canonical identity-lambda IC diagram.
 
 ### 2. Identity applied to ERA, before reduction
@@ -148,14 +148,14 @@ flowchart LR
 
 The `LAM@0` survives because cell `1` still holds `LAM(val=0)`. The
 LAM's principal port has fired (it lost its argument to APP-LAM), so
-the agent is drawn faded with a dashed outgoing edge -- the edge is
+the agent is drawn faded with a dashed outgoing edge - the edge is
 still rendered so the LAM's arity (one `body` port) is visible. The
 body port now points at the substituted ERA in cell `0`, which is
 itself dashed and prefixed `^` to flag the substitution. Cell `2` is
 an unreachable ERA orphaned from the consumed APP `x` port; it's
 drawn faded with no incoming edge because the APP that owned it is
 no longer in the heap (heapless terms held only by WL callers do not
-appear -- see
+appear - see
 [GC and heapless terms](#gc-and-heapless-terms)).
 
 ### 4. SUP / DUP setup
@@ -231,7 +231,7 @@ The LAM at args base `1` survives via cell `2` (which still holds
 (the substitution slot DP1 will read on its next entry, dashed and
 `^` prefixed). The DUP and SUP agents are gone, consumed by the
 firing. The ERA at cell `0` is what DP0 returned and is now an
-orphan -- faded, no incoming edge, no outgoing edges (ERA has none).
+orphan - faded, no incoming edge, no outgoing edges (ERA has none).
 
 ### 6. Nested APPs
 
@@ -285,7 +285,7 @@ TDup[label_Integer, body, k]  (* CPS form with explicit label *)
 
 `TDup` allocates a single dup cell but produces two terms (a DP0 and
 a DP1 sharing that cell), so the pair-returning form hands them back
-as `{dp0, dp1}` -- destructure with `{a, b} = TDup[t]`. The CPS
+as `{dp0, dp1}` - destructure with `{a, b} = TDup[t]`. The CPS
 forms `TDup[body, k]` / `TDup[label, body, k]` instead apply `k` to
 the two projections (`k @@ TDup[...]`), which reads well inside a
 term builder: `TDup[s, {s0, s1} |-> ...]`.
@@ -321,7 +321,7 @@ Per-rule leftovers:
   cells.
 
 A *heapless term* is the bare `Term` 64-bit value held by a WL
-caller between calls -- a returned `LAM`, `APP`, `SUP`, `DUP`, or
+caller between calls - a returned `LAM`, `APP`, `SUP`, `DUP`, or
 `ERA`. Heapless terms do not leak: they are integers in WL. The
 leak is in the heap cells those values *point at*. As long as one
 cell stays referenced (by a return value, by a substitution, or by
@@ -392,7 +392,7 @@ Mermaid lacks a true triangle shape; the WL renderer uses a custom
 - Free-floating compounds and ERAs held only by WL callers (no
   virtual root). If a use case wants this, `THeapGraph[term]` will
   prepend a synthetic root vertex with edges into the term's
-  heap-backed children -- not built yet because no test needs it.
+  heap-backed children - not built yet because no test needs it.
 - DOT or mermaid string output. `THeapGraph[]` returns a Wolfram
   `Graph[]`. Step 11 (graphs in docs) will tell us whether a string
   emitter is worth adding; until then docs use static mermaid by

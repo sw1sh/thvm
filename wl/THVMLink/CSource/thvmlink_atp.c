@@ -1,15 +1,15 @@
-// thvmlink_atp.c -- ATP-related LibraryLink entries.
+// thvmlink_atp.c - ATP-related LibraryLink entries.
 //
 // Sibling of thvmlink.c; included via `#include "thvmlink_atp.c"`
 // so the single-TU build is preserved.  Exports:
 //
-//   thvm_wl_term_new_ctr          -- 8.7c CTR-builder for the WL
+//   thvm_wl_term_new_ctr          - 8.7c CTR-builder for the WL
 //                                    encoder.
-//   thvm_wl_atp_run               -- 8.7b universal-goal runner.
-//   thvm_wl_atp_run_existential   -- 8.9e narrow-mode runner that
+//   thvm_wl_atp_run               - 8.7b universal-goal runner.
+//   thvm_wl_atp_run_existential   - 8.9e narrow-mode runner that
 //                                    extracts witness bindings.
-//   thvm_wl_atp_run_all_witnesses -- 9.1c multi-witness DFS.
-//   thvm_wl_atp_run_file          -- 9.2 .pr file driver.
+//   thvm_wl_atp_run_all_witnesses - 9.1c multi-witness DFS.
+//   thvm_wl_atp_run_file          - 9.2 .pr file driver.
 //
 // All entries assume `thvmlink.c` has already pulled in
 // `../../../src/thvm.c` (so `Term`, `AtpState`, KBO/LPO, etc., are
@@ -120,7 +120,7 @@ static int atp_rp_dbg(void) {
 
 // Structural FNV hash of an encoded problem term, for the
 // THVM_ATP_RECYCLE_DEBUG wire probe: two runs of the SAME WL problem
-// must show the SAME hashes -- a drifting hash means the WL-side encode
+// must show the SAME hashes - a drifting hash means the WL-side encode
 // (not the engine) is what a poisoned session corrupts.
 static u64 atp_rp_hash_term(Term t, u32 depth) {
   u64 h = 1469598103934665603ULL;
@@ -183,7 +183,7 @@ EXTERN_C DLLEXPORT int thvm_wl_term_new_ctr(WolframLibraryData libData,
 //   args[1] = max_steps  (mint)
 //   args[2] = max_label  (mint; sizes the trivial precedence /
 //             weights tables.  v0 uses a uniform config that
-//             gives KBO_UN for most comparisons -- the saturator
+//             gives KBO_UN for most comparisons - the saturator
 //             falls into unfailing fallback.  Future stages can
 //             pass a real precedence array.)
 //
@@ -206,7 +206,7 @@ EXTERN_C DLLEXPORT int thvm_wl_term_new_ctr(WolframLibraryData libData,
 //
 // Length = 2 + 3*n_axioms + 2*n_goals.
 //
-// n_goals == 0 is completion mode (no goal -- the engine saturates
+// n_goals == 0 is completion mode (no goal - the engine saturates
 // until the CP queue empties or the step/wall budget is hit);
 // n_goals == 1 the single-conjecture case; n_goals > 1 a multi-goal
 // conjunction (FindEquationalProof[{g1, g2}, axioms]) closed off one
@@ -337,7 +337,6 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_existential(
   if (!atp_wire_parse(data, flat_len, &wire) || wire.n_goals != 1u) {
     return LIBRARY_FUNCTION_ERROR;
   }
-  u32 n_ax = wire.n_ax;
 
   mint n_witness         = libData->MTensor_getFlattenedLength(witness_t);
   const mint *witness_ids = libData->MTensor_getIntegerData(witness_t);
@@ -457,7 +456,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run(WolframLibraryData libData, mint argc,
     return LIBRARY_FUNCTION_ERROR;
   }
   // Set the goal(s).  Completion mode (n_goals == 0, or a (0, 0)
-  // single-goal pair) means "no goal" -- the engine then saturates the
+  // single-goal pair) means "no goal" - the engine then saturates the
   // axioms until the queue empties (a finite complete system) or the
   // step/wall budget is hit, and the caller reads the derived rule set
   // (MainRules) as the completion lemmas.  goal_check returns
@@ -549,14 +548,14 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_set_gnn_scorer(WolframLibraryData libData,
 // check it also extracts the equational rewrite chain and ships
 // TWO derivations to WL:
 //
-//   (1) The completion-saturated MAIN state's full DAG -- its rule
+//   (1) The completion-saturated MAIN state's full DAG - its rule
 //       set R, the completion trace[] (which critical pairs birthed
 //       which rules), the rule -> trace map, and the proof chain
 //       extracted against R.  A hard goal (DoubleNegation) closes
 //       only here, over completion-derived rules.
 //
 //   (2) A SEPARATE `ext` state whose rule set is the input axioms
-//       oriented once -- no completion.  Its proof chain, when it
+//       oriented once - no completion.  Its proof chain, when it
 //       exists, is over the axioms themselves, so the WL side can
 //       cite the axioms directly.  Axiom-confluent goals (transitiv-
 //       ity, substitution) close here with a verifier-friendly
@@ -571,7 +570,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_set_gnn_scorer(WolframLibraryData libData,
 //   args[1] = max_steps  (mint).
 //   args[2] = max_label  (mint).
 //   args[3] = wall_seconds (Real, 0.0 = unbounded).  The saturator
-//             bails with ATP_TIMEOUT once the deadline passes -- the
+//             bails with ATP_TIMEOUT once the deadline passes - the
 //             only defense against recursively-defined axioms like
 //             CombinatorAxioms' `Y x == x (Y x)` whose CP fan-out
 //             is unbounded.
@@ -590,28 +589,28 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_set_gnn_scorer(WolframLibraryData libData,
 //     [0] status  [1] n_rules  [2] n_trace  [3] n_cps  [4] n_steps
 //     [5] ext_n_rules  [6] ext_n_steps  [7] mnf_n_steps
 //   then the MAIN-state blocks, sizes derived from the header:
-//     rules    -- 2*n_rules ints: lhs_i, rhs_i (packed Terms)
-//     r_trace  -- n_rules ints:   trace index that birthed rule i
-//     trace    -- variable: per entry  reason, parent_a, parent_b,
+//     rules    - 2*n_rules ints: lhs_i, rhs_i (packed Terms)
+//     r_trace  - n_rules ints:   trace index that birthed rule i
+//     trace    - variable: per entry  reason, parent_a, parent_b,
 //                 lhs, rhs, pos_len, pos[0..pos_len).  Non-CP
 //                 entries have pos_len == 0; a TRACE_CP entry's
 //                 pos is the superposition path (see atp_trace_push
 //                 / atp_trace_push_cp).
-//     steps    -- variable: per step  side, rule, fwd, pos_len,
+//     steps    - variable: per step  side, rule, fwd, pos_len,
 //                 pos[0..pos_len), before, after (packed Terms).
 //                 A multi-goal run tags side as 2*g + side (goal-major
 //                 order, see atp_extract_goal_chains); n_goals <= 1
 //                 keeps the historical 0/1 values.
 //   then the EXT-state blocks:
-//     ext_rules -- 2*ext_n_rules ints
-//     ext_steps -- variable: per step  side, rule, fwd, pos_len,
+//     ext_rules - 2*ext_n_rules ints
+//     ext_steps - variable: per step  side, rule, fwd, pos_len,
 //                  pos[0..pos_len), before, after.
-//     mnf_steps -- variable: same per-step layout; the GREEN/RED
+//     mnf_steps - variable: same per-step layout; the GREEN/RED
 //                  front chains for a goal closed by the MNF search.
 //   then the goal normal forms and the rule kinds:
-//     n_nf, then lhs_0, rhs_0, lhs_1, ... -- each goal side normalized
+//     n_nf, then lhs_0, rhs_0, lhs_1, ... - each goal side normalized
 //     under the final R and E (n_nf = 2*n_goals).
-//     kinds    -- n_rules ints: 1 an oriented rule, 0 an unorientable
+//     kinds    - n_rules ints: 1 an oriented rule, 0 an unorientable
 //                 equation (applied by ordered rewriting), -1 an empty
 //                 or deleted slot.
 //   WL walks the variable-width blocks with a cursor (pos_len
@@ -645,7 +644,7 @@ static u32 atp_extract_goal_chains(AtpState *s, AtpProofStep *out, u32 cap) {
 
 // Capped TREE-size count (DAG unfolded), iterative.  Diagnostic only:
 // reports how large a term would decode WL-side (decodeAtpTerm builds
-// the unshared tree), without hanging on an exponential unfold --
+// the unshared tree), without hanging on an exponential unfold -
 // stops as soon as `cap` nodes have been counted.
 static u32 wl_atp_tree_count_upto(Term t, u32 cap) {
   enum { WL_TCU_STACK = 4096 };
@@ -973,8 +972,8 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   (void)argc;
   // Heap-exhaust recovery: when thvm's bump allocator runs out of cells
   // (a diverging saturation on a hard NotableTheorem), instead of
-  // exit(1) -- which orphans WolframKernel and ghost-kernels accumulate
-  // until the OS panics -- longjmp back here and return
+  // exit(1) - which orphans WolframKernel and ghost-kernels accumulate
+  // until the OS panics - longjmp back here and return
   // LIBRARY_FUNCTION_ERROR.  WL handles that as $Failed and the kernel
   // keeps running cleanly.  See feedback_wolframscript_oom_risk.md.
   //
@@ -983,7 +982,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // at a stack-local jmp_buf because the many `return
   // LIBRARY_FUNCTION_ERROR` paths below leave it dangling between
   // calls.  A static buffer lives across calls; we just overwrite it
-  // on each entry's setjmp.  Not thread-safe, which is fine -- thvm
+  // on each entry's setjmp.  Not thread-safe, which is fine - thvm
   // is single-threaded inside a LibraryLink entry.
   mint next_keep      = g_next_keep;
   u64  next_max_alloc = g_next_max_alloc;
@@ -1000,7 +999,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
     thvm_heap_exhaust_jmp = NULL;
     atp_rp_release();
     gc_collect(NULL, 0);
-    fprintf(stderr, "thvm_wl_atp_run_proof: heap exhausted -- returning "
+    fprintf(stderr, "thvm_wl_atp_run_proof: heap exhausted - returning "
                     "LIBRARY_FUNCTION_ERROR (kernel preserved)\n");
     return LIBRARY_FUNCTION_ERROR;
   }
@@ -1019,8 +1018,8 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
             "rss=%lldMB\n",
             gc_enabled(), (unsigned long long)gc_count(),
             (unsigned long long)fs, (unsigned long long)HEAP_NEXT,
-            (gc_enabled() && fs != 0) ? 1 : 0, libData->AbortQ(),
-            thvm_atp_live_rss_bytes() >> 20);
+            (gc_enabled() && fs != 0) ? 1 : 0, (int)libData->AbortQ(),
+            (long long)(thvm_atp_live_rss_bytes() >> 20));
     fflush(stderr);
   } }
   MNumericArray na = MArgument_getMNumericArray(args[0]);
@@ -1073,7 +1072,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   static u32 wl_precedence_p[ATP_WL_CFG_MAX_LABELS];
   // Identity precedence: byte-identical to the pre-FVI default
   // (`wl_precedence_p[i] = i + 1`).  Reserved labels 1 and 2 happen
-  // to land at ranks 2 and 3 here -- below all user labels (3..N) at
+  // to land at ranks 2 and 3 here - below all user labels (3..N) at
   // ranks 4..N+1.  The FVI hook in `thvm_atp_orient_and_add` only
   // needs the grounded LHS-vs-min_const compare to return KBO_GT,
   // which is satisfied as long as `min_const` sits BELOW the LHS
@@ -1088,10 +1087,10 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // auto_prec dispatch:
   //   0 = off (identity precedence, the default initialized above)
   //   1 = Waldmeister structural (atp_auto_precedence)
-  //   2 = E/Vampire `sp=frequency` (atp_occurrence_precedence) --
+  //   2 = E/Vampire `sp=frequency` (atp_occurrence_precedence) -
   //       rare > common.  Historical name "Occurrence" kept.
   //   3 = Vampire `sp=reverse_frequency`
-  //       (atp_reverse_frequency_precedence) -- common > rare.  Most
+  //       (atp_reverse_frequency_precedence) - common > rare.  Most
   //       common winning shape in tools/baselines/vampire_raw/ (122 wins).
   if (auto_prec != 0) {
     static Term ax_lhs[ATP_WL_CFG_MAX_LABELS];
@@ -1152,7 +1151,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // them: shift every OTHER label's precedence up by nsub, then hand
   // the fresh constants DISTINCT ranks 1..nsub (inner subterms lowest)
   // so they stay below every original symbol yet remain mutually
-  // comparable (twee's funOccs key has no precedence ties -- equal
+  // comparable (twee's funOccs key has no precedence ties - equal
   // fresh precedences would leave fresh<->fresh equations KBO-
   // incomparable and drown the completion in unorientable pairs).  KBO
   // weight stays the uniform 1, so each definition orients
@@ -1225,7 +1224,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
     }
     if (!sw_provided) {
       // Find the max precedence rank actually assigned.  Any unseen
-      // label has prec=0 (which stays weight 1 -- the uniform default).
+      // label has prec=0 (which stays weight 1 - the uniform default).
       u32 max_p = 0u;
       for (u32 i = 0; i < (u32)max_label + 1; i++) {
         if (wl_precedence_p[i] > max_p) max_p = wl_precedence_p[i];
@@ -1294,7 +1293,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
     }
   }
   // Method -> {... "FreeVarInstance" -> True}: Waldmeister
-  // RechtsUnfreiErzeugen (FVI) -- when an unorientable equation is
+  // RechtsUnfreiErzeugen (FVI) - when an unorientable equation is
   // added to R, also push a grounded sibling rule substituting
   // ATP_RESERVED_LABEL_MIN_CONST for every free RHS variable absent
   // from the LHS.  Unblocks ExcludedMiddle / Noncontradiction /
@@ -1312,7 +1311,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // after the new fact's CPs are generated (late FIFO age), with the
   // KPBehandelt `-kg r` treatment: size-gated oriented-rules-only
   // renormalize + joined-victim discard.  args[34]; 0 = off (default,
-  // engine byte-identical -- victims re-queue immediately with the
+  // engine byte-identical - victims re-queue immediately with the
   // slice-reduced pair).
   mint use_wm_demote = MArgument_getInteger(args[34]);
   thvm_atp_set_use_wm_demote(atp, (u8)(use_wm_demote != 0));
@@ -1320,15 +1319,15 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // (-ocrit, default ON in WM; KPVerwaltung.c:535 selectNonOrphan + the
   // per-rule lebtNoch bit).  1 selects WM's layout: a CP whose parent
   // rule was interreduced away is discarded lazily at pop time, and the
-  // eager interreduce-time queue sweep -- a thvm extra WM does not have,
-  // which changes live-queue composition -- is gated OFF.  args[35];
+  // eager interreduce-time queue sweep - a thvm extra WM does not have,
+  // which changes live-queue composition - is gated OFF.  args[35];
   // 0 = legacy layout (eager sweep ON, lazy discard OFF), engine
   // byte-identical.
   mint orphan_wm = MArgument_getInteger(args[35]);
   thvm_atp_set_use_orphan_murder(atp, (u8)(orphan_wm != 0));
   thvm_atp_set_use_eager_orphan_sweep(atp, (u8)(orphan_wm == 0));
   // Method -> {... "PopSubsume" -> True}: Waldmeister's -ks "s" stage
-  // (KPV_Select, INF/KPVerwaltung.c:667) -- a popped CP whose
+  // (KPV_Select, INF/KPVerwaltung.c:667) - a popped CP whose
   // normalized pair is UNORIENTABLE and subsumed by an existing
   // unorientable equation (SS_TermpaarSubsummiertVonGM, both
   // orientations, one substitution over both sides, context-stripping
@@ -1338,7 +1337,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   thvm_atp_set_use_pop_subsume(atp, (u8)(pop_subsume != 0));
   // Method -> {... "ESetSubsume" -> True}: WM E-set subsumption
   // destroy on new-equation entry (GMSubsummierenMitGleichung,
-  // INF/Interreduktion.c:251-274) -- a new unorientable equation
+  // INF/Interreduktion.c:251-274) - a new unorientable equation
   // soft-deletes every existing E-member it subsumes, with no requeue
   // and no CP made.  args[37]; 0 = off (default, engine
   // byte-identical).
@@ -1347,10 +1346,10 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // Method -> {... "BackwardGroundJoin" -> True}: WM backward
   // ground-joinability sterilization (-gj,
   // RueckwaertsGrundzusammenfuehrbarkeit, INF/Hauptkomponenten.c:
-  // 260-306) -- after each new fact, existing facts that became
+  // 260-306) - after each new fact, existing facts that became
   // ground-joinable are sterilized (kept for rewriting, excluded from
   // CP formation, queued CPs orphaned).  args[38]; 0 = off (default,
-  // matching WM's -gj CLI default, RUN/Parameter.c:317 -- NOT in the
+  // matching WM's -gj CLI default, RUN/Parameter.c:317 - NOT in the
   // Waldmeister presets).
   mint bwd_gj = MArgument_getInteger(args[38]);
   thvm_atp_set_use_bwd_ground_join(atp, (u8)(bwd_gj != 0));
@@ -1425,7 +1424,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // the first step permutes the queued axiom set into WM's canonical
   // sort order (SpezNormierung, WASIC/SpezNormierung.c:758-791) and
   // stamps it ultimate (initial=ultimate w1 = MIN_INT, w2 FIFO in
-  // sorted order -- CLAS/NewClassification.c:315-330), so axioms pop
+  // sorted order - CLAS/NewClassification.c:315-330), so axioms pop
   // before any derived CP, in WM's order.  args[41]; 0 = off
   // (default, engine byte-identical).
   mint wm_intake = MArgument_getInteger(args[41]);
@@ -1452,13 +1451,13 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // Orkus run), so the engine + the "Waldmeister"* presets stay byte-
   // identical with these off. ===
   // Method -> {... "Einsstern" -> True}: WM -einsstern CP filter
-  // (EinsSternUeberlappung, Unifikation1.c:1039-1055) -- keep only CPs
+  // (EinsSternUeberlappung, Unifikation1.c:1039-1055) - keep only CPs
   // whose overlap position is on the "1*" leftmost-argument spine.
   // args[43]; 0 = off (default).  Live CP-gen gate.
   mint einsstern = MArgument_getInteger(args[43]);
   thvm_atp_set_use_einsstern(atp, (u8)(einsstern != 0));
   // Method -> {... "NoOverlapBelowSkolem" -> True}: WM -nusfu CP filter
-  // (NusfUeberlappung, Unifikation1.c:1082-1090) -- skip overlap
+  // (NusfUeberlappung, Unifikation1.c:1082-1090) - skip overlap
   // positions inside a skolem-function subterm.  args[44]; 0 = off
   // (default).  Inert on ground goals (no skolem symbols registered).
   mint nusfu = MArgument_getInteger(args[44]);
@@ -1501,7 +1500,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // the "Waldmeister"* presets stay byte-identical with these off.  See
   // tools/baselines/wm_align_reports/soa.txt. ===
   // Method -> {... "CPSide" -> True}: WM CP-formation side geometry swap
-  // (Unifikation1.c:916-917) -- store each derived unorientable equation
+  // (Unifikation1.c:916-917) - store each derived unorientable equation
   // with WM's KPLinks=sigma(r_Vater) as the stored LHS.  No setter on
   // AtpState (cf. the bench s->use_cp_side), set the field directly.
   // args[51]; 0 = off (default).
@@ -1518,7 +1517,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   mint wm_comm_subsume = MArgument_getInteger(args[53]);
   thvm_atp_set_use_comm_subsume(atp, (u8)(wm_comm_subsume != 0));
   // Method -> {... "FormationFifo" -> True}: Waldmeister CP-formation FIFO
-  // lineage -- the faithful-stack master knob.  CP formation emits natively
+  // lineage - the faithful-stack master knob.  CP formation emits natively
   // in WM's U1 order (the single-walk former), so this arms only the shared
   // WM order refinements outside formation: the IR-victim drain-order keys
   // (drain_chainpos / drain_revface) and the distinguished-direction E-set
@@ -1528,7 +1527,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // EsetDistdir is auto-on under FormationFifo (set above), so it takes a
   // TRI-STATE override: -1 = Automatic (leave at FormationFifo's value),
   // 0 = force off, 1 = force on.  Only call the setter on an explicit 0/1
-  // -- the -1 default must run AFTER FormationFifo and leave its flag
+  // - the -1 default must run AFTER FormationFifo and leave its flag
   // untouched.
   // Method -> {... "EsetDistdir" -> True}: WM distinguished-direction E-set
   // subsumption (test each old equation only in its stored orientation;
@@ -1539,8 +1538,8 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // The on-heap trace's raw CP terms are ~99.9% of the GC live set on
   // a deep completion (6.6s / 25% of the OrAssociativity bench wall in
   // mid-run collections), so atp_trace_eq_store packs the (lhs, rhs)
-  // pairs off-heap at push -- NUM sentinels on-heap, every search-time
-  // reader through atp_trace_eq_load -- with the trajectory
+  // pairs off-heap at push - NUM sentinels on-heap, every search-time
+  // reader through atp_trace_eq_load - with the trajectory
   // byte-identical.  thvm_atp_materialize_trace below rebuilds live
   // Term entries post-run, so extraction and the WL lift see a normal
   // Term trace either way.  ON in the "Waldmeister"* presets, matching
@@ -1552,7 +1551,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   if (trace_pack_in >= 0) atp->trace_pack = (u8)(trace_pack_in != 0);
   // Method -> {... "ForceCombinatorOrient" -> True}: force-orient a KBO-
   // unorientable, var-safe, terminating combinator definition (the redex
-  // side is detected on either LHS or RHS -- the WL wire SpezNormierung
+  // side is detected on either LHS or RHS - the WL wire SpezNormierung
   // flips the .pr's redex-on-LHS to redex-on-RHS) so goal normalization
   // applies S x y z -> (xz)(yz) unconditionally, as WM -auto's orient(7,x)
   // does.  Closes the BCKWToSKI combinator -auto byte-parity gap through the
@@ -1568,7 +1567,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // value but 0, including the historical implicit 1) keeps recording
   // on; 0 routes the search through the fast indexed/flatterm normalize
   // (no per-step TRACE_NORM_STEP push, no skipped heap reset) so a long
-  // completion -- the deep Sheffer/Wolfram theorems -- saturates at the
+  // completion - the deep Sheffer/Wolfram theorems - saturates at the
   // C-bench rate.  With recording off the WL builder reconstructs the
   // chain through the emitNorm BFS ($AtpUseChain -> False) using the
   // CP/ORIENT/SIMPLIFY trace DAG, which is recorded regardless.
@@ -1596,13 +1595,13 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   thvm_atp_set_selection_ratio(atp, sel_ratio > 0 ? (u32)sel_ratio : 0u);
   // Method -> {... "AutoMaxWeight" -> b}: growing CP-weight bound
   // (base b + 2*deepest-rule-weight) that defers over-weight CPs to a
-  // stash and force-drains them when the queue empties -- keeps the CP
+  // stash and force-drains them when the queue empties - keeps the CP
   // queue small without losing completeness.  0 = off.
   mint auto_maxw = MArgument_getInteger(args[12]);
   thvm_atp_set_auto_max_cp_weight(atp, auto_maxw > 0 ? (u32)auto_maxw : 0u);
   // Method -> "Waldmeister" / {... "RHSInterreduce" -> True}: Waldmeister-
   // faithful right-hand-side interreduction (IR_InterreduktionRechts).
-  // Keeps the rule set fully reduced so the CP queue stays small -- the
+  // Keeps the rule set fully reduced so the CP queue stays small - the
   // lever the deep Sheffer/Wolfram theorems need.  0 = off (default).
   mint rhs_ir = MArgument_getInteger(args[13]);
   thvm_atp_set_use_rhs_interreduce(atp, (u8)(rhs_ir != 0));
@@ -1619,7 +1618,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // 0 = off (default eager push-normalize, engine byte-identical).
   thvm_atp_set_use_lazy_normalize(atp, (u8)(lazy_norm_mode != 0));
   // Method -> "Waldmeister": periodic full-rule-set CP-queue interreduction
-  // (Waldmeister KPV_KPMengeInterreduzieren) -- purges queued CPs that have
+  // (Waldmeister KPV_KPMengeInterreduzieren) - purges queued CPs that have
   // become joinable through the growing rule set so the heap-min selection
   // tracks live, irreducible CPs.  0 = off (default), engine byte-identical.
   mint cp_set_ir = MArgument_getInteger(args[15]);
@@ -1703,7 +1702,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // THVM_ATP_AUTO_AC=1 opts the saturation into Bachmair-Plaisted AC
   // reasoning when the axiom analyzer surfaces an AC top symbol (both
   // commutative AND associative).  Default off (env unset or != "1")
-  // resets ac_mask to 0 -- the mask is engine-global and could
+  // resets ac_mask to 0 - the mask is engine-global and could
   // otherwise leak from a previous run.  All AC gates
   // (atp_ordered_try_top extension, atp_overlap_ij CP extension,
   // goal-check AC-eq short-circuit) read ac_mask and stay dormant at
@@ -1729,7 +1728,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   }
 #endif
   // Set the goal(s).  Completion mode (n_goals == 0, or a (0, 0)
-  // single-goal pair) means "no goal" -- the engine then saturates the
+  // single-goal pair) means "no goal" - the engine then saturates the
   // axioms until the queue empties (a finite complete system) or the
   // step/wall budget is hit, and the caller reads the derived rule set
   // (MainRules) as the completion lemmas.  goal_check returns
@@ -1745,7 +1744,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // wire's Int64 array holds Term HANDLES the WL encoder allocated
   // BEFORE this call; they are read again AFTER the run (the EXT-state
   // re-seed below), but the collector only roots the AtpState's own
-  // terms -- any collection (the in-loop heap-pressure passes or the
+  // terms - any collection (the in-loop heap-pressure passes or the
   // post-run Cheney pass) would leave GC_FWD_TAG stubs at the wire
   // cells.  Seeding EXT from a stubbed handle silently degrades it to
   // an arity-0 constant C-side (term_ctr_n's NUM guard) and, worse,
@@ -1813,16 +1812,16 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   thvm_atp_set_random_modulo(atp, random_ratio_in > 0 ? (u32)random_ratio_in : 0u);
 
   // === CLI-parity engine knobs (the FindProof KNOBS[] rows that were
-  // env-only): each is TRI-STATE -- -1 = Automatic (leave
+  // env-only): each is TRI-STATE - -1 = Automatic (leave
   // thvm_atp_init's default, which already honors the matching
-  // THVM_ATP_* env), 0 = force off, positive = force on -- so an unset
+  // THVM_ATP_* env), 0 = force off, positive = force on - so an unset
   // Method suboption keeps the engine byte-identical AND env-driven
   // CLI parity runs keep working through the WL bridge. ===
 
   // Method -> {... "SimplerJoin" -> True | 2}: Twee's simplerThan-gated
   // CP join discipline (Join.hs allSteps; CLI --simpler-join / env
   // THVM_ATP_SIMPLER_JOIN).  1 = generation-time treatment AND
-  // selection; 2 = selection-only (Twee's own placement -- consider
+  // selection; 2 = selection-only (Twee's own placement - consider
   // runs at dequeue), skipping the per-generated-CP push tax.
   // args[58].
   mint simpler_join_in = MArgument_getInteger(args[58]);
@@ -1831,7 +1830,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
         (simpler_join_in == 2) ? 2u : (u8)(simpler_join_in != 0);
   }
   // Method -> {... "EncompassDemod" -> True}: Twee reducesSkolem
-  // encompassment demodulation -- an unorientable skolem-ground
+  // encompassment demodulation - an unorientable skolem-ground
   // equation may rewrite left-to-right at positions where the redex
   // STRICTLY ENCOMPASSES the LHS (CLI --encompass-demod / env
   // THVM_ATP_ENCOMPASS; see thvm.h use_encompass_demod).  args[59].
@@ -1840,7 +1839,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // Method -> {... "GoalNarrow" -> True}: ground-congruence-closure +
   // goal-cone e-matching endgame (src/atp/goal_narrow.c; CLI
   // --goal-narrow / env THVM_ATP_GOAL_NARROW).  The gn-* tuning caps
-  // (stride / iters / node caps) stay env-only -- their defaults are
+  // (stride / iters / node caps) stay env-only - their defaults are
   // the tuned CLI values.  args[60].
   mint goal_narrow_in = MArgument_getInteger(args[60]);
   if (goal_narrow_in >= 0)
@@ -1855,7 +1854,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   mint cp_set_ir_budget_in = MArgument_getInteger(args[61]);
   if (cp_set_ir_budget_in > 0) atp->cp_set_ir_budget = (u32)cp_set_ir_budget_in;
   // Method -> {... "PopRulesOnly" -> True}: Twee pop-join base
-  // discipline -- the pop-time BASE normalize is oriented-rules-only
+  // discipline - the pop-time BASE normalize is oriented-rules-only
   // (no ungated doE), so proof-critical unorientable lemmas are not
   // joined away; the unorientable tree participates only through the
   // gated simpler-join pass.  Compose with "SimplerJoin" for the full
@@ -1888,7 +1887,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
    * CoreAudio uses to pin its render thread to the performance
    * cluster on Apple Silicon; unlike pthread_set_qos_class_self_np
    * (which is clamped by the parent's QoS hint), the realtime policy
-   * is a hard scheduler directive -- in principle.  In practice on
+   * is a hard scheduler directive - in principle.  In practice on
    * a 25s sustained completion the (7ms/9ms) audio-style window makes
    * the kernel THROTTLE the thread, so AndAssociativity goes from
    * 26s Proved to 60s TimedOut with the policy installed.  Kept opt-in
@@ -1902,8 +1901,6 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   }
   static mach_timebase_info_data_t g_tbi = {0, 0};
   if (g_tbi.denom == 0) mach_timebase_info(&g_tbi);
-  thread_time_constraint_policy_data_t saved_tc = {0, 0, 0, 0};
-  thread_extended_policy_data_t saved_ext = {1};
   int rt_pinned = 0;
   thread_port_t self_port = mach_thread_self();
   if (g_do_pcore_rt && g_tbi.denom != 0) {
@@ -1940,7 +1937,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
     }
   }
 #endif
-  /* Iter 132 phase timing -- probe per-phase wall to localize the
+  /* Iter 132 phase timing - probe per-phase wall to localize the
    * paclet-vs-bench overhead.  Enable with THVM_ATP_PHASETIME=1; the
    * THVM_ATP_TIME_SPLIT umbrella (the WL-side reconstruction split)
    * turns it on too so one env var covers the whole tail. */
@@ -1967,7 +1964,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
     }                                                                      \
   } while (0)
   /* Engine phase tiles (pop-norm / cp-gen / push-norm / interreduce /
-   * goal-check) accumulate only under g_atp_phase_enabled -- flip it on
+   * goal-check) accumulate only under g_atp_phase_enabled - flip it on
    * for the run so the [atp-phase] line can attribute the engine wall
    * the same way the bench's THVM_ATP_PROFILE=1 printout does. */
   extern u8  g_atp_phase_enabled;
@@ -2009,7 +2006,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   // Post-run Cheney pass: a PROVED saturation leaves the arena full of
   // per-step garbage (OrAssociativity: 268M cells allocated, live set
   // far smaller with the off-heap trace) and the extraction below
-  // allocates WL-bound Terms -- without a collect it dies at the very
+  // allocates WL-bound Terms - without a collect it dies at the very
   // end (the long-standing post-PROVED extraction exhaustion).
   thvm_atp_gc_collect(atp);
   ATP_PHASE_MARK("post-run-gc");
@@ -2050,7 +2047,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   }
 
   // Rebuild the off-heap packed proof-trace (THVM_ATP_TRACE_PACK) into
-  // live Term entries now the search has terminated -- kept packed during
+  // live Term entries now the search has terminated - kept packed during
   // saturation to avoid the proof-trace GC-heap blowup, materialized once
   // here so the extractor + WL reader below see a normal Term trace.
   thvm_atp_materialize_trace(atp);
@@ -2089,11 +2086,11 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   }
 
   // (2) EXT-state proof extraction: a separate state whose R is the
-  // input axioms oriented once -- no completion, no interreduction.
+  // input axioms oriented once - no completion, no interreduction.
   // An axiom-confluent goal closes here over the axioms themselves,
   // giving a verifier-friendly axiom-cited chain.
   // (1b) MNF proof extraction: a symmetric goal closed by the MNF
-  // front search has no single-NF chain (n_steps == 0) -- the GREEN
+  // front search has no single-NF chain (n_steps == 0) - the GREEN
   // and RED parent chains up from the join term carry the proof
   // instead.  Extracted against the same completion-saturated R.
   static AtpProofStep mnf_proof[ATP_PROOF_MAX_STEPS];
@@ -2101,7 +2098,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
 #ifdef ATP_MNF
   // Single-goal only: the MNF front set is seeded from the alias goal
   // pair, so a multi-goal run has no one front set covering every
-  // conjunct -- an MNF-only conjunct surfaces as a per-goal extraction
+  // conjunct - an MNF-only conjunct surfaces as a per-goal extraction
   // gap the WL side degrades on instead.
   if (use_mnf && st == ATP_PROVED && n_steps == 0 && atp->n_goals <= 1u) {
     mnf_n_steps = thvm_atp_mnf_proof_extract(atp, mnf_proof,
@@ -2130,7 +2127,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   static AtpProofStep ext_proof[ATP_PROOF_MAX_STEPS];
   u32 ext_n_steps = 0, ext_n_rules = 0;
   AtpState *ext = NULL;
-  // EXT proof extraction is only meaningful for PROVED status -- the
+  // EXT proof extraction is only meaningful for PROVED status - the
   // axiom-cited chain reconstruction needs a closed proof to walk back
   // through.  For TimedOut / Saturated / Aborted runs this block is
   // wasted work AND a known hang trigger: after the main saturator times
@@ -2148,7 +2145,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
     g_skip_ext = (ev != NULL && ev[0] == '1') ? 1 : 0;
   }
   if (!g_skip_ext && st == ATP_PROVED) {
-    // Seed the EXT state from `wire_live` -- the GC-rooted copies of
+    // Seed the EXT state from `wire_live` - the GC-rooted copies of
     // the encoder-built wire handles (see the registration above).
     // The raw wire array's handles are stale after any collection
     // (forwarding stubs); wire_live was relocated in place by every
@@ -2261,12 +2258,12 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   for (u32 i = 0; i < n_rules; i++) odata[w++] = (int64_t)atp->r_trace[i];
 
   // MAIN trace block: each entry is a TAG_CTR(reason)[NUM(pa),
-  // NUM(pb), lhs, rhs, (NUM(pos_len), NUM(pos_0), ...)] -- see
+  // NUM(pb), lhs, rhs, (NUM(pos_len), NUM(pos_0), ...)] - see
   // atp_trace_push / atp_trace_push_cp.  TRACE_CP entries carry the
   // superposition path in children 4+; AXIOM / ORIENT / SIMPLIFY
   // entries have arity 4 and we emit pos_len 0 for them.
   // TRACE_NORM_STEP entries (atp_trace_push_norm_step) layer two
-  // extra NUMs after pos[] -- side (0 / 1) and fwd (0 / 1) -- so the
+  // extra NUMs after pos[] - side (0 / 1) and fwd (0 / 1) - so the
   // WL extractor can re-emit the SubstitutionLemma's Side and
   // Orientation without re-deriving them.
   for (u32 i = 0; i < n_trace; i++) {
@@ -2490,7 +2487,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_all_witnesses(
 // Inputs:
 //   args[0] = path      (UTF8String).
 //   args[1] = max_steps (Integer).
-// Output: Int64 NumericArray of length 4 -- [status, n_rules,
+// Output: Int64 NumericArray of length 4 - [status, n_rules,
 // n_trace, n_cps].  status == ATP_RUNNING (0) signals a parse
 // failure.
 EXTERN_C DLLEXPORT int thvm_wl_atp_run_file(WolframLibraryData libData,
@@ -2975,10 +2972,10 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_cp_graph(WolframLibraryData libData,
 // BEFORE completion: given the packed problem (the same wire
 // thvm_wl_atp_run_proof takes), compute the canonical intake
 // permutation + per-axiom LR swap flags via thvm_atp_wm_intake_order
-// (src/atp/wm_intake.c -- the SAME comparators the engine-level
+// (src/atp/wm_intake.c - the SAME comparators the engine-level
 // intake hook uses).  The TFindProof encoder applies the permutation
 // so the trace, proof lift, and rendered ProofObject present axioms
-// in WM's order -- matching FindEquationalProof / the external
+// in WM's order - matching FindEquationalProof / the external
 // Method -> "WaldmeisterProcess" protocol.
 //
 //   args[0] = packed problem NumericArray (Int64, atp wire layout).
@@ -3054,7 +3051,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_wm_intake_order(WolframLibraryData libData,
 // free in one call).  These expose a PERSISTENT AtpState across
 // LibraryLink calls so a WL driver can step the loop, pull the queued
 // CPs, score them with the GNN, and push re-ranked priorities back
-// (thvm_atp_set_cp_pri_by_seq) -- the amortised-eval-server loop.  The
+// (thvm_atp_set_cp_pri_by_seq) - the amortised-eval-server loop.  The
 // handle is the AtpState pointer returned as an Integer.  ONE proof at a
 // time: the config arrays below are file-static, valid until the next
 // _init (the re-rank measure runs proofs sequentially).  This path
@@ -3106,7 +3103,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_proof_init(WolframLibraryData libData,
   AtpState *atp = thvm_atp_init(&rr_kbo, (u32)max_steps);
   if (atp == NULL) return LIBRARY_FUNCTION_ERROR;
   // Memory leash: the reranked path sets NO weight bound (see the note
-  // below -- AutoMaxWeight exploded the queue on easy goals), so a runaway
+  // below - AutoMaxWeight exploded the queue on easy goals), so a runaway
   // guided saturation could balloon C memory past the host limit.  Hard-cap
   // the live CP queue: 200k CPs bounds the queue arrays + packed strings to
   // a few hundred MB; the periodic FIFO/priority selection still fires over
@@ -3124,7 +3121,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_proof_init(WolframLibraryData libData,
   // selection order via thvm_atp_set_cp_pri_by_seq between chunks.
   // Record-norm off: this path measures status, not the proof chain.
   // (UnfailingCP / AutoMaxWeight / RHSInterreduce intentionally NOT set
-  // here -- they exploded the queue on easy orientable goals; add per
+  // here - they exploded the queue on easy orientable goals; add per
   // problem-class once the re-rank latency is addressed.)
   thvm_atp_set_record_norm_steps(atp, 0u);
   // No error-out on a rejected equation: this measurement path
@@ -3222,7 +3219,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_proof_setpri(WolframLibraryData libData,
 
 // Set the in-engine GNN re-rank period on a persistent proof handle.
 // With this period > 0 AND a GNN model loaded (thvm_wl_atp_set_gnn_scorer),
-// thvm_atp_step itself re-ranks the CP queue every `period` selections --
+// thvm_atp_step itself re-ranks the CP queue every `period` selections -
 // the whole GCN forward runs in C on thvm's tensor runtime, so a driver
 // can just step the handle in big chunks with NO WL round-trip between
 // re-ranks.  args[1] = period (0 = off).

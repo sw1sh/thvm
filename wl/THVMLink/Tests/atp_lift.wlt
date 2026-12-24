@@ -1,4 +1,4 @@
-(* atp_lift.wlt -- TWaldmeisterProofObject[..., LiftToProofObject->True]
+(* atp_lift.wlt - TWaldmeisterProofObject[..., LiftToProofObject->True]
    tests.  Verifies that the CLI Association can lift to a literal
    ProofObject["EquationalLogic", goal, axioms, data] head that WL's
    property machinery accepts.

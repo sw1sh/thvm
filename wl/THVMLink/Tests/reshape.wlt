@@ -1,4 +1,4 @@
-(* reshape.wlt -- runtime support for UOP_RESHAPE.  RESHAPE is
+(* reshape.wlt - runtime support for UOP_RESHAPE.  RESHAPE is
    row-major view-preserving (contiguous tensors), so the underlying
    bytes are unchanged; only the View shape header differs.  Output
    numel must equal input numel; the materialize step verifies this

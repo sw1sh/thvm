@@ -1,4 +1,4 @@
-(* atp.wlt -- VerificationTest specs for the 8.7b LibraryLink ATP
+(* atp.wlt - VerificationTest specs for the 8.7b LibraryLink ATP
    helper.  Builds tiny saturation problems by passing pre-encoded
    Term values to thvm_wl_atp_run, sidestepping the higher-level
    WL-expression encoder (deferred to 8.7c-d).
@@ -90,7 +90,7 @@ VerificationTest[
       stats = WolframInstitute`THVMLink`ATP`Private`$atpRunFn[packed, 16, 4];
       First @ Normal @ stats
     ],
-    1 (* ATP_PROVED -- every conjunct joined *),
+    1 (* ATP_PROVED - every conjunct joined *),
     TestID -> "ATP/runner/multi-goal-both-join-proves"
 ]
 
@@ -576,7 +576,7 @@ VerificationTest[
        variable-keyed goal has no shared normal form.  Skolemizing the
        conjecture's variables to constants lets KBO totally order them,
        so the unorientable commutativity axiom ordered-rewrites the
-       larger face down to the smaller -- the single-NF check then
+       larger face down to the smaller - the single-NF check then
        closes it, and the proof cites the axiom directly. *)
     Module[{p},
         p = TFindProof[
@@ -678,7 +678,7 @@ VerificationTest[
 
 VerificationTest[
     (* The DoubleNegation ProofObject passes WL's own equational
-       proof verifier -- the CriticalPairLemma field encoding
+       proof verifier - the CriticalPairLemma field encoding
        (Construct / MatchingConstruct parents, superposition
        Position / Subpattern, completion-introduced variables in
        the ProofObject "Variables" list) matches what the verifier
@@ -726,7 +726,7 @@ VerificationTest[
 (* === TFindProof: numeric-literal constants =============== *)
 
 (* AbelianGroupAxioms (and the McCune / Tarski theories) write the
-   identity element as OverTilde[1] -- a function applied to the
+   identity element as OverTilde[1] - a function applied to the
    integer literal 1.  The encoder must treat a numeric atom as a
    0-arity constant; without that rule it folds over a non-list and
    diverges. *)
@@ -749,7 +749,7 @@ VerificationTest[
 (* === TFindProof: multi-equation conjectures ============== *)
 
 (* AxiomaticTheory ships some NotableTheorems as a multi-element list
-   of equations -- e.g. BooleanAxioms `DeMorgan` is the pair of De
+   of equations - e.g. BooleanAxioms `DeMorgan` is the pair of De
    Morgan laws.  The string form proves the pair as ONE multi-goal
    conjunction off a single saturation and returns ONE ProofObject
    with a {Hypothesis, g} / {Conclusion, g} row pair per conjunct
@@ -783,7 +783,7 @@ VerificationTest[
    theorem whose proof chain includes steps where the C engine's
    ordered rewriting fires a rule in the rhs->lhs direction.  The
    verifier needs the SubstitutionLemma's Orientation flipped to read
-   the cited entry's Statement reversed for those steps -- the goal
+   the cited entry's Statement reversed for those steps - the goal
    chain emit threads the C engine's Fwd flag into the Orientation
    computation. *)
 
@@ -883,7 +883,7 @@ VerificationTest[
            engine's KBO would have oriented these same axioms the same
            way anyway.  See [[project_atp_oriented_rules]]. *)
     Module[{poRule, poEq, ax1, ax2},
-        (* `g` is a user binary function -- NOT NonCommutativeMultiply
+        (* `g` is a user binary function - NOT NonCommutativeMultiply
            (`**`), which has the Flat attribute and would auto-
            associate the associativity axiom into `True` at parse
            time, breaking the test before the engine ever runs. *)
@@ -904,7 +904,7 @@ VerificationTest[
 
 VerificationTest[
     (* TwoWayRule (`a <-> b`, `\[TwoWayRule]`) is a surface-syntax
-       alias for `a == b` -- semantically still an equation, no
+       alias for `a == b` - semantically still an equation, no
        orientation hint.  The engine treats it identically to Equal:
        KBO picks the rewrite direction, no `Rule`-style preorient. *)
     Head @ TFindProof[ForAll[{x}, g[idElem, x] == x],
@@ -917,7 +917,7 @@ VerificationTest[
 ];
 
 VerificationTest[
-    (* A Rule conjecture (`a -> c`) is read as the equation a == c --
+    (* A Rule conjecture (`a -> c`) is read as the equation a == c -
        provability is direction-independent, the Rule head only carries
        orientation meaning on the AXIOM side.  Ground rewrite chain:
        a -> b -> c proves a == c. *)
@@ -960,7 +960,7 @@ VerificationTest[
        through Symbol-headed terms.  Without the bare-string rule in
        tptpInternalize, the decoder reconstructs label "a" as
        Symbol[a] (Global`a), which the verifier then compares against
-       the user's literal "a" -- they don't match and the ProofObject
+       the user's literal "a" - they don't match and the ProofObject
        check fails.  Trivial-but-non-reflexive goal: `f["xx"] == "xx"`
        under the axiom `ForAll[{x}, f[x] -> x]`. *)
     Head @ TFindProof[f["xx"] == "xx",
@@ -997,7 +997,7 @@ VerificationTest[
 VerificationTest[
     (* Method -> "VampireUEQ" preset (LPO + AutoPrecedence +
        SelectionRatio 10 + UnfailingCP + AutoMaxWeight + MNF front)
-       proves a baseline theorem too -- bundled knob smoke check. *)
+       proves a baseline theorem too - bundled knob smoke check. *)
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
         Method -> "VampireUEQ"],
     ProofObject,
@@ -1043,7 +1043,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* ConjSym: E ConjectureSymbolWeight port -- weight 1 for CTR
+    (* ConjSym: E ConjectureSymbolWeight port - weight 1 for CTR
        nodes whose head appears in the conjecture, 4 for off-symbol
        CTR nodes.  Proves InverseOfInverse end-to-end. *)
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
@@ -1076,7 +1076,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* Diversity: E DiversityWeight port -- base node count + linear
+    (* Diversity: E DiversityWeight port - base node count + linear
        penalty in #distinct CTR labels + #distinct FVR ids.  Proves
        baseline theorem. *)
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
@@ -1130,7 +1130,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* RelLevel: E RelevanceLevelWeight port -- N-level BFS distance
+    (* RelLevel: E RelevanceLevelWeight port - N-level BFS distance
        from the conjecture through the axiom co-occurrence graph;
        per-node weight = 1 + level (cap at MAX+1).  Proves baseline. *)
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
@@ -1188,7 +1188,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* Staggered: E StaggeredWeight port -- coarse-grained CP weight
+    (* Staggered: E StaggeredWeight port - coarse-grained CP weight
        bucketing; the unconditional insertion-age tie-break picks
        oldest-first within a bucket. *)
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
@@ -1274,7 +1274,7 @@ VerificationTest[
    symbol list is highest-to-lowest; "SkolemHighest" ranks the goal's
    ground (skolemized) constants above the operators.  Both prove +
    verify InverseOfInverse, and the proof matches the AutoPrecedence
-   path -- the option only takes effect when supplied (default engine
+   path - the option only takes effect when supplied (default engine
    byte-identical, asserted by the unchanged tests above + test_atp). *)
 
 VerificationTest[
@@ -1330,7 +1330,7 @@ VerificationTest[
     TestID -> "ATP/method/axrel-Connected-drops-axioms"
 ]
 
-(* --- MaxWeight: bounded and unbounded both prove the easy theorem -- *)
+(* --- MaxWeight: bounded and unbounded both prove the easy theorem - *)
 
 VerificationTest[
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
@@ -1408,7 +1408,7 @@ VerificationTest[
 
 VerificationTest[
     (* A tight base still proves (stash + force-drain preserves
-       completeness -- nothing is dropped). *)
+       completeness - nothing is dropped). *)
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
         Method -> {"Completion", "AutoMaxWeight" -> 1}],
     ProofObject,
@@ -1688,6 +1688,24 @@ VerificationTest[
         "RawTrace"]],
     True,
     TestID -> "ATP/returnspec/rawtrace-is-list"
+]
+(* A finished call gives its heap cells back; one that returns the raw trace, whose rows name them,
+   keeps them. *)
+VerificationTest[
+    Module[{live = (THeapPos[] - THeapBase[] &), grown, axs = {ForAll[{x, y}, hr[hr[x, y], y] == x], ForAll[{x, y}, hr[x, hr[x, y]] == y]}},
+        grown = Function[call, With[{before = live[]}, call; live[] - before], HoldFirst];
+        TFindProof[hr[a, b] == hr[b, a], axs];
+        {
+            grown[TFindProof[hr[a, b] == hr[b, a], axs]] <= 0,
+            grown[TFindProof[hr[a, b] == hr[b, a], axs, "Path"]] <= 0,
+            grown[TFindProof[axs, "Lemmas", TimeConstraint -> 5]] <= 0,
+            grown[TKnuthBendixCompletion[axs]] <= 0,
+            grown[TAtpComplete[axs]] <= 0,
+            grown[TFindProof[hr[a, b] == hr[b, a], axs, "RawTrace"]] > 0
+        }
+    ],
+    {True, True, True, True, True, True},
+    TestID -> "ATP/heap/a-finished-call-gives-its-cells-back"
 ]
 VerificationTest[
     Module[{r},
@@ -1971,7 +1989,7 @@ VerificationTest[
 ]
 
 (* Regression: existing theorems still prove under Method -> Automatic
-   (now problem-aware) -- the safety tail guarantees this. *)
+   (now problem-aware) - the safety tail guarantees this. *)
 VerificationTest[
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms"],
     ProofObject,
@@ -1986,8 +2004,8 @@ VerificationTest[
 
 (* === AndAssociativity / WolframAxioms landmark (env-gated) =========
 
-   The deep landmark -- AndAssociativity over the single Sheffer/Wolfram
-   nand axiom (Waldmeister's andassoc) -- is NOT in the default suite: the
+   The deep landmark - AndAssociativity over the single Sheffer/Wolfram
+   nand axiom (Waldmeister's andassoc) - is NOT in the default suite: the
    completion runs ~150s and exhausts two fixed engine bounds at their
    defaults (the 256M-cell IC heap and the 131072-entry proof trace).  Run
    it manually with THVM_ATP_ANDASSOC_TEST=1 plus a larger heap + trace and
@@ -2001,8 +2019,8 @@ VerificationTest[
 
    With those env knobs the C ENGINE PROVES the goal: Statistics reports
    Status "Proved" at ~706 rules (matching the C bench's andassoc rule
-   count), and -- after the ordered-rewrite goal-chain extraction fix
-   (src/atp/_.c thvm_atp_proof_extract) -- a populated MainSteps chain.
+   count), and - after the ordered-rewrite goal-chain extraction fix
+   (src/atp/_.c thvm_atp_proof_extract) - a populated MainSteps chain.
    The test below asserts that proved-at-rule-count milestone.
 
    The critical-pair reconstruction gap is closed: resolveCp now selects
@@ -2066,12 +2084,12 @@ VerificationTest[
     TestID -> "ATP/option/recordnorm-off-verifies-DoubleNegation"
 ]
 
-(* The deep landmark -- AndAssociativity over the single Sheffer/nand
-   axiom -- is NOT in the default suite: the goal-join lies past a wall
+(* The deep landmark - AndAssociativity over the single Sheffer/nand
+   axiom - is NOT in the default suite: the goal-join lies past a wall
    budget too long for the always-on regression suite (minutes, not the
    sub-second the rest of atp.wlt holds to).
 
-   GOAL FORM (settled empirically -- the encoded ConjPair the engine
+   GOAL FORM (settled empirically - the encoded ConjPair the engine
    actually receives, walked cell-by-cell): the paclet feeds the engine
    the GROUND instance, NOT a universal schema.  AxiomaticTheory resolves
    the conjecture to ForAll[{p,q,r}, And(p,And(q,r)) == And(And(p,q),r)];
@@ -2080,7 +2098,7 @@ VerificationTest[
    atpEncodeProblem[..., skolemize -> True] (ATP.wl), whose skolemize
    rewrite (cjHC /. Pattern[v,_] :> v) strips them to bare symbols a,b,c.
    encodeAtpTerm encodes a bare symbol as a 0-arity TAG_CTR constant (the
-   Pattern clause -- the only TAG_FVR producer -- no longer matches), so
+   Pattern clause - the only TAG_FVR producer - no longer matches), so
    the encoded goal is all TAG_CTR: nand (label 1, arity 2) over the
    nullary constants a/b/c (labels 2/3/4).  This is BYTE-IDENTICAL to the
    C bench's goal_andassoc (constants C2/C3/C4 = p/q/r).  There is no
@@ -2093,7 +2111,7 @@ VerificationTest[
         GT (ATP_CP_WEIGHT_GT, src/atp/_.c) and PROVES; the WL
         Method -> "Waldmeister" preset overrides CriticalPairWeight ->
         "Mix" (ATP.wl atpParseMethod[{"Waldmeister"}]), which does not
-        close in budget -- so override it back to "Gt".
+        close in budget - so override it back to "Gt".
      2. CPSetInterreduce.  Both presets leave the
         KPV_KPMengeInterreduzieren full-queue sweep OFF (the WM CLI -ki
         default).  At ~500k live CPs that sweep is O(queue x rules) per
@@ -2102,7 +2120,7 @@ VerificationTest[
    So the proving config is:
      Method -> {"Waldmeister", "CriticalPairWeight" -> "Gt",
                 "CPSetInterreduce" -> False}
-   -- GT weight, KBO, AutoPrecedence, SelectionRatio 51, RHSInterreduce,
+   - GT weight, KBO, AutoPrecedence, SelectionRatio 51, RHSInterreduce,
    UnfailingCP, no full-queue interreduction; matching the C preset.
 
    COST.  Measured C bench (THVM_ATP_WALDMEISTER=1, GT): PROVED at
@@ -2115,7 +2133,7 @@ VerificationTest[
    MEMORY.  The CP heap is GC-bounded: thvm_init calls gc_init and
    thvm_atp_step runs thvm_atp_gc_collect at the half-space mark, so the
    SATURATION holds ~3-4 GB even at ~500k live CPs (RecordNorm -> False
-   keeps it flat -- the indexed normalize pushes no per-step
+   keeps it flat - the indexed normalize pushes no per-step
    TRACE_NORM_STEP; the WL builder later reconstructs the chain via the
    emitNorm BFS over the CP/ORIENT/SIMPLIFY DAG).  The REMAINING blocker
    is the WL POST-PROOF ASSEMBLY: once the engine closes (verified: at
@@ -2153,7 +2171,7 @@ VerificationTest[
    than hang: the TimeConstraint option returns a Failure, and a
    TimeConstrained[...] wrapper (3rd-arg form) returns its timeout value.
    Both run in ONE Module so the aborts stay within a single evaluation
-   -- across separate VerificationTests the abort flag leaks (the harness
+   - across separate VerificationTests the abort flag leaks (the harness
    does not clear it between tests the way top-level does), instantly
    killing the next test.  This test is LAST so any residual abort has
    nothing to leak into. *)
@@ -2170,7 +2188,7 @@ VerificationTest[
            completion (the C bench closes it at ~560 rules / ~119s under
            GT, ~677 rules / ~345s under Mix), far beyond a 2s budget, so
            a 2s budget must interrupt the running engine and yield NO
-           proof via either form -- the contract is "no hang, no spurious
+           proof via either form - the contract is "no hang, no spurious
            proof".  (Asserting FailureQ / === "TimedOut" directly is
            flaky: late in a long suite the WL test harness can leak a
            prior test's abort flag into this one; the not-a-ProofObject
@@ -2580,7 +2598,7 @@ VerificationTest[
 
 (* Each named single-config preset should ACCEPT a call without
    crashing and return either a ProofObject (proved) or a Failure
-   (timed out / saturated short) -- never an unevaluated form, never
+   (timed out / saturated short) - never an unevaluated form, never
    a Failure[].  Regressions in a preset's parse logic (suboption
    merge, mnf computation, returned arg vector) surface here.  We
    don't require a proof: e.g. "Waldmeister" is tuned for unrecognized
@@ -2647,7 +2665,7 @@ VerificationTest[
    IS pattern-bound, used to prove a ground conjecture.  The Lemmas
    spec returns bare-symbol axioms (no Pattern wrappers), so a true
    "feed lemmas as axioms" round-trip is shape-mismatched at the
-   variable level -- that's a documentation point, not a regression. *)
+   variable level - that's a documentation point, not a regression. *)
 VerificationTest[
     Head @ TFindProof[Inactive[Equal][f[a], g[a]],
         {Inactive[Equal][f[x_], g[x_]]}, TimeConstraint -> 3],
@@ -3059,7 +3077,7 @@ VerificationTest[
 ]
 
 (* A proof via Method -> "ENIGMA" (baked-in scorer, coop default)
-   completes -- the preset + the W2 coop suboptions are wired through. *)
+   completes - the preset + the W2 coop suboptions are wired through. *)
 VerificationTest[
     TAtpSetLearnedScorer[Clear];
     TFindProof[f[e, x_] == x,
@@ -3117,7 +3135,7 @@ VerificationTest[
 ]
 
 (* The node features are PURELY STRUCTURAL, so two equations equal up to
-   a consistent renaming of symbols + variables give identical graphs --
+   a consistent renaming of symbols + variables give identical graphs -
    the whole point of the anonymisation (a model transfers across
    symbols it never saw). *)
 VerificationTest[
@@ -3328,7 +3346,7 @@ TAtpSetGnnScorer[Clear];
 
 (* Deferred-CP (`implicit_pair`) arc commit 1: option decoder round-trip.
    The C-side flag is dormant in commit 1 (storage scaffolding only), so
-   we cannot assert a behavioural change end-to-end -- but the decoder
+   we cannot assert a behavioural change end-to-end - but the decoder
    already plumbs through atpParseCompletionOpts, so a direct probe of
    WolframInstitute`THVMLink`ATP`Private`atpImplicitCpOpt covers the WL-side wiring. *)
 VerificationTest[
@@ -3354,9 +3372,9 @@ VerificationTest[
 ]
 
 (* KNOWN FAILING (pre-existing at daaeb018, NOT from the MixmostNF
-   port -- reproduced byte-identically from a clean daaeb018 worktree):
+   port - reproduced byte-identically from a clean daaeb018 worktree):
    Method -> "WaldmeisterLazy" on McCune-II dies in proof extraction
-   with Part::partw on index 4294967296 = ATP_TRACE_NONE + 1 -- an
+   with Part::partw on index 4294967296 = ATP_TRACE_NONE + 1 - an
    unguarded sentinel parent id in a trace record (Reason -> 3 =
    NORM_STEP) on the lazy path.  TFindProof returns a Failure.  Fix the
    sentinel guard in the lift, then this test goes green. *)

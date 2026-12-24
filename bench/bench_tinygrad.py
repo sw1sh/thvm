@@ -1,7 +1,8 @@
 """Tinygrad BS=512 beautiful_mnist train step bench, JIT-warm.
 Mirrors examples/beautiful_mnist.py exactly; just adds timing wrapper."""
+from pathlib import Path
 import os, time, sys
-sys.path.insert(0, '/Users/swish/src/tinygrad')
+sys.path.insert(0, os.environ.get("TINYGRAD", str(Path(__file__).resolve().parents[2] / "tinygrad")))
 
 from tinygrad import Tensor, TinyJit, nn, function, Device, GlobalCounters, Context
 from tinygrad.helpers import getenv

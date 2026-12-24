@@ -6,6 +6,7 @@
 // Replaces test_tile_render_msl when Phase G deletes TileUop[].
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include <dlfcn.h>
 
@@ -142,8 +143,9 @@ int main(void) {
   // `uint`, so `a0 - 1` at a0==0 wraps to ~UINT_MAX in unsigned space;
   // a guard `-1 < (a0-1)` then promotes -1 to UINT_MAX and is always
   // false -- masking every element that should be live.  The renderer
-  // must emit the integer expression signed.  Each UOP_I* operand is
-  // cast to `int`, so `-1 < (a0-1)` is a true signed comparison.
+  // must emit the integer expression signed: each UOP_I* operand is cast,
+  // here to `long`, as a descending index computes on Metal
+  // (rmu_index_descends), so `-1 < (a0-1)` is a true signed comparison.
   {
     Term r_s   = uop_range(0, 0 /*LOOP*/, 8);
     Term km1   = uop_const(DT_INT32, 1);
@@ -157,10 +159,9 @@ int main(void) {
     fp = fmemopen(bufs, sizeof(bufs), "w");
     cg_render_uop_kernel(st_s, "k_isub", out, NULL, 0, fp);
     fclose(fp);
-    // ISUB operands cast to int -> signed subtraction.
-    CHECK(contains(bufs, "(int)(a0) - (int)(1)"));
-    // The -1 literal compares in signed `int`, not promoted to UINT_MAX.
-    CHECK(contains(bufs, "(int)(-1) < "));
+    CHECK(contains(bufs, "(long)(a0) - (long)(1)"));
+    // The -1 literal compares signed, not promoted to UINT_MAX.
+    CHECK(contains(bufs, "(long)(-1) < "));
     // No bare unsigned `a0 - 1` (the wraparound-prone form).
     CHECK(!contains(bufs, "(a0 - 1)"));
   }
@@ -306,7 +307,7 @@ int main(void) {
   Term r_out = uop_range(0, 0 /*LOOP*/, 32);
   Term r_red_ax = uop_range(1, 1 /*REDUCE*/, 16);
   Term ld_red_in = uop_index_e(in0, r_red_ax);
-  Term red_sum  = uop_reduce(REDUCE_SUM, /*axis=*/1, ld_red_in);
+  Term red_sum  = kernel_reduce(REDUCE_SUM, /*axis=*/1, ld_red_in);
   Term st_red_sum = uop_store(out, r_out, red_sum);
   char bufrs[2048];
   fp = fmemopen(bufrs, sizeof(bufrs), "w");
@@ -356,7 +357,7 @@ int main(void) {
     Term aB  = uop_index_e(B_uc, uop_int_binary(UOP_IADD,
                                   uop_int_binary(UOP_IMUL, rk, k64), rn));
     Term mm  = uop_binary(UOP_MUL, aA, aB);
-    Term rd  = uop_reduce(REDUCE_SUM, /*axis=*/2, mm);
+    Term rd  = kernel_reduce(REDUCE_SUM, /*axis=*/2, mm);
     Term aC  = uop_int_binary(UOP_IADD,
                               uop_int_binary(UOP_IMUL, rm, k64), rn);
     Term st_uc = uop_store(C_uc, aC, rd);
@@ -457,7 +458,7 @@ int main(void) {
     Term wv    = uop_index_e(W_buf, w_a);
     Term mul   = uop_binary(UOP_MUL, xv, wv);
     u32 raxes[3] = { 4, 5, 6 };
-    Term rd    = uop_reduce_multi(REDUCE_SUM, 3, raxes, mul);
+    Term rd    = kernel_reduce_multi(REDUCE_SUM, 3, raxes, mul);
     Term y_n   = uop_int_binary(UOP_IMUL, r_n,
                   uop_const(DT_INT32, COUT*H*W));
     Term y_co  = uop_int_binary(UOP_IMUL, r_co,
@@ -543,7 +544,7 @@ int main(void) {
     Term w_a   = uop_int_binary(UOP_IADD, w_co, r_k);
     Term wv    = uop_index_e(W, w_a);
     Term mul   = uop_binary(UOP_MUL, xv, wv);
-    Term rd    = uop_reduce(REDUCE_SUM, /*axis=*/4, mul);
+    Term rd    = kernel_reduce(REDUCE_SUM, /*axis=*/4, mul);
     Term y_a0  = uop_int_binary(UOP_IMUL, r_co, uop_const(DT_INT32, M*HW*HW));
     Term y_a1  = uop_int_binary(UOP_IMUL, r_b,  k_HWHW);
     Term y_a2  = uop_int_binary(UOP_IADD, y_a0, y_a1);
@@ -635,7 +636,7 @@ int main(void) {
     Term w_a   = uop_int_binary(UOP_IADD, w_co, r_k);
     Term wv    = uop_index_e(W, w_a);
     Term mul   = uop_binary(UOP_MUL, xv, wv);
-    Term rd    = uop_reduce(REDUCE_SUM, /*axis=*/4, mul);
+    Term rd    = kernel_reduce(REDUCE_SUM, /*axis=*/4, mul);
     Term y_a0  = uop_int_binary(UOP_IMUL, r_co, uop_const(DT_INT32, M*HW*HW));
     Term y_a1  = uop_int_binary(UOP_IMUL, r_b,  k_HWHW);
     Term y_a2  = uop_int_binary(UOP_IADD, y_a0, y_a1);
@@ -727,7 +728,7 @@ int main(void) {
     Term w_a   = uop_int_binary(UOP_IADD, w_co, r_k);
     Term wv    = uop_index_e(W, w_a);
     Term mul   = uop_binary(UOP_MUL, xv, wv);
-    Term rd    = uop_reduce(REDUCE_SUM, /*axis=*/4, mul);
+    Term rd    = kernel_reduce(REDUCE_SUM, /*axis=*/4, mul);
     Term y_a0  = uop_int_binary(UOP_IMUL, r_co, uop_const(DT_INT32, M*HW*HW));
     Term y_a1  = uop_int_binary(UOP_IMUL, r_b,  k_HWHW);
     Term y_a2  = uop_int_binary(UOP_IADD, y_a0, y_a1);
@@ -795,7 +796,7 @@ int main(void) {
   Term ldB   = uop_index_e(B, addrB);
   // MUL + REDUCE(SUM, k_axis=2)
   Term mul_tc = uop_binary(UOP_MUL, ldA, ldB);
-  Term redM  = uop_reduce(REDUCE_SUM, /*axis=*/2, mul_tc);
+  Term redM  = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul_tc);
   Term tc_v  = uop_opt(redM, UOP_OPT_TC, 0);
   // C[m*N + n]
   Term mN    = uop_int_binary(UOP_IMUL, r_m, k16_tc);
@@ -828,7 +829,7 @@ int main(void) {
   Term addrB_bad = uop_int_binary(UOP_IADD, kN_bad, r_n);
   Term ldB_bad   = uop_index_e(B, addrB_bad);
   Term mul_bad   = uop_binary(UOP_MUL, ldA_bad, ldB_bad);
-  Term red_bad   = uop_reduce(REDUCE_SUM, /*axis=*/3, mul_bad);
+  Term red_bad   = kernel_reduce(REDUCE_SUM, /*axis=*/3, mul_bad);
   Term tc_bad    = uop_opt(red_bad, UOP_OPT_TC, 0);
   Term st_bad    = uop_store(out, addrC, tc_bad);
   char buftc2[2048];
@@ -842,7 +843,7 @@ int main(void) {
 
   TEST_BEGIN("render-uop/reduce-max-uses-fmax");
   Term ld_max_in = uop_index_e(in0, r_red_ax);
-  Term red_max = uop_reduce(REDUCE_MAX, /*axis=*/1, ld_max_in);
+  Term red_max = kernel_reduce(REDUCE_MAX, /*axis=*/1, ld_max_in);
   Term st_red_max = uop_store(out, r_out, red_max);
   char bufrm[2048];
   fp = fmemopen(bufrm, sizeof(bufrm), "w");
@@ -877,10 +878,10 @@ int main(void) {
     Term jk_n = uop_int_binary(
         UOP_IADD,
         uop_int_binary(UOP_IMUL, rj_n, uop_const(DT_INT32, 5)), rk_n);
-    Term inner_n = uop_reduce(REDUCE_SUM, /*axis=*/2,
+    Term inner_n = kernel_reduce(REDUCE_SUM, /*axis=*/2,
                               uop_index_e(m_n, jk_n));
     Term body_n  = uop_binary(UOP_MUL, uop_index_e(in_n, ri_n), inner_n);
-    Term outer_n = uop_reduce(REDUCE_SUM, /*axis=*/1, body_n);
+    Term outer_n = kernel_reduce(REDUCE_SUM, /*axis=*/1, body_n);
     Term st_n    = uop_store(out_n, ri_n, outer_n);
     char bufn[2048];
     fp = fmemopen(bufn, sizeof(bufn), "w");
@@ -928,8 +929,8 @@ int main(void) {
     Term k7   = uop_const(DT_INT32, 7);
     Term ad1  = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, rr, k7), rk1);
     Term ad2  = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, rr, k7), rk2);
-    Term sum_k = uop_reduce(REDUCE_SUM, /*axis=*/1, uop_index_e(x_s, ad1));
-    Term max_k = uop_reduce(REDUCE_MAX, /*axis=*/2, uop_index_e(x_s, ad2));
+    Term sum_k = kernel_reduce(REDUCE_SUM, /*axis=*/1, uop_index_e(x_s, ad1));
+    Term max_k = kernel_reduce(REDUCE_MAX, /*axis=*/2, uop_index_e(x_s, ad2));
     Term diff  = uop_binary(UOP_ADD, sum_k, uop_binary(UOP_NEG, max_k, max_k));
     Term st_s  = uop_store(out_s, rr, diff);
     char bufs2[2048];
@@ -979,7 +980,7 @@ int main(void) {
     Term aB_lu  = uop_index_e(B_lu, uop_int_binary(UOP_IADD,
                                   uop_int_binary(UOP_IMUL, rk_lu, k64_lu), rn_lu));
     Term mm_lu  = uop_binary(UOP_MUL, aA_lu, aB_lu);
-    Term rd_lu  = uop_reduce(REDUCE_SUM, /*axis=*/2, mm_lu);
+    Term rd_lu  = kernel_reduce(REDUCE_SUM, /*axis=*/2, mm_lu);
     Term aC_lu  = uop_int_binary(UOP_IADD,
                                  uop_int_binary(UOP_IMUL, rm_lu, k64_lu), rn_lu);
     Term st_lu  = uop_store(C_lu, aC_lu, rd_lu);
@@ -1039,7 +1040,7 @@ int main(void) {
     Term aB_2l  = uop_index_e(B_2l, uop_int_binary(UOP_IADD,
                                   uop_int_binary(UOP_IMUL, rk_2l, k64_2l), rn_2l));
     Term mm_2l  = uop_binary(UOP_MUL, aA_2l, aB_2l);
-    Term rd_2l  = uop_reduce(REDUCE_SUM, /*axis=*/2, mm_2l);
+    Term rd_2l  = kernel_reduce(REDUCE_SUM, /*axis=*/2, mm_2l);
     Term aC_2l  = uop_int_binary(UOP_IADD,
                                  uop_int_binary(UOP_IMUL, rm_2l, k64_2l), rn_2l);
     Term st_2l  = uop_store(C_2l, aC_2l, rd_2l);
@@ -1336,7 +1337,7 @@ int main(void) {
     Term i_x_8 = uop_int_binary(UOP_IMUL, r0, k8);
     Term addr  = uop_int_binary(UOP_IADD, i_x_8, r1);
     Term lR   = uop_index_e(aR, addr);
-    Term red  = uop_reduce(REDUCE_SUM, /*axis=*/1, lR);
+    Term red  = kernel_reduce(REDUCE_SUM, /*axis=*/1, lR);
     Term stR  = uop_store(outR, r0, red);
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
@@ -1393,7 +1394,7 @@ int main(void) {
     Term ix8M2 = uop_int_binary(UOP_IMUL, r0, k8M2);
     Term addrM2 = uop_int_binary(UOP_IADD, ix8M2, r1);
     Term lM2  = uop_index_e(aM2, addrM2);
-    Term redM2 = uop_reduce(REDUCE_MAX, /*axis=*/1, lM2);
+    Term redM2 = kernel_reduce(REDUCE_MAX, /*axis=*/1, lM2);
     Term stM2  = uop_store(outM2, r0, redM2);
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
@@ -1584,7 +1585,7 @@ int main(void) {
                     uop_int_binary(UOP_IMUL, ck, cc64), cn);
     Term cmul = uop_binary(UOP_MUL, uop_index_e(cA, cAaddr),
                            uop_index_e(cB, cBaddr));
-    Term cred = uop_reduce(REDUCE_SUM, 2, cmul);
+    Term cred = kernel_reduce(REDUCE_SUM, 2, cmul);
     Term cCaddr = uop_int_binary(UOP_IADD,
                     uop_int_binary(UOP_IMUL, cm, cc64), cn);
     Term hOpt = uop_opt(cred, UOP_OPT_TC, 0);
@@ -1619,7 +1620,7 @@ int main(void) {
     Term pad  = uop_iwhere(uop_int_binary(UOP_ILT, jL, uop_const(DT_INT32, 5)),
                            uop_index_e(wL, jL), uop_invalid());
     Term body = uop_binary(UOP_ADD, uop_index_e(xL, xa), pad);
-    Term val  = uop_binary(UOP_ADD, uop_reduce(REDUCE_SUM, 1, body), uop_index_e(yL, iL));
+    Term val  = uop_binary(UOP_ADD, kernel_reduce(REDUCE_SUM, 1, body), uop_index_e(yL, iL));
     KOpt up   = { KOP_UPCAST, 0, 4 };
     Term stL  = uop_dag_apply_kopt(uop_store(outL, iL, val), up);
     static char srcL[65536];

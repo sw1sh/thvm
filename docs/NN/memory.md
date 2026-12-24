@@ -46,9 +46,23 @@ This rollback is intentionally conservative.  It preserves buffers
 reachable from heap roots and result chains, then releases only what is
 proven unreachable.  That keeps correctness ahead of memory savings.
 
-The schedule planner also recycles CPU buffers: it pushes proven-dead
-same-pass outputs onto the CPU freelist, then drains unused pushes at the
-end of the pass so reuse cannot leak into a later WNF/materialize pass.
+On Metal the schedule planner also recycles whole buffers within a realize
+(`mem_plan_*` in
+[src/schedule/materialize.c](../../src/schedule/materialize.c)): before it
+allocates a kernel's output, each planned output whose last reader fires
+earlier goes onto the freelist, and a later kernel writes the same buffer.  What
+no later output took is pulled back before anything runs: a pass's own outputs
+when the pass ends, and the buffers that several results share once every result
+is planned.  A launch allocates from the same freelist, and would hand out storage
+that a planned kernel still writes.
+
+On the CPU and CUDA, and on Metal with `THVM_METAL_ARENA=1`, the outputs that one
+node reads share one arena instead, each at an offset it holds until its last
+reader has fired (`arena_compute`).  Outputs and readers are the kernels the pass
+emits (`rangeify_unified_bufferize_at`), whichever rule gave a value its buffer.
+The CPU and CUDA freelists cannot plan ahead: they move a block to a new buffer id,
+so one handed on before its first kernel launched would be allocated twice.  A
+JIT-captured step there gives each output a buffer of its own.
 
 The rollback covers only the buffers of the realize that just ran. The
 buffer of an older result whose `TTerm` wrapper the Wolfram Language has
@@ -129,8 +143,7 @@ The root marker is backend-aware: every reachable `TAG_TEN` preserves
 its owning backend buffer.  Metal rollback first flushes outstanding
 dispatch, then drops or freelists unpreserved buffers allocated after
 the boundary.  This is still conservative: it only reclaims storage
-that is no longer rooted by the heap/result chain, and it does not
-enable speculative planner reuse for Metal.
+that is no longer rooted by the heap/result chain.
 
 ## Metal Batch Retention
 
@@ -233,53 +246,13 @@ Replay slot packing is deliberately conservative:
 Set `THVM_JIT_REPLAY_PACK=0` to disable this rewrite when bisecting a
 memory or correctness issue.
 
-Large multi-consumer `EXPAND` relaxation is a separate schedule
-classification rule for Metal tile graphs.  It avoids materializing a
-global buffer for an expanded broadcast view when the expanded view is
-at least 8x larger than its source and the source subtree has no
-reduction.  Set `THVM_INLINE_MULTI_CONSUMER_EXPAND=0` to disable it.
-
-Removable-bufferize relaxation is now the default Metal tile policy
-for small pure multi-consumer producers.  `realize_classify` still
-seeds the multi-consumer boundary, but the named
-`remove-removable-bufferize` rewrite clears it when the producer
-subtree is pure, reduction-free, within the op/consumer budget, and
-its consumers remain legal for rangeify/tile lowering.  Set
-`THVM_REMOVE_REMOVABLE_BUFFERIZE=0` to disable it while bisecting.
-The default cost guards are `THVM_REMOVE_BUFFERIZE_MAX_OPS=32` and
-`THVM_REMOVE_BUFFERIZE_MAX_CONSUMERS=8`.
-
-Large pure movement/elementwise producer relaxation remains as an
-experimental extra probe for Metal tile graphs.  When explicitly
-enabled, a multi-consumer producer can be recomputed inside each
-consumer instead of materialized when:
-
-- its output has at least `THVM_INLINE_MULTI_CONSUMER_PURE_MIN_NUMEL`
-  elements, default `65536`;
-- the subtree contains at least one movement op;
-- the subtree contains no reductions or side-effecting ops.
-
-Set `THVM_INLINE_MULTI_CONSUMER_PURE=1` to enable this extra
-relaxation.
-It targets im2col-style PAD/RESHAPE/ADD producers where writing a
-large global movement buffer may be worse than duplicating the index
-expression inside the consumers.  It is default-off for now: the broad
-BS=32 beautiful-mnist probe reduced replay dispatch count only
-slightly but produced unsupported fat kernels that fell back to
-`metal-jit`/`metal-op` and caused a large memory regression.  The
-Metal fan-in cap still runs afterward, so over-wide ADD/MUL trees are
-split before codegen hits the direct buffer-argument limit.
-
-After replay slot packing, large multi-consumer `EXPAND` relaxation,
-and the conservative Metal fan-in cap, the current BS=32
-`beautiful_mnist` training replay retains about `1.63GB` of live Metal
-buffers and no longer falls back to `metal-op` for the two 34-input
-gradient-accumulation kernels.  That is much better than the earlier
-`5.3GB` audited replay set, but it is still too large for broad
-autotune sweeps.  Use bounded one-step canaries until the remaining
-conv/backward movement producers are fused or recomputed inside their
-consumers.  The current bounded canary packs about `1112` dispatch
-outputs.
+A value with several readers gets no buffer for that alone.  The schedule
+stores it where its readers index it differently, and
+`ru_keeps_buffer`
+([src/schedule/rangeify_unified.c](../../src/schedule/rangeify_unified.c))
+drops the buffer again where recomputing the value is cheap, as tinygrad's
+`remove_bufferize` does (`schedule/rangeify.py:46-102`).  An expanded
+broadcast view is never a buffer of its own.
 
 `DUMP_MEMORY_PLAN=1` on `wl/Examples/beautiful-mnist/bench-train.wls`
 prints the largest live Metal buffers with producer-kernel metadata.
@@ -338,24 +311,20 @@ That points to three separate memory jobs:
 
 Current policy:
 
-- CPU schedule reuse is on; unused freelist pushes drain at the end of each pass.
-- Metal speculative schedule reuse is disabled.
-- Metal still performs normal refcount-driven reuse after real decrefs.
+- Schedule reuse through the freelist is on for Metal only; unused pushes are
+  pulled back before a kernel runs.  `THVM_METAL_REUSE_BUFS=0` turns it off.
+- A buffer is reused after its last reader in firing order, not in graph
+  depth: a shallow kernel can fire after a deeper one.
+- Every backend also reuses a buffer after its last real decref.
 - Large performance sweeps stay blocked until Metal profiles prove
   retained memory is bounded under repeated steps.
-
-Why Metal planner reuse is disabled: a schedule planner can decide an
-output is dead in graph order, but Metal also has command-buffer order
-and a deferred-decref queue.  Without a Metal-specific drain/proof
-equivalent to CPU's end-of-pass freelist drain, pushing planner-dead
-Metal buffers to the freelist risks reusing storage too early.
 
 ## Fusion And Memory
 
 Fusion is the largest real memory win, because an unfused chain
 allocates every intermediate output.  The current direction is:
 
-1. Let `realize_classify` pick larger legal boundaries.
+1. Let `bufferize_classify` (`src/schedule/bufferize_classify.c`) pick larger legal boundaries.
 2. Let `rangeify` lower movement, elementwise, and reduction chains
    into one scalar graph.
 3. Let tile/scalar renderers consume that graph.
@@ -365,41 +334,15 @@ This avoids backend-specific custom kernels as the main solution.
 Metal GEMM and conv fast paths may exist as compatibility or parity
 bridges, but the target path is lowered primitives plus search.
 
-Boundary fusion policy now runs through a named realize-map rewrite
-harness in `src/schedule/realize_rewrite.c`.  `realize_classify`
-seeds conservative boundaries, then applies rules such as
-`inline-constants`, `inline-large-expand-fanout`,
-`remove-removable-bufferize`, `inline-pure-fanout-probe`, and
-`metal-tile-fanin-cap`.  Set
-`DUMP_REWRITE=1` or `DUMP_FUSION_REWRITE=1` to print the rule hit
-summary for a materialization.  This is the first slice of the
-tinygrad-style approach: keep fusion decisions as explicit rewrite
-rules with legality/cost guards, rather than as untracked classifier
-branches or backend-specific custom kernels.
-
-The broad pure fanout probe is still default-off.  The default
-`remove-removable-bufferize` rule covers small pure fanout first; the
-probe remains useful for explicitly testing larger movement-heavy
-fanout.  It refuses producers that feed any reduce-reachable consumer
-chain, because BS=32 `beautiful_mnist` showed those relaxations merge
-movement fanout into fat reduce kernels that fall back to `metal-jit`.
-Use `DUMP_FUSION_REWRITE_CANDIDATES=1` to print accepted and rejected
-fusion candidates during focused classifier work.
-
-Metal direct MSL kernels can bind at most 30 input buffers without
-argument buffers.  With `DEV=metal THVM_TILE=1`,
-`realize_classify` therefore splits over-wide ADD/MUL expression
-trees before materialization.  The default cap is:
-
-```text
-THVM_METAL_FUSION_MAX_INPUTS=24
-```
-
-The default is below the hard 30-buffer Metal binding limit because
-real kernels often need extra scalar/tile/runtime buffers after
-classification.  Lower it only for focused tests.  Raising it above 30
-does not make direct Metal buffer binding legal; it should wait for
-argument-buffer support.
+Boundary fusion policy runs in `bufferize_classify`
+([src/schedule/bufferize_classify.c](../../src/schedule/bufferize_classify.c))
+alongside `rangeify_unified`
+([src/schedule/rangeify_unified.c](../../src/schedule/rangeify_unified.c)).
+Metal direct Metal Shading Language (MSL) kernels can bind at most 30 input buffers without
+argument buffers, so `ru_limit_bufs` (tinygrad's `_limit_bufs`,
+`schedule/rangeify.py:176-198`) stores sources of a wider kernel until it
+binds at most 31 buffers, its output included.  `THVM_MAX_KERNEL_BUFFERS`
+changes that cap.
 
 Memory diagnostics should be read with fusion diagnostics:
 

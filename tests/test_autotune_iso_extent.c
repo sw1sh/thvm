@@ -7,7 +7,8 @@
 // under the kernel's views (codegen/opt/postrange.py:256-258 args_from_ast,
 // schedule/rangeify.py:284 debuf).  A slot marked input_chain_composed is
 // bound as its raw buffer and read at addresses that compose its view chain
-// over that buffer: row t of W through a SHRINK reads W[t*D .. t*D+D-1].  A
+// over that buffer: row t of W, a tensor that is a view of W's buffer (a
+// realized slice), reads W[t*D .. t*D+D-1].  A
 // scratch sized to the view's numel was read past its end, a heap overflow
 // that faults once the offset is large; kautotune_iso_begin now gives such a
 // slot its whole buffer.
@@ -48,6 +49,11 @@ static u32 mk(u32 ndim, u32 const *dims, f32 const *data) {
 
 static Term ten(u32 tid) {
   return term_new(0, TAG_TEN, DT_FP32, tid);
+}
+
+// The movement chain `v` over a tensor, as a tensor: a view of its buffer.
+static Term view_ten(Term v) {
+  return ten(view_resolve(v));
 }
 
 static Term bcast_scalar(f32 const *s, u32 ndim, u32 const *dims) {
@@ -106,11 +112,11 @@ static u32 kernel_of(u32 k0, u32 out_tid) {
   return 0;
 }
 
-// y = sum_j (W[t, j] + s): W[t] a SHRINK view, s a broadcast scalar.
+// y = sum_j (W[t, j] + s): W[t] a view tensor, s a broadcast scalar.
 static void row_sum_case(u32 w_tid, f32 const *w, u32 t, int beam) {
   f32 s1[1] = { 3.0f };
   u32 row[2] = { 1, D }, be[4] = { t, t + 1, 0, D };
-  Term tok = uop_shrink(ten(w_tid), 2, be);
+  Term tok = view_ten(uop_shrink(ten(w_tid), 2, be));
   Term y   = uop_reduce(REDUCE_SUM, 1,
                         uop_binary(UOP_ADD, tok, bcast_scalar(s1, 2, row)));
   f32 want = 0.0f;
@@ -145,8 +151,8 @@ static void row_sum_case(u32 w_tid, f32 const *w, u32 t, int beam) {
 static void permuted_block_case(u32 w_tid, f32 const *w, u32 a) {
   f32 s1[1] = { 0.5f };
   u32 be[4] = { a, a + R, 0, D }, perm[2] = { 1, 0 }, flat[1] = { D * R };
-  Term x = uop_reshape(uop_permute(uop_shrink(ten(w_tid), 2, be), 2, perm),
-                       1, flat);
+  Term x = view_ten(uop_reshape(uop_permute(uop_shrink(ten(w_tid), 2, be), 2, perm),
+                                1, flat));
   Term y = uop_binary(UOP_ADD, x, bcast_scalar(s1, 1, flat));
   u32 k0  = KERNELS_NEXT;
   u32 tid = realized_tid(y);

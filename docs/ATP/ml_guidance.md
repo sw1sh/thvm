@@ -27,7 +27,7 @@ Abbreviations (spelled out on first use):
 
 A saturation prover runs the given-clause loop: it keeps a set of
 processed facts and a queue of unprocessed ones, and at each step must
-pick the next item to process. That pick -- clause selection -- is the
+pick the next item to process. That pick - clause selection - is the
 single most consequential heuristic decision in the prover. Pick well and
 the empty clause (or the joined goal) is reached fast; pick badly and the
 search space explodes.
@@ -56,7 +56,7 @@ training signal is the heart of the method and is dead simple:
    as negative.
 3. Train a classifier "good clause vs bad clause" over per-clause
    features.
-4. Plug it back in as the selection weight -- usually *cooperatively*
+4. Plug it back in as the selection weight - usually *cooperatively*
    (blend the learned score with the standard age/weight heuristic),
    re-run the corpus, collect the new proofs, retrain. This iterated
    prove/label/retrain loop (MaLARea-style) is where the real gains come
@@ -64,19 +64,19 @@ training signal is the heart of the method and is dead simple:
 
 The model family evolved:
 
-- **ENIGMA 2017** -- hand-crafted term-walk features (counts of symbol
+- **ENIGMA 2017** - hand-crafted term-walk features (counts of symbol
   triples along term-tree paths) feeding a linear classifier.
-- **ENIGMA-NG 2019** (arXiv:1903.03182) -- GBDTs (the workhorse: fast to
+- **ENIGMA-NG 2019** (arXiv:1903.03182) - GBDTs (the workhorse: fast to
   evaluate, which matters because the prover scores thousands of
   clauses/sec) plus the first neural variants (recurrent nets over term
   trees).
-- **ENIGMA Anonymous 2020** (arXiv:2002.05406) -- the big idea, symbol
+- **ENIGMA Anonymous 2020** (arXiv:2002.05406) - the big idea, symbol
   **anonymisation**: do not feed actual symbol names (they do not
   transfer across problems); represent a clause as a directed hypergraph
   (nodes = clauses, symbols, sub-terms/literals) and run a GNN whose
   output is invariant to symbol renaming. This generalises to problems
   with entirely unseen symbols.
-- **Parental guidance + leakproofing** (arXiv:2102.13564) -- also filter
+- **Parental guidance + leakproofing** (arXiv:2102.13564) - also filter
   *generated* clauses by their parents before they enter the queue, and
   an amortised evaluation server to hide GNN latency.
 
@@ -88,28 +88,28 @@ Organised by where ML plugs in.
 implements):
 
 - The ENIGMA family on E (above).
-- **Deepire** (Suda, Vampire; arXiv:2102.03529) -- radically different:
+- **Deepire** (Suda, Vampire; arXiv:2102.03529) - radically different:
   ignore the clause's logical content and score it purely from its
   *derivation history* (a tree-recurrent net over the derivation DAG).
   Cheap to evaluate, surprisingly strong, and orthogonal to content
   features, so it composes with them.
 - **TRAIL** (IBM, AAAI 2021) and **Efficient Neural Clause-Selection
-  Reinforcement** (Suda and Bartek, 2025; arXiv:2503.07792) -- frame
+  Reinforcement** (Suda and Bartek, 2025; arXiv:2503.07792) - frame
   selection as an RL problem and learn from proof success rather than
   imitating past proofs.
 
-**B. Premise selection** -- pick relevant axioms/lemmas from a large
+**B. Premise selection** - pick relevant axioms/lemmas from a large
 library *before* proving (the "hammer" problem): MaLARea, DeepMath
 (arXiv:1606.04442), and recently Magnushammer (transformer contrastive
 retrieval). Highest leverage when there is a big background theory; not
 what thvm's engine needs for a self-contained equational problem.
 
-**C. Representations** -- the through-line of the field: hand features ->
+**C. Representations** - the through-line of the field: hand features ->
 term-walk fingerprints -> tree-recurrent nets -> property-invariant GNNs
 over formula hypergraphs (Olsak, Kaliszyk, Urban, ECAI 2020) ->
 transformers.
 
-**D. ITP tactic generation and LLM provers** -- a *different* track that
+**D. ITP tactic generation and LLM provers** - a *different* track that
 generates proof scripts for Coq / Lean / Isabelle (GPT-f, HyperTree Proof
 Search, AlphaProof, DeepSeek-Prover). Powerful but not applicable to a
 saturation engine; out of scope here.
@@ -165,7 +165,7 @@ config); the same routine the runtime scorer calls at selection time.
 These are deliberately content features the hand-tuned heuristics already
 compute, so the model sees the same numbers they do. The symbol-name
 features (9, 10) are the one thing that does NOT transfer across problems
-with different signatures -- the limitation Tier 2's anonymising GNN
+with different signatures - the limitation Tier 2's anonymising GNN
 removes.
 
 ### 4.2 Labelling: proof-set reachability
@@ -177,7 +177,7 @@ says joined the goal, walks their `TRACE_ORIENT` lineage backward, and
 flags every recorded CP whose trace id falls in that set. This is exact
 dependency, not a size/age heuristic.
 
-### 4.3 Dataset generation -- `TAtpCpDataset`
+### 4.3 Dataset generation - `TAtpCpDataset`
 
 ```wolfram
 ds = TAtpCpDataset["GroupAxioms"]                 (* all NotableTheorems *)
@@ -193,7 +193,7 @@ table back as
 (the base prover, default `{"Completion"}`), `TimeConstraint` per proof,
 `MaxSteps`.
 
-### 4.4 Training -- `TAtpTrainScorer`
+### 4.4 Training - `TAtpTrainScorer`
 
 ```wolfram
 r = TAtpTrainScorer[ds]                            (* or [theory] / [conjectures, axioms] *)
@@ -227,7 +227,7 @@ low heap priority. With no model pushed, a baked-in logistic regression
 corpus) is the fallback. The bridge `thvm_wl_atp_set_learned_scorer`
 (`wl/THVMLink/CSource/thvmlink_atp.c`) is what WL pushes through.
 
-### 4.6 Using it -- `Method -> "ENIGMA"`
+### 4.6 Using it - `Method -> "ENIGMA"`
 
 ```wolfram
 r = TAtpTrainScorer["GroupAxioms"];      (* prep + train *)
@@ -238,7 +238,7 @@ TFindProof[goal, axioms, Method -> "ENIGMA"]
 `Method -> "ENIGMA"` is a first-class preset: learned CP selection on a
 sound bounded-queue completion base (KBO + AutoPrecedence + UnfailingCP +
 RHSInterreduce + AutoMaxWeight 20). It uses whatever model is currently
-pushed -- the baked-in logistic regression until you push a trained one --
+pushed - the baked-in logistic regression until you push a trained one -
 and never trains during search. `TAtpSetLearnedScorer[Clear]` reverts to
 the baked-in scorer. Suboptions override the base, e.g.
 `Method -> {"ENIGMA", "Ordering" -> "LPO"}`.
@@ -273,7 +273,7 @@ never regresses, and a wrong proof is never returned.
 
 The literature's answer to "pure-learned is slow" is ENIGMA's *coop* mode:
 select cooperatively with the base heuristic rather than by the model
-alone. thvm has the mechanism -- the CPdimension secondary weight
+alone. thvm has the mechanism - the CPdimension secondary weight
 (`thvm_atp_set_w2`): every k-th selection picks by a secondary weight
 instead of the primary. Setting primary = learned (mode 9) and secondary =
 GT, interleaved every 2nd pick, is coop. Re-measuring the same held-out
@@ -291,7 +291,7 @@ than GT alone, at equal solved-count. The speed edge over GT is small-n
 (11 mostly sub-0.1s proofs) and so suggestive rather than conclusive, but
 the direction matches the literature exactly: coop is the configuration
 that actually competes, pure-learned is not. The solved-count is still
-unchanged -- cracking the hard hold-outs needs the bigger levers below.
+unchanged - cracking the hard hold-outs needs the bigger levers below.
 
 Coop is a first-class Method suboption: `"CoopWeight"` (a
 CriticalPairWeight name, the secondary weight) and `"CoopRatio"` (the

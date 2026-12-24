@@ -4,7 +4,7 @@
 // args[0] = d, with leaves carrying args[1] = x.  Source matches
 // Bend2's compiled parallel tree sum's
 // `build` def (same fork shape, different surface syntax).
-// 
+//
 // Shows:
 //   - default-arm TLam destructure (binds `dd` to dv -- the
 //     matched value, since this is the chain's catch-all)
@@ -12,14 +12,11 @@
 //     cont wraps in aot_make_ctr2(2u, t->args[0], t->args[1])
 //     (the `node{l, r}` reassembly)
 //   - 2-arity self-call via aot_make_task(FN_tree_build, ...)
-//   - DP* construction with shared runtime cells: `dd` and `x`
-//     are each used twice in the node{} arm, so auto-dup wraps
-//     them into TAG_DP0/TAG_DP1.  The emit memoizes by source
-//     dup_loc, so DP0 and DP1 of the SAME source dup share ONE
-//     runtime cell (named dup_K_loc) -- Bend2 sharing semantics,
-//     matches the hand-coded reference programs
-//   - Dispatch forces dv = wnf(t->args[0]) so DP-wrapped CTRs
-//     unwrap before the tag check fires
+//   - variables used twice: `dd` and `x` each become the two
+//     sides of a dup.  aot_dup_side copies a number and gives the
+//     two sides of anything else one shared cell (dup_K_loc)
+//   - the dispatch reduces an input that is no constructor or
+//     number yet, so one behind a dup reaches the tag check
 //
 // Regenerate via: bash docs/core/aot_emitted_examples/_gen.sh
 
@@ -47,44 +44,34 @@ static AotResult par_tree_build_cont_0(AotProgram *p, AotTask *t) {
 
 static AotResult par_tree_build_entry(AotProgram *p, AotTask *t) {
   (void)p; (void)t;
-  /* dispatch on t->args[0] (Phase 2 iter 5) */
-  Term dv = wnf(t->args[0]);
+  /* dispatch on t->args[0] */
+  Term dv = t->args[0];
+  if (term_tag(dv) != TAG_CTR && term_tag(dv) != TAG_NUM) dv = cnf(dv);
   if (term_tag(dv) == TAG_NUM && (u32)term_val(dv) == 0u) {
-    u64 dup_0_loc = aot_heap_alloc(1);
-    heap_set(dup_0_loc, t->args[1]);
-    Term v_2 = term_new(0, TAG_DP1, 65537, dup_0_loc);
-    u64 dup_1_loc = aot_heap_alloc(1);
-    heap_set(dup_1_loc, v_2);
-    Term v_1 = term_new(0, TAG_DP1, 65538, dup_1_loc);
+    u64 dup_0_loc = 0;
+    Term v_1 = aot_dup_side(TAG_DP0, 65537, &dup_0_loc, t->args[1]);
     Term v_0 = aot_make_ctr1(1, v_1);
     return aot_make_value(v_0);
   }
   if (term_tag(dv) == TAG_CTR && term_ext(dv) == 0u) {
-    u64 dup_2_loc = aot_heap_alloc(1);
-    heap_set(dup_2_loc, t->args[1]);
-    Term v_6 = term_new(0, TAG_DP1, 65537, dup_2_loc);
-    u64 dup_3_loc = aot_heap_alloc(1);
-    heap_set(dup_3_loc, v_6);
-    Term v_5 = term_new(0, TAG_DP1, 65538, dup_3_loc);
-    Term v_4 = aot_make_ctr1(1, v_5);
-    return aot_make_value(v_4);
+    u64 dup_1_loc = 0;
+    Term v_4 = aot_dup_side(TAG_DP0, 65537, &dup_1_loc, t->args[1]);
+    Term v_3 = aot_make_ctr1(1, v_4);
+    return aot_make_value(v_3);
   }
   /* default arm */
-  u64 dup_4_loc = aot_heap_alloc(1);
-  heap_set(dup_4_loc, dv);
-  Term v_8 = term_new(0, TAG_DP1, 65536, dup_4_loc);
-  u64 dup_5_loc = aot_heap_alloc(1);
-  heap_set(dup_5_loc, t->args[1]);
-  Term v_11 = term_new(0, TAG_DP1, 65537, dup_5_loc);
-  u64 dup_6_loc = aot_heap_alloc(1);
-  heap_set(dup_6_loc, v_11);
-  Term v_10 = term_new(0, TAG_DP0, 65538, dup_6_loc);
-  Term v_13 = term_new(0, TAG_DP0, 65536, dup_4_loc);
-  Term v_14 = term_new(0, TAG_DP0, 65537, dup_5_loc);
+  u64 dup_2_loc = 0;
+  Term v_6 = aot_dup_side(TAG_DP0, 65536, &dup_2_loc, dv);
+  u64 dup_3_loc = 0;
+  Term v_9 = aot_dup_side(TAG_DP1, 65537, &dup_3_loc, t->args[1]);
+  u64 dup_4_loc = 0;
+  Term v_8 = aot_dup_side(TAG_DP0, 65538, &dup_4_loc, v_9);
+  Term v_11 = aot_dup_side(TAG_DP1, 65536, &dup_2_loc, dv);
+  Term v_12 = aot_dup_side(TAG_DP1, 65538, &dup_4_loc, v_9);
   u64 dp = aot_alloc_cont(CONT_tree_build_0, 0, t->ret);
   return aot_make_split(
-      aot_make_task(FN_tree_build, aot_enc_ret((u32)dp, 0), v_8, v_10, 0, 0),
-      aot_make_task(FN_tree_build, aot_enc_ret((u32)dp, 1), v_13, v_14, 0, 0));
+      aot_make_task(FN_tree_build, aot_enc_ret((u32)dp, 0), v_6, v_8, 0, 0),
+      aot_make_task(FN_tree_build, aot_enc_ret((u32)dp, 1), v_11, v_12, 0, 0));
 }
 
 static AotResult aot_program_tree_build_dispatch(AotProgram *p, AotTask *t) {

@@ -504,6 +504,10 @@ class Thvm:
     def jit_end(self, roots=()) -> None:
         n = len(roots)
         _jit_end((c_uint64 * n)(*[int(r) for r in roots]) if n else None, c_uint32(n))
+    def jit_check(self) -> None:
+        """RuntimeError when a kernel of the last capture or replay did not run."""
+        if _realize_error():
+            raise RuntimeError(_realize_error().decode())
     def jit_replay(self, s: int) -> int: return int(_jit_replay(c_uint32(s)))
     def jit_set_inputs(self, s: int, ids: list[int]) -> None:
         n = len(ids)
@@ -512,7 +516,9 @@ class Thvm:
     def jit_replay_with_inputs(self, s: int, ids: list[int]) -> int:
         n = len(ids)
         arr = (c_uint32 * n)(*[c_uint32(int(i)) for i in ids]) if n else None
-        return int(_jit_replay_with_inputs(c_uint32(s), arr, c_uint32(n)))
+        ops = int(_jit_replay_with_inputs(c_uint32(s), arr, c_uint32(n)))
+        self.jit_check()
+        return ops
     def jit_drop(self, s: int) -> None: _jit_drop(c_uint32(s))
     def global_counters(self) -> tuple[int, ...]:
         """(kernels run, their ops, their bytes, live buffer bytes), the first three from start."""

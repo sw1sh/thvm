@@ -1,5 +1,5 @@
 #!/usr/bin/env wl
-(* flux_bench.wls -- canonical FLUX.2-klein-4B transformer-forward perf
+(* flux_bench.wls - canonical FLUX.2-klein-4B transformer-forward perf
    benchmark on Metal, embodying the optimal inference path:
 
      (1) bf16-native: weights stay bf16 and activations are cast to bf16, so
@@ -34,7 +34,7 @@
 
    SYNTH=1 synthesises every weight at its known FLUX.2-klein-4B shape instead
    of loading the safetensors, so the bench is fully self-contained (no 8 GB
-   download) and isolates the transformer-forward compute -- the warm per-step
+   download) and isolates the transformer-forward compute - the warm per-step
    time is identical to the real-weight run (same shapes, same kernels).  This
    is the path for a fresh GPU pod: provision, install the paclet, run with
    SYNTH=1 DEV=cuda. *)
@@ -80,7 +80,7 @@ synKeys = Join[
 (* synth weight: broadcast a tiny per-row f32 seed to the full shape, so the f32
    host footprint stays a few MB (not ~16 GB for the whole 4B-param model) while
    the realised bf16 buffer matches the real weight's resident size and layout.
-   Values are irrelevant -- the kernels/shapes (hence warm timing) are identical. *)
+   Values are irrelevant - the kernels/shapes (hence warm timing) are identical. *)
 synthW[n_String] := Module[{sh = synShape[n]},
     If[ Length[sh] == 1,
         TUOpCast[TTensorCreate@NumericArray[RandomReal[{-0.05, 0.05}, sh], "Real32"], "bf16"],
@@ -89,14 +89,14 @@ synthW[n_String] := Module[{sh = synShape[n]},
 ctx = TContextNew[dev];
 res = TInContext[ctx,
   wt = If[ synth, Null, TSafeTensorLoad[wpath]];
-  (* contiguous loader: upload each weight AS STORED ({out,in}) to Metal -- ONE
+  (* contiguous loader: upload each weight AS STORED ({out,in}) to Metal - ONE
      buffer per weight, ~weights-on-disk resident.  fxLinear matmuls against the
      Transpose[w] VIEW, which the tiled tensor-core matmul reads via the weight's
      strides (no separate transpose dispatch or 2nd buffer).  The earlier
      pre-transpose held the weight TWICE (upload + realised W^T, ~2x). *)
   wcache = <||>;
   (* q8: quantise a 2-D weight whose dims are both >= 2048 (the per-block
-     QKV/out/MLP projections -- the warm-hot bulk + ~all the resident bytes);
+     QKV/out/MLP projections - the warm-hot bulk + ~all the resident bytes);
      everything else uploads bf16.  bf16/f32: upload AS STORED. *)
   wf = (n |-> Lookup[wcache, n, wcache[n] = Module[{w = If[ synth, synthW[n], wt[n]]},
            If[ dt === "q8" && fxQuantizableQ[n, Dimensions[w]],
@@ -118,7 +118,7 @@ res = TInContext[ctx,
   z0 = ca@syn[1, simg, inCh]; temb0 = ca@syn[5, 1, tdim];
   velFn = (z |-> fxTransformer[z, enc0, temb0, rc, rs, wf, cfg]);
 
-  nojit = Environment["NOJIT"] === "1";   (* eager forward, no TJit/graph capture -- isolates a forward-op bug from a capture bug *)
+  nojit = Environment["NOJIT"] === "1";   (* eager forward, no TJit/graph capture - isolates a forward-op bug from a capture bug *)
   tprewarm = AbsoluteTiming[Do[wf[k], {k, If[ synth, synKeys, Keys[wt]]}]][[1]];     (* upload-only, no forward *)
   Print["  [prewarm done: ", Round[tprewarm, 2], " s; ", If[ nojit, "eager fwd ", "capturing "], ndbl, "+", nsgl, " blocks...]"];
   {tcap, opsN} = If[ nojit,

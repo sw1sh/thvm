@@ -1,15 +1,13 @@
 // docs/core/aot_emitted_examples/identity_lam.c
 //
 // Identity (id : a -> a).  Smallest possible AOT'd def.
-// 
+//
 // Shows:
 //   - the FN_<name> constant
 //   - par_<name>_entry as the only function (no conts)
 //   - aot_program_<name>_dispatch + aot_program_<name>_register
-//   - body uses the iter-1 stub fallback because identity isn't
-//     an App-of-Mat shape -- the emit returns NUM(0) regardless
-//     of input.  That's fine for the outer-scaffolding demo;
-//     real defs hit one of the recognised body shapes.
+//   - the value fallback: the body is no dispatch, so the program
+//     returns it as a term
 //
 // Regenerate via: bash docs/core/aot_emitted_examples/_gen.sh
 
@@ -30,8 +28,8 @@ static AotResult par_identity_lam_entry(AotProgram *p, AotTask *t);
 
 static AotResult par_identity_lam_entry(AotProgram *p, AotTask *t) {
   (void)p; (void)t;
-  /* unrecognised body shape (iter 5) -- stub return */
-  return aot_make_value(term_new(0, TAG_NUM, DT_INT32, 0));
+  /* fallback: value expression body */
+  return aot_make_value(t->args[0]);
 }
 
 static AotResult aot_program_identity_lam_dispatch(AotProgram *p, AotTask *t) {

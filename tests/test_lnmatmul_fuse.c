@@ -50,6 +50,6 @@ int main(void){ thvm_init(); int f=0;
   // matmul dispatches through cBLAS -- so gemm>=1 in both modes (the off-Metal
   // path can't inline a fused A; un-realizing it there leaks the producer's
   // ranges).  Numerics stay correct in both cases (checked above).
-  if (g2==0) { printf("  control M=2 lost BLAS -- regression\n"); f++; }
-  if (g1==0) { printf("  M=1 matmul-after-reduce did NOT fire BLAS (the bug)\n"); f++; }
+  if (HAVE_BLAS && g2==0) { printf("  control M=2 lost BLAS -- regression\n"); f++; }
+  if (HAVE_BLAS && g1==0) { printf("  M=1 matmul-after-reduce did NOT fire BLAS (the bug)\n"); f++; }
   printf("  %s (%d failures)\n", f==0?"ok":"FAIL", f); return f==0?0:1; }

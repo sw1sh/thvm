@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* newton.wls -- Newton's method using second-order TGrad.
+(* newton.wls - Newton's method using second-order TGrad.
 
    Minimize f(x) = 0.5*(x - 3)^2 + 0.25*x^4
        f'(x)  = (x - 3) + x^3
@@ -57,7 +57,7 @@ Do[
         f = makeF[xCurrent];
         g = TGrad[f, xCurrent];
         (* Hessian = grad of grad.  TGrad's default seed (ones at
-           target.shape) is correct here -- gives the full second
+           target.shape) is correct here - gives the full second
            derivative for scalar / vector targets with diagonal
            assumption. *)
         h = TGrad[g, xCurrent];

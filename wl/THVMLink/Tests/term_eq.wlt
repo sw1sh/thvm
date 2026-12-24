@@ -1,4 +1,4 @@
-(* term_eq.wlt -- VerificationTest specs for TTermEq / TTermSame.
+(* term_eq.wlt - VerificationTest specs for TTermEq / TTermSame.
 
    TTermEq:        cnf-reduce both sides, then structural compare.
    TTermSame:  no reduction; raw structural compare.

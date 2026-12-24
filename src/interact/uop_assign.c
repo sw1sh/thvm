@@ -36,12 +36,23 @@ fn Term interact_assign_with(Term dst, Term src) {
     jit_capture_record_assign(dst_tid, src_tid);
   }
 
-  // A KV-cache append's dst is a shrunk row view: writing its numel at its
-  // element offset leaves the other rows untouched.
-  if (tensor_assign(dst_tid, src_tid, (u64)dd->view.offset) != 0) {
-    return dst;
+  // A traced capture (THVM_JIT_TRACE_CAPTURE, Metal) has not run the kernel src
+  // comes from: the replay that ends the capture copies after it.
+  int traced = 0;
+#ifdef THVM_HAS_METAL
+  traced = dd->backend == &METAL_BACKEND && sd->backend == &METAL_BACKEND
+        && jit_capture_trace_pending();
+#endif
+  if (traced) {
+    jit_capture_note_trace_skip();
+  } else {
+    // A KV-cache append's dst is a shrunk row view: writing its numel at its
+    // element offset leaves the other rows untouched.
+    if (tensor_assign(dst_tid, src_tid, (u64)dd->view.offset) != 0) {
+      return dst;
+    }
+    cg_count_copy(dtype_storage_bytes(sd->dtype, sd->view.numel));
   }
-  cg_count_copy(dtype_storage_bytes(sd->dtype, sd->view.numel));
   kernel_assign_write_record(dd->backend, dd->buf_id);
   kernel_fire_gen_bump();
   ITRS++;

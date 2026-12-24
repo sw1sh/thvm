@@ -13,8 +13,8 @@
 //   -> rms_f -> gemv_lm/gred_lm -> argmax_part/argmax_fin -> len_bump
 //
 // Every M=1 projection is a two-phase split-K GEMV (phase 1 writes
-// part[s*N+n] partials, K split over blockIdx.y -- the flat one-thread-
-// per-output form ran at 17-90 GB/s; split-K reaches ~1-1.3 TB/s); each
+// part[s*N+n] partials, K split over blockIdx.y). The flat one-thread-
+// per-output form ran at 17-90 GB/s; split-K reaches ~1-1.3 TB/s. Each
 // phase-2 fold is fused into the consumer kernel.  All kernels are injected
 // customs (kernel_emit_custom_program) with per-backend sources: CUDA-C,
 // plain-C functional twins for the CPU custom ABI.  The one remaining
@@ -58,8 +58,8 @@
 // --blind): draft_prep (most-recent-bigram lookup over a persistent device ids
 // buffer) -> S-token verify forward (S-row twins of every base kernel; the
 // weight-heavy phases hoist each weight and accumulate per row in the base
-// kernel's exact fold order, so verify row 0 is bit-equal to the base step --
-// asserted at startup by a memcmp of the two logit rows) -> accept_commit
+// kernel's exact fold order, so verify row 0 is bit-equal to the base step,
+// checked at startup with a memcmp of the two logit rows) -> accept_commit
 // (longest verified draft prefix + bonus token; the device length advances by
 // k+1).  Bit-exact verify makes the spec stream reproduce the base greedy
 // trajectory EXACTLY; drafts only buy throughput.  Replayed in host-blind
@@ -78,7 +78,7 @@
 //   knobs:  WARM (20) STEPS (40) DSV2_SPEC (0) DSV2_FORCE_IDS + every DSV2_* shape knob.
 //
 // SERVE (DSV2_SERVE=1): stdin request loop for the tools/thvm_llm_service
-// front-end -- weights + captured step(s) stay resident, "ready" then one
+// front-end. Weights + captured step(s) stay resident, "ready" then one
 // "ids: ..." response line per prompt-ids request line; see serve_loop below.
 // Knobs: DSV2_MAXNEW (256, per-request default cap), DSV2_EOS (100001).
 #include "../src/thvm.c"
@@ -392,7 +392,7 @@ static char *src_embed(void) {
 // (replaces the native 3-kernel chain reduce[1] + normalize[1,K] + cast).
 // The CUDA sum of squares replicates the native scalar-reduce lowering
 // BIT-EXACTLY: 16 strided lane accumulators (lane j folds elements j, j+16,
-// ...) then an in-order fold of the 16 partials -- any other order drifts
+// ...) then an in-order fold of the 16 partials. Any other order drifts
 // the trajectory off the reference at near-tie tokens (seen at gen step 8).
 static char *src_rms(char const *nm, u32 K, int out_bf16) {
   char const *ot  = out_bf16 ? "bf16t" : "float";
@@ -1035,7 +1035,7 @@ static char *src_bump(void) {
 
 // === split-K GEMV (replaces the native TMatMul lowering for M=1) ============
 // The flat one-thread-per-output uop kernel launches only ceil(N/256) blocks
-// (2-12 for the 576-3072-wide projections), measured 17-90 GB/s on H100 --
+// (2-12 for the 576-3072-wide projections), measured 17-90 GB/s on H100,
 // 2-5% of HBM.  Phase 1 splits K over blockIdx.y (part[s*N+n] = the s-th
 // K-chunk's dot), phase 2 folds the SK partials per column and applies the
 // output rounding the native mm had (bf16 round once, after a full f32
@@ -1112,7 +1112,7 @@ static char *src_gred(char const *nm, u32 N, u32 sk, int out_bf16) {
 // --blind; _BLIND_SRC_T / _verify_src / _moe_verify_src in examples/deepseek_v2.py).
 // Device state: T_ids[max_seq] holds the token stream and T_len keeps the base
 // step's convention L = P + 1, where P = index of the PENDING token (cache rows
-// [0..P-1] committed) -- the spec kernels read P = L[0]-1 and accept_commit
+// [0..P-1] committed). The spec kernels read P = L[0]-1 and accept_commit
 // advances L by k+1.  NUMERICS: every S-row kernel keeps each row's accumulation
 // chain IDENTICAL to its base-step kernel (weights are hoisted and reused across
 // s, but each acc[s] folds in the base kernel's exact serial / lane-strided
@@ -1123,7 +1123,7 @@ static char *src_gred(char const *nm, u32 N, u32 sk, int out_bf16) {
 // recent bigram (ids[P-1], ids[P]) match inside ids[0..P-1].  cand_acc keeps -1
 // for draft holes (acceptance must not false-match); cand_emb clamps holes to a
 // valid token for the embedding.  forced (DSV2_FORCE_IDS): drafts are read
-// straight from the pre-seeded ids[P+1..] -- the acceptance-must-be-full gate.
+// straight from the pre-seeded ids[P+1..] to check that all proposals are accepted.
 static char *src_draft_prep(u32 S, int forced) {
   if (IS_CUDA) return mks(
     "#define S %u\n"
@@ -1260,7 +1260,7 @@ static char *src_rms_s(char const *nm, u32 K, int out_bf16, u32 S) {
 // split-K GEMV over S rows: phase 1 keeps the base grid {ceil(N/bx), sk}; each
 // thread reads the weight column chunk ONCE and folds it into S independent
 // accumulators, each in the base kernel's exact serial k order (fma per element,
-// same as the base acc += x*w chain) -- partials land at part[(s*SK + chunk)*N+n].
+// same as the base acc += x*w chain). Partials land at part[(s*SK + chunk)*N+n].
 static char *src_gemv_s(char const *nm, u32 K, u32 N, u32 sk, int x_f32, int w_f32, u32 S) {
   u32 chunk = cdiv(K, sk);
   char const *xl = x_f32 ? "x[(long)s * K + k]" : "bf2f(x[(long)s * K + k])";
@@ -1464,7 +1464,7 @@ static char *src_kv_prep_s(u32 sk, u32 ns, u32 qoff, u32 S) {
 // verify MLA chain (port of _verify_src, deepseek_v2.py:870-923).  Query s sits
 // at absolute position P+s (P = L[0]-1) and attends keys [0..P+s]; the candidate
 // rows [P..P+S-1] were just written into the caches by kv_prep_s, so the kernels
-// read ONE cache (no curc/curp split -- same bytes, launch-ordered).  Weight-
+// read one cache in launch order, without a curc/curp split.  Weight-
 // heavy phases (qlat_v reads w_uk, o_v reads w_uv) hoist the weight over s.
 static char *src_qlat_v(u32 S) {
   u32 h = C.n_heads, kv = C.kv_lora, dn = C.d_nope, dr = C.d_rope;
@@ -2513,8 +2513,8 @@ static int read_i32(u32 tid) {
   return v;
 }
 
-// DSV2_DUMP=1: byte-exact fingerprints after the captured step -- per-layer
-// cache row 0 (u16-bit sums) + the logits bit-sum.  Diffing two builds'
+// DSV2_DUMP=1 records per-layer sums of the u16 bits in cache row 0
+// and a logits bit-sum after the captured step.  Diffing two builds'
 // dumps localizes the first layer where a numerics change enters.
 
 static void dump_tid(char const *nm, u32 tid, u64 nbytes) {
@@ -2559,8 +2559,7 @@ static void write_i32(u32 tid, int v) {
 }
 
 // Top-2 logits readback (ties -> lowest index, matching argmax_part): the
-// near-tie forensic for a trajectory divergence -- a tiny margin proves the
-// flip is bf16 rounding, not a wrong weight.
+// margin helps diagnose whether bf16 rounding can flip the chosen token.
 static void top2(int *i1, float *v1, int *i2, float *v2) {
   static float *host = NULL;
   if (host == NULL) host = (float *)malloc((u64)C.vocab * 4);

@@ -54,7 +54,7 @@ _Thread_local WnfThreadState *CURRENT_WNF_STATE = NULL;
 
 // Single point of mutation for CURRENT_CTX so the WNF spine routing
 // stays in sync.  Every site that reassigns CURRENT_CTX must go
-// through this helper -- otherwise wnf() called after the switch
+// through this helper; otherwise wnf() called after the switch
 // would dereference the old context's stack.
 static void thvm_set_current_ctx(TContext *ctx) {
     CURRENT_CTX       = ctx;
@@ -193,6 +193,9 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "codegen/xexp2f.c"
 #include "codegen/ipow.c"
 #include "codegen/threefry.c"
+// The UOp walks, which the renderer uses.
+#include "uop/map.c"
+#include "uop/walk.c"
 #include "codegen/render_uop.c"
 // CPU dispatch: interpreter + BLAS pattern dispatch + clang-JIT.
 // cpu_dispatch_kernel composes the three (BLAS first, then JIT, then
@@ -207,7 +210,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // === backend/metal/ ===
 // On non-Apple builds (and Apple builds that DON'T compile the .m
 // glue separately), include the C stub so METAL_BACKEND still
-// resolves -- DEV=metal selects it but every compute call
+// resolves; DEV=metal selects it but every compute call
 // returns an error.  Apple builds that link build/backend_metal.o
 // (the dual-TU Metal path) define THVM_HAS_METAL to skip this
 // include and use the .m-defined symbols instead.
@@ -217,8 +220,8 @@ static void thvm_set_current_ctx(TContext *ctx) {
 
 // === backend/cuda/ ===
 // Unlike the Objective-C Metal backend (a separate .m TU), the CUDA
-// backend is plain C99 -- the CUDA driver API and nvrtc are C headers
-// -- so it is #included straight into this single-TU build, exactly
+// backend is plain C99; the CUDA driver API and nvrtc are C headers
+// so it is #included straight into this single-TU build, exactly
 // like backend/cpu/.  Guarded by THVM_HAS_CUDA: only the Linux+CUDA
 // build (see the Makefile CUDA block) defines it and links -lcuda
 // -lnvrtc.  Mac / plain-Linux builds skip the whole subtree.  Order
@@ -273,8 +276,6 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "uop/flip.c"
 #include "uop/grad.c"
 #include "uop/leaf_tids.c"
-#include "uop/map.c"
-#include "uop/walk.c"
 #include "uop/load.c"
 #include "uop/copy.c"
 #include "uop/detach.c"
@@ -305,7 +306,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "uop/simplify_ranges.c"
 #include "uop/sym.c"
 #include "uop/dag_scan.c"
-// uop/reduce_collapse.c -- closed-form collapse of a single-axis SUM
+// uop/reduce_collapse.c: closed-form collapse of a single-axis SUM
 // REDUCE over a pure RANGE (the arange / cumsum / one-hot triangular-mask
 // construction).  Faithful port of tinygrad codegen/simplify.py
 // pm_reduce_simplify (reduce_unparented + the bound-collapse rules).
@@ -344,7 +345,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "nn/conv_transpose2d.c"
 #include "nn/pow.c"
 #include "nn/call.c"
-// codegen/hand_opts.c -- tinygrad's hand_coded_optimizations port.
+// codegen/hand_opts.c: tinygrad's hand_coded_optimizations port.
 // Needs kernel_apply_opt (codegen/apply_opt.c) + the DAG axis
 // scanners (uop/dag_scan.c) above, so it lands here.
 #include "codegen/hand_opts.c"
@@ -618,16 +619,12 @@ static inline void *fol_scratch_realloc(void *ptr, size_t size) {
 // 2 GiB each).  mmap(MAP_ANON) gives page-aligned, zero-filled, lazily-
 // faulted pages, which buys three things over calloc / aligned_alloc:
 //   1. Reserving a big virtual range costs no RSS until cells are
-//      actually touched -- the old book heap was aligned_alloc'd and
-//      then memset to zero, faulting in the full 2 GiB at every TInit
-//      (issue #1: "reserves ~5 GB at init").
+//      actually touched (avoiding faulting in the full 2 GiB at TInit).
 //   2. munmap returns the pages to the OS immediately on teardown,
-//      vs free() which libmalloc may retain in its large cache (issue
-//      #1: "TFree no-op for RSS").
+//      whereas free() lets libmalloc retain them in its large cache.
 //   3. Page alignment (16 KB on Apple Silicon) satisfies Metal's
-//      newBufferWithBytesNoCopy page-aligned requirement for wrapping
-//      the book heap as a shared MTLBuffer on the AOT path -- the
-//      reason the book heap used aligned_alloc(16384, ...) before.
+//      newBufferWithBytesNoCopy requirement for wrapping the book heap
+//      as a shared MTLBuffer on the AOT path.
 static void *arena_map(u64 bytes) {
     void *p = mmap(NULL, (size_t)bytes, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -650,15 +647,15 @@ static void init_ctx_arrays(TContext *ctx) {
     // All the big tables go through arena_map (mmap MAP_ANON): zero-filled
     // and lazily faulted, so reserving the full caps costs ~0 RSS until
     // cells/slots are actually written, and arena_unmap returns the pages
-    // to the OS on teardown.  The descriptor tables (tens / kernels /
-    // alo_states / cpu_bufs) were calloc'd before, which on macOS dirties
-    // the whole ~576 MB up front (libmalloc memsets reused large blocks)
-    // and never returns it to the OS via free() -- the bulk of issue #1's
-    // "reserves ~5 GB at init" / "TFree no-op for RSS".  The small WNF
-    // stacks stay on calloc (1 MB total).
+    // to the OS on teardown (avoiding macOS libmalloc dirtying ~576 MB up
+    // front and retaining large blocks past free()).  The small WNF stacks
+    // stay on calloc (1 MB total).
     ctx->heap             = (Term *)       arena_map(thvm_heap_map_cells() * sizeof(Term));
     ctx->wnf_state.stack  = (Term *)calloc(WNF_CAP,      sizeof(Term));
     ctx->wnf_last_stack   = (Term *)calloc(WNF_CAP,      sizeof(Term));
+    if (ctx->wnf_state.stack == NULL || ctx->wnf_last_stack == NULL) {
+      thvm_fatal("init_ctx_arrays: out of memory for WNF stacks");
+    }
     ctx->tens             = (TenDesc *)    arena_map(TENS_CAP    * sizeof(TenDesc));
     ctx->kernels          = (KernelEntry *)arena_map(KERNELS_CAP * sizeof(KernelEntry));
     // Page-aligned (mmap) so the book heap can be wrapped as a shared
@@ -746,7 +743,7 @@ static void backend_start_default(TContext *ctx) {
 // Ensure the backend for device `dev` (THVM_DEV_CPU/METAL/CUDA) is installed in the current
 // context, starting it on first use, and return it; NULL when `dev` is out of range, has no
 // backend in this build, or failed to start.  Lets an explicit-device UOP_COPY upload to a device
-// the session did not start on -- the context's default_device is UNTOUCHED (the device lives in
+// the session did not start on; the context's default_device is UNTOUCHED (the device lives in
 // the graph, not the context, per tinygrad's model).
 Backend *ctx_ensure_backend(i32 dev) {
     TContext *ctx = CURRENT_CTX;
@@ -802,7 +799,7 @@ void thvm_init(void) {
   lam_shape_reset();         // LAM-bound-var shape table; stale
                              // entries reference invalid lam_loc.
   extern_pin_clear();   // drop any leftover pins from a prior session
-  // Also wipe the sparse pin-handle table -- entries from a prior
+  // Also wipe the sparse pin-handle table; entries from a prior
   // session point at the old heap, which is now freed.  WL's
   // ManagedLibraryExpression manager will eventually call
   // extern_pin_handle_drop on each old id; that becomes a harmless
@@ -838,7 +835,7 @@ void thvm_init(void) {
   memset(BACKEND_FAILED, 0, sizeof BACKEND_FAILED);
   install_ctx_backends(CURRENT_CTX, getenv("DEV"));
   backend_start_default(CURRENT_CTX);
-  // Register core PRI primitives (SEQ + LOG) -- idempotent overwrite,
+  // Register core PRI primitives (SEQ + LOG); idempotent overwrite,
   // safe across re-init.  ATP registers its own block separately on
   // first thvm_atp_init.
   thvm_register_core_prims();
@@ -847,7 +844,7 @@ void thvm_init(void) {
 void thvm_free(void) {
   // Tear down the parallel-NF process-global pool first so its
   // worker pthreads exit before we free the heap they've been
-  // sharing -- otherwise a worker that wakes mid-shutdown would
+  // sharing; otherwise a worker that wakes mid-shutdown would
   // dereference freed memory.  no-op if no nf call has happened yet.
   nf_pool_global_release();
   // Per-kernel wall-time profile. THVM_KERNEL_PROFILE=N -> top N rows
@@ -920,12 +917,10 @@ void thvm_free(void) {
 // resident pages -> flat RSS) and the Metal device + metallib loaded
 // (no per-reset metallib reload).
 //
-// The bug this fixes (issue #2): the old reset zeroed HEAP + rewound
-// HEAP_NEXT but left every cache that shadows a dynamic-heap loc intact.
-// After the bump cursor rewinds, a surviving uop_const / uop_mov /
-// lam_shape / materialized_loc entry resolves to a cell the next frame
-// overwrites -> garbage deref / SIGSEGV.  We must drop the same caches
-// thvm_init/thvm_free clear, plus rewind the per-frame descriptor
+// Invariant: rewinding HEAP_NEXT invalidates every cache that shadows a
+// dynamic-heap loc (uop_const, uop_mov, lam_shape, materialized_loc),
+// because the next frame overwrites those cells.  This clears the same
+// caches as thvm_init/thvm_free and rewinds the per-frame descriptor
 // cursors so a long reset loop neither leaks nor exhausts the caps.
 void thvm_reset(void) {
   // Release per-frame backend buffer payloads orphaned by the heap
@@ -957,8 +952,8 @@ void thvm_reset(void) {
   cpu_custom_cache_reset();
   cg_profile_reset();
   // Symbolic-axis (kvar) registry + per-realize runtime bindings.  Every
-  // dynamic term -- and thus every tensor whose packed extent encodes a kvar
-  // id -- dies on the heap rewind below, so a surviving KVARS / KVAR_RUNTIME
+  // dynamic term; and thus every tensor whose packed extent encodes a kvar
+  // id; dies on the heap rewind below, so a surviving KVARS / KVAR_RUNTIME
   // entry is a dangling cross-frame side table exactly like the uop/lam
   // caches above.  thvm_init/thvm_free already clear it; the per-frame reset
   // (TReset[]) must too, or a later frame's symbolic dim reuses a stale id

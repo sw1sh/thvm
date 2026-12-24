@@ -10,7 +10,7 @@ contraction axis.
 These tests pin thvm's (future) N-D matmul + attention forward+backward against
 tinygrad. They are expected to FAIL at HEAD (NotImplementedError) and stay red
 for whoever ports the N-D dot rule. The 2-D path is unchanged, so the existing
-Linear/matmul stays byte-clean -- only ndim>2 / broadcast cases are new.
+Linear/matmul stays byte-clean - only ndim>2 / broadcast cases are new.
 
     make py && python -m pytest py/tests/test_nd_matmul_parity.py
 """
@@ -64,25 +64,25 @@ class TestNDMatmulParity(unittest.TestCase):
                             f"tg absmax {np.abs(tg).max():.6g})")
 
     def test_3d_batched_matmul_2_8_16_x_2_16_4(self):
-        """(2,8,16) @ (2,16,4) -- a clean 3-D batched matmul (one batch
+        """(2,8,16) @ (2,16,4) - a clean 3-D batched matmul (one batch
         dim, no broadcasting). fwd + both grads vs tinygrad."""
         self._assert_close("(2,8,16)@(2,16,4)",
                            *self._matmul_fwd_bwd((2, 8, 16), (2, 16, 4)))
 
     def test_4d_batched_matmul_4_2_8_16_x_4_2_16_4(self):
-        """(4,2,8,16) @ (4,2,16,4) -- two batch dims, no broadcasting."""
+        """(4,2,8,16) @ (4,2,16,4) - two batch dims, no broadcasting."""
         self._assert_close("(4,2,8,16)@(4,2,16,4)",
                            *self._matmul_fwd_bwd((4, 2, 8, 16), (4, 2, 16, 4)))
 
     def test_broadcast_2d_x_3d_batched_8_16_x_2_16_4(self):
-        """(8,16) @ (2,16,4) -- the lhs has no batch dim; tinygrad's dot
+        """(8,16) @ (2,16,4) - the lhs has no batch dim; tinygrad's dot
         broadcasts it across the rhs's batch dim. Exercises the leading-
         dim broadcast path."""
         self._assert_close("(8,16)@(2,16,4)",
                            *self._matmul_fwd_bwd((8, 16), (2, 16, 4)))
 
     def test_broadcast_3d_x_2d_batched_2_8_16_x_16_4(self):
-        """(2,8,16) @ (16,4) -- the rhs is a shared 2-D weight broadcast
+        """(2,8,16) @ (16,4) - the rhs is a shared 2-D weight broadcast
         across the lhs batch dim (a batched Linear)."""
         self._assert_close("(2,8,16)@(16,4)",
                            *self._matmul_fwd_bwd((2, 8, 16), (16, 4)))

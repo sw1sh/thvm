@@ -6,7 +6,7 @@
    interaction-net term: the step (forward + cross-entropy + backward +
    per-weight SGD assign) is materialised once, wrapped in a recursive
    lambda, and a single TWnf dispatches every round.  No host-side Do
-   loop -- the training run IS one normalisation.
+   loop - the training run IS one normalisation.
 
        trained = TNetTrain[net, data, MaxTrainingRounds -> n]   (net a NetChain)
 
@@ -60,7 +60,7 @@ Print["  built-in (20 rounds ADAM):          ", Round[biAcc, 0.001]];
    The inert loop carries per-weight optimiser state (a velocity for momentum,
    first/second moments for ADAM) as extra in-place ASSIGNs fired each round;
    a single TWnf still drives the whole thing.  Adaptive optimisers reach a
-   given accuracy in far fewer rounds (use a smaller LearningRate -- momentum's
+   given accuracy in far fewer rounds (use a smaller LearningRate - momentum's
    effective rate is lr/(1-momentum), ADAM's adaptive step is ~lr per weight). *)
 Print["=== thvm optimizer suite (same net, 100 rounds) ==="];
 optAcc[label_, opts_List] := (

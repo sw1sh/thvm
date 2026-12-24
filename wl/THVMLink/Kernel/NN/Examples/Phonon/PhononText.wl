@@ -1,4 +1,4 @@
-(* PhononText.wl -- text for Phonon: the SentencePiece Unigram tokenizer of the model's tokenizer.json,
+(* PhononText.wl - text for Phonon: the SentencePiece Unigram tokenizer of the model's tokenizer.json,
    pocket_tts's prompt preparation and sentence chunking (models/text_chunking.py), and a normaliser for
    the symbols the model was not trained to read.
 

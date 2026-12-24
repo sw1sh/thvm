@@ -1,4 +1,4 @@
-(* dyn_lab.wlt -- VerificationTest specs for TDsu / TDdu (HVM4
+(* dyn_lab.wlt - VerificationTest specs for TDsu / TDdu (HVM4
    dynamic-label SUP / DUP).
 
    Strict-on-label semantics: wnf reduces the label term first,

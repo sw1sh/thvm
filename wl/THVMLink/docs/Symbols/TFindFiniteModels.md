@@ -28,7 +28,7 @@ RelatedTutorials: ["[Disproving Conjectures with Countermodels](Disproof)"]
 
 | | |
 | --- | --- |
-| `"Association"` | an Association from model index to the tables of the model (default) |
+| `"Association"` | an [Association]() from model index to the tables of the model (default) |
 | `"Indices"` | the list of model indices |
 | `"Models"` | the list of models |
 

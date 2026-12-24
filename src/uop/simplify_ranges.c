@@ -90,31 +90,18 @@ static Term simplify_ranges_split(Term root) {
     u32  aid   = uop_range_axis_id(r);
     Term outer = uop_range(aid, KAX_LOOP, uop_range_extent(r) / c);
     Term inner = uop_range(aid + 1, KAX_LOOP, c);
-    ApplyOptDagSplitCtx ctx;
-    ctx.n = 0;
-    ctx.entries[ctx.n].key = r;
-    ctx.entries[ctx.n].val = uop_int_binary(UOP_IADD,
-        uop_int_binary(UOP_IMUL, outer, uop_const(DT_INT32, c)), inner);
-    ctx.n++;
+    ApplyOptDagMap m = {0};
+    apply_opt_dag_map(&m, r, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, outer, uop_const(DT_INT32, c)), inner));
     Term ranges[APPLY_OPT_DAG_SPLIT_MAP_CAP];
     u32  n = apply_opt_dag_collect_ranges(root, ranges, APPLY_OPT_DAG_SPLIT_MAP_CAP);
     if (n > APPLY_OPT_DAG_SPLIT_MAP_CAP) return root;
-    for (u32 i = 0; i < n && ctx.n < APPLY_OPT_DAG_SPLIT_MAP_CAP; i++) {
+    for (u32 i = 0; i < n; i++) {
       u32 a = uop_range_axis_id(ranges[i]);
-      if (ranges[i] == r || a <= aid) continue;
-      ctx.entries[ctx.n].key = ranges[i];
-      ctx.entries[ctx.n].val = uop_range(a + 1, uop_range_axis_type(ranges[i]),
-                                         uop_range_extent(ranges[i]));
-      ctx.n++;
+      if (a > aid) {
+        apply_opt_dag_map(&m, ranges[i], uop_range(a + 1, uop_range_axis_type(ranges[i]), uop_range_extent(ranges[i])));
+      }
     }
-    ApplyOptDagSubState st;
-    st.memo_n             = 0;
-    st.map                = &ctx;
-    st.reduce_shift_above = aid;
-    st.reduce_swap_a      = 0xFFFFFFFFu;
-    st.reduce_swap_b      = 0xFFFFFFFFu;
-    st.remap_n            = 0;
-    root = apply_opt_dag_substitute(root, &st);
+    root = uop_substitute(root, m.from, m.to, m.n);
   }
 }
 

@@ -6,7 +6,7 @@ for the CASC (CADE ATP System Competition) UEQ (Unit EQuality) division and
 the day-1 FOF (First-Order Form) lane: the problem pipeline, the concurrent
 slice portfolio, the underlying saturation engine, and the proof story.
 
-Current standing (as of 2026-07-16; 240 s wall, pod hardware,
+Recorded standing (2026-07-16 sweep; 240 s wall, pod hardware,
 `THVM_ATP_SCHED_MAX_PAR` = slice count; TSVs in
 `~/.cache/thvm/casc/pod_results/`):
 
@@ -17,7 +17,7 @@ Current standing (as of 2026-07-16; 240 s wall, pod hardware,
 | CASC-J12 UEQ | 279/300 | Vampire 4.9 265 | 273 |
 
 FOF: 112/500 of a stratified FEQ+FNE sample at 240 s (84/400 FEQ +
-28/100 FNE) through the hybrid clausification pipeline of section 3.1 -- a
+28/100 FNE) through the hybrid clausification pipeline of section 3.1 - a
 first measurement, not yet a competitive FOF entry.
 
 ## 1. The shape of the problem
@@ -116,7 +116,7 @@ inapplicable:
   `THVM_ATP_SINE_GT` / `THVM_ATP_SINE_RC` override; `THVM_ATP_SINE=0`
   disables).
 - **FOF / non-unit CNF front end** (`--fof`, default on): clausify and
-  encode into unit equations -- section 3.1.
+  encode into unit equations - section 3.1.
 - **Unused predicate definitions** (`fof_drop_unused_defs_ueq`,
   `tools/atp_cli/fof_split.c`): a definition `![X..]: (p(X..) <=> F)` of a
   predicate no other formula uses goes (Vampire's `updr`,
@@ -330,7 +330,7 @@ inapplicable:
 - **Canonical input presentation** (`tp_canon_input`, `--canon-input`, default
   ON): orient every axiom heavy-side-left (by KBO weight, ties by canonical
   clause text under first-occurrence variable renaming) and stable-sort the
-  clauses. This makes the emitted `.pr` **presentation-invariant** -- the same
+  clauses. This makes the emitted `.pr` **presentation-invariant** - the same
   theory presented three different ways (TPTP release variations) emits
   byte-identical input. It is score-neutral in aggregate but flips individual
   problems both ways, which is why the schedule carries `--canon-input=0`
@@ -372,7 +372,7 @@ every slice with its flags):
 | `equals` | `--equals-goal=2` | existential goals (COL009-1); exits fast otherwise |
 | `narrowq` | `--narrow-queue=2` | existential goals via goal-descendant narrowing (COL011-1); complementary to `equals` |
 | `horn-cd` / `horn-back` | `--horn-cd=2` / `--horn-back=2` | condensed detachment, forward and backward (encoded-Horn LCL family) |
-| `fof-*` (16 slices) | `--fof-slice=2` + one front-end lever | the FOF portfolio pack -- section 3.1 |
+| `fof-*` (16 slices) | `--fof-slice=2` + one front-end lever | the FOF portfolio pack - section 3.1 |
 | `thf-comp` | `--fof-slice=2 --thf-comprehension=2` | higher-order (TH0) problems whose witness is a lambda term the problem does not hold: the encoding with comprehension constants ([higher_order.md](higher_order.md)); exits fast on input without `thf(` records |
 | `full-ac` | `--full-ac=2` | off: commented out of `SCHEDULE[]`, since the sound AC lane recovers nothing (section 5) |
 | `unfold` | `--def-unfold=2` + the flatten dressing | pure function definitions: unfolded + flattened, COL002-5's 6-superposition proof surfaces in 0.02 s under any presentation (verified 2026-07-16) |
@@ -521,14 +521,14 @@ gap list loses two net (51 to 49): proofs that `wm` found after 35 s, which
 the lane's 12 s slot pushes past a 60 s wall. The sequence was fitted
 before the lane existed; a refit over every lane is the remedy.
 
-**Walls and clocks.** Every front-end stage -- clausification, the
+**Walls and clocks.** Every front-end stage - clausification, the
 one-element gate, the encoding, the pre-pass (inside a step too), the Horn
-release, axiom selection, the transforms -- gives up at process start +
+release, axiom selection, the transforms - gives up at process start +
 `--wall`, and an alarm a second later stops whatever does not poll; the
 schedule parent stops its slices half a second before the wall and prints its
 status (a slice that already printed a decision wins with it). The budgets
-that steer the search rather than end the run -- the Horn release's 2.5 s and
-its fractions of the wall, the pre-pass guard and its LRS estimate -- read the
+that steer the search rather than end the run - the Horn release's 2.5 s and
+its fractions of the wall, the pre-pass guard and its LRS estimate - read the
 work clock (`--work-clock`: process CPU by default, the instruction count
 under `instr`), so a loaded machine does the same work for them: exactly
 under `instr` (GEO535+1's release keeps 59997 units at any load), nearly on
@@ -540,7 +540,7 @@ stacks and take any formula depth (the QBF-derived HWV06x records are 100k+
 levels deep).
 
 Every UEQ slice used to run that identical front end and differ only in
-engine knobs the pre-pass never reads -- measured on a 56-problem stratified
+engine knobs the pre-pass never reads - measured on a 56-problem stratified
 FEQ+FNE sample at 60 s, the dominant failure class (26/56 Timeout) was one
 strategy racing itself. The FOF pack varies the levers that DO matter for the
 front end; each slice exits immediately on non-`fof(` input (raw-text probe
@@ -571,7 +571,7 @@ Three mechanisms ride along:
   threshold `gt=1`, rare-cap `rc=64`, tolerance ladder 1.5/1.2/1.0 at full
   trigger depth) at the `FolClause` level, so the bounded saturation works the
   goal-relevant cone instead of an 11k-clause knowledge base. Only the
-  pre-pass input shrinks -- the equational lanes still see every clause, and a
+  pre-pass input shrinks - the equational lanes still see every clause, and a
   subset refutation is still a refutation. When no tolerance fits the
   threshold the LOOSEST cone stands (there is no capacity cap to fit, and
   over-tightening provably loses refutations). A cone that SATURATES without
@@ -581,7 +581,7 @@ Three mechanisms ride along:
   ([saturation.md](saturation.md)).
 - **Oversized-clause drop** (`fof_ser_emit`/`tp_fof_push` soft mode): an
   axiom-side clause whose ifeq-encoded serialization blows the 2048-char
-  `.pr` side bound is DROPPED instead of killing the run -- the Mizar SET007
+  `.pr` side bound is DROPPED instead of killing the run - the Mizar SET007
   families (ALG215+2, CAT034+2) carry a handful of giant definition clauses
   and every slice died on the first one. Dropping only shrinks the set,
   and refuses the Satisfiable claim; the goal-side pushes keep the hard
@@ -636,7 +636,7 @@ The one-element gate:
   `FOL_WIDE_LITS` (64, pieces linked by named atoms, variable-disjoint
   components named first; resolving on the names gives the clause back)
   preserve models in the needed direction: a model of the result,
-  restricted to the input signature, is a model of the input -- and in
+  restricted to the input signature, is a model of the input - and in
   one element every Skolem function maps to that element.
 - **Why the claim does not rest on that argument.** Naive distribution
   used to emit clauses wider than `FOL_MAX_LITS` (then 64), which
@@ -647,8 +647,8 @@ The one-element gate:
   extractor now chunks such a clause with named remainders
   (`fol_append_wide`), on the distribution and the Tseitin route alike;
   an allocation failure is the remaining drop path. The claim therefore
-  re-evaluates every ORIGINAL record -- as parsed, universally closed,
-  the conjecture negated -- under the assignment (predicates the search
+  re-evaluates every ORIGINAL record - as parsed, universally closed,
+  the conjecture negated - under the assignment (predicates the search
   left open read false), and one false record withdraws it: that check
   is what withdrew the three LCL claims before the width fix.
 - **Inputs whose parse can differ from TPTP semantics withdraw the
@@ -970,7 +970,7 @@ Key faithfulness details that took the most work:
 - **Single-walk CP formation**: native critical-pair formation matching WM's
   trajectory (default on).
 - **N-way rank cache**: the CP selection comparator is memoized byte-identically.
-- The default `wm` path is **byte-faithful to real Waldmeister** -- verified by
+- The default `wm` path is **byte-faithful to real Waldmeister** - verified by
   insert-trace stream comparison against reference runs (143/148 notable-corpus
   rows byte-perfect; the residue is WM-side timeouts). All extensions are
   opt-in flags or separate slices, never changes to that path.
@@ -999,7 +999,7 @@ Key faithfulness details that took the most work:
   refutations (LAT016-1, RNG030-6/031-6/032-6) stay non-refuting under the
   sound matcher (`tests/atp/soundness` covers them).
 - **Vampire's definition unfolding + goal naming** (`--def-unfold`, `--tgt`,
-  and their composition -- the `unfold`/`unfold-tgt`/`tgt` slices above).
+  and their composition - the `unfold`/`unfold-tgt`/`tgt` slices above).
 - **Existential-goal lanes**: the Twee equals encoding (`--equals-goal`) and
   the goal-descendant narrowing queue (`--narrow-queue`).
 - **Vampire's LPO ordering** (`--ord=lpo`): LPO orients permutative laws KBO
@@ -1042,10 +1042,10 @@ rewrite. Provenance is explicit end-to-end:
   definitions can fold the same subterm.
 - **Horn releases**: released units carry `inference(hyper_resolution, ...)`
   records citing their premise cone.
-- **FOF**: the conversion chain is emitted per record --
+- **FOF**: the conversion chain is emitted per record -
   `nnf_transformation -> skolemisation -> cnf_transformation`, then
   `equality_resolution_with_deletion` where that changed the clause and
-  `equality_proxy_replacement` in an equality proxy lane -- followed by
+  `equality_proxy_replacement` in an equality proxy lane - followed by
   `resolution` / `superposition` / `equality_resolution` steps from the
   clausal pre-pass, closing at `$false` (verified on SEU140+2, 1.4 s,
   2026-07-16).
@@ -1056,7 +1056,7 @@ rewrite. Provenance is explicit end-to-end:
   refutation clauses; CheckProof decides that step with the CDCL solver
   ([avatar.md](avatar.md)).
 
-Every record must follow from its CITED premises alone -- the ProoVer rules
+Every record must follow from its CITED premises alone - the ProoVer rules
 and CASC's derivation verifier (GDV) judge each step that way, and strict
 `bin/CheckProof` is the oracle.  The emitter therefore spells out every rule a
 record applies (2026-09-29):
@@ -1070,7 +1070,7 @@ record applies (2026-09-29):
   names) are `introduced(definition, [new_symbols(definition, [sF<k>])])`,
   one symbol each.  Under `--tgt-fold` a definition over another fresh
   symbol, the folded goal, and folded conjecture units are printed in their
-  RAW form (every fresh application expanded -- a problem formula or a
+  RAW form (every fresh application expanded - a problem formula or a
   definition over problem symbols) followed by single-rewrite fold steps,
   each citing the definition it folds by.  Definition identity comes from the
   engine feed (`PrProblem.sym_def_trace`), never from shape: a folded unit can
@@ -1112,10 +1112,10 @@ tuple/140): those proofs stay `Unknown`, never `VerifiedBad`.
 Verification is two-layer, both verified 2026-07-16 on a fresh LAT171-1
 portfolio proof (0.3 s to prove):
 
-- `tools/casc/proof_dag_check.py proof.p` -- a fast closed-DAG validator:
+- `tools/casc/proof_dag_check.py proof.p` - a fast closed-DAG validator:
   every cited parent exists, no cycles, the derivation closes at `$false`
   ("135 records, 15 leaves, CLOSED").
-- `FindProof --check --szs proof.p` -- the independent checker
+- `FindProof --check --szs proof.p` - the independent checker
   (`tools/proof_check.c`, the ProoVer CheckProof entry): replays equational
   routes, superposition replay for critical-pair records,
   unfailing-completion sessions for the residue, per-step OOM containment
@@ -1145,14 +1145,14 @@ portfolio proof (0.3 s to prove):
   arguments and rejects changed or missing definitions and inconsistent
   bindings.
 
-## 7. The open gap (as of 2026-07-16)
+## 7. The open gap (2026-07-16 sweep)
 
 19 CASC-30 problems remain unsolved at the 2026-07-14 240 s sweep:
 COL002-5, the deep group cluster (GRP196-1, GRP661..664-12, GRP678-1,
 GRP690/692/694/695-1), KLE122-10, LAT138-1, LAT186-10, the LCL '-10' towers
 (LCL148/306/339/348-10), and NUM284-10.014. Two of these now prove standalone
 via the `unfold`/`unfold-tgt` lanes that landed after that sweep (COL002-5
-0.02 s, KLE122-10 6.7 s -- both re-verified locally 2026-07-16), so the
+0.02 s, KLE122-10 6.7 s - both re-verified locally 2026-07-16), so the
 next full sweep should reflect them.
 
 The remaining binding constraints, measured:
@@ -1167,9 +1167,9 @@ The remaining binding constraints, measured:
   reshape the search but the deep '-10' family needs more.
 
 The standing lesson from mining Vampire's source: its UEQ edge is **portfolio
-breadth** -- ~400 auto-sampled single-strategy configs (ordering x symbol
+breadth** - ~400 auto-sampled single-strategy configs (ordering x symbol
 precedence x selection x demodulation), dominated by LPO and
 symbol-precedence-by-frequency, with no AC reasoning. thvm's complementary
-edges are the WM-faithful trajectory, the exit-fast transform lanes, and encoded-Horn CD -- the union now outscores
+edges are the WM-faithful trajectory, the exit-fast transform lanes, and encoded-Horn CD - the union now outscores
 Vampire on all three corpora at equal conditions (the standing table at the
 top of this document).

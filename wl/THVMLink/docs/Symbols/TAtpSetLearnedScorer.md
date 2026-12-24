@@ -20,7 +20,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 - [TAtpSetLearnedScorer]() gives [True]() when the prover accepts the model, and [False]() otherwise.
 - The method <code>[TFindProof]()[…, [Method]() -> "ENIGMA"]</code>, or any configuration with `"CriticalPairWeight" -> "Learned"`, ranks critical pairs with the model. The prover still selects a pair in order of age from time to time, so every proof the prover can find is still found.
-- *model* is an Association with the keys `"Kind"` (`"Linear"` or `"MLP"`), `"Mean"` and `"InvStd"` (with which each of the 14 features of a critical pair is standardized), and the weights: `"W"` and `"B"` for a linear model, or `"W1"`, `"B1"`, `"W2"` and `"B2"` for a network with one hidden layer of at most 64 units. It is the `"Model"` of [TAtpTrainScorer]().
+- *model* is an [Association]() with the keys `"Kind"` (`"Linear"` or `"MLP"`), `"Mean"` and `"InvStd"` (with which each of the 14 features of a critical pair is standardized), and the weights: `"W"` and `"B"` for a linear model, or `"W1"`, `"B1"`, `"W2"` and `"B2"` for a network with one hidden layer of at most 64 units. It is the `"Model"` of [TAtpTrainScorer]().
 - The model gives one number for each critical pair, and the prover selects the pairs with higher numbers sooner.
 - <code>[TAtpSetLearnedScorer]()[[None]()]</code> is equivalent to <code>[TAtpSetLearnedScorer]()[[Clear]()]</code>.
 - [TAtpSetGnnScorer]() gives the prover a graph neural network instead.

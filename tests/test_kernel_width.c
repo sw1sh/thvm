@@ -7,12 +7,10 @@
 // the UOp walker when the JIT does not run.  A kernel whose dispatch ran no
 // rung bumps cpu_dispatch_no_rung_count, which must stay 0.
 //
-// The unified rewrite can add an input slot after visit() declared the
-// kernel's inputs (unified_rewrite_buffer_for_tid_extend).  Such a slot
-// past the 64th must reach the lift's input table, or the walker reads
-// the leaf as 0.0.  A shrunk leaf read at a slot past the 64th must keep
-// its input_chain_composed flag, or the walker applies the view offset a
-// second time.
+// A slot past the 64th must reach the lift's input table, or the walker
+// reads the leaf as 0.0.  A view tensor read at such a slot must keep its
+// input_chain_composed flag, or the walker applies the view offset a second
+// time.
 
 #include "../src/thvm.c"
 #include "test.h"
@@ -119,6 +117,7 @@ static KwRun kw_run_sum_with_shrink(u32 n) {
   CURRENT_BACKEND->buf_write(TENS[base_tid].buf_id, base, sizeof(base));
   u32  be[2]  = { KW_ELEMS, 2 * KW_ELEMS };
   Term shrunk = uop_shrink(term_new(0, TAG_TEN, DT_FP32, base_tid), 1, be);
+  shrunk      = term_new(0, TAG_TEN, DT_FP32, view_resolve(shrunk));
   Term acc    = kw_leaf(0);
   for (u32 i = 1; i + 1 < n; i++) {
     acc = uop_binary(UOP_ADD, acc, kw_leaf(i));
@@ -176,17 +175,16 @@ int main(void) {
     CHECK(r.exact);
   }
 
-  TEST_BEGIN("kernel-width/extend-past-64-declared-inputs");
+  TEST_BEGIN("kernel-width/slot-past-64");
   {
     u32 kid = kernel_alloc();
     KernelEntry *ke = &KERNELS[kid];
     for (u32 i = 0; i < 64; i++) {
       Term leaf = kw_leaf(1000 + i);
-      input_slot_dedup(ke, (u32)term_val(leaf), leaf);
+      kernel_input(ke, (u32)term_val(leaf), leaf);
     }
-    ke->cached_lift.n_inputs = ke->n_inputs;
     Term extra = kw_leaf(2000);
-    Term buf   = unified_rewrite_buffer_for_tid_extend(ke, (u32)term_val(extra));
+    Term buf   = kernel_input(ke, (u32)term_val(extra), extra);
     CHECK(buf != 0);
     CHECK_EQ(uop_buffer_inst_get(buf), 65);
     CHECK_EQ(ke->n_inputs, 65);

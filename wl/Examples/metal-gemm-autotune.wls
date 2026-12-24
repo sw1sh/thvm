@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* metal-gemm-autotune.wls -- focused Metal GEMM TC autotune smoke.
+(* metal-gemm-autotune.wls - focused Metal GEMM TC autotune smoke.
 
    Builds one f32 matmul, verifies the TILE_MMA/metal-gemm path,
    prints the proposed TC tile-size variants, applies TKernelAutotune,

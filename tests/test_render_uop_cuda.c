@@ -14,10 +14,19 @@
 // adds nvrtc compilation + dispatch.
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 
 static int contains(const char *haystack, const char *needle) {
   return strstr(haystack, needle) != NULL;
+}
+
+static int occurrences(const char *haystack, const char *needle) {
+  int n = 0;
+  for (const char *p = strstr(haystack, needle); p != NULL; p = strstr(p + 1, needle)) {
+    n++;
+  }
+  return n;
 }
 
 // 1 iff the signature declares `const float *in<k>` as a whole parameter
@@ -43,6 +52,22 @@ static char *render_cuda(Term root, const char *name) {
   cg_render_uop_kernel_cuda_root(root, name, fp);
   fclose(fp);
   return buf;
+}
+
+// C[m*N+n] = sum_k A[m*K+k] * B[k*N+n], every address packed, or A transposed.
+static Term matmul(u32 dt_ab, u32 dt_c, u32 M, u32 N, u32 K, int a_trans) {
+  u32  dims_c[2] = { M, N }, dims_a[2] = { a_trans ? K : M, a_trans ? M : K }, dims_b[2] = { K, N };
+  Term C = uop_buffer_inst(UOP_SCOPE_GLOBAL, dt_c, 2, dims_c, 0);
+  Term A = uop_buffer_inst(UOP_SCOPE_GLOBAL, dt_ab, 2, dims_a, 1);
+  Term B = uop_buffer_inst(UOP_SCOPE_GLOBAL, dt_ab, 2, dims_b, 2);
+  Term m = uop_range(0, KAX_LOOP, M), n = uop_range(1, KAX_LOOP, N), k = uop_range(2, KAX_REDUCE, K);
+  Term cm = uop_const(DT_INT32, M), cn = uop_const(DT_INT32, N), ck = uop_const(DT_INT32, K);
+  Term at = a_trans ? uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, k, cm), m)
+                    : uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, m, ck), k);
+  Term bt = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, k, cn), n);
+  Term ct = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, m, cn), n);
+  Term mul = uop_binary(UOP_MUL, uop_index_e(A, at), uop_index_e(B, bt));
+  return uop_store(C, ct, kernel_reduce(REDUCE_SUM, /*axis=*/2, mul));
 }
 
 int main(void) {
@@ -134,7 +159,7 @@ int main(void) {
     Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsOut, 0);
     Term r_k = uop_range(0, KAX_REDUCE, 64);
     Term ld  = uop_index_e(in0, r_k);
-    Term red = uop_reduce(REDUCE_SUM, /*axis=*/0, ld);
+    Term red = kernel_reduce(REDUCE_SUM, /*axis=*/0, ld);
     Term zero = uop_const(DT_INT32, 0);
     Term st  = uop_store(out, zero, red);
     char *cu = render_cuda(st, "k_red");
@@ -229,7 +254,7 @@ int main(void) {
         uop_int_binary(UOP_IMUL, rm, uop_const(DT_INT32, 64)), rn);
     Term mul = uop_binary(UOP_MUL, uop_index_e(a, aAddr),
                           uop_index_e(b, bAddr));
-    Term red = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+    Term red = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
     Term st  = uop_store(cbuf, cAddr, red);
     Term rec = uop_recognise_tc_parallel(st);
     char *cu = render_cuda(rec, "k_f32mm");
@@ -255,7 +280,7 @@ int main(void) {
     Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_BF16, 1, dimsOut, 0);
     Term r_k = uop_range(0, KAX_REDUCE, 64);
     Term ld  = uop_index_e(in0, r_k);
-    Term red = uop_reduce(REDUCE_SUM, /*axis=*/0, ld);
+    Term red = kernel_reduce(REDUCE_SUM, /*axis=*/0, ld);
     Term one = uop_const(DT_FP32, 0x3F800000u);
     Term val = uop_binary(UOP_ADD, red, one);
     Term st  = uop_store(out, uop_const(DT_INT32, 0), val);
@@ -314,10 +339,10 @@ int main(void) {
     Term jk_n = uop_int_binary(
         UOP_IADD,
         uop_int_binary(UOP_IMUL, rj_n, uop_const(DT_INT32, 5)), rk_n);
-    Term inner_n = uop_reduce(REDUCE_SUM, /*axis=*/2,
+    Term inner_n = kernel_reduce(REDUCE_SUM, /*axis=*/2,
                               uop_index_e(m_n, jk_n));
     Term body_n  = uop_binary(UOP_MUL, uop_index_e(in_n, ri_n), inner_n);
-    Term outer_n = uop_reduce(REDUCE_SUM, /*axis=*/1, body_n);
+    Term outer_n = kernel_reduce(REDUCE_SUM, /*axis=*/1, body_n);
     Term st_n    = uop_store(out_n, ri_n, outer_n);
     char *cu = render_cuda(st_n, "k_nested_red");
     CHECK(cu != NULL);
@@ -339,6 +364,52 @@ int main(void) {
     CHECK(p_inner_body != NULL && strstr(p_inner_body, "a1") != NULL
           && strstr(p_inner_body, "a1") < strstr(p_inner_body, ";"));
     free(cu);
+
+    // UPCAST 4 on i: the lanes share the loops of both reduces, four
+    // accumulators each, and a value no lane changes is read once.
+    Term st_u = uop_dag_apply_kopt(st_n, (KOpt){ KOP_UPCAST, 0, 4 });
+    CHECK(st_u != st_n);
+    cu = render_cuda(st_u, "k_nested_red_lanes");
+    CHECK(cu != NULL);
+    CHECK_EQ(occurrences(cu, "for (uint "), 2);
+    CHECK_EQ(occurrences(cu, "float _acc"), 8);
+    CHECK_EQ(occurrences(cu, "in1["), 1);
+    CHECK_EQ(occurrences(cu, "out["), 4);
+    CHECK(contains(cu, "auto _sh"));
+    CHECK(!contains(cu, "__auto_type"));
+    free(cu);
+
+    // sum_j (j < 2 ? in[i] * sum_k m[j,k] : 0): the inner loop runs only for
+    // the j that read it.  A read outside the taken branch keeps it bare, and
+    // so does a condition that differs between the lanes.
+    Term zero   = uop_const(DT_FP32, 0);
+    Term two    = uop_const(DT_INT32, 2);
+    Term cond_j = uop_int_binary(UOP_ILT, rj_n, two);
+    Term cond_i = uop_int_binary(UOP_ILT, uop_int_binary(UOP_IADD, ri_n, rj_n), two);
+    Term gated  = uop_iwhere(cond_j, body_n, zero);
+    struct { Term body; int lanes, ifs; } gates[] = {
+      { gated,                                 0, 1 },
+      { gated,                                 1, 1 },
+      { uop_binary(UOP_ADD, gated, inner_n),   0, 0 },
+      { uop_iwhere(cond_i, body_n, zero),      0, 1 },
+      { uop_iwhere(cond_i, body_n, zero),      1, 0 },
+    };
+    for (u32 g = 0; g < sizeof(gates) / sizeof(gates[0]); g++) {
+      Term st = uop_store(out_n, ri_n, kernel_reduce(REDUCE_SUM, 1, gates[g].body));
+      if (gates[g].lanes) {
+        st = uop_dag_apply_kopt(st, (KOpt){ KOP_UPCAST, 0, 4 });
+      }
+      cu = render_cuda(st, "k_gated_red");
+      CHECK(cu != NULL);
+      CHECK_EQ(occurrences(cu, "    if ("), gates[g].ifs);
+      if (gates[g].ifs) {
+        char *p_if    = strstr(cu, "    if (");
+        char *p_outer = strstr(cu, "for (uint ");
+        CHECK(p_outer < p_if && p_if < strstr(p_outer + 1, "for (uint "));
+        CHECK_EQ(occurrences(cu, "{"), occurrences(cu, "}"));
+      }
+      free(cu);
+    }
   }
 
   // === OPT_TC -> WMMA fragments (conforming 16x16x16 matmul) =========
@@ -369,7 +440,7 @@ int main(void) {
                                 uop_int_binary(UOP_IMUL, r_k, k16), r_n);
     Term ldB   = uop_index_e(B, addrB);
     Term mul   = uop_binary(UOP_MUL, ldA, ldB);
-    Term red   = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+    Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
     // BARE matmul (no pre-installed OPT(_, TC, 0)): mirrors the real
     // lifted store_root.  cg_render_uop_kernel_cuda_root applies
     // uop_recognise_tc_parallel itself (stamping M/N GLOBAL + wrapping
@@ -412,6 +483,104 @@ int main(void) {
     free(cu);
   }
 
+  // === The declared block is the launched one ========================
+  // cuLaunchKernel refuses a block past __launch_bounds__, so the renderer and
+  // cuda_launch_shape take one decision (rmu_cuda_tc_tile).
+  TEST_BEGIN("render-uop-cuda/tiled-matmul-declares-the-block-it-launches");
+  {
+    static struct { u32 dt_ab, dt_c, m, n, k; int a_trans, tiled; } const cases[] = {
+      { DT_FP16, DT_FP32,  32,  32,  32, 0, 1 },
+      { DT_FP16, DT_FP16,  64,  64,  64, 0, 1 },
+      { DT_FP16, DT_FP16, 128, 256,  64, 0, 1 },
+      { DT_FP16, DT_FP16,  64,  64,  64, 1, 0 },   // transposed A: one warp a tile
+      { DT_BF16, DT_BF16,  64,  64,  64, 0, 0 },   // no device here, so no bf16 WMMA
+      { DT_FP32, DT_FP32,  64,  64,  64, 0, 0 },
+      { DT_FP16, DT_FP16,  24,  64,  64, 0, 0 },
+    };
+    for (u32 i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+      Term      st   = matmul(cases[i].dt_ab, cases[i].dt_c, cases[i].m, cases[i].n, cases[i].k,
+                              cases[i].a_trans);
+      RmuTcTile tile = {0};
+      u32       m = 0, n = 0;
+      int       tiled = rmu_cuda_tc_tile(uop_recognise_tc_parallel(st), &tile, &m, &n);
+      CHECK_EQ(tiled, cases[i].tiled);
+      char *cu = render_cuda(st, "k_mm");
+      CHECK_EQ(contains(cu, "-- tiled */"), tiled);
+      if (tiled) {
+        char bounds[48];
+        snprintf(bounds, sizeof(bounds), "__launch_bounds__(%u)", tile.local_m * tile.local_n * 32u);
+        CHECK(contains(cu, bounds));
+        CHECK_EQ(m, cases[i].m);
+        CHECK_EQ(n, cases[i].n);
+        CHECK_EQ(m % (tile.local_m * tile.rm * 16u), 0);
+        CHECK_EQ(n % (tile.local_n * tile.rn * 16u), 0);
+      } else {
+        CHECK(!contains(cu, "__launch_bounds__"));
+      }
+      free(cu);
+    }
+  }
+
+  // === A LOCAL split launches a block per remaining output ============
+  TEST_BEGIN("render-uop-cuda/global-axes-count-as-blocks");
+  {
+    // out[g*8+l] = in[g*8+l]: the autotuner stamps the outer axis KAX_GLOBAL
+    // (kernel_apply_tune_candidate), and 16 blocks of 8 threads cover 128.
+    u32  dims[1] = { 128 };
+    Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims, 0);
+    Term in  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims, 1);
+    u32  outer[2] = { KAX_LOOP, KAX_GLOBAL };
+    for (u32 i = 0; i < 2; i++) {
+      Term at = uop_int_binary(UOP_IADD,
+                               uop_int_binary(UOP_IMUL, uop_range(0, outer[i], 16), uop_const(DT_INT32, 8)),
+                               uop_range(1, KAX_LOCAL, 8));
+      KernelEntry ke = {0};
+      ke.cached_lift.store_root = uop_store(out, at, uop_unary(UOP_NEG, uop_index_e(in, at)));
+      u32 groups = 0, threads = 0;
+      CHECK(cg_dag_has_opt_axes(&ke));
+      CHECK_EQ(cg_dag_launch_shape(&ke, 1024, &groups, &threads), 1);
+      CHECK_EQ(groups, 16);
+      CHECK_EQ(threads, 8);
+    }
+  }
+
+  // === A bit cast keeps the bits of the stored type ===================
+  TEST_BEGIN("render-uop-cuda/bitcast-goes-through-the-stored-type");
+  {
+    static struct { u32 src, dst; char const *want; } const cases[] = {
+      { DT_UINT16, DT_FP16,    "__half2float(thvm_bitcast<__half>((unsigned short)(" },
+      { DT_FP16,   DT_UINT16,  "(thvm_bitcast<unsigned short>((__half)(" },
+      { DT_UINT16, DT_BF16,    "__bfloat162float(thvm_bitcast<__nv_bfloat16>((unsigned short)(" },
+      { DT_FP32,   DT_INT32,   "(thvm_bitcast<int>((float)(" },
+      { DT_UINT8,  DT_FP8E4M3, "thvm_fp8e4m3_decode(thvm_bitcast<unsigned char>((unsigned char)(" },
+      { DT_FP8E5M2, DT_UINT8,  "(thvm_bitcast<unsigned char>(thvm_fp8e5m2_encode(" },
+    };
+    u32 dims[1] = { 8 };
+    for (u32 i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+      Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, cases[i].dst, 1, dims, 0);
+      Term in  = uop_buffer_inst(UOP_SCOPE_GLOBAL, cases[i].src, 1, dims, 1);
+      Term r   = uop_range(0, KAX_LOOP, 8);
+      char *cu = render_cuda(uop_store(out, r, uop_bitcast(uop_index_e(in, r), cases[i].dst)), "k_bits");
+      CHECK(contains(cu, cases[i].want));
+      if (!contains(cu, cases[i].want)) {
+        fprintf(stderr, "  want %s in\n%s\n", cases[i].want, cu);
+      }
+      free(cu);
+    }
+  }
+
+  // === sqrt of an integer =============================================
+  TEST_BEGIN("render-uop-cuda/int-sqrt-takes-a-float");
+  {
+    u32  dims[1] = { 8 };
+    Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_INT32, 1, dims, 0);
+    Term in  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_INT32, 1, dims, 1);
+    Term r   = uop_range(0, KAX_LOOP, 8);
+    char *cu = render_cuda(uop_store(out, r, uop_unary(UOP_SQRT, uop_index_e(in, r))), "k_isqrt");
+    CHECK(contains(cu, "sqrt((float)(in0[a0]))"));
+    free(cu);
+  }
+
   // === OPT_TC fallback -> scalar accumulator (non-16 shape) ==========
   TEST_BEGIN("render-uop-cuda/tc-non-16-multiple-falls-back-to-scalar");
   {
@@ -435,7 +604,7 @@ int main(void) {
                                 uop_int_binary(UOP_IMUL, r_k, k16), r_n);
     Term ldB   = uop_index_e(B, addrB);
     Term mul   = uop_binary(UOP_MUL, ldA, ldB);
-    Term red   = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+    Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
     Term addrC = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_m, k16), r_n);
     Term st    = uop_store(C, addrC, red);  /* bare matmul */
@@ -475,7 +644,7 @@ int main(void) {
                                 uop_int_binary(UOP_IMUL, r_k, k16), r_n);
     Term ldB   = uop_index_e(B, addrB);
     Term mul   = uop_binary(UOP_MUL, ldA, ldB);
-    Term red   = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+    Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
     Term addrC = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_m, k16), r_n);
     Term st    = uop_store(C, addrC, red);  /* bare matmul */

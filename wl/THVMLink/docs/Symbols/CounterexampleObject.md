@@ -12,7 +12,7 @@ RelatedTutorials: ["[Disproving Conjectures with Countermodels](Disproof)"]
 
 ## Usage
 
-<code>[CounterexampleObject]()[*method*, *proposition*, *axioms*, *data*]</code> represents a counterexample, found by *method*, showing that *proposition* does not follow from *axioms*, with the refuting model in the Association *data*.
+<code>[CounterexampleObject]()[*method*, *proposition*, *axioms*, *data*]</code> represents a counterexample, found by *method*, showing that *proposition* does not follow from *axioms*, with the refuting model in the [Association]() *data*.
 
 ## Details & Options
 
@@ -33,7 +33,7 @@ RelatedTutorials: ["[Disproving Conjectures with Countermodels](Disproof)"]
 | `"NormalForms"` | the normal forms of the two sides, for `"SaturationNormalForm"` |
 | `"FalsificationFunction"` | a function of no arguments that evaluates the proposition in the model |
 | `"VerificationFunction"` | a function of no arguments that evaluates the axioms in the model |
-| `"Data"` | the Association *data* |
+| `"Data"` | the [Association]() *data* |
 | `"Properties"` | the list of properties |
 
 - The model gives a table of values for each operator and a value for each constant, over the elements `0`, `1`, ..., *k* - 1 of a domain of size *k*.

@@ -1,5 +1,5 @@
 (* ::Package:: *)
-(* ATP_Method.wl -- Method / strategy machinery: TAtpSchedule and TAtpDescribeMethod schedule
+(* ATP_Method.wl - Method / strategy machinery: TAtpSchedule and TAtpDescribeMethod schedule
    introspection, the atpAnalyzeStructure problem classifier, and atpAutoTune
    (the Waldmeister-style structure-driven schedule front-loader).
 
@@ -19,7 +19,7 @@ TAtpSchedule[method$, \"Theorem\", \"Theory\"] resolves names through AxiomaticT
 
 SetUsage[TAtpDescribeMethod, "TAtpDescribeMethod[method$] returns an Association describing what a Method spec resolves to.
 For a named preset (Waldmeister, VampireUEQ, Twee, EProver), returns the preset's full defaults Association.
-For a list spec {\"Twee\", subopts$$}, returns the preset defaults merged with the user's overrides -- the options that reach the C engine.
+For a list spec {\"Twee\", subopts$$}, returns the preset defaults merged with the user's overrides - the options that reach the C engine.
 For a non-preset config {\"Completion\", subopts$$}, returns Association[subopts$].
 For Automatic, \"Portfolio\", \"VampirePortfolio\", or \"VampirePortfolioCompact\", returns an Association with key \"Schedule\" describing the multi-entry rotation rather than a single config."];
 
@@ -34,7 +34,7 @@ Begin["`Private`"];
    underlying atpScheduleFor is private; TAtpSchedule is the public
    alias. *)
 (* Catch unrecognized string Method names BEFORE atpScheduleFor's
-   catch-all wraps them in a 1-element list -- otherwise
+   catch-all wraps them in a 1-element list - otherwise
    TAtpSchedule["NotARealMethod"] silently returns {"NotARealMethod"}.
    Recognized strings are the named presets + the three completion-
    family heads + "Automatic". *)
@@ -178,7 +178,7 @@ atpAxiomParts[ax_] := Block[{vars, eq, l, r},
        unquantifyFormula + CanonicalizePatterns (atpProveFromTheory
        in ATP.wl), so the ForAll wrapper is gone and the Switch above
        yields vars = {}.  Without this fallback, every symbol looks
-       like an operator -- atpIsVar always false -- and the Sheffer /
+       like an operator - atpIsVar always false - and the Sheffer /
        Boolean / AC discriminators in atpAnalyzeStructure can never
        fire.  Consequence: Method->Automatic loses its tuned schedule
        and falls back to the generic $AtpSchedule. *)
@@ -336,12 +336,12 @@ atpAnalyzeStructure[axioms_List, conjecture_ : Null] := Block[{
        (Sinai Tafel3 Kombinatorlogik* use the "_" application op,
        Sinai.h:95-102, 348-362).  The combinator constants
        (S,K,B,W,...) appear as atomic SYMBOLS inside axiom subterms
-       (e.g. Application[CombinatorS, x] -- CombinatorS is a leaf, not
+       (e.g. Application[CombinatorS, x] - CombinatorS is a leaf, not
        an operator HEAD with its own arity slot), so the nullary-op
        check that earlier classifiers used misses them.  Discriminator:
        one binary op + no commutativity / inverse + >=4 axioms (Sheffer
        / Wolfram / Meredith / McCune have at most 3, so this cleanly
-       separates).  HasUnit allowed -- some AxiomaticTheory combinator
+       separates).  HasUnit allowed - some AxiomaticTheory combinator
        presentations set HasUnit on Application (the Y axiom shape). *)
     allHeads = Keys[ops];
     isComb = Length[Select[Values[ops], #["Arity"] == 2 &]] == 1 && ! hasComm && ! hasInv && Length[parts] >= 4;
@@ -360,14 +360,14 @@ atpAnalyzeStructure[axioms_List, conjecture_ : Null] := Block[{
     (* AC theory with a unary complement (Huntington, Robbins): the
        symmetric goals (DoubleNegation, ImpliesRobbins) need MNF/
        GoalDirected, but the bulk completion still wants the AC weight
-       schedule -- so this is a "GoalDirected first, then AC" variant. *)
+       schedule - so this is a "GoalDirected first, then AC" variant. *)
     isACWithComplement = ! isBoolean && hasComm && hasAssoc && AnyTrue[Values[ops], #["Arity"] == 1 &];
-    (* CancellativeAbelianGroup -- the single-axiom McCune / AbelianMcCune
+    (* CancellativeAbelianGroup - the single-axiom McCune / AbelianMcCune
        characterization.  Shape: ONE axiom over a single binary op + a
        single unary op (the inverse), with no standard law detector
        firing (assoc, comm, unit, inverse, distrib all hidden inside a
        complex compound).  Example: `and(and(and(x,y),z), not(and(x,z)))
-       = y` (AbelianMcCune single CAG axiom).  Front-load GT weight --
+       = y` (AbelianMcCune single CAG axiom).  Front-load GT weight -
        Mix2 from the default $AtpSchedule fallback doesn't crack these
        in reasonable time, but GT-bare cracks in 0.0s on the C bench
        (see test_atp_wolfram_bench's amc_assoc probe). *)
@@ -403,7 +403,7 @@ atpAnalyzeStructure[theory_String] := atpAnalyzeStructure[AxiomaticTheory[theory
    Method configs, FRONT of the schedule.  The mappings reproduce
    waldmeister Tafel2 (Sinai.h:113-131) decoded into thvm knobs (see
    the citation block above atpAxiomParts).  These are best-GUESS
-   front-loads only -- the safety tail in atpTunedSchedule guarantees
+   front-loads only - the safety tail in atpTunedSchedule guarantees
    the fixed portfolio still runs if none close. *)
 atpAutoTune[axioms_List, conjecture_ : Null] := Block[{prof = atpAnalyzeStructure[axioms, conjecture]},
     atpAutoTuneForClass[prof["Class"]]
@@ -419,7 +419,7 @@ atpStdS = {"Completion", "GoalInterleave" -> 50}
 atpKombS = {"Completion", "CriticalPairWeight" -> "Add", "Ordering" -> "LPO", "AutoPrecedence" -> True}
 
 atpAutoTuneForClass["AbelianGroup" | "Group"] := {
-    (* Mix + KBO + AutoPrec + SR=51 + RHSI + UnfailingCP + CPSetIR --
+    (* Mix + KBO + AutoPrec + SR=51 + RHSI + UnfailingCP + CPSetIR -
        the Waldmeister-faithful default config.  Measured on the
        AbelianGroup NotableTheorems sweep:
          IOI: 12     IOC: 18
@@ -445,7 +445,7 @@ atpAutoTuneForClass["Ring"] := {
     atpGtS
 }
 atpAutoTuneForClass["AC"] := {
-    (* AC theories: GtS family -- a KBO with ordering-directed (gt) CP
+    (* AC theories: GtS family - a KBO with ordering-directed (gt) CP
        weight handles commutative+associative operators (Sinai Verband /
        group rows all use GtS / kbo, Sinai.h:114-122). *)
     atpGtS,
@@ -453,7 +453,7 @@ atpAutoTuneForClass["AC"] := {
 }
 atpAutoTuneForClass["Lattice"] := {
     (* Tafel2: Verband -> kbo(Std),cph(gt),gj() ... lpo(std),itl(re)
-       (Sinai.h:120) -- GroundJoin on, then an LPO pass. *)
+       (Sinai.h:120) - GroundJoin on, then an LPO pass. *)
     {"Completion", "CriticalPairWeight" -> "Gt", "GroundJoin" -> True, "GoalInterleave" -> 50},
     {"Completion", "Ordering" -> "LPO", "AutoPrecedence" -> True, "GoalInterleave" -> 100}
 }
@@ -461,7 +461,7 @@ atpAutoTuneForClass["Monoid"] := {atpGtS, atpStdS}
 atpAutoTuneForClass["Combinatory"] := {
     (* Tafel2: Kombinatorlogik* -> KombS = cph(add) (Sinai.h:111,125).
        Variable-duplicating combinator rules (S,W,M) need LPO.  Front-load
-       GoalDirected too -- the cross-system equivalence direction (e.g.
+       GoalDirected too - the cross-system equivalence direction (e.g.
        SKIToBCKW: S via B,C,W) is symmetric and closes in MNF (~0.03s) but
        walls plain completion (~10s under LPO+AutoPrec). *)
     atpKombS,
@@ -519,7 +519,7 @@ atpAutoTuneForClass["Sheffer"] := {
     {"Completion", "CriticalPairWeight" -> "Twee", "GroundJoin" -> True, "Connectedness" -> True, "AutoMaxWeight" -> 20, "BackwardSubsume" -> True, "BackwardDemod" -> True, "RHSInterreduce" -> True},
     (* WM-style p>q>nand scheme (LPO + SkolemHighest, the structural
        precedence Waldmeister's wolfram.pr / thm.pr ORDERING block
-       encodes -- see project_atp_wm_sheffer_lpo memory).  The
+       encodes - see project_atp_wm_sheffer_lpo memory).  The
        skolemized goal constants rank above the operator, so the goal
        inequality x*y = y*x orients deterministically by the constant
        precedence rather than depending on AutoPrecedence's arity
@@ -537,7 +537,7 @@ atpAutoTuneForClass["Boolean"] := {
        once FVI-gated, but plain Method->"Waldmeister" now closes them via
        the always-on lazy grounded-instance rewriting (atp_unorient_template
        / atp_grounded_instance against the reserved minimal constant
-       s->min_const -- the faithful mirror of Waldmeister's e->r2, used only
+       s->min_const - the faithful mirror of Waldmeister's e->r2, used only
        to reduce with the unorientable equation, never installed as an
        independent rule).  ExcludedMiddle / Noncontradiction each prove
        Status=Proved with a verifying ProofObject in <0.03s under plain
@@ -575,7 +575,7 @@ atpAutoTuneForClass[_] := {}   (* "General": no front-load, just tail *)
 
 (* Front-load the tuned configs, then APPEND the full fixed portfolio
    as a fallback tail and DeleteDuplicates.  This is the safety
-   constraint: Automatic only REORDERS -- every config the fixed
+   constraint: Automatic only REORDERS - every config the fixed
    portfolio runs is still present, so the tuned schedule can never
    prove strictly less than "Portfolio".
 
@@ -585,8 +585,8 @@ atpAutoTuneForClass[_] := {}   (* "General": no front-load, just tail *)
    premise-selection technique for the parallel benchmark of thvm's
    uncrackable cross-system Implies* theorems (35/74 wins under the
    strategy lrs+10_1 st=3:sd=2:ss=axioms:sgt=8).  Since SInE may drop
-   needed axioms, it runs LAST -- only after the un-pruned portfolio
-   has been exhausted -- so a proof reachable without pruning is never
+   needed axioms, it runs LAST - only after the un-pruned portfolio
+   has been exhausted - so a proof reachable without pruning is never
    missed. *)
 atpTunedSchedule[axioms_, conjecture_] := Block[{base, sineTail},
     base = DeleteDuplicates @ Join[Quiet @ Check[atpAutoTune[axioms, conjecture], {}], $AtpSchedule];

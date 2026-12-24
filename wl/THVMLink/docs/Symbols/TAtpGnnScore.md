@@ -17,7 +17,7 @@ RelatedTutorials: ["[Learned Guidance: a GNN for Critical-Pair Selection](GnnGui
 ## Details & Options
 
 - *model* is a graph convolutional network (GCN), as [TAtpTrainGnn]() gives in its `"Model"` and [TAtpLoadGnnScorer]() reads from a file.
-- *dataset* is an Association with the key `"Graphs"`, a list of [TAtpCpGraph]() graphs, as [TAtpGraphDataset]() gives.
+- *dataset* is an [Association]() with the key `"Graphs"`, a list of [TAtpCpGraph]() graphs, as [TAtpGraphDataset]() gives.
 - The score of a graph is the difference between the two outputs of the network, for relevant and not relevant: the higher the score, the more relevant the network considers the equation to a proof.
 - The scores are not probabilities, and their scale depends on the model.
 - The network passes messages between neighboring nodes for its number of rounds, averages over the nodes, and reads out the two outputs. A model can score graphs of any size.

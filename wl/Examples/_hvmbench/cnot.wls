@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* cnot.wls -- thvm side of the HigherOrderCO/bench cnot_NN suite.
+(* cnot.wls - thvm side of the HigherOrderCO/bench cnot_NN suite.
 
    Builds the same lambda-encoded NOT-iterated-2^N program as
    bench/cnot_04, cnot_16, cnot_24 from
@@ -9,7 +9,7 @@
 
    The Source main is `@P_N @cnot @ctru`.  We append two ERA
    trailers (two `*` arguments) so the resulting Church bool
-   reduces past its outer binders to a single ERA cell -- thvm's
+   reduces past its outer binders to a single ERA cell - thvm's
    TWnf is weak head NF and HVM4 normalizes under binders by
    default; the trailing apps drive the dup chain to completion at
    WHNF too.  The two extra APP-LAM interactions on the trailer

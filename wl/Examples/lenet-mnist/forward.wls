@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* forward.wls -- LeNet forward inference on a few MNIST samples.
+(* forward.wls - LeNet forward inference on a few MNIST samples.
 
    No training: backprop through Conv2D / Pool / RESHAPE / EXP2 /
    RECIP isn't implemented yet.  Predictions come from a NetInitialize'd random-weight

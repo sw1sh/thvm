@@ -1,10 +1,10 @@
-(* sgd.wlt -- recursive SGD optimizer expressed as a TDef'd lambda
+(* sgd.wlt - recursive SGD optimizer expressed as a TDef'd lambda
    term that adds GRAD nodes and recurses via TRef.  Exercises the
    full Phase-1/2/3 stack: REF/ALO unfolding (TDef/TRef), MAT base
    case (TIfZero), OP2 counter decrement, and a lazy GRAD chain
    rule inside a closure.
 
-   The body intentionally has NO TUOpMaterialize wrapper -- the
+   The body intentionally has NO TUOpMaterialize wrapper - the
    recursive call passes the symbolic step(w) UOp graph as the new
    w, building a deeply-nested expression that gets materialised
    once at the end via TRealize.  This keeps the same UOp Term

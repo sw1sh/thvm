@@ -1,4 +1,4 @@
-(* knuth_bendix_completion.wlt -- TKnuthBendixCompletion: unfailing
+(* knuth_bendix_completion.wlt - TKnuthBendixCompletion: unfailing
    Knuth-Bendix completion to a rule system, and normal forms under it. *)
 
 kbcGroup = AxiomaticTheory["GroupAxioms"] /. OverTilde[1] -> 1;

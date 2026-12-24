@@ -1,17 +1,17 @@
 (* ::Package:: *)
-(* MemoryPlan.wl -- buffer-lifecycle snapshot of the live thvm
+(* MemoryPlan.wl - buffer-lifecycle snapshot of the live thvm
    schedule, mapped over the kernel-DAG dependency order.
 
    Public surface:
-     TMemoryPlan[]        -- snapshot the live runtime state
+     TMemoryPlan[]        - snapshot the live runtime state
                              (KERNELS, TENS, CPU/Metal bufs) and
                              return a TMemoryPlan[<|...|>] object
                              with derived per-kernel topological
                              depths and per-buf (alloc, last_use)
                              intervals.
-     TMemoryPlanReport[p] -- top-N largest bufs / longest-lived /
+     TMemoryPlanReport[p] - top-N largest bufs / longest-lived /
                              status counts / total live bytes.
-     TMemoryPlanGantt[p]  -- Gantt-style Graphics.
+     TMemoryPlanGantt[p]  - Gantt-style Graphics.
 
    The snapshot is pure-data: no side effects on the runtime, just
    reads via the bridge tables (TKernelTable, TKernelInputs,
@@ -33,14 +33,14 @@ It is aliasing-aware: TenDescs sharing a buf_id collapse into one Bufs entry who
 SetUsage[TMemoryPlanReport, "TMemoryPlanReport[plan$] returns a Column summarizing plan$, a TMemoryPlan[<|$$|>] object (typically TMemoryPlan[]).
 The report lists the top-5 largest bufs by nbytes, the top-5 longest-lived by alive_span, counts by status, and total live bytes for the active backend."];
 
-(* TMemoryPlanGantt -- declared and defined in Visualization.wl
+(* TMemoryPlanGantt - declared and defined in Visualization.wl
    alongside THeapGraph / TScheduleGraph; this file owns the snapshot
    logic, helpers (linearScanPack, statusFill/Edge, formatBytes,
    peakConcurrentLive, backendsActive) it shares with the renderer. *)
 
 (* === bridge tables ===
    Snapshot accessors over the runtime side tables (KERNELS, TENS,
-   CPU/Metal bufs).  Each returns a flat list-of-rows -- consumers
+   CPU/Metal bufs).  Each returns a flat list-of-rows - consumers
    index by row schema documented in the ::usage.  Used directly
    by TMemoryPlan + indirectly by Kernel.wl, Visualization.wl,
    Heap.wl etc. (anywhere a kid -> tid -> buf walk is needed). *)
@@ -196,7 +196,7 @@ resolveAliasOrigin[kid_Integer, tens_] := Block[{cur = kid, seen = <||>, chain =
    nbytes/refcount/preserved/freeable; backend_id == 2 reads the
    Metal table (no preserved/freeable, defaulted to 0). *)
 (* dtypeName covers the full DT_* enum; THVMLink.wl wires the table.
-   No fallback here -- the THVMLink.wl table covers every wired slot,
+   No fallback here - the THVMLink.wl table covers every wired slot,
    and an unknown integer should surface as the symbolic dtypeName[n]
    so callers can spot it (rather than collide with a string). *)
 
@@ -211,7 +211,7 @@ collateBufs[kernels_, tens_, kernelDepths_, cpuBufs_, metalBufs_] := Block[{byBu
         {kid, Length[kernels]}
     ];
     (* Group tids by (backend_id, buf_id).  Skip tids with buf_id 0
-       (external/unbound) -- they have no buffer to plot. *)
+       (external/unbound) - they have no buffer to plot. *)
     byBuf = GroupBy[Range[Length[tens]], tid |-> {tens[[tid, 7]], tens[[tid, 2]]}];
     KeyDropFrom[byBuf, Cases[Keys[byBuf], {_, 0}]];
     Map[
@@ -335,7 +335,7 @@ TMemoryPlan[] := Block[{kernels, tens, cpuBufs, metalBufs, kernelDepths, kernelR
         "Tens" -> tensRecords,
         "Bufs" -> bufRecords,
         (* "Peak" is the {peak_bytes, peak_depth, total_bytes}
-           summary -- pre-computed so external consumers (TBench,
+           summary - pre-computed so external consumers (TBench,
            dashboards) don't have to re-walk Bufs.  Cheap: linear
            in the number of distinct depths. *)
         "Peak" -> peakConcurrentLive[bufRecords]
@@ -379,7 +379,7 @@ formatBytes[n_ ? NumericQ] := Block[{x = N[Abs[n]], unit, scale, mantissa, digit
 (* Peak concurrent live bytes: at each topological depth t, sum
    nbytes of every buf whose alive interval covers t.  The max
    over t is the LOWER BOUND on bytes a perfect slot-reusing
-   memory planner would need -- two bufs whose intervals don't
+   memory planner would need - two bufs whose intervals don't
    overlap can share a single physical slot.  The gap between
    peak and total is the slot-reuse headroom (= bytes the
    current "no-reuse" allocator burns unnecessarily).  Returns
@@ -425,7 +425,7 @@ TMemoryPlanReport[TMemoryPlan[a_Association]] := Block[{bufs = a["Bufs"], kernel
     }]
 ]
 
-(* === TMemoryPlanGantt -- Graphics-based renderer ===
+(* === TMemoryPlanGantt - Graphics-based renderer ===
    X-axis: topological depth on the kernel DAG (Min..Max + 1).
    Y-axis: one row per buf, ordered by (alloc_depth ascending,
    nbytes descending) so producer-cluster groupings stay visually
@@ -465,7 +465,7 @@ backendsActive[bufs_] := DeleteDuplicates[#["backend"] & /@ bufs] /. {
    such that height = nbytes and two bufs whose alive intervals
    don't overlap may share the same y-range (memory slot reuse).
    The total y-extent at any x = peakConcurrentLive's peak_bytes;
-   the visualization makes slot reuse visible -- a tall bar with
+   the visualization makes slot reuse visible - a tall bar with
    multiple short cards stacked along its lifetime is one slot
    serving several bufs in turn.
 
@@ -475,7 +475,7 @@ backendsActive[bufs_] := DeleteDuplicates[#["backend"] & /@ bufs] /. {
    Returns the input bufs with an additional "y_range" -> {y0, y1}
    key.  Not optimal (true bin-packing is NP-hard) but matches
    what tinygrad's runtime allocator does in practice. *)
-(* barHeightFor[nbytes, mode] -- maps a buf's nbytes to its
+(* barHeightFor[nbytes, mode] - maps a buf's nbytes to its
    y-extent on the chart.  "Linear" is faithful to the actual byte
    count (good when bufs are roughly uniform in size); "Log" uses
    Log2[1 + nbytes] so a 4-byte buf and a 4-MiB buf are both
@@ -488,7 +488,7 @@ barHeightFor[nbytes_ ? NumericQ, _] := Log2[1.0 + nbytes]
 
 linearScanPack[bufs_, barHeightMode_:"Log"] := Block[{sorted, slots = {}, yMax = 0, out = {}, foreverDepth},
     (* Preserved bufs (weights, optimizer state) live across the
-       realize call boundary -- their last_use_depth in this snapshot
+       realize call boundary - their last_use_depth in this snapshot
        is just the latest depth at which a kernel READ them, not the
        depth at which they're free.  A future training step's
        backward pass will read them again.  Treat their slot as
@@ -499,7 +499,7 @@ linearScanPack[bufs_, barHeightMode_:"Log"] := Block[{sorted, slots = {}, yMax =
     Do[
         Block[{b = sorted[[i]], h, fitIdx, slot, y0, y1, slotEnd},
             h = barHeightFor[b["nbytes"], barHeightMode];
-            (* Slot's last_use is foreverDepth for Preserved bufs --
+            (* Slot's last_use is foreverDepth for Preserved bufs -
                makes the slot ineligible for reuse downstream. *)
             slotEnd = If[b["status"] === "Preserved", foreverDepth, b["last_use_depth"]];
             fitIdx = SelectFirst[
@@ -527,7 +527,7 @@ linearScanPack[bufs_, barHeightMode_:"Log"] := Block[{sorted, slots = {}, yMax =
 
 (* TMemoryPlanGantt[plan] is defined in Visualization.wl.  The
    linearScanPack / barHeightFor / statusFill / statusEdge /
-   peakConcurrentLive helpers above stay here -- TMemoryPlanReport
+   peakConcurrentLive helpers above stay here - TMemoryPlanReport
    shares them with the renderer. *)
 
 End[];

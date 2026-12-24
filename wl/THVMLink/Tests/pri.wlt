@@ -1,13 +1,13 @@
-(* pri.wlt -- TAG_PRI surface: TPri / TPriForce / TPriRegister with
+(* pri.wlt - TAG_PRI surface: TPri / TPriForce / TPriRegister with
    the foreign-callback dispatch path.
 
    THVM_PRIM_PRI fires inside wnf and routes to a registered WL
    callback.  Three dispatch paths in priority order:
      (A) Foreign callback (libffi closure from CreateForeignCallback)
-         -- arbitrary WL, sync re-entry, can return a Term to override
+         - arbitrary WL, sync re-entry, can return a Term to override
          the redex result.
      (B) Compiled callback (LibraryLink callLibraryCallbackFunction)
-         -- numerical only, observe-only.
+         - numerical only, observe-only.
      (C) Queued + drain (TPriDrain[], auto-called by TWnf wrapper).
 
    These tests cover (A) since it's the default; (C) is exercised by

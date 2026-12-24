@@ -19,6 +19,7 @@
 // Both go render -> nvrtc -> alloc -> launch -> read-back -> compare.
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 
 // fp32 comparison tolerance: a 4..32-wide K-reduction in fp32 has
@@ -66,7 +67,7 @@ int main(void) {
                                 uop_int_binary(UOP_IMUL, r_k, kN), r_n);
     Term mul   = uop_binary(UOP_MUL, uop_index_e(A, addrA),
                                      uop_index_e(B, addrB));
-    Term red   = uop_reduce(REDUCE_SUM, /*axis=*/2, mul);
+    Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
     Term addrC = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_m, kN), r_n);
     Term st    = uop_store(C, addrC, red);
@@ -139,7 +140,7 @@ int main(void) {
     Term in  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dI, 1);
     Term out = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dO, 0);
     Term r_k = uop_range(0, KAX_REDUCE, LEN);
-    Term red = uop_reduce(REDUCE_SUM, /*axis=*/0, uop_index_e(in, r_k));
+    Term red = kernel_reduce(REDUCE_SUM, /*axis=*/0, uop_index_e(in, r_k));
     Term st  = uop_store(out, uop_const(DT_INT32, 0), red);
 
     char *cu = thvm_cuda_render(st, "k_red");
@@ -220,7 +221,7 @@ int main(void) {
     Term addrB = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_k, kN), r_n);
     Term mul = uop_binary(UOP_MUL, uop_index_e(A, addrA), uop_index_e(B, addrB));
-    Term red = uop_reduce(REDUCE_SUM, 2, mul);
+    Term red = kernel_reduce(REDUCE_SUM, 2, mul);
     Term addrC = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_m, kN), r_n);
     Term st = uop_store(C, addrC, red);
@@ -277,10 +278,10 @@ int main(void) {
 
   // === vtable dispatch of a KOP_LOCAL-split kernel ===================
   // KOP_LOCAL splits the M output axis RANGE(0,LOOP,8) into an outer
-  // LOOP(2) + an inner LOCAL(4).  cuda_dag_dispatch_shape must then
+  // LOOP(2) + an inner LOCAL(4).  cg_dag_launch_shape must then
   // launch grid = 2*N, block = 4 (LOOP product x LOCAL product) rather
   // than the flat 64-thread shape -- and the result must still match
-  // the CPU reference.  Exercises cuda_dag_dispatch_shape's LOCAL arm
+  // the CPU reference.  Exercises cg_dag_launch_shape's LOCAL arm
   // + the renderer's tg/tt decode agreeing on axis order.
   TEST_BEGIN("cuda-backend/vtable-dispatch-kop-local");
   {
@@ -298,7 +299,7 @@ int main(void) {
     Term addrB = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_k, kN), r_n);
     Term mul = uop_binary(UOP_MUL, uop_index_e(A, addrA), uop_index_e(B, addrB));
-    Term red = uop_reduce(REDUCE_SUM, 2, mul);
+    Term red = kernel_reduce(REDUCE_SUM, 2, mul);
     Term addrC = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_m, kN), r_n);
     Term st = uop_store(C, addrC, red);
@@ -357,7 +358,7 @@ int main(void) {
   // === vtable dispatch of a KOP_UPCAST-split kernel ==================
   // KOP_UPCAST splits the M output axis RANGE(0,LOOP,8) into an outer
   // LOOP(2) + an inner UPCAST(4): each thread now computes 4 M-rows.
-  // UPCAST is in-thread, so cuda_dag_dispatch_shape leaves it out of
+  // UPCAST is in-thread, so cg_dag_launch_shape leaves it out of
   // the grid/block -- the launch stays the flat LOOP-product shape and
   // the renderer's UPCAST loop covers the 4 rows per thread.  Result
   // must still match the CPU reference.
@@ -377,7 +378,7 @@ int main(void) {
     Term addrB = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_k, kN), r_n);
     Term mul = uop_binary(UOP_MUL, uop_index_e(A, addrA), uop_index_e(B, addrB));
-    Term red = uop_reduce(REDUCE_SUM, 2, mul);
+    Term red = kernel_reduce(REDUCE_SUM, 2, mul);
     Term addrC = uop_int_binary(UOP_IADD,
                                 uop_int_binary(UOP_IMUL, r_m, kN), r_n);
     Term st = uop_store(C, addrC, red);

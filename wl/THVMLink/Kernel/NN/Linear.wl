@@ -25,8 +25,8 @@ TL2Loss[x_TTerm] := Total[x * x]
 TMSELoss[pred_TTerm, tgt_TTerm] := TL2Loss[pred - tgt]
 
 (* tUopShape (the static shape walk) rather than TTensorShape so `w` may
-   be an unrealized UOP term -- e.g. a Transpose feeding the vector.matrix
-   case of the Dot UpValue -- not just a realized leaf. *)
+   be an unrealized UOP term - e.g. a Transpose feeding the vector.matrix
+   case of the Dot UpValue - not just a realized leaf. *)
 TMatVec[w_TTerm, x_TTerm] := With[{shapeW = tUopShape[w]},
     Module[{out, in, xb},
         out = shapeW[[1]];
@@ -36,7 +36,7 @@ TMatVec[w_TTerm, x_TTerm] := With[{shapeW = tUopShape[w]},
     ]
 ]
 
-(* TMatMul[A, B] -- A:{M,K} @ B:{K,N} -> {M,N}.  Lowered to a common
+(* TMatMul[A, B] - A:{M,K} @ B:{K,N} -> {M,N}.  Lowered to a common
    {M,K,N} shape so MUL is elementwise and REDUCE_SUM along axis 1
    collapses the K dimension.  Both reshapes are contiguity-preserving
    (A:{M,K} -> {M,K,1} only inserts a unit axis; B:{K,N} -> {1,K,N}

@@ -1,4 +1,4 @@
-// test_uop_gather.c -- UOP_GATHER forward through thvm_realize.
+// UOP_GATHER forward through thvm_realize.
 //
 // Every case compares the realized tensor with a host reference byte for
 // byte.  Run the binary twice: as is (kernels run through the C JIT), and
@@ -25,6 +25,7 @@
 //   8. a timing line at V = 1e4, N = 1024, D = 64.
 #include "../src/thvm.c"
 #include "test.h"
+#include "index_probes.h"
 #include "tu_probes.h"
 #include <time.h>
 
@@ -69,14 +70,6 @@ static Term rows(Term ids, u32 n, u32 d) {
   u32 n1[2] = { n, 1 };
   u32 nd[2] = { n, d };
   return uop_expand(uop_reshape(ids, 2, n1), 2, nd);
-}
-
-static u32 numel_of(Shape const *s) {
-  u32 n = 1;
-  for (u32 d = 0; d < s->ndim; d++) {
-    n *= s->dims[d];
-  }
-  return n;
 }
 
 static void ref_gather(f32 const *src, Shape const *ss, i32 const *idx,
@@ -149,34 +142,6 @@ static u32 realize_into(Term t, void *out, u32 n) {
   return tid;
 }
 
-// Distinct RANGE leaves of a store (address and value): the loop nest the
-// backends run for it.
-static void collect_ranges(Term t, u32 *aid, u32 *ext, u32 *n, u32 depth) {
-  if (depth > 256 || term_tag(t) != TAG_UOP) {
-    return;
-  }
-  u32 op  = term_ext(t);
-  u64 loc = term_val(t);
-  if (op == UOP_RANGE) {
-    u32 a = uop_range_axis_id(t);
-    for (u32 i = 0; i < *n; i++) {
-      if (aid[i] == a) {
-        return;
-      }
-    }
-    if (*n < 64) {
-      aid[*n] = a;
-      ext[*n] = uop_range_extent(t);
-      (*n)++;
-    }
-    return;
-  }
-  u8 ar = uop_arity((u8)op);
-  for (u8 i = 0; i < ar; i++) {
-    collect_ranges(heap_read(loc + i), aid, ext, n, depth + 1);
-  }
-}
-
 static u64 store_loops(Term store) {
   u32 aid[64], ext[64], n = 0;
   collect_ranges(store, aid, ext, &n, 0);
@@ -198,24 +163,6 @@ static int max_store_loops_rec(Term root, u64 *out) {
     *out = p;
   }
   return 1;
-}
-
-static int has_op(Term t, u32 want, u32 depth) {
-  if (depth > 256 || term_tag(t) != TAG_UOP) {
-    return 0;
-  }
-  u32 op  = term_ext(t);
-  u64 loc = term_val(t);
-  if (op == want) {
-    return 1;
-  }
-  u8 ar = (op == UOP_AFTER) ? 2 : uop_arity((u8)op);
-  for (u8 i = 0; i < ar; i++) {
-    if (has_op(heap_read(loc + i), want, depth + 1)) {
-      return 1;
-    }
-  }
-  return 0;
 }
 
 // The kernel emitted since k0 that writes tid (the realize detaches a
@@ -449,13 +396,14 @@ static void test_idx_forms(void) {
   CHECK_EQ(KERNELS_NEXT - k0, 1u);
   check_dispatch(k0);
   check_gather_kernel(tid, k0, EN * ED);
-  // idx + 1 before the expand: an elementwise op whose ranges the expand
-  // ended realizes on its own (tinygrad indexing.py:223-232), so two kernels.
+  // idx + 1 before the expand: the expand ends the elementwise op's ranges, so it
+  // realizes, but it reads one buffer and no reduce, so the gather computes it
+  // (tinygrad schedule/rangeify.py:85-102).
   Term plus = uop_binary(UOP_ADD, it, iconst(1, nd, 1));
   k0 = KERNELS_NEXT;
   tid = realize_into(uop_gather(ten(wt), rows(plus, EN, ED), 0), got, EN * ED);
   check_bytes(got, want, EN * ED, "idx + 1 then expand");
-  CHECK_EQ(KERNELS_NEXT - k0, 2u);
+  CHECK_EQ(KERNELS_NEXT - k0, 1u);
   check_dispatch(k0);
   check_gather_kernel(tid, k0, EN * ED);
   // A cast from float (truncates toward zero).
@@ -677,7 +625,7 @@ static void test_fusion(void) {
   realize_into(mm, got_m, EN * K);
   check_bytes(got_m, want_m, EN * K, "gather @ M");
   CHECK_EQ(KERNELS_NEXT - k0, 2u);
-  CHECK(cpu_blas_gemm_dispatch_dag_count() > g0);
+  CHECK(!HAVE_BLAS || cpu_blas_gemm_dispatch_dag_count() > g0);
   check_dispatch(k0);
 }
 

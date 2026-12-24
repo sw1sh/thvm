@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* run.wls -- run and render every wl/Examples/<id>/term*.wl
+(* run.wls - run and render every wl/Examples/<id>/term*.wl
    (or just one example folder).
 
    Run from the repo root:
@@ -54,7 +54,7 @@ termFiles[dir_String] := Select[
     FileBaseName[#] === "term" &
 ]
 
-(* exportPng[file, expr] -- shared PNG exporter used for both heap
+(* exportPng[file, expr] - shared PNG exporter used for both heap
    graphs and IC string diagrams.  Background is the dark canvas
    that LightDarkSwitched-aware styling targets. *)
 exportPng[file_String, expr_] := Export[

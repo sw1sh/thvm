@@ -7,7 +7,7 @@ here.
 The ATP engine + `bin/FindProof` CLI read well over 200 `THVM_ATP*` /
 `THVM_FOL*` / `THVM_PROOFCHECK*` variables. Every STRATEGY knob is
 discoverable via `bin/FindProof --list-knobs` (a 183-row
-`--flag -> env -> Method-name` table -- each CLI flag is exactly an env
+`--flag -> env -> Method-name` table - each CLI flag is exactly an env
 setter); the engineering-level subset is documented in
 `docs/ATP/engineering.md`. The rows below are the load-bearing
 operational ones.

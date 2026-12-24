@@ -2,8 +2,8 @@
 
 `x.shrink(((0,2),(0,3),(1,3))).reshape(2,6).sum(1)` fuses the movement chain
 into the reduce kernel.  The unified rangeify pass composes SHRINK + RESHAPE
-into the load address over x's raw buffer, while visit() binds the kernel
-input to the view the same chain resolves to.  The input_chain_composed slot
+into the load address over x's raw buffer, and the kernel's input is x.  When
+x is itself a view of another tensor's buffer, the input_chain_composed slot
 flag ("the address is already composed, bind the raw buffer") has to be set
 whenever that kernel runs.  Withheld, the dispatcher gathers the view into a
 contiguous temp and the kernel applies the chain a second time (the CPU JIT

@@ -145,7 +145,7 @@ Three caches make repeated calls fast:
 Failure messages include the def name and a brief reason:
 ```
 thvm aot-metal: emit failed for def_id 4 ("recur"): recursive REF
-  (def_id 4 calls itself) -- Metal emit doesn't support recursion
+  (def_id 4 calls itself) - Metal emit doesn't support recursion
 ```
 
 A run that fails returns word 0, as do the Metal entry points in a build

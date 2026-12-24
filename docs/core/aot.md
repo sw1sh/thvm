@@ -46,14 +46,14 @@ Three result shapes per `dispatch(task)` call:
 | `src/aot/halloc.{h,c}` | thread-local heap chunks (Bend2's `tl_hp`/`tl_he`) so cont allocs don't contend on the global atomic |
 | `src/aot/cont.c` | continuation cell layout in the thvm heap; `aot_alloc_cont` / `aot_write_slot` / `aot_fire_cont` |
 | `src/aot/resolve.c` | `aot_resolve` walks values up the cont tree without C recursion |
-| `src/aot/worker.c` | `AotBarrier` + `AotRun` + seed/work-phase pattern; `aot_run_serial` (T=1) + `aot_run_parallel` (T>1) |
+| `src/aot/worker.c` | `AotBarrier` + `AotRun` + seed/work-phase pattern; `aot_run_serial` (T=1) + `aot_run_parallel` (T>1); `aot_run_hosted`, a module's entry |
 | `src/aot/emit.c` | `thvm_aot_emit_program(def_id, name)` - walks a TDef'd body and produces compilable C source |
-| `src/aot/build.c` | drives clang to compile the emitted C into a dylib for `TAOTCompile` / `TAOTRun` |
+| `src/aot/build.c` | compiles the emitted C into a dylib with the CPU JIT's compiler (`THVM_CPU_CC`, else clang, cc or gcc) for `TAOTCompile` / `TAOTRun` |
 | `src/aot/metal_emit.c` | Metal-targeted emit for `TAOTRun[..., Method -> "Metal"]` |
 | `src/aot/_.c` | bundle that `src/thvm.c` includes |
 | `tests/test_aot_emit.c` | unit tests on the emit string |
-| `tests/test_aot_build.c` | end-to-end via the `TAOTCompile` path (emit -> clang -> dlopen) |
-| `tests/test_aot_e2e.c` | end-to-end: emit -> wrap -> clang -> run -> match expected |
+| `tests/test_aot_build.c` | end-to-end via the `TAOTCompile` path (emit -> compile -> dlopen) |
+| `tests/test_aot_e2e.c` | end-to-end: emit -> wrap -> compile -> run -> match expected |
 | `tests/test_aot_e2e_bench.c` | AOT-emit vs hand-coded `count` perf compare |
 | `tests/test_aot_metal.c`, `tests/test_aot_metal_run.c` | Metal-target emit + run smoke + correctness |
 | `tests/test_bend_tree_sum.c` | hand-coded reference program (the canonical fork-friendly shape) |
@@ -68,11 +68,17 @@ Three result shapes per `dispatch(task)` call:
 | `TMatChain[<|...|>, default][arg]` | dispatch by tag/value, with dead-arm pruning when arms destructure CTRs |
 | `TNum[v]` in value position | `term_new(0, TAG_NUM, ext, v)` |
 | `TVar[bound_name]` in value position | inlined as `t->args[K]` or `term_ctr_at(arg, K)` (no named temp) |
+| a variable used twice (a dup, held in the def as `TAG_BJ0` / `TAG_BJ1`) | `aot_dup_side(TAG_DP0 / TAG_DP1, label, &cell, body)`: a number, eraser or reference is copied, anything else shares one dup cell |
 | `TRef[name]` in value position | `term_new(0, TAG_REF, name, 0)` |
+| an application or match no pattern takes | built on the heap for the interpreter |
 | `TCtr[label, ...]` (arity 0/1/2) | `aot_make_ctr0/1/2(label, children)` |
 | `App^N(TRef[self], a_0, ..., a_{N-1})` (saturated self-call) | `aot_make_call(aot_make_task(FN_self, t->ret, ...))` |
 | `TCtr[label, self_call, self_call]` (sibling-pair) | `aot_alloc_cont(CONT_K, 0, ret)` + `aot_make_split` + a `par_<self>_cont_K` that wraps results in `aot_make_ctr2(label, ...)` |
 | `TOp2[op, self_call, self_call]` (sibling-pair) | same SPLIT pattern; cont folds via `lv <op> rv` (constant-folded at emit time) |
+
+A def that holds any other term (a tensor, for one) has no compiled form:
+`thvm_aot_emit_program` returns NULL and names the tag, and `TAOTEmit` and
+`TAOTCompile` return a `Failure`.
 
 Open coverage gaps:
 
@@ -155,10 +161,15 @@ static AotResult par_count_entry(AotProgram *p, AotTask *t) {
 ```
 
 `TAOTCompile[name]` drives `src/aot/build.c`: it wraps the emit with a
-runtime preamble, shells out to clang, and dlopens the resulting
-dylib. `TAOTRun[name, input]` dispatches into that dylib. The
-host-vs-dylib heap-globals issue is bridged by the runtime-OPS
-function-pointer ABI that `build.c` injects into the wrapper.
+runtime preamble, shells out to the C compiler, and dlopens the resulting
+dylib. `TAOTRun[name, input]` dispatches into that dylib. The dylib has its own
+copy of the runtime and of its globals; its run entry takes an `AotHost`
+(`src/aot/worker.c`): the host's `TContext`, so the run works on the host's
+heap and definitions, the end of the heap space the host allocates from, and the
+frame a fatal error returns to. A serial recursion without end fills the heap or
+reaches the depth limit (`AOT_STACK_MAX`, 4194304 waiting tasks), so `TAOTRun`
+returns a `Failure` and the kernel stays up; in a run on several threads it ends
+the process.
 
 ---
 
@@ -173,18 +184,17 @@ external-process harness. Each test:
 3. Wraps it: prepends `#include "<repo>/src/thvm.c"` for the runtime,
    appends a `main()` that registers the program, builds the input
    Term, calls `aot_run_serial`, prints the result.
-4. Invokes `clang -O2 ... /tmp/aot_e2e_<name>.c` to produce a
+4. Invokes the C compiler on `/tmp/aot_e2e_<name>.c` to produce a
    standalone binary.
 5. `popen`s the binary, parses `result tag=N val=N`, asserts.
 
 ```
 $ bin/test_aot_e2e
-  ok    17/17
+  ok    29/29
 ```
 
-The standalone-binary route sidesteps the host-vs-dylib heap-globals
-issue by keeping all state inside the spawned process; the in-process
-`TAOTRun` path takes the OPS-ABI shortcut instead.
+The standalone binary keeps all state inside the spawned process;
+`tests/test_aot_build.c` covers the in-process path of `TAOTRun`.
 
 ---
 

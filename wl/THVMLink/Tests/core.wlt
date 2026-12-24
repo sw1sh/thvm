@@ -1,4 +1,4 @@
-(* core.wlt -- VerificationTest specs for the THVMLink paclet.
+(* core.wlt - VerificationTest specs for the THVMLink paclet.
 
    Run via:  bash wl/THVMLink/Tests/run.sh
 
@@ -342,7 +342,7 @@ VerificationTest[
 ]
 
 (* TRealize on a TEN-tagged Term short-circuits the wnf+materialize
-   loop entirely -- no kernel emitted, no wnf or materialize calls.
+   loop entirely - no kernel emitted, no wnf or materialize calls.
    Catches regressions where an idempotent realize would burn
    per-call kernel slots / hot-path cycles. *)
 VerificationTest[
@@ -363,7 +363,7 @@ VerificationTest[
 (* A bare Integer in a value position (TSup[1,2], TOp2["+",x,3], ...)
    means "the NUM with that value".  Without numCoerce, ttermRaw[1]
    === 1 would be spliced into a heap cell as a raw packed Term word
-   that the runtime decodes as APP(loc=1) -- a malformed term that
+   that the runtime decodes as APP(loc=1) - a malformed term that
    crashes on reduction.  See heapWith (THVMLink.wl) + numCoerce
    (Switch.wl). *)
 VerificationTest[
@@ -388,7 +388,7 @@ VerificationTest[
 
 (* numericTermQ now covers SUP / DP0 / DP1, so the existing Plus /
    Times / Equal / Less TTerm overloads fire on them: `TSup[1,2] + 3`
-   builds TOp2["+", TSup[TNum[1],TNum[2]], TNum[3]] -- OP2-SUP then
+   builds TOp2["+", TSup[TNum[1],TNum[2]], TNum[3]] - OP2-SUP then
    commutes the op into each branch. *)
 VerificationTest[
     TInit[];
@@ -399,7 +399,7 @@ VerificationTest[
 ]
 
 (* End-to-end: collapsing TDup[TOp2["+", TSup[1,2], 3]].  Fresh
-   labels on the SUP and the DUP, so DUP-SUP commutes -- the dup fans
+   labels on the SUP and the DUP, so DUP-SUP commutes - the dup fans
    out into a 1x2 cross product and BOTH projections see {4, 5}. *)
 VerificationTest[
     TInit[];
@@ -407,7 +407,7 @@ VerificationTest[
         {dp0, dp1} = TDup[TOp2["+", TSup[1, 2], 3]];
         {Sort[TTermVal /@ TCollapse[dp0]], Sort[TTermVal /@ TCollapse[dp1]]}],
     {{4, 5}, {4, 5}},
-    TestID -> "collapse TDup[TOp2[\"+\", TSup[1,2], 3]] -- fresh labels, commute"
+    TestID -> "collapse TDup[TOp2[\"+\", TSup[1,2], 3]] - fresh labels, commute"
 ]
 
 (* Same shape, but the SUP and DUP share label 7: DUP-SUP annihilates,
@@ -419,7 +419,7 @@ VerificationTest[
         {e0, e1} = TDup[7, TOp2["+", TSup[7, 1, 2], 3]];
         {TTermVal /@ TCollapse[e0], TTermVal /@ TCollapse[e1]}],
     {{4}, {5}},
-    TestID -> "collapse TDup[7, TOp2[\"+\", TSup[7,1,2], 3]] -- shared label, annihilate"
+    TestID -> "collapse TDup[7, TOp2[\"+\", TSup[7,1,2], 3]] - shared label, annihilate"
 ]
 
 (* An unknown dtype or operator gives a message and stays unevaluated, rather

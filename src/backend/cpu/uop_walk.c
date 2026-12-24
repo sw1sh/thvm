@@ -5,8 +5,7 @@
 // A subterm walks in the evaluator its rendered C type picks (uwalk_term_dtype):
 // a float op computes in a double and rounds a float result to f32, as C does.
 
-// Limits: an int ALU result stays i64 until a CAST, REDUCE or store wraps it,
-// and clang's fma contraction (arm64) rounds once where the walker rounds twice.
+// Limit: an int ALU result stays i64 until a CAST, REDUCE or store wraps it.
 
 #define UWALK_MAX_RANGES   32
 #define UWALK_MAX_REDUCES  64
@@ -39,14 +38,15 @@ fn char const *cpu_uop_walk_last_decline(void) {
   return UWALK_LAST_DECLINE != NULL ? UWALK_LAST_DECLINE : "none";
 }
 
-#define UWALK_DECLINE(kid, reason, fmt, ...)                              \
+#define UWALK_DECLINE(kid, reason, ...)                                   \
   do {                                                                    \
     UWALK_LAST_DECLINE = (reason);                                        \
     if (uwalk_decline_trace_enabled()) {                                  \
       fprintf(stderr,                                                     \
-              "THVM_UOP_WALK_DECLINE kid=%u reason=\"%s\" detail=\""      \
-              fmt "\"\n",                                                 \
-              (unsigned)(kid), (reason), ##__VA_ARGS__);                  \
+              "THVM_UOP_WALK_DECLINE kid=%u reason=\"%s\" detail=\"",     \
+              (unsigned)(kid), (reason));                                 \
+      fprintf(stderr, __VA_ARGS__);                                       \
+      fputs("\"\n", stderr);                                              \
     }                                                                     \
   } while (0)
 
@@ -687,14 +687,14 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
   u64 loc = term_val(t);
   switch (op) {
     case UOP_CONST: {
-      u32 dt   = term_ext(heap_read(loc));
+      u32 cdt  = term_ext(heap_read(loc));
       u32 bits = (u32)term_val(heap_read(loc));
       // A float CONST's payload is its f32 bits whatever the dtype (uop/const.c).
-      if (uwalk_dtype_is_float(dt)) {
+      if (uwalk_dtype_is_float(cdt)) {
         union { u32 b; f32 f; } pun = { .b = bits };
         return (double)pun.f;
       }
-      return uwalk_int_to_f64(dt, uwalk_const_int(t, dt, bits));
+      return uwalk_int_to_f64(cdt, uwalk_const_int(t, cdt, bits));
     }
     case UOP_INDEX_E: {
       Term buf  = heap_read(loc + 0);
@@ -1254,7 +1254,7 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
   UWalkRed identity = uwalk_reduce_identity(kind, is_int, dt);
   // Walk down the chain of same-kind UOP_REDUCE shells.  Each shell may
   // itself be multi-axis (mirrors tinygrad REDUCE with src=(body,
-  // range_0, range_1, ...) -- uop/ops.py + schedule/indexing.py:94).
+  // range_0, range_1, ...); uop/ops.py + schedule/indexing.py:94).
   while (term_tag(cur) == TAG_UOP && term_ext(cur) == UOP_REDUCE
          && chain_len < UWALK_MAX_RANGES) {
     u32 ckind = uop_reduce_kind(cur);
@@ -1270,28 +1270,14 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
     // innermost shell's axes appear last in the chain (matching the
     // old single-axis nested REDUCE traversal).
     for (u32 ai = 0; ai < cn && chain_len < UWALK_MAX_RANGES; ai++) {
-      u32 caxis = uop_reduce_axis(cur, ai);
-      u32 cext = 0;
-      int found = 0;
-      for (u32 i = 0; i < n_src_r; i++) {
-        u32 ax = term_val(heap_read(term_val(src_ranges[i]) + 0));
-        if (ax == caxis) {
-          // kvar_extent_runtime: a symbolic reduce axis loops the BOUND
-          // value (kvar_hi if unbound), a literal axis its own extent.
-          cext = kvar_extent_runtime(term_val(heap_read(term_val(src_ranges[i]) + 2)));
-          found = 1;
-          break;
-        }
-      }
-      // A reduce axis with no RANGE in its body lost its extent upstream;
-      // the identity would be a wrong value, not an empty reduction.
-      if (!found) {
-        thvm_fatal("uop walk: a REDUCE axis has no RANGE in its body");
-      }
+      // kvar_extent_runtime: a symbolic reduce axis loops the BOUND value
+      // (kvar_hi if unbound), a literal axis its own extent.
+      Term rng  = uop_reduce_range(cur, ai);
+      u32  cext = kvar_extent_runtime(uop_range_extent(rng));
       if (cext == 0) {
         return identity;   // an empty axis reduces to the identity
       }
-      axes[chain_len]    = caxis;
+      axes[chain_len]    = uop_range_axis_id(rng);
       extents[chain_len] = cext;
       chain_len++;
     }
@@ -1356,7 +1342,14 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
   u32    adt = uwalk_term_dtype(c, red);
   u32    sdt = (kind == REDUCE_MAX) ? DT_FP64 : uwalk_dtype_promote(adt, bdt);
   double acc = identity.f;
+  int    mac = bdt == DT_FP32 && rmu_is_f32_mac(kind, adt, body) && cpu_jit_fma();   // THVM_MAC
   do {
+    if (mac) {
+      f32 a = (f32)uwalk_cast_float(c, heap_read(term_val(body) + 0), DT_FP32);
+      f32 b = (f32)uwalk_cast_float(c, heap_read(term_val(body) + 1), DT_FP32);
+      acc   = fmaf(a, b, (f32)acc);
+      continue;
+    }
     double v = uwalk_convert_float(c, body, bdt, sdt);
     acc = uwalk_round(adt, (kind == REDUCE_MAX)  ? ((v > acc) ? v : acc)
                          : (kind == REDUCE_PROD) ? acc * v : acc + v);
@@ -1627,7 +1620,7 @@ static int uwalk_emit_store(UWalkCtx *c, Term store) {
   return 1;
 }
 
-// Walk an UOP_AFTER chain (mirrors rmu_emit_after) -- emits each store
+// Walk an UOP_AFTER chain (mirrors rmu_emit_after); emits each store
 // in chain order. The walker doesn't need barriers (single-threaded).
 static int uwalk_emit_after(UWalkCtx *c, Term after);
 
@@ -1661,17 +1654,11 @@ static int uwalk_emit_after(UWalkCtx *c, Term after) {
 
 // Resolve a CPU input slot to (raw buffer pointer, base offset).
 //
-// IMPORTANT: the walker mirrors the lifter's view.strides addressing
-// (kernel_lift_to_uop's INDEX_E lift uses ke->input_views[slot].strides[d]
-// directly, F3.5 fix 099c78f6). That means UOP_INDEX_E expressions
-// reference offsets relative to the View's `offset` (not the start of
-// the contig storage). Pre-materializing here would lose the view.offset
-// shift and double-apply the strides; we instead pass the RAW underlying
-// buffer pointer biased by view.offset so the lifter's view-stride
-// addressing lands on the correct elements.
+// A slot whose address composes its tensor's views reads the raw buffer; any
+// other reads its view, so its pointer starts at the view's offset.
 //
 // Returns 0; never bails (pre-mat path would have for packed nibbles
-// but the walker doesn't pre-mat -- packed dtypes are out of scope for
+// but the walker doesn't pre-mat; packed dtypes are out of scope for
 // the F6-finish landing).
 static int uwalk_resolve_input_ptr(KernelEntry *ke, u32 slot, u32 buf_id,
                                    void **out_ptr) {
@@ -1683,8 +1670,8 @@ static int uwalk_resolve_input_ptr(KernelEntry *ke, u32 slot, u32 buf_id,
   }
   TenDesc const *td = &TENS[tid];
   // ShapeTracker-chain composed into the INDEX (input_chain_composed):
-  // the emitted address already folds the FULL chain -- the public
-  // view's strides+offset AND every inner prior_views step -- down to a
+  // the emitted address already folds the FULL chain; the public
+  // view's strides+offset AND every inner prior_views step; down to a
   // raw-buffer element index.  Biasing by view.offset here would
   // double-apply it; pass the raw buffer pointer untouched.
   if (ke->input_chain_composed != NULL && slot < ke->n_inputs
@@ -1763,7 +1750,7 @@ fn int cpu_uop_walk(KernelEntry *ke, u32 *in_buf_ids, u32 out_buf_id) {
   }
   int  ok   = 0;
   Term root = lift->store_root;
-  // Resolve raw pointers (no pre-mat -- the lifter's view-stride
+  // Resolve raw pointers (no pre-mat; the lifter's view-stride
   // addressing reads the underlying buffer directly).
   for (u32 i = 0; i < lift->n_inputs; i++) {
     ctx.in_terms [i] = lift->in_bufs[i];

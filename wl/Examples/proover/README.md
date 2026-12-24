@@ -41,7 +41,7 @@ list of admissible rules will be provided later").
 ## The checker
 
 The competition entry is **`CheckProof`**, a single self-contained C
-binary -- built from the same sources as the FindProof CASC UEQ prover (see `tools/proover/`) --
+binary - built from the same sources as the FindProof CASC UEQ prover (see `tools/proover/`) -
 with no Wolfram kernel and no external prover. A first-order TSTP proof is read
 by a hand-written recursive-descent parser into the engine's term
 representation, and each derived step is validated by dispatching on its
@@ -61,7 +61,7 @@ reasons with full equality rather than treating `=` atoms opaquely.
 A step is accepted when the saturation derives the empty clause; rejected as
 unsound (`VerifiedBad`, with the step named) only when a completed saturation
 exhibits a counter-model **of a `thm`/`cth` claim** (`esa` steps are never
-judged by entailment -- equisatisfiability is not consequence); and left
+judged by entailment - equisatisfiability is not consequence); and left
 undecided otherwise.  The first saturation runs without a term ordering, and
 its demodulation then rewrites naively: an equation stated smaller side first
 (`sk10 = sk7(sk10)`) grows an ever deeper tower and buries the refutation, so
@@ -156,7 +156,7 @@ example3_proof.p    VerifiedGood
 example1_e_proof.p  VerifiedBad   bad step: s1 (not the negation of the conjecture)
 example3_e_proof.p  VerifiedBad   bad step: groom (Skolem symbol is not fresh)
 example4_e_proof.p  VerifiedBad   bad step: groom (declared Skolem symbol absent from result)
-example2_e_proof.p  Unknown      (deduction over an equational disjunction -- sound abstain)
+example2_e_proof.p  Unknown      (deduction over an equational disjunction - sound abstain)
 ```
 
 The Wolfram Language prototype runs the same corpus and additionally rejects
@@ -252,7 +252,7 @@ plus an external trusted backend (LeanLink) for an independent stamp.
 
 `ProofToLean` / `LeanState` use LeanLink's embedded Lean runtime directly and
 work regardless of the kernel's working directory. `LeanImportString` is a
-different path -- it shells out to the `lean` binary to compile a temp `.lean`
+different path - it shells out to the `lean` binary to compile a temp `.lean`
 and then loads the resulting `.olean`. On a box where the elan default toolchain
 (`leanprover/lean4:stable`, currently 4.30.0) differs from the version the
 LeanLink shim was built against (4.29.0-rc6), `LeanImportString` fails with

@@ -164,7 +164,7 @@ a checker that accepted 18 false proofs.
 
 Actions 1-4 are done (worktree proover-rebuild).  The official PRV
 problem+proof set is NOT yet published (the site's last commit predates the
-competition; proofs appear "shortly after" per the proceedings) -- re-check
+competition; proofs appear "shortly after" per the proceedings) - re-check
 https://proover-competition.github.io/ and tptp.org/CASC/J13/.  In its place,
 the blind spots were diagnosed by auditing the shipped checker and CONFIRMING
 each hypothesis against the old binary with crafted counterexamples.
@@ -177,7 +177,7 @@ named problem axiom, (b) introduced() smuggling of an arbitrary formula,
 (c) a plain step dodging its check by citing file(), (d) a wrong-conjecture
 import (prove something easier than the problem's conjecture), (e) a
 corrupted record the parser dropped while the remainder verified.  All are
-one mutation family at heart -- LEAF LIES -- which is consistent with the
+one mutation family at heart - LEAF LIES - which is consistent with the
 near-contiguous PRV046-054 cluster being one organizer generator.  The 12
 false rejects: record order was assumed topological (the rules allow any
 order) and esa steps were judged by entailment, so real-prover output
@@ -213,7 +213,7 @@ per-problem scores with zero conflicts.
 **The rebuild scored -1/138** on the set (8 false accepts, 14 false
 rejects). **The leaf-lie taxonomy was right for PRV046-054 only**: all of
 those are caught by the rebuilt leaf check. The other 8 false accepts
-(PRV031, 038, 058, 083, 084, 092, 093, 095) were a different family --
+(PRV031, 038, 058, 083, 084, 092, 093, 095) were a different family -
 violations of the SPECIFIED skolemize rule and of the refutation
 structure, most of them semantically harmless:
 
@@ -240,7 +240,7 @@ counterexamples are battery cases H10-H18. The held-out gate then caught
 one more: the equational routes confirmed steps with UNCITED file-prior
 records and axioms as demodulators (the rebuild accepted H20). The
 strict profile now judges every step by its stated premises only, as
-the rules require of the external ATP -- which also makes FindProof's
+the rules require of the external ATP - which also makes FindProof's
 own under-cited records (equality-encoding hyper_resolution steps that
 omit the ifeq axioms, CSR021's p674 that folds in plus-demodulation)
 VerifiedBad: genuine missing premises in FindProof's proof output, and

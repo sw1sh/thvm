@@ -1,4 +1,4 @@
-(* pattern.wlt -- VerificationTest specs for Pattern.wl v0
+(* pattern.wlt - VerificationTest specs for Pattern.wl v0
    (Match-object shape, tracking Wolfram`Patterns`).
 
    Match objects:

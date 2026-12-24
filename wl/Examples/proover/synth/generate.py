@@ -43,7 +43,7 @@ def render(steps):
     return "\n".join(out) + "\n"
 
 # ===================================================================
-# scenario families -- each returns (list[Step], meta) for the VALID proof.
+# scenario families - each returns (list[Step], meta) for the VALID proof.
 # meta['conj'] = (quantifier_prefix, matrix) so the neg mutation can build a
 # wrong dual; families set it to None when the conjecture is ground.
 # ===================================================================
@@ -140,7 +140,7 @@ for k, (rel, cst) in enumerate([("likes", "alice"), ("owns", "bob"), ("near", "s
     FAMILIES.append(("oneex%d" % k, lambda i=k+30, r=rel, c=cst: fam_one_ex(r, c, i)))
 
 # ===================================================================
-# mutations -- each returns a mutated step list, or None if inapplicable.
+# mutations - each returns a mutated step list, or None if inapplicable.
 # ===================================================================
 def find(steps, rule):
     return [s for s in steps if s.rule == rule]
@@ -219,7 +219,7 @@ def main():
         # valid
         vp = "%s_valid.p" % fname
         with open(os.path.join(vdir, vp), "w") as fh:
-            fh.write("%% synth ProoVer proof (gold: valid) -- family %s\n" % fname)
+            fh.write("%% synth ProoVer proof (gold: valid) - family %s\n" % fname)
             fh.write(render(steps))
         manifest.append((vp, "valid", "-"))
         nv += 1
@@ -230,7 +230,7 @@ def main():
                 continue
             bp = "%s_bug_%s.p" % (fname, tag)
             with open(os.path.join(bdir, bp), "w") as fh:
-                fh.write("%% synth ProoVer proof (gold: buggy, %s) -- family %s\n" % (tag, fname))
+                fh.write("%% synth ProoVer proof (gold: buggy, %s) - family %s\n" % (tag, fname))
                 fh.write(render(m))
             manifest.append((bp, "buggy", tag))
             nb += 1

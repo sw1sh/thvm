@@ -198,16 +198,16 @@ static int compile_emitted_count_bench(const char *out_bin) {
   // The bench .c includes src/thvm.c, so it needs the host's defines.
   char cmd[2048];
   snprintf(cmd, sizeof cmd,
-    "clang -O2 -std=c11 -Wno-everything -DACCELERATE_NEW_LAPACK %s"
+    "%s -O2 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
     "-o '%s' '%s' %s 2>&1",
-    aot_host_defines(), out_bin, src_path, aot_exe_link_flags());
+    cpu_cc(), aot_host_defines(), out_bin, src_path, aot_exe_link_flags());
 
   FILE *pp = popen(cmd, "r");
   if (!pp) return -1;
   char line[1024];
   while (fgets(line, sizeof line, pp) != NULL) {
     if (strstr(line, "error:") != NULL) {
-      fprintf(stderr, "clang: %s", line);
+      fprintf(stderr, "%s: %s", cpu_cc(), line);
     }
   }
   return pclose(pp);

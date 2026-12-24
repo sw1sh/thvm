@@ -1,4 +1,4 @@
-(* symbolic.wlt -- symbolic-shape (kvar) dimensions.  A tensor axis marked
+(* symbolic.wlt - symbolic-shape (kvar) dimensions.  A tensor axis marked
    symbolic with TSymbolicAxis is sized at its upper bound but loops the value
    bound by TKVarSet, so ONE materialized graph runs at any length with no
    re-lift (tinygrad symbolic shapes).  The on-ramp to symbolic-sequence
@@ -19,7 +19,7 @@ VerificationTest[
 ]
 
 (* The SAME materialized graph realized at three lengths by rebinding the
-   symbolic dim -- no re-lift between calls (the generation pattern). *)
+   symbolic dim - no re-lift between calls (the generation pattern). *)
 VerificationTest[
     TInit[];
     vid = TKVarAlloc[1, 16];
@@ -33,7 +33,7 @@ VerificationTest[
     TestID -> "symbolic/rebind-same-graph"
 ]
 
-(* A symbolic-OUTPUT op -- a {S,4}.{4,3} matmul -> {S,3} -- reads back at the
+(* A symbolic-OUTPUT op - a {S,4}.{4,3} matmul -> {S,3} - reads back at the
    BOUND length, not the kvar upper bound.  The readback resolves symbolic dims
    (thvm_wl_tensor_read via kvar_extent_runtime), so it returns the valid
    {bound,3} region instead of trying to allocate a NumericArray at the raw
@@ -50,8 +50,8 @@ VerificationTest[
     TestID -> "symbolic/readback-symbolic-output-bounded"
 ]
 
-(* A multi-layer symbolic-SEQUENCE forward -- two matmuls + an elementwise over
-   a symbolic seq dim S -- realized at two lengths from ONE graph (no re-lift,
+(* A multi-layer symbolic-SEQUENCE forward - two matmuls + an elementwise over
+   a symbolic seq dim S - realized at two lengths from ONE graph (no re-lift,
    no maxSeq).  This is the outer-symbolic {S, dim} path that GPT-2's embedding
    + MLP run on: x{S,8}.W1{8,12} -> +self -> .W2{12,8}, each output = 48. *)
 VerificationTest[
@@ -68,11 +68,11 @@ VerificationTest[
 ]
 
 (* A full causal-masked attention block over a SYMBOLIC sequence S, computed
-   EAGER -- each reduce / binary-op / broadcast EXPAND realized to a contiguous
+   EAGER - each reduce / binary-op / broadcast EXPAND realized to a contiguous
    leaf (`er`) before the next op consumes it.  Eager sidesteps the fused-
    broadcast addressing of a doubly-symbolic {S,S} graph: the C reference
    (tests/test_sym_attn_block.c / test_sym_attn_causal.c) proves the SAME
-   construction is correct on the engine; this bridges it to the WL surface --
+   construction is correct on the engine; this bridges it to the WL surface -
    the on-ramp to a symbolic GPT-2 with no fixed maxSeq.
 
    Q=K=ones{S,d}, V[j,k]=j ; scores = einsum ik,jk->ij -> + causal mask ->
@@ -86,7 +86,7 @@ VerificationTest[
    reads the bound {S,..} region back through the buffer's static (hi) strides.
 
    Realized at S=4, then the WHOLE eager construction re-run at S=6 from the
-   SAME hi-sized leaves -- one set of symbolic kernels runs at either bound. *)
+   SAME hi-sized leaves - one set of symbolic kernels runs at either bound. *)
 VerificationTest[
     Module[{hi = 8, d = 3, vid, sym, er, ramp, ones, ri, rj, mask, qe, ke,
             scores, masked, m, me, e, sm, se, w, weights, vmat, we, ve, outT, out},
@@ -137,7 +137,7 @@ VerificationTest[
 
 (* The SAME eager causal-attention construction re-run at a SECOND bound S=6:
    one set of hi-sized symbolic leaves, two sequence lengths.  Rows 4 and 5
-   (absent at S=4) now carry their causal weights 1/5 and 1/6 -- the symbolic
+   (absent at S=4) now carry their causal weights 1/5 and 1/6 - the symbolic
    kernels iterate the bound length with no re-lift of the constructors. *)
 VerificationTest[
     Module[{hi = 8, vid, sym, er, ramp, ri, rj, mask, m, me, e, sm, se, w},
@@ -178,7 +178,7 @@ VerificationTest[
    per-head columns land correctly.  (PERMUTE of a kvar axis WORKS.)
 
    CONCAT: the {seq,dim} headStitch idiom (TUOpPad each head into its column
-   slice + sum) is UNUSABLE over a symbolic axis -- TUOpPad of a kvar tensor
+   slice + sum) is UNUSABLE over a symbolic axis - TUOpPad of a kvar tensor
    reads through the static hi-strides and returns ALL ZEROS (a kvar PAD
    addressing bug; tested both inner-axis-only and middle-axis pads).  The
    PAD-free concat used below instead: reshape each head {S,d_head} ->
@@ -309,7 +309,7 @@ VerificationTest[
     SameTest -> (Max @ Abs[#1 - #2] < 1.*^-4 &)
 ]
 
-(* BONUS: a full symbolic TRANSFORMER BLOCK, EAGER --
+(* BONUS: a full symbolic TRANSFORMER BLOCK, EAGER -
    x -> multi-head causal self-attention -> residual add -> ReLU MLP
    ({S,dim}.{dim,4 dim} -> relu -> .{4 dim,dim}) -> residual add.
    ReLU is x*(0<x) via TUOpCmplt (no binary-max UOP).  Realized at S=4 and
@@ -412,8 +412,8 @@ VerificationTest[
    TMultiHeadAttention auto-selects the eager symbolic branch when Q's
    leading (sequence) axis is kvar-PACKED (>= 15 * 2^28), and TCausalMaskSym
    builds the symbolic {S,S} causal bias.  This test calls only those
-   public ops -- TMultiHeadAttention[Q, K, V, nHeads, TCausalMaskSym[vid,
-   hi]] on symbolic-seq {S,dim} Q,K,V -- and asserts against an
+   public ops - TMultiHeadAttention[Q, K, V, nHeads, TCausalMaskSym[vid,
+   hi]] on symbolic-seq {S,dim} Q,K,V - and asserts against an
    independent host-side multi-head causal-attention oracle at S=4 AND
    S=6.  The default per-head scale is 1/Sqrt[dHead]; the oracle uses the
    same.  This proves the surface op (not an inlined graph) now flows a
@@ -491,7 +491,7 @@ WriteString[\"stdout\", \"OK\"];";
    and wrapped in TJit; the first call CAPTURES its eager-realize dispatch
    sequence and each later call REPLAYS the cached dispatches, rebinding the
    sequence length S in place via TKVarSet (the kvar's runtime bound is a
-   per-dispatch argument -- cpu_jit_kvar_vals re-reads kvar_runtime() at fire
+   per-dispatch argument - cpu_jit_kvar_vals re-reads kvar_runtime() at fire
    time, src/backend/cpu/jit.c).  This is the symbolic generation pattern: lift
    once, then re-dispatch at the running length with no re-lift.
 
@@ -541,7 +541,7 @@ VerificationTest[
 
 (* TAppendAt: the WL KV-cache append surface (decode roadmap Lever 2 step 1).
    Write a {1,4} row into a {8,4} cache at a runtime kvar offset 3 then 5
-   (rebound), confirming only those rows change -- the WL wrapper over the
+   (rebound), confirming only those rows change - the WL wrapper over the
    validated C append (tests/test_sym_kvcache_append.c). *)
 VerificationTest[
     Module[{posVid, cache},
@@ -569,7 +569,7 @@ VerificationTest[
    Run at t=3 then t=5 (rebinding posVid + lenVid=t+1) to prove the runtime
    append offset + prefix length are LIVE across positions.
 
-   q1 leading axis is the LITERAL 1, the caches' is the kvar lenVid -- the
+   q1 leading axis is the LITERAL 1, the caches' is the kvar lenVid - the
    seqQ=1 / seqK=len decode fork that symLeadingQ[q1] (False) does NOT route
    through the symbolic TMultiHeadAttention clause. *)
 VerificationTest[
@@ -598,7 +598,7 @@ VerificationTest[
                 w . vh];                                               (* {1,dHead} *)
             ArrayFlatten[{Table[perHead[h], {h, 0, nHeads - 1}]}]];     (* {1,dim} *)
         (* thvm decode step at position t: a fresh kvar pair, caches pre-filled
-           with the t past rows (rows >= t left zero -- only 0..t-1 matter for
+           with the t past rows (rows >= t left zero - only 0..t-1 matter for
            the prefix), then TDecodeAttend appends + attends. *)
         runStep[t_] := Module[
             {posVid, lenVid, kInit, vInit, kCache, vCache, kNewT, vNewT},
@@ -630,8 +630,8 @@ VerificationTest[
 (* LEVEL A (decode roadmap Lever 2 step 3): a SINGLE toy transformer block
    processed two ways at a fixed position t over a small prefix, asserting the
    DECODE block output equals the FULL block's LAST row.  This is the
-   block-decode ASSEMBLY check -- attention (cache-append + single-query attend)
-   + residual + MLP -- without GPT-2.
+   block-decode ASSEMBLY check - attention (cache-append + single-query attend)
+   + residual + MLP - without GPT-2.
 
    Toy block: dim=4, nHeads=2, dHead=2.  Q=K=V=x per head (identity
    projection, as in symbolic/transformer-block-eager); causal multi-head
@@ -731,7 +731,7 @@ VerificationTest[
 ]
 
 (* STEP 4: the full DECODE LOOP over a toy transformer block, cache built
-   INCREMENTALLY from EMPTY (token 0 appends row 0 -- the offset-0 path -- then
+   INCREMENTALLY from EMPTY (token 0 appends row 0 - the offset-0 path - then
    each step reads the accumulated cache + appends its own row), asserting EVERY
    step's output equals the full forward's row at that position.  This is the
    real prefill->decode equivalence: decode step t over a t-row cache == the
@@ -750,7 +750,7 @@ VerificationTest[
         w1 = Table[N[0.05 (a - b) + 0.01], {a, 0, dim - 1}, {b, 0, dff - 1}];
         w2 = Table[N[0.03 (a + b) - 0.02], {a, 0, dff - 1}, {b, 0, dim - 1}];
         (* host full-block oracle: row t attends rows 0..t (causal), then the
-           same residual + ReLU MLP -- the row the FULL forward produces at t. *)
+           same residual + ReLU MLP - the row the FULL forward produces at t. *)
         hostBlock[t_] := Module[{rows, qLast, perHead, attn, r1},
             rows  = Table[xRow[i], {i, 0, t}];
             qLast = xRow[t];
@@ -789,12 +789,12 @@ VerificationTest[
 ]
 
 (* STEP 4 session allocation: TDecodeInit[net] sizes the decode state from the
-   net STRUCTURE alone (no forward eval) -- one {nCtx, dim} KV cache per
+   net STRUCTURE alone (no forward eval) - one {nCtx, dim} KV cache per
    AttentionLayer the decode fold visits, two position kvars, write position 0.
    A synthetic NetGraph (token embed dim=8/vocab=20, position embed nCtx=5,
    two AttentionLayers) stands in for GPT-2's structure; {count, shape, kvars,
    pos} must match what TDecodeStep consumes.  (End-to-end decode over a REAL
-   GPT-2 is the LEVEL B notebook check -- NetModel eval is unavailable here.) *)
+   GPT-2 is the LEVEL B notebook check - NetModel eval is unavailable here.) *)
 VerificationTest[
     Module[{net, st},
         net = Quiet @ NetInitialize @ NetGraph[
@@ -812,7 +812,7 @@ VerificationTest[
     TestID -> "symbolic/decode-init-allocates-caches"
 ]
 
-(* STEP 5: the decode loop under TJit -- capture ONCE, replay per step rebinding
+(* STEP 5: the decode loop under TJit - capture ONCE, replay per step rebinding
    the kvars (posVid/lenVid) AND the new token's projected k/v.  kNew/vNew are
    COMPUTED (matmul dispatch outputs), as in the real decode (W_k/W_v
    projections), so they recompute from the rebound per-step inputs on replay;
@@ -869,7 +869,7 @@ VerificationTest[
         oh[tok_]      := TTensorCreate[N @ {Normal @ SparseArray[{tok + 1 -> 1.}, vocab]}];
         posRowFor[p_] := TTensorCreate[ConstantArray[N[p], {1, dim}]];
         (* re-zero the CAPTURED cache buffers in place (the closure keeps using
-           kC/vC, so re-zeroing the same handles -- not a fresh TTerm -- keeps
+           kC/vC, so re-zeroing the same handles - not a fresh TTerm - keeps
            the per-step append starting from zero). *)
         freshC[] := (TSet[kC, TTensorCreate[ConstantArray[0., {8, dim}]]];
                      TSet[vC, TTensorCreate[ConstantArray[0., {8, dim}]]]);

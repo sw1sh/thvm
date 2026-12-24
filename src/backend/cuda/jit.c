@@ -382,6 +382,39 @@ module_load:;
   return func;
 }
 
+// THVM_CUDA_GPU_TIME=1: each launch's GPU time, between two events around it.
+// A sync per launch, for profiling; a graph capture cannot hold one, so no replay
+// is captured then (cuda_jit_graph_enabled).
+static CUevent CUDA_GPU_EV[2];
+
+static int cuda_gpu_time_on(void) {
+  static int init = 0, on = 0;
+  if (!init) {
+    char const *e = getenv("THVM_CUDA_GPU_TIME");
+    on = (e != NULL && e[0] != '0')
+      && cuEventCreate(&CUDA_GPU_EV[0], 0) == CUDA_SUCCESS
+      && cuEventCreate(&CUDA_GPU_EV[1], 0) == CUDA_SUCCESS;
+    init = 1;
+  }
+  return on;
+}
+
+static void cuda_gpu_time_begin(void) {
+  if (cuda_gpu_time_on()) {
+    cuEventRecord(CUDA_GPU_EV[0], CUDA_CUR_STREAM);
+  }
+}
+
+static void cuda_gpu_time_end(u32 kid) {
+  float ms = 0.0f;
+  if (cuda_gpu_time_on()
+      && cuEventRecord(CUDA_GPU_EV[1], CUDA_CUR_STREAM) == CUDA_SUCCESS
+      && cuEventSynchronize(CUDA_GPU_EV[1]) == CUDA_SUCCESS
+      && cuEventElapsedTime(&ms, CUDA_GPU_EV[0], CUDA_GPU_EV[1]) == CUDA_SUCCESS) {
+    cg_profile_record_gpu(kid, (u64)(ms * 1000.0f));
+  }
+}
+
 // Launch a compiled kernel.  `args` is an array of n_args pointers,
 // each pointing at one kernel argument value (CUdeviceptr for buffer
 // pointers, unsigned for kvar args) -- exactly the cuLaunchKernel
@@ -445,7 +478,7 @@ fn int cuda_jit_graph_enabled(void) {
   static int init = 0, on = 1;
   if (!init) {
     char const *e = getenv("THVM_CUDA_JIT_GRAPH");
-    on = (e == NULL || e[0] != '0');
+    on = (e == NULL || e[0] != '0') && !cuda_gpu_time_on();
     init = 1;
   }
   return on;
@@ -613,192 +646,22 @@ fn void cuda_jit_graph_invalidate(u32 slot) {
   CUDA_JIT_GRAPH_CACHE[slot].valid = 0;
 }
 
-// DAG-mode dispatch geometry: derive (grid_x, block_x) from the lifted
-// UOp DAG's RANGE-leaf axis types/extents, the CUDA counterpart of
-// render_metal.c's rmt_dag_dispatch_shape.  The CUDA structural
-// renderer decodes axes from the SAME tg/tt convention as Metal
-// (cg_render_uop_kernel_cuda_root: tg = blockIdx.x, tt = threadIdx.x):
-//   - promoted output axes  (KAX_LOOP)         -> the `tg` grid range
-//   - in-thread loops       (KAX_UPCAST / KAX_UNROLL / KAX_REDUCE)
-//                                              -> do NOT contribute
-//   - threadgroup-local     (KAX_LOCAL)        -> the `tt` block size
-//   - threadgroup-collective(KAX_GROUP_REDUCE) -> the `tt` block size
-// so a LOCAL-split kernel launches grid = prod(LOOP extents),
-// block = prod(LOCAL extents) -- the flat one-thread-per-output shape
-// in cuda_dispatch_kernel cannot express that (it has no LOCAL notion)
-// and would mis-launch a LOCAL-split kernel.
-//
-// Returns 1 with (grid_x, block_x) on success; 0 if the DAG has no
-// axes / overflows 32 bits / a block dim exceeds the V100 cap (1024
-// threads/block on sm_70).
-fn int cuda_dag_dispatch_shape(struct KernelEntry const *ke, u32 *grid_x,
-                               u32 *block_x) {
-  if (ke == NULL || ke->cached_lift.store_root == 0) return 0;
-  u32 ids[MAX_AXES], types[MAX_AXES], exts[MAX_AXES];
-  u32 n = uop_dag_collect_axes(ke->cached_lift.store_root, ids, types,
-                               exts, MAX_AXES);
-  if (n == 0) return 0;
-  u64 total = 1;            // product of promoted-LOOP output extents
-  u64 local_total = 1;      // product of KAX_LOCAL extents
-  int has_group_reduce = 0;
-  // An empty reduce axis loops zero times inside its thread; only an empty
-  // output axis leaves nothing to launch.
-  for (u32 i = 0; i < n; i++) {
-    switch (types[i]) {
-      case KAX_LOOP:         total       *= (u64)exts[i]; break;
-      case KAX_LOCAL:        local_total *= (u64)exts[i]; break;
-      case KAX_GROUP_REDUCE: has_group_reduce = 1; break;
-      // KAX_UPCAST / KAX_UNROLL / KAX_REDUCE: in-thread, not in tid.
-      default: break;
-    }
-  }
-  // The GROUP_REDUCE block size is the OPT(_, GROUP_REDUCE, k) factor,
-  // NOT the range extent (which is the full reduce extent each thread
-  // strides over).  Look up the OPT wrap explicitly.
-  u32 group_reduce_extent = has_group_reduce
-      ? rmu_group_reduce_factor(ke->cached_lift.store_root) : 0;
-  if (total == 0 || local_total == 0 || total > 0xFFFFFFFFu) return 0;
-  u32 grid, block;
-  if (group_reduce_extent != 0) {
-    // A GROUP_REDUCE that COEXISTS with LOCAL axes (tinygrad matvec: GROUP
-    // the reduce + LOCAL the output row) puts BOTH in the block -- local_total
-    // rows * group_extent reduce-threads, the group laid out as the innermost
-    // tt dim (render_uop.c).  local_total == 1 (GROUP-only) -> block =
-    // group_extent, unchanged.
-    u64 b = (u64)group_reduce_extent * local_total;
-    if (b > 1024) return 0;   // V100 maxThreadsPerBlock
-    grid  = (u32)total;
-    block = (u32)b;
-  } else if (local_total > 1) {
-    if (local_total > 1024) return 0;           // V100 maxThreadsPerBlock
-    // tg/tt split: GLOBAL/LOOP extents -> grid (one block per LOOP
-    // tuple, decoded from `tg`); LOCAL extents -> block (decoded from
-    // `tt`).  Mirrors rmu_compute_global_decode_ctx.
-    block = (u32)local_total;
-    grid  = (u32)total;
-  } else {
-    // No LOCAL split: flat one-thread-per-output, block capped at 256
-    // and kept a warp multiple (matches cuda_dispatch_kernel's flat
-    // path so the two agree when no OPT axes are present).
-    block = total < 256 ? (u32)total : 256u;
-    if (block < 32) block = (u32)total;         // tiny kernels: exact
-    grid  = (u32)((total + (u64)block - 1) / (u64)block);
-  }
-  if (grid == 0 || block == 0) return 0;
-  if (grid_x  != NULL) *grid_x  = grid;
-  if (block_x != NULL) *block_x = block;
-  return 1;
-}
-
-// True iff the lifted DAG needs the DAG-derived launch geometry
-// rather than the flat output_numel shape: a per-axis OPT-class axis
-// (UPCAST / UNROLL / LOCAL / GROUP_REDUCE -- from kernel_apply_opt DAG
-// mode) is present.
-fn int cuda_dag_has_opt_axes(struct KernelEntry const *ke) {
-  if (ke == NULL || ke->cached_lift.store_root == 0) return 0;
-  u32 ids[MAX_AXES], types[MAX_AXES], exts[MAX_AXES];
-  u32 n = uop_dag_collect_axes(ke->cached_lift.store_root, ids, types,
-                               exts, MAX_AXES);
-  for (u32 i = 0; i < n; i++) {
-    if (types[i] == KAX_UPCAST || types[i] == KAX_UNROLL
-        || types[i] == KAX_LOCAL || types[i] == KAX_GROUP_REDUCE) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-// Tiled-WMMA matmul launch geometry.  CUDA counterpart of Metal's
-// cg_tile_metal_dispatch_shape: when the lifted DAG is a TC matmul whose
-// M and N axes are GLOBAL and the CUDA tile picker accepts the (M,N,K)
-// shape (the shared-staged register-blocked path in
-// rmu_emit_matmul_tc_tiled_cuda), launch one block per output tile,
-// local_m*local_n*32 threads each -- grid = (M/tile_m)*(N/tile_n),
-// block = nwarps*32.  Must agree byte-for-byte with the renderer's gate:
-// only the !transA + both-GLOBAL + picker-accepts case is tiled; every
-// other matmul shape (transposed-A, ragged, non-parallel) takes the
-// naive one-warp-per-16x16 flat launch (this returns 0 -> flat path).
-//
-// Returns 1 with (grid_x, block_x) when the tiled kernel will fire; 0
-// otherwise (caller falls through to cuda_dag_dispatch_shape / flat).
-fn int cuda_tc_tile_dispatch_shape(struct KernelEntry *ke, u32 *grid_x,
-                                   u32 *block_x) {
-  if (ke == NULL || ke->cached_lift.store_root == 0) return 0;
-  // Re-apply the (idempotent) parallel TC recogniser to the STORED
-  // (unwrapped) root -- exactly what cg_render_uop_kernel_cuda_root does
-  // before emitting -- so M/N carry KAX_GLOBAL here too.
-  int TT = getenv("THVM_TC_TILE_TRACE") != NULL;
-  Term sroot = uop_recognise_tc_parallel(ke->cached_lift.store_root);
-  // Must be a TC template (matmul recognised).
-  if (term_tag(sroot) != TAG_UOP || term_ext(sroot) != UOP_STORE) return 0;
-  Term value = heap_read(term_val(sroot) + 2);
-  if (term_tag(value) != TAG_UOP || term_ext(value) != UOP_OPT
-      || uop_opt_kind(value) != UOP_OPT_TC) {
-    if (TT) fprintf(stderr, "[tc-tile] kid=%u NOT-TC-TEMPLATE (naive)\n", 0u);
-    return 0;
-  }
-  // Both M and N must be GLOBAL (>= 2 GLOBAL axes) for the tiled emit.
-  u32 ids[MAX_AXES], types[MAX_AXES], exts[MAX_AXES];
-  u32 na = uop_dag_collect_axes(sroot, ids, types, exts, MAX_AXES);
-  u32 n_global = 0;
-  for (u32 i = 0; i < na; i++) if (types[i] == KAX_GLOBAL) n_global++;
-  if (n_global < 2) { if (TT) fprintf(stderr, "[tc-tile] kid=%u <2 GLOBAL (naive)\n", 0u); return 0; }
-  // Classify M/N/K + dtype + transA.  The tiled CUDA emit only fires for
-  // a bf16/fp16 operand matmul with M/N/K all multiples of 16, transA==0.
-  UopDagGemmShape gemm = {0};
-  if (!uop_dag_classify_matmul_shape(sroot, ke, &gemm)) { if (TT) fprintf(stderr, "[tc-tile] kid=%u classify-FAIL (naive)\n", 0u); return 0; }
-  if (gemm.M == 0 || gemm.N == 0 || gemm.K == 0) return 0;
-  if (TT) fprintf(stderr, "[tc-tile] kid=%u M=%u N=%u K=%u flags=%u dtype=%d\n", 0u, gemm.M, gemm.N, gemm.K, gemm.flags, (int)gemm.dtype);
-  if ((gemm.flags & 1u) != 0) { if (TT) fprintf(stderr, "[tc-tile] kid=%u transA (naive)\n", 0u); return 0; }  // transposed A: naive path
-  // bf16 WMMA fragments need Ampere (sm>=80); fp16 works on any WMMA arch.
-  // Mirror the renderer's gate so the launch geometry never disagrees with
-  // the emitted kernel on a pre-Ampere device (there the bf16 matmul takes
-  // the naive flat path, NOT the tiled grid).
-  if (gemm.dtype == DT_BF16) {
-    if (cuda_device_sm() < 80) return 0;
-  } else if (gemm.dtype != DT_FP16) {
-    return 0;
-  }
-  if ((gemm.M % 16u) || (gemm.N % 16u) || (gemm.K % 16u)) { if (TT) fprintf(stderr, "[tc-tile] kid=%u not-mult16 (naive)\n", 0u); return 0; }
-  RmuTcTile tile;
-  // The bf16-scratch budget depends on the OUTPUT (C) dtype, not the operand
-  // dtype (gemm.dtype is A/B): a bf16/fp16 C needs the nwarps*256 convert
-  // scratch (store_matrix_sync can't widen f32->bf16), an f32 C stores direct.
-  u32 dt_c = uop_buffer_dtype(heap_read(term_val(sroot) + 0));
-  int c_is_bf = (dt_c == DT_BF16 || dt_c == DT_FP16);
-  // The picker's bf16 dynamic-shared cap depends on RMU_CUDA_SM (>=80 ->
-  // 160 KiB).  The renderer sets it from cuda_device_sm() on every render, and
-  // render always precedes dispatch, so it already holds the device SM here --
-  // set it explicitly anyway so this re-pick can NEVER disagree with the
-  // renderer's tile (a divergent tile would mis-size the launch grid/block).
-  RMU_CUDA_SM = cuda_device_sm();
-  if (!rmu_tc_pick_tile_cuda(gemm.M, gemm.N, gemm.K, c_is_bf, &tile)) { if (TT) fprintf(stderr, "[tc-tile] kid=%u pick-FAIL (naive)\n", 0u); return 0; }
-  if (TT) fprintf(stderr, "[tc-tile] kid=%u TILED M=%u N=%u K=%u\n", 0u, gemm.M, gemm.N, gemm.K);
-  u32 tile_m = tile.local_m * tile.rm * 16u;
-  u32 tile_n = tile.local_n * tile.rn * 16u;
-  u64 ntg = (u64)(gemm.M / tile_m) * (u64)(gemm.N / tile_n);
-  u32 nthreads = tile.local_m * tile.local_n * 32u;
-  if (ntg == 0 || ntg > 0xFFFFFFFFu || nthreads == 0 || nthreads > 1024u)
-    return 0;
-  if (grid_x  != NULL) *grid_x  = (u32)ntg;
-  if (block_x != NULL) *block_x = nthreads;
-  return 1;
-}
-
-// A kernel's launch geometry.  When the lifted DAG carries per-axis OPT
-// axes (a LOCAL split from propose.c / the autotune sweep), the flat
-// output_numel shape cannot express the tg/tt block geometry the renderer
-// decodes -- derive (grid, block) from the DAG's axis types instead
-// (cuda_dag_dispatch_shape).  Otherwise the flat shape: total threads =
-// output_numel (one promoted output element per thread; the renderer's
-// `tid >= total` guard makes a slightly-over-sized grid safe).  A
-// scalar-output kernel (output_numel <= 1, e.g. a full reduce) launches a
-// single thread.
+// A kernel's launch geometry, as its body decodes blockIdx and threadIdx:
+// - a tiled WMMA matmul, one block per output tile (rmu_cuda_tc_tile);
+// - per-axis opts, from the DAG's axis types (cg_dag_launch_shape);
+// - else flat, a thread per output element (one for a scalar): the body's
+//   `tid >= total` guard makes a grid rounded up to whole blocks safe.
 fn void cuda_launch_shape(struct KernelEntry *ke, u32 *grid_x, u32 *block_x) {
-  if (cuda_tc_tile_dispatch_shape(ke, grid_x, block_x)) {
+  RmuTcTile tile;
+  u32 m = 0, n = 0;
+  RMU_CUDA_SM = cuda_device_sm();
+  if (ke->cached_lift.store_root != 0
+      && rmu_cuda_tc_tile(uop_recognise_tc_parallel(ke->cached_lift.store_root), &tile, &m, &n)) {
+    *grid_x  = (m / (tile.local_m * tile.rm * 16u)) * (n / (tile.local_n * tile.rn * 16u));
+    *block_x = tile.local_m * tile.local_n * 32u;
     return;
   }
-  if (cuda_dag_has_opt_axes(ke) && cuda_dag_dispatch_shape(ke, grid_x, block_x)) {
+  if (cg_dag_has_opt_axes(ke) && cg_dag_launch_shape(ke, 1024, grid_x, block_x)) {
     return;
   }
   u64 total = ke->output_numel;
@@ -867,22 +730,7 @@ static int cuda_custom_dispatch(struct KernelEntry *ke,
       return -1;
     }
   }
-  // THVM_CUDA_GPU_TIME=1: true per-fire GPU time via events (costs a sync
-  // per launch; profiling only).  Mirrors the rendered cache-hit path so a
-  // profile run shows custom kernels' REAL device time, not the CPU
-  // enqueue wall (which is dominated by launch-queue full-waits).
-  static int   c_gpu_time_init = 0, c_gpu_time_on = 0;
-  static CUevent c_gpu_ev_a = NULL, c_gpu_ev_b = NULL;
-  if (!c_gpu_time_init) {
-    char const *e = getenv("THVM_CUDA_GPU_TIME");
-    c_gpu_time_on = (e != NULL && e[0] != '0');
-    if (c_gpu_time_on) {
-      cuEventCreate(&c_gpu_ev_a, 0);
-      cuEventCreate(&c_gpu_ev_b, 0);
-    }
-    c_gpu_time_init = 1;
-  }
-  if (c_gpu_time_on) cuEventRecord(c_gpu_ev_a, CUDA_CUR_STREAM);
+  cuda_gpu_time_begin();
   CUresult r = cuLaunchKernel(func,
                               ke->custom_grid [0], ke->custom_grid [1],
                               ke->custom_grid [2],
@@ -893,14 +741,95 @@ static int cuda_custom_dispatch(struct KernelEntry *ke,
     cuda_set_error("cuLaunchKernel(custom)", r);
     return -1;
   }
-  if (c_gpu_time_on) {
-    cuEventRecord(c_gpu_ev_b, CUDA_CUR_STREAM);
-    cuEventSynchronize(c_gpu_ev_b);
-    float ms = 0.0f;
-    cuEventElapsedTime(&ms, c_gpu_ev_a, c_gpu_ev_b);
-    cg_profile_record_gpu(kid, (u64)(ms * 1000.0f));
-  }
+  cuda_gpu_time_end(kid);
   cg_profile_record(kid, KDISPATCH_CUSTOM, cg_now_us() - t0);
+  return 0;
+}
+
+// A kernel's compiled function, launch shape and kvars, keyed by its DAG root
+// (0 = empty slot).
+typedef struct {
+  Term       store_root;
+  CUfunction func;
+  u32        grid_x;
+  u32        block_x;
+  u32        n_kvar;
+  u32        kvar_ids[KVAR_USED_CAP];
+} CudaKeFunc;
+
+// The compiled kernel of `store_root` with its launch shape and kvars into *f:
+// 0, or -1 when it does not render or compile.
+static int cuda_ke_func_build(KernelEntry *ke, Term store_root, CudaKeFunc *f) {
+  u32 kid = (u32)(ke - KERNELS);
+  f->func = NULL;
+  // Render the lifted DAG to a .cu string, then nvrtc-compile it.
+  // cg_render_uop_kernel_cuda_root is called directly (rather than via
+  // thvm_cuda_render in _.c) because jit.c is #included before _.c --
+  // a forward call would hit an implicit declaration.
+  // THVM_CUDA_RENDER_TRACE=1: localize warmup hangs to render vs
+  // canonicalize vs nvrtc.  Prints kid + stage with flush so the LAST
+  // line names the stuck stage.
+  static int rt_known = 0, rt_on = 0;
+  if (!rt_known) { char const *e = getenv("THVM_CUDA_RENDER_TRACE");
+                   rt_on = (e != NULL && e[0] == '1'); rt_known = 1; }
+  char  *cu  = NULL;
+  size_t csz = 0;
+  FILE  *cfp = open_memstream(&cu, &csz);
+  if (cfp == NULL) {
+    fprintf(stderr, "thvm: cuda_dispatch_kernel -- open_memstream failed\n");
+    return -1;
+  }
+  if (rt_on) { fprintf(stderr, "[render] kid=%u start\n", kid); fflush(stderr); }
+  cg_render_uop_kernel_cuda_root(store_root, "k", cfp);
+  fclose(cfp);
+  if (cu == NULL) {
+    fprintf(stderr, "thvm: cuda_dispatch_kernel -- render produced no source\n");
+    return -1;
+  }
+  // Axis ids are already dense 0..n per kernel (uop_dag_renumber_axes
+  // runs in materialize), so render emits byte-identical source for
+  // structurally-identical kernels directly -- the JIT/disk cache hits
+  // without a post-render canonicalize pass.
+  if (rt_on) { fprintf(stderr, "[render] kid=%u done sz=%zu, compiling\n", kid, csz); fflush(stderr); }
+  // THVM_CUDA_DUMP_KID=<kid>: print this kid's rendered .cu source once
+  // (mirrors the CPU THVM_DUMP_KERNEL_SRC env).  Used to inspect
+  // hand-coded LOCAL/UPCAST application on a specific hotspot kernel.
+  {
+    static u32 dump_kid = 0;
+    static int dump_kid_known = 0;
+    static u32 dumped_once = 0;
+    if (!dump_kid_known) {
+      char const *e = getenv("THVM_CUDA_DUMP_KID");
+      dump_kid = (e != NULL) ? (u32)atoi(e) : 0;
+      dump_kid_known = 1;
+    }
+    if (dump_kid != 0 && dump_kid == kid && dumped_once != kid) {
+      dumped_once = kid;
+      fprintf(stderr, "=== CUDA kernel src kid=%u ===\n%s\n=== end kid=%u ===\n",
+              kid, cu, kid);
+      fflush(stderr);
+    }
+    if (getenv("THVM_CUDA_DUMP_SHARED") && strstr(cu, "__shared__")) {
+      fprintf(stderr, "=== CUDA kernel kid=%u (has __shared__) ===\n%s\n=== end ===\n",
+              kid, cu);
+      fflush(stderr);
+    }
+  }
+  CUfunction func = cuda_jit_compile(cu, "k");
+  if (func == NULL) {
+    fprintf(stderr, "thvm: cuda_dispatch_kernel -- compile failed: %s\n",
+            thvm_cuda_last_error());
+    if (getenv("THVM_CUDA_DUMP_FAILED_KERNEL")) {
+      fprintf(stderr, "=== FAILED kernel src kid=%u ===\n%s=== end ===\n", kid, cu);
+    }
+    free(cu);
+    return -1;
+  }
+  free(cu);
+  f->n_kvar = kvar_collect_from_dag(store_root, f->kvar_ids, KVAR_USED_CAP);
+  cuda_launch_shape(ke, &f->grid_x, &f->block_x);
+  f->store_root = store_root;
+  f->func       = func;
   return 0;
 }
 
@@ -918,9 +847,7 @@ static int cuda_custom_dispatch(struct KernelEntry *ke,
 // of 32 (warp granularity -- the SIMD-reduce lowering reads
 // threadIdx.x % 32); grid_x = ceil(total / block_x).
 //
-// Returns 0 on success; -1 to make the caller fall back (no CPU
-// interpreter on the CUDA device -- a -1 here is a hard failure the
-// schedule surfaces, exactly as a Metal dispatch -1 does).
+// Returns 0 on success, -1 when the kernel did not run (kernel_failed_note).
 fn int cuda_dispatch_kernel(struct KernelEntry *ke,
                             u32 *in_buf_ids, u32 out_buf_id) {
   if (!CUDA_READY) {
@@ -940,23 +867,10 @@ fn int cuda_dispatch_kernel(struct KernelEntry *ke,
   if (ke->cached_lift.store_root == 0) return -1;
   Term store_root = ke->cached_lift.store_root;
 
-  // Per-KernelEntry CUfunction cache.  cuda_dispatch_kernel previously
-  // re-rendered + re-canonicalized + re-hashed the source on EVERY
-  // dispatch (turning the cuda_jit_compile source-hash table into a
-  // cache HIT after).  Render alone was 1-3 ms per call (open_memstream
-  // + rmu_emit_store recursion + canonicalize), so a 124-kernel/step
-  // warm loop burned 100-500 ms on rendering that yielded the SAME
-  // CUfunction every time.  Cache (store_root, grid_x, block_x, func)
-  // here so an unchanged-DAG dispatch skips all of it.
-  static struct CudaKeFuncCache {
-    Term     store_root;   // key; 0 = empty slot
-    CUfunction func;
-    u32      grid_x;
-    u32      block_x;
-    u32      n_kvar;
-    u32      kvar_ids[KVAR_USED_CAP];
-  } CUDA_KE_CACHE[1 << 14];   // KERNELS_CAP order of magnitude
-  u32 cache_idx = (u32)(ke - KERNELS) & ((1 << 14) - 1);
+  // A kernel whose DAG did not change skips the render, 1-3 ms a call.
+  static CudaKeFunc CUDA_KE_CACHE[1 << 14];   // KERNELS_CAP order of magnitude
+  u32 kid       = (u32)(ke - KERNELS);
+  CudaKeFunc *f = &CUDA_KE_CACHE[kid & ((1 << 14) - 1)];
   // THVM_CUDA_KE_CACHE=0 disables per-KE func/grid cache for A/B
   // (forces re-render+probe-source-hash every dispatch).
   static int ke_cache_init = 0, ke_cache_on = 1;
@@ -965,169 +879,20 @@ fn int cuda_dispatch_kernel(struct KernelEntry *ke,
     ke_cache_on = (e == NULL || e[0] != '0');
     ke_cache_init = 1;
   }
-  if (ke_cache_on
-      && CUDA_KE_CACHE[cache_idx].store_root == store_root
-      && CUDA_KE_CACHE[cache_idx].func != NULL) {
-    u32 n_in = ke->n_inputs;
-    u32 n_kvar = CUDA_KE_CACHE[cache_idx].n_kvar;
-    u32 *kvar_ids = CUDA_KE_CACHE[cache_idx].kvar_ids;
-    u32 n_args = 1 + n_in + n_kvar;
-    CUdeviceptr dptrs   [n_args ? n_args : 1];
-    unsigned    kvar_val[n_kvar ? n_kvar : 1];
-    void       *args    [n_args ? n_args : 1];
-    dptrs[0] = cuda_buf_dptr(out_buf_id);
-    if (dptrs[0] == 0) return -1;
-    args[0] = &dptrs[0];
-    for (u32 i = 0; i < n_in; i++) {
-      u32 ib = in_buf_ids[i];
-      if (ib == 0 || ib >= CUDA_BUFS_NEXT) return -1;
-      dptrs[1 + i] = cuda_buf_dptr(ib);
-      if (dptrs[1 + i] == 0) return -1;
-      args[1 + i] = &dptrs[1 + i];
-    }
-    for (u32 i = 0; i < n_kvar; i++) {
-      kvar_val[i] = kernel_kvar_value(ke, kvar_ids[i]);
-      args[1 + n_in + i] = &kvar_val[i];
-    }
-    {
-      char const *fk = getenv("THVM_CUDA_DUMP_DISPATCH");
-      if (fk != NULL && (u32)atoi(fk) == (u32)(ke - KERNELS)) {
-        fprintf(stderr, "thvm: dispatch kid=%u grid=%u block=%u\n",
-                (u32)(ke - KERNELS),
-                CUDA_KE_CACHE[cache_idx].grid_x,
-                CUDA_KE_CACHE[cache_idx].block_x);
-        fprintf(stderr, "  out buf_id=%u dptr=%p nbytes=%llu parent=%u root=%u\n",
-                out_buf_id, (void*)dptrs[0],
-                (unsigned long long)CUDA_BUFS[out_buf_id].nbytes,
-                CUDA_BUFS[out_buf_id].parent_buf_id,
-                cuda_buf_storage_root(out_buf_id));
-        for (u32 i = 0; i < n_in; i++) {
-          u32 ib = in_buf_ids[i];
-          fprintf(stderr, "  in[%u] buf_id=%u dptr=%p nbytes=%llu refcount=%u pinned=%u parent=%u root=%u\n",
-                  i, ib, (void*)dptrs[1+i],
-                  (unsigned long long)CUDA_BUFS[ib].nbytes,
-                  CUDA_BUFS[ib].refcount, CUDA_BUFS[ib].jit_pinned,
-                  CUDA_BUFS[ib].parent_buf_id,
-                  cuda_buf_storage_root(ib));
-        }
-      }
-    }
-    // Optional per-kid GPU time via CUDA events.  Costs a sync per
-    // launch (defeats async pipelining), so only on when the env knob
-    // is set.  Use to identify true GPU-time hotspots, distinct from
-    // the CPU dispatch-wall the cg_profile_record below captures
-    // (which can be dominated by launch-queue full-waits, NOT compute).
-    static int   gpu_time_init = 0, gpu_time_on = 0;
-    static CUevent gpu_ev_a = NULL, gpu_ev_b = NULL;
-    if (!gpu_time_init) {
-      char const *e = getenv("THVM_CUDA_GPU_TIME");
-      gpu_time_on = (e != NULL && e[0] != '0');
-      if (gpu_time_on) {
-        cuEventCreate(&gpu_ev_a, 0);
-        cuEventCreate(&gpu_ev_b, 0);
-      }
-      gpu_time_init = 1;
-    }
-    if (gpu_time_on) cuEventRecord(gpu_ev_a, NULL);
-    int rc = cuda_jit_launch(CUDA_KE_CACHE[cache_idx].func,
-                             CUDA_KE_CACHE[cache_idx].grid_x,
-                             CUDA_KE_CACHE[cache_idx].block_x, args);
-    if (rc != 0 && getenv("THVM_CUDA_LAUNCH_TRACE")) {
-      fprintf(stderr, "thvm: dispatch FAIL kid=%u (cache hit)\n", (u32)(ke - KERNELS));
-    }
-    u32 kid = (u32)(ke - KERNELS);
-    if (gpu_time_on && rc == 0) {
-      cuEventRecord(gpu_ev_b, NULL);
-      cuEventSynchronize(gpu_ev_b);
-      float ms = 0.0f;
-      cuEventElapsedTime(&ms, gpu_ev_a, gpu_ev_b);
-      cg_profile_record_gpu(kid, (u64)(ms * 1000.0f));
-    }
-    cg_profile_record(kid, KDISPATCH_CUDA_JIT, cg_now_us() - t_dispatch_start);
-    return rc;
+  if (!(ke_cache_on && f->store_root == store_root && f->func != NULL)
+      && cuda_ke_func_build(ke, store_root, f) != 0) {
+    return -1;
   }
 
-  // Render the lifted DAG to a .cu string, then nvrtc-compile it.
-  // cg_render_uop_kernel_cuda_root is called directly (rather than via
-  // thvm_cuda_render in _.c) because jit.c is #included before _.c --
-  // a forward call would hit an implicit declaration.
-  // THVM_CUDA_RENDER_TRACE=1: localize warmup hangs to render vs
-  // canonicalize vs nvrtc.  Prints kid + stage with flush so the LAST
-  // line names the stuck stage.
-  static int rt_known = 0, rt_on = 0;
-  if (!rt_known) { char const *e = getenv("THVM_CUDA_RENDER_TRACE");
-                   rt_on = (e != NULL && e[0] == '1'); rt_known = 1; }
-  u32 rt_kid = (u32)(ke - KERNELS);
-  char  *cu  = NULL;
-  size_t csz = 0;
-  FILE  *cfp = open_memstream(&cu, &csz);
-  if (cfp == NULL) {
-    fprintf(stderr, "thvm: cuda_dispatch_kernel -- open_memstream failed\n");
-    return -1;
-  }
-  if (rt_on) { fprintf(stderr, "[render] kid=%u start\n", rt_kid); fflush(stderr); }
-  cg_render_uop_kernel_cuda_root(store_root, "k", cfp);
-  fclose(cfp);
-  if (cu == NULL) {
-    fprintf(stderr, "thvm: cuda_dispatch_kernel -- render produced no source\n");
-    return -1;
-  }
-  // Axis ids are already dense 0..n per kernel (uop_dag_renumber_axes
-  // runs in materialize), so render emits byte-identical source for
-  // structurally-identical kernels directly -- the JIT/disk cache hits
-  // without a post-render canonicalize pass.
-  if (rt_on) { fprintf(stderr, "[render] kid=%u done sz=%zu, compiling\n", rt_kid, csz); fflush(stderr); }
-  // THVM_CUDA_DUMP_KID=<kid>: print this kid's rendered .cu source once
-  // (mirrors the CPU THVM_DUMP_KERNEL_SRC env).  Used to inspect
-  // hand-coded LOCAL/UPCAST application on a specific hotspot kernel.
-  {
-    static u32 dump_kid = 0;
-    static int dump_kid_known = 0;
-    static u32 dumped_once = 0;
-    if (!dump_kid_known) {
-      char const *e = getenv("THVM_CUDA_DUMP_KID");
-      dump_kid = (e != NULL) ? (u32)atoi(e) : 0;
-      dump_kid_known = 1;
-    }
-    u32 this_kid = (u32)(ke - KERNELS);
-    if (dump_kid != 0 && dump_kid == this_kid && dumped_once != this_kid) {
-      dumped_once = this_kid;
-      fprintf(stderr, "=== CUDA kernel src kid=%u ===\n%s\n=== end kid=%u ===\n",
-              this_kid, cu, this_kid);
-      fflush(stderr);
-    }
-    if (getenv("THVM_CUDA_DUMP_SHARED") && strstr(cu, "__shared__")) {
-      fprintf(stderr, "=== CUDA kernel kid=%u (has __shared__) ===\n%s\n=== end ===\n",
-              this_kid, cu);
-      fflush(stderr);
-    }
-  }
-  CUfunction func = cuda_jit_compile(cu, "k");
-  if (func == NULL) {
-    fprintf(stderr, "thvm: cuda_dispatch_kernel -- compile failed: %s\n",
-            thvm_cuda_last_error());
-    if (getenv("THVM_CUDA_DUMP_FAILED_KERNEL")) {
-      fprintf(stderr, "=== FAILED kernel src kid=%u ===\n%s=== end ===\n",
-              (u32)(ke - KERNELS), cu);
-    }
-    free(cu);
-    return -1;
-  }
-  free(cu);
-
-  // Pack the cuLaunchKernel argument array.  Order matches the CUDA
-  // kernel signature emitted by cg_render_uop_kernel_cuda_root:
+  // The cuLaunchKernel arguments, in the order of the kernel's signature:
   //   k(T *out, const T *in0, ..., unsigned V_kvar0, ...)
   // Each `args[i]` points at the value to pass for parameter i:
   // a CUdeviceptr for the buffer pointers, an unsigned for the kvars.
-  u32 n_in = ke->n_inputs;
-  u32 kvar_ids[KVAR_USED_CAP];
-  u32 n_kvar = kvar_collect_from_dag(store_root, kvar_ids, KVAR_USED_CAP);
-  u32 n_args = 1 + n_in + n_kvar;
-  CUdeviceptr dptrs   [n_args ? n_args : 1];
-  unsigned    kvar_val[n_kvar ? n_kvar : 1];
-  void       *args    [n_args ? n_args : 1];
-
+  u32 n_in   = ke->n_inputs;
+  u32 n_args = 1 + n_in + f->n_kvar;
+  CUdeviceptr dptrs   [1 + n_in];
+  unsigned    kvar_val[f->n_kvar ? f->n_kvar : 1];
+  void       *args    [n_args];
   dptrs[0] = cuda_buf_dptr(out_buf_id);
   if (dptrs[0] == 0) return -1;
   args[0] = &dptrs[0];
@@ -1138,38 +903,41 @@ fn int cuda_dispatch_kernel(struct KernelEntry *ke,
     if (dptrs[1 + i] == 0) return -1;
     args[1 + i] = &dptrs[1 + i];
   }
-  for (u32 i = 0; i < n_kvar; i++) {
-    kvar_val[i] = kernel_kvar_value(ke, kvar_ids[i]);
+  for (u32 i = 0; i < f->n_kvar; i++) {
+    kvar_val[i] = kernel_kvar_value(ke, f->kvar_ids[i]);
     args[1 + n_in + i] = &kvar_val[i];
   }
-
-  u32 grid_x = 0, block_x = 0;
-  cuda_launch_shape(ke, &grid_x, &block_x);
-
-  int rc = cuda_jit_launch(func, grid_x, block_x, args);
-  if (rc != 0 && getenv("THVM_CUDA_LAUNCH_TRACE")) {
-    fprintf(stderr, "thvm: dispatch FAIL kid=%u (cache miss)\n", (u32)(ke - KERNELS));
+  {
+    char const *fk = getenv("THVM_CUDA_DUMP_DISPATCH");
+    if (fk != NULL && (u32)atoi(fk) == kid) {
+      fprintf(stderr, "thvm: dispatch kid=%u grid=%u block=%u\n",
+              kid,
+              f->grid_x,
+              f->block_x);
+      fprintf(stderr, "  out buf_id=%u dptr=%p nbytes=%llu parent=%u root=%u\n",
+              out_buf_id, (void*)dptrs[0],
+              (unsigned long long)CUDA_BUFS[out_buf_id].nbytes,
+              CUDA_BUFS[out_buf_id].parent_buf_id,
+              cuda_buf_storage_root(out_buf_id));
+      for (u32 i = 0; i < n_in; i++) {
+        u32 ib = in_buf_ids[i];
+        fprintf(stderr, "  in[%u] buf_id=%u dptr=%p nbytes=%llu refcount=%u pinned=%u parent=%u root=%u\n",
+                i, ib, (void*)dptrs[1+i],
+                (unsigned long long)CUDA_BUFS[ib].nbytes,
+                CUDA_BUFS[ib].refcount, CUDA_BUFS[ib].jit_pinned,
+                CUDA_BUFS[ib].parent_buf_id,
+                cuda_buf_storage_root(ib));
+      }
+    }
   }
-  // Populate the per-KernelEntry cache for the next dispatch of this
-  // store_root.  If a different KernelEntry collides on cache_idx its
-  // slot just gets overwritten -- correctness is preserved (we always
-  // re-check store_root == key before reuse); only the cache hit rate
-  // suffers under collisions.
-  CUDA_KE_CACHE[cache_idx].store_root   = store_root;
-  CUDA_KE_CACHE[cache_idx].func         = func;
-  CUDA_KE_CACHE[cache_idx].grid_x       = grid_x;
-  CUDA_KE_CACHE[cache_idx].block_x      = block_x;
-  CUDA_KE_CACHE[cache_idx].n_kvar       = n_kvar;
-  for (u32 i = 0; i < n_kvar && i < KVAR_USED_CAP; i++) {
-    CUDA_KE_CACHE[cache_idx].kvar_ids[i] = kvar_ids[i];
+  cuda_gpu_time_begin();
+  int rc = cuda_jit_launch(f->func, f->grid_x, f->block_x, args);
+  if (rc != 0) {
+    fprintf(stderr, "thvm: CUDA kernel kid=%u did not launch\n", kid);
+    return rc;
   }
-  // Per-kid wall-time profile.  cuda_dispatch_kernel includes
-  // render + compile (cache-hit fast path) + arg packing +
-  // cuLaunchKernel + cuCtxSynchronize.  CUDA only has the
-  // structural-lift JIT route (no interpreter fallback); mirror of
-  // cpu_jit's record in backend/cpu/interpret.c so THVM_KERNEL_PROFILE
-  // shows both backends through the same table.
-  u32 kid = (u32)(ke - KERNELS);
+  cuda_gpu_time_end(kid);
+  // The host time of the dispatch: render, compile, argument packing, launch.
   cg_profile_record(kid, KDISPATCH_CUDA_JIT, cg_now_us() - t_dispatch_start);
-  return rc;
+  return 0;
 }

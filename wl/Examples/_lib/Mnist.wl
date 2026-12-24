@@ -2,7 +2,7 @@
 (* Mnist.wl - load MNIST as TTensor handles for training / eval.
 
    This file lives under wl/Examples/_lib/ rather than the THVMLink
-   library proper -- MNIST loading is example-data plumbing, not core
+   library proper - MNIST loading is example-data plumbing, not core
    runtime.  Consumers Get this file directly, e.g.
        Get @ FileNameJoin[{Directory[], "wl/Examples/_lib/Mnist.wl"}]
    from the repo root before calling TMnistBatch / TMnistLoad.
@@ -17,16 +17,16 @@
      testLabels  : i32 {N_test}
 
    `TMnistLoad[n]` takes the first `n` samples from each split.
-   `TMnistLoad[]` defaults to All -- ~70 MB of f32 images, slow to
+   `TMnistLoad[]` defaults to All - ~70 MB of f32 images, slow to
    load the first time but cached by ResourceData.
 
    Public surface
-     TMnistLoad[n_:All]       -- whole-dataset Association of TTensors.
-     TMnistBatch[n, split]    -- random minibatch as TTerm pair. *)
+     TMnistLoad[n_:All]       - whole-dataset Association of TTensors.
+     TMnistBatch[n, split]    - random minibatch as TTerm pair. *)
 
 BeginPackage["WolframInstitute`THVMLink`"];
 
-TMnistLoad::usage = "TMnistLoad[n] returns an Association with keys \"trainImages\", \"trainLabels\", \"testImages\", \"testLabels\" -- each a TTensor.  Images are f32 of shape {n, 1, 28, 28} (channels-first); labels are i32 of shape {n}.  TMnistLoad[] = TMnistLoad[All] loads the full 60K/10K splits.";
+TMnistLoad::usage = "TMnistLoad[n] returns an Association with keys \"trainImages\", \"trainLabels\", \"testImages\", \"testLabels\" - each a TTensor.  Images are f32 of shape {n, 1, 28, 28} (channels-first); labels are i32 of shape {n}.  TMnistLoad[] = TMnistLoad[All] loads the full 60K/10K splits.";
 
 TMnistBatch::usage = "TMnistBatch[n] returns a random training-split minibatch as <|\"images\" -> TTerm{n, 1, 28, 28}, \"labels\" -> TTerm{n}|>.  TMnistBatch[n, \"test\"] samples from the test split instead.  Underlying ResourceData is cached, so repeated calls are fast after the first.";
 

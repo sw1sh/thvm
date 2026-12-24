@@ -8,6 +8,7 @@
 //  (2) the renderer emits straight-line `#pragma unroll(16)` accumulation,
 //      NOT a split-by-4 nest, and the C is numerically exact when run.
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include <dlfcn.h>
 
@@ -20,7 +21,7 @@ static Term build_reduce_root(Term out, Term in0) {
   Term row  = uop_int_binary(UOP_IMUL, a0, uop_const(DT_INT32, 16));
   Term addr = uop_int_binary(UOP_IADD, row, a1);
   Term ld   = uop_index_e(in0, addr);
-  Term red  = uop_reduce(REDUCE_SUM, /*axis=*/1, ld);
+  Term red  = kernel_reduce(REDUCE_SUM, /*axis=*/1, ld);
   return uop_store(out, a0, red);
 }
 

@@ -95,6 +95,12 @@ fn u32 term_cells(Term t, Term const *mem) {
           if (term_tag(ndim_cell) != TAG_NUM) return 0;
           return 4 + (u32)term_val(ndim_cell);
         }
+        // UOP_INDEX = [stage, NUM(n), idx_0, .., idx_{n-1}].
+        case UOP_INDEX: {
+          Term n_cell = mem[loc + 1];
+          if (term_tag(n_cell) != TAG_NUM) return 0;
+          return 2 + (u32)term_val(n_cell);
+        }
         // UOP_BUFFERIZE = [value, NUM(addrspace), NUM(removable), NUM(n),
         //                  range_0, .., range_{n-1}].
         case UOP_BUFFERIZE: {

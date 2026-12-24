@@ -6,11 +6,11 @@
 
    Public surface
      TOptim["SGD",  lr][gradFn, w0, n]
-                       -- SGD recursion: w_{k+1} = w_k - lr * gradFn(w_k)
+                       - SGD recursion: w_{k+1} = w_k - lr * gradFn(w_k)
                           for n iterations.  Returns a TTerm; TRealize
                           to evaluate.
      TOptim["Adam", lr, beta1, beta2, eps][gradFn, w0, n]
-                       -- Adam recursion over n iterations.  Returns a
+                       - Adam recursion over n iterations.  Returns a
                           TTerm; TRealize to evaluate.
 
    gradFn is a Wolfram Function that takes a TTerm w and returns the
@@ -58,7 +58,7 @@ sgdRecursiveTerm[gradFn_, lr_, w0_, n_] := Module[{defName = freshOptimDefName["
 
    Threads (w, m, v, b1pow, b2pow, k) through the recursion.  By
    carrying b1pow = beta1^t and b2pow = beta2^t as state, bias
-   correction (1 - beta^t) needs no POW UOP -- each iter just
+   correction (1 - beta^t) needs no POW UOP - each iter just
    multiplies by the corresponding beta.
 
    On entry: w = w0; m, v = zerosLike(w0); b1pow0 = beta1, b2pow0 =
@@ -117,7 +117,7 @@ TOptim["Adam", lr_TTerm, beta1_, beta2_, eps_] := {gradFn, w0, n} |-> adamRecurs
    shape-{1} scalar buffers b1pow = beta1^t, b2pow = beta2^t that the
    step ADVANCES in-graph (b1pow := beta1*b1pow) and reads back as
    m_hat = m/(1 - b1pow).  Because the advance is a captured
-   UOP_ASSIGN, it re-runs on every TJit replay -- so a JIT-captured
+   UOP_ASSIGN, it re-runs on every TJit replay - so a JIT-captured
    Adam step self-corrects t at each replay rather than freezing the
    correction at capture-time t.  Tinygrad does the same: LAMB keeps
    b1_t / b2_t as runtime (1,) tensors, does `b1_t *= b1` per _step,
@@ -146,9 +146,9 @@ adamStep[loss_, params_, mList_, vList_, lr_, beta1_, beta2_, eps_, mHatFn_, vHa
        N grads share one backward DAG; bundling the realize lets
        bufferize_classify see the shared upstream cotangents (dL/dh1
        etc.) as multi-consumer and emit them ONCE.  The per-param
-       `TRealize /@` form re-emits the shared chain for every param --
+       `TRealize /@` form re-emits the shared chain for every param -
        each isolated pass sees its upstream as single-consumer and
-       inlines it -- so it pays ~N x the kernels (beautiful_mnist BS=8
+       inlines it - so it pays ~N x the kernels (beautiful_mnist BS=8
        backward: 1583 vs ~216 bundled).  The list form of TRealize
        returns the N realized roots as pinned TEN handles, so the three
        downstream Adam reads (m, g*g, w) all see the same concrete
@@ -158,7 +158,7 @@ adamStep[loss_, params_, mList_, vList_, lr_, beta1_, beta2_, eps_, mHatFn_, vHa
        BEFORE the param update reads them, mirroring the b1pow / b2pow
        two-pass ordering above.  An m / v ASSIGN consumed INLINE by the
        w-update root (mHat / vHat folded into the w kernel) miscompiles
-       the read-after-write under TJit replay -- the committed buffer is
+       the read-after-write under TJit replay - the committed buffer is
        read stale / the store is dropped, which NaNs the step once real
        gradients flow.  Committing m / v as realize ROOTS makes each
        write a real dispatched store; the w-update then reads the
@@ -192,7 +192,7 @@ adamStep[loss_, params_, mList_, vList_, lr_, beta1_, beta2_, eps_, mHatFn_, vHa
    scalar buffer AND reads it (1 - b1pow) in another root miscompiles
    the read-after-write under TJit replay (the captured consumer
    dispatch reads a stale buffer slot).  Committing the advance first
-   makes the read a clean buffer load -- the SSA shape tinygrad gets
+   makes the read a clean buffer load - the SSA shape tinygrad gets
    for free (b1_t *= b1 ; m_hat = m/(1 - b1_t),
    tinygrad/nn/optim.py:158-159,163-164).  The advance assign is itself
    a captured replayable op, so t tracks replays rather than freezing

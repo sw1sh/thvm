@@ -1,4 +1,4 @@
-(* render_audit.wlt -- audits emitted MSL kernels for two structural
+(* render_audit.wlt - audits emitted MSL kernels for two structural
    render-time bugs surfaced by lazy kernelization of forward+backward
    tensor graphs.  Bug 1 is expected to FAIL on master until
    render_uop.c's reduce-nesting + range-collection blind spots are
@@ -117,7 +117,7 @@ VerificationTest[
    treats every reduce as a free-standing block ordered by required_pos.
    If reduce A's body reads reduce B's loop variable (B's reduce-axis),
    A must be emitted INSIDE B's for-loop body; current emitter has no
-   such nesting -- it sibling-hoists all reduces, producing kernels
+   such nesting - it sibling-hoists all reduces, producing kernels
    where `_acc<A>`'s body references `aN` whose `for (uint aN = ...)`
    only appears later (or never, when an inner reduce's loop drops
    because its reduce-axis range term was structurally unreachable).

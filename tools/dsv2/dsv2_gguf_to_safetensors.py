@@ -2,11 +2,9 @@
 """Convert an ollama DeepSeek-V2-Lite q8_0 GGUF into a HuggingFace-layout bf16
 safetensors file that thvm's dsvHfInit (wl/.../DeepSeekV2/Decode.wl) can load.
 
-GGUF stores deepseek2 tensors as reversed-ne, which loads as the HF [out, in]
-layout dsvHfWeights already consumes -- so the only work is: dequantize Q8_0 ->
-f32 -> bf16 (norms stay f32), rename GGUF -> HF, and split the pre-stacked
-expert tensors into per-expert tensors (dsvHfWeights re-stacks them).  Streaming:
-each GGUF tensor is dequantized once, so peak RAM is one tensor.
+Reverse the GGUF dimensions to obtain the output shape. Convert Q8_0
+blocks to f32, then round to bf16 where required. Keep experts stacked
+so dsvHfWeights can flatten them with a single reshape.
 
 Usage:
   python3 tools/dsv2/dsv2_gguf_to_safetensors.py \
@@ -43,21 +41,17 @@ EXP = {"ffn_gate_exps.weight": "gate_proj", "ffn_up_exps.weight": "up_proj",
        "ffn_down_exps.weight": "down_proj"}
 
 
-def entries(gname, shape):
-    """gname + HF shape (reversed ne) -> [(hf_name, dtype, out_shape, expert_idx)]."""
+def output_spec(gname):
+    """Return the safetensors key and dtype for one GGUF tensor."""
     if gname in GLOBAL:
-        hf, dt = GLOBAL[gname]
-        return [(hf, dt, shape, None)]
-    _, n, role = gname.split(".", 2)
-    p = f"model.layers.{n}."
+        return GLOBAL[gname]
+    _, layer, role = gname.split(".", 2)
+    prefix = f"model.layers.{layer}."
     if role in PER:
-        hf, dt = PER[role]
-        return [(p + hf, dt, shape, None)]
+        name, dtype = PER[role]
+        return prefix + name, dtype
     if role in EXP:
-        # keep experts pre-stacked as one {e, inter, dim} tensor -- dsvHfWeights
-        # flattens it with a single reshape (thvm has no native CAT, so the
-        # per-expert Join path is O(e^2)).
-        return [(p + f"mlp.experts.{EXP[role]}.weight", "bf16", shape, None)]
+        return prefix + f"mlp.experts.{EXP[role]}.weight", "bf16"
     raise ValueError(f"unmapped {gname}")
 
 
@@ -136,30 +130,24 @@ def main():
         order += sorted(t for t in tens if t.startswith(f"blk.{n}."))
 
     DT = {"bf16": ("BF16", 2), "f32": ("F32", 4)}
-    header, cursor, plan = {}, 0, {}
+    header, cursor, plan = {}, 0, []
     for g in order:
-        dims, qt, off = tens[g]
-        shape = list(reversed(dims))
-        plan[g] = []
-        for hf, dt, osh, ei in entries(g, shape):
-            st, w = DT[dt]
-            nb = int(np.prod(osh)) * w
-            header[hf] = {"dtype": st, "shape": list(osh), "data_offsets": [cursor, cursor + nb]}
-            plan[g].append((hf, dt, ei))
-            cursor += nb
+        dims, _, _ = tens[g]
+        hf, dt = output_spec(g)
+        st, width = DT[dt]
+        end = cursor + int(np.prod(dims)) * width
+        header[hf] = {"dtype": st, "shape": dims[::-1], "data_offsets": [cursor, end]}
+        plan.append((g, dt))
+        cursor = end
     hj = json.dumps(header, separators=(",", ":")).encode()
     hj += b" " * ((8 - len(hj) % 8) % 8)
     print(f"tensors={len(header)} data={cursor/1e9:.2f}GB header={len(hj)}B out={out}")
 
     with open(out, "wb") as w:
         w.write(struct.pack("<Q", len(hj))); w.write(hj)
-        done = 0
-        for g in order:
+        for done, (g, dt) in enumerate(plan, 1):
             arr = load_f32(mm, ds, *tens[g])
-            for hf, dt, ei in plan[g]:
-                a = arr[ei] if ei is not None else arr
-                w.write(a.astype("<f4").tobytes() if dt == "f32" else bf16_bytes(a))
-            done += 1
+            w.write(arr.astype("<f4", copy=False).tobytes() if dt == "f32" else bf16_bytes(arr))
             if done % 30 == 0:
                 print(f"  {done}/{len(order)} gguf tensors")
     print("done:", out, f"{os.path.getsize(out)/1e9:.2f}GB")

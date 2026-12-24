@@ -1,4 +1,4 @@
-(* ref.wlt -- lazy named definitions via TDef / TRef. *)
+(* ref.wlt - lazy named definitions via TDef / TRef. *)
 
 VerificationTest[
     TInit[];
@@ -27,7 +27,7 @@ VerificationTest[
 
 VerificationTest[
     TInit[];
-    (* @loop := lambda x. @loop  -- self-referential.  Reducing once
+    (* @loop := lambda x. @loop  - self-referential.  Reducing once
        returns the body lambda; lazy unfolding means we never blow up
        at construction time. *)
     TDef["loop", TLam[x, TRef["loop"]]];

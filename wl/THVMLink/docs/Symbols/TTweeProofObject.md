@@ -12,7 +12,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 ## Usage
 
-<code>[TTweeProofObject]()["*theory*", "*theorem*"]</code> runs the Twee prover on a named theorem of an [AxiomaticTheory]() theory, and gives its proof as an Association of steps.
+<code>[TTweeProofObject]()["*theory*", "*theorem*"]</code> runs the Twee prover on a named theorem of an [AxiomaticTheory]() theory, and gives its proof as an [Association]() of steps.
 
 ## Details & Options
 

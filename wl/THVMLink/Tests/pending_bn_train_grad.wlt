@@ -1,4 +1,4 @@
-(* pending_bn_train_grad.wlt -- TBatchNormTrain BACKWARD numerical
+(* pending_bn_train_grad.wlt - TBatchNormTrain BACKWARD numerical
    correctness regression.
 
    Predecessor pendings (now fixed):
@@ -10,7 +10,7 @@
    `TGrad[loss(BN-train(x)), x]` now RETURNS a tensor (was
    `Missing[NotATensor, UOP]` before the uop_grad + bufferize
    patches in this commit's series) but the GRADIENT VALUE is
-   wrong -- max diff vs finite-difference probe ~0.76 on the
+   wrong - max diff vs finite-difference probe ~0.76 on the
    {2,2,2,2} test (sym=0.17, fd=-0.06, sign disagrees).
 
    With wrong gradient through BN-train, beautiful_mnist training
@@ -36,7 +36,7 @@
    2. Localize which stage's adjoint goes wrong.
    3. Check whether centered's reuse (`var` AND `normalised` both
       consume it) triggers a DUP fanout the chain rule mishandles
-      (analogous to the gTen*gTen Adam bug in 40f129b4 -- maybe
+      (analogous to the gTen*gTen Adam bug in 40f129b4 - maybe
       fix-by-rewrite at the WL level by binding `centered` to a
       TMaterialize, OR fix the actual chain-rule semantics for
       diamond-shaped DAGs).

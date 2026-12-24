@@ -34,174 +34,26 @@ fn Term uop_dag_apply_tc(Term root, u32 factor) {
   return uop_store(buf, addr, new_value);
 }
 
-// KOP_GLOBAL: stamp the KAX_LOOP RANGE leaves of `axis_id` KAX_GLOBAL; other
-// axis types carry meaning and stay.  rmu_emit_matmul_tc binds a GLOBAL M or N
-// to threadgroups.  Returns `root` unchanged when no RANGE matched.
-typedef struct {
-  u32 target_axis_id;
-} ApplyOptDagGlobalCtx;
-
-static Term apply_opt_dag_global_rewrite(Term t, void *user) {
-  ApplyOptDagGlobalCtx const *ctx = (ApplyOptDagGlobalCtx const *)user;
-  if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_RANGE) return t;
-  u64 loc = term_val(t);
-  u32 axis_id   = (u32)term_val(heap_read(loc + 0));
-  u32 axis_type = (u32)term_val(heap_read(loc + 1));
-  u32 extent    = (u32)term_val(heap_read(loc + 2));
-  if (axis_id != ctx->target_axis_id) return t;
-  if (axis_type != KAX_LOOP) return t;
-  return uop_range(axis_id, KAX_GLOBAL, extent);
-}
-
-fn Term uop_dag_apply_global(Term root, u32 axis_id) {
-  ApplyOptDagGlobalCtx ctx = { axis_id };
-  UOpGraphRewriteRule rules[] = {
-    { "apply-opt-dag-global", apply_opt_dag_global_rewrite },
-  };
-  return uop_graph_rewrite(root, rules, 1, &ctx);
-}
-
-// Original Term -> replacement, one entry per RANGE leaf an opt rewrites.
+// The RANGE leaves an opt rewrites and their replacements, for uop_substitute:
+// one pass, so a two-way map (SWAP sends A to B and B to A) does not cycle, and
+// a REDUCE's ranges change with the leaves of its body (tinygrad's shift_to,
+// codegen/opt/postrange.py:79-87).
 #define APPLY_OPT_DAG_SPLIT_MAP_CAP 64
 
 typedef struct {
-  Term key;
-  Term val;
-} ApplyOptDagSplitMapEntry;
+  Term from[APPLY_OPT_DAG_SPLIT_MAP_CAP];
+  Term to  [APPLY_OPT_DAG_SPLIT_MAP_CAP];
+  u32  n;
+} ApplyOptDagMap;
 
-typedef struct {
-  ApplyOptDagSplitMapEntry entries[APPLY_OPT_DAG_SPLIT_MAP_CAP];
-  u32 n;
-} ApplyOptDagSplitCtx;
-
-// One-pass substitution, not uop_graph_rewrite: that re-applies rules to their
-// outputs, and a two-way map (SWAP sends A to B and B to A) would cycle.  A
-// mapped value is returned as is; the memo visits each original Term once.
-#define APPLY_OPT_DAG_SUB_MEMO_CAP 1024
-
-typedef struct {
-  Term key;
-  Term val;
-} ApplyOptDagSubMemoEntry;
-
-typedef struct {
-  ApplyOptDagSubMemoEntry memo[APPLY_OPT_DAG_SUB_MEMO_CAP];
-  u32 memo_n;
-  ApplyOptDagSplitCtx const *map;
-  // A REDUCE names its axes by number, which the map of RANGE Terms misses: a
-  // split moves each reduce axis above reduce_shift_above up by one, a SWAP
-  // exchanges reduce_swap_a and reduce_swap_b (0xFFFFFFFFu: unused).
-  u32 reduce_shift_above;
-  u32 reduce_swap_a;
-  u32 reduce_swap_b;
-  // uop_dag_renumber_axes: remap_old[i] -> remap_new[i] for the reduce axes,
-  // replacing the shift and swap (remap_n 0: unused).
-  u32 const *remap_old;
-  u32 const *remap_new;
-  u32        remap_n;
-} ApplyOptDagSubState;
-
-static int apply_opt_dag_sub_memo_lookup(ApplyOptDagSubState *st, Term t,
-                                         Term *out) {
-  for (u32 i = 0; i < st->memo_n; i++) {
-    if (st->memo[i].key == t) { *out = st->memo[i].val; return 1; }
-  }
-  return 0;
+static void apply_opt_dag_map(ApplyOptDagMap *m, Term from, Term to) {
+  m->from[m->n] = from;
+  m->to  [m->n] = to;
+  m->n++;
 }
 
-static void apply_opt_dag_sub_memo_insert(ApplyOptDagSubState *st, Term k,
-                                          Term v) {
-  if (st->memo_n < APPLY_OPT_DAG_SUB_MEMO_CAP) {
-    st->memo[st->memo_n].key = k;
-    st->memo[st->memo_n].val = v;
-    st->memo_n++;
-  }
-}
-
-static Term apply_opt_dag_substitute(Term t, ApplyOptDagSubState *st);
-
-static Term apply_opt_dag_sub_uncached(Term t, ApplyOptDagSubState *st) {
-  for (u32 i = 0; i < st->map->n; i++) {
-    if (st->map->entries[i].key == t) return st->map->entries[i].val;
-  }
-  if (term_tag(t) != TAG_UOP) return t;
-  u32 op = term_ext(t);
-  if (op == UOP_RANGE || op == UOP_BUFFER || op == UOP_CONST
-      || op == UOP_INVALID) return t;
-  if (op == UOP_OPT) {
-    Term tgt = uop_opt_target(t);
-    Term new_tgt = apply_opt_dag_substitute(tgt, st);
-    if (new_tgt == tgt) return t;
-    return uop_opt(new_tgt, uop_opt_kind(t), uop_opt_factor(t));
-  }
-  // An AFTER root (arity 0) rewrites every store: they share one axis-id space.
-  if (op == UOP_AFTER) {
-    Term node  = uop_after_node(t);
-    Term after = uop_after_after_node(t);
-    Term nn = apply_opt_dag_substitute(node, st);
-    Term na = apply_opt_dag_substitute(after, st);
-    if (nn == node && na == after) return t;
-    return uop_after(nn, na);
-  }
-  if (op == UOP_REDUCE) {
-    u32 kind   = uop_reduce_kind(t);
-    u32 n_axes = uop_reduce_n_axes(t);
-    u32 new_axes[MAX_DIM];
-    int axes_changed = 0;
-    for (u32 i = 0; i < n_axes; i++) {
-      u32 ax = uop_reduce_axis(t, i);
-      u32 mapped = ax;
-      if (st->remap_n > 0) {
-        for (u32 m = 0; m < st->remap_n; m++) {
-          if (st->remap_old[m] == ax) { mapped = st->remap_new[m]; break; }
-        }
-      } else {
-        if (st->reduce_shift_above != 0xFFFFFFFFu
-            && ax > st->reduce_shift_above) {
-          mapped = ax + 1;
-        }
-        if (st->reduce_swap_a != 0xFFFFFFFFu) {
-          if (ax == st->reduce_swap_a)      mapped = st->reduce_swap_b;
-          else if (ax == st->reduce_swap_b) mapped = st->reduce_swap_a;
-        }
-      }
-      new_axes[i] = mapped;
-      if (mapped != ax) axes_changed = 1;
-    }
-    Term old_src = uop_reduce_src(t);
-    Term new_src = (term_tag(old_src) == TAG_UOP)
-                   ? apply_opt_dag_substitute(old_src, st)
-                   : old_src;
-    if (new_src == old_src && !axes_changed) return t;
-    return uop_reduce_multi(kind, n_axes, new_axes, new_src);
-  }
-  u8 ar = uop_arity(op);
-  if (ar == 0) return t;
-  Term srcs[MAX_UOP_SRC];
-  int changed = 0;
-  u64 loc = term_val(t);
-  for (u8 i = 0; i < ar && i < MAX_UOP_SRC; i++) {
-    Term old = heap_read(loc + i);
-    Term ne  = (term_tag(old) == TAG_UOP)
-               ? apply_opt_dag_substitute(old, st)
-               : old;
-    srcs[i] = ne;
-    if (ne != old) changed = 1;
-  }
-  if (!changed) return t;
-  return uop_graph_rebuild_with_srcs(t, srcs);
-}
-
-static Term apply_opt_dag_substitute(Term t, ApplyOptDagSubState *st) {
-  Term hit;
-  if (apply_opt_dag_sub_memo_lookup(st, t, &hit)) return hit;
-  Term out = apply_opt_dag_sub_uncached(t, st);
-  apply_opt_dag_sub_memo_insert(st, t, out);
-  return out;
-}
-
-// Push t's children: an OPT's target, and an AFTER's two stores when
-// `into_after`.
+// Push t's children: an OPT's target, a kernel REDUCE's ranges, and an AFTER's
+// two stores when `into_after`.
 static void aod_walk_children(UOpWalk *w, Term t, int into_after) {
   u32 op = term_ext(t);
   if (op == UOP_BUFFER || op == UOP_CONST || op == UOP_INVALID || op == UOP_RANGE) {
@@ -210,6 +62,11 @@ static void aod_walk_children(UOpWalk *w, Term t, int into_after) {
   if (op == UOP_OPT) {
     uop_walk_push(w, uop_opt_target(t));
     return;
+  }
+  if (op == UOP_REDUCE && uop_reduce_is_ranged(t)) {
+    for (u32 i = 0; i < uop_reduce_n_axes(t); i++) {
+      uop_walk_push(w, uop_reduce_slot(t, i));
+    }
   }
   u8  ar  = (op == UOP_AFTER && into_after) ? 2 : uop_arity(op);
   u64 loc = term_val(t);
@@ -296,6 +153,22 @@ fn int kop_split_source_ok(u8 op, u32 axis_type) {
   }
 }
 
+// KOP_GLOBAL: stamp the KAX_LOOP RANGE leaves of `axis_id` KAX_GLOBAL; other
+// axis types carry meaning and stay.  rmu_emit_matmul_tc binds a GLOBAL M or N
+// to threadgroups.  Returns `root` unchanged when no RANGE matched.
+fn Term uop_dag_apply_global(Term root, u32 axis_id) {
+  Term ranges[APPLY_OPT_DAG_SPLIT_MAP_CAP];
+  u32  n = apply_opt_dag_collect_ranges(root, ranges, APPLY_OPT_DAG_SPLIT_MAP_CAP);
+  if (n > APPLY_OPT_DAG_SPLIT_MAP_CAP) return root;
+  ApplyOptDagMap m = {0};
+  for (u32 i = 0; i < n; i++) {
+    if (uop_range_axis_id(ranges[i]) == axis_id && uop_range_axis_type(ranges[i]) == KAX_LOOP) {
+      apply_opt_dag_map(&m, ranges[i], uop_range(axis_id, KAX_GLOBAL, uop_range_extent(ranges[i])));
+    }
+  }
+  return uop_substitute(root, m.from, m.to, m.n);
+}
+
 static int apply_opt_dag_reduce_names(Term red, u32 axis_id) {
   u32 n = uop_reduce_n_axes(red);
   for (u32 i = 0; i < n; i++) {
@@ -373,96 +246,35 @@ fn Term uop_dag_apply_split(Term root, u8 op, u32 target_axis, u32 k) {
   Term scaled = uop_int_binary(UOP_IMUL, outer, uop_const(DT_INT32, k));
   Term linear = uop_int_binary(UOP_IADD, scaled, inner_wrapped);
 
-  ApplyOptDagSplitCtx ctx;
-  ctx.n = 0;
-  ctx.entries[ctx.n].key = old_leaf;
-  ctx.entries[ctx.n].val = linear;
-  ctx.n++;
+  ApplyOptDagMap m = {0};
+  apply_opt_dag_map(&m, old_leaf, linear);
 
   Term ranges[APPLY_OPT_DAG_SPLIT_MAP_CAP];
   u32 n_ranges = apply_opt_dag_collect_ranges(root, ranges,
                                               APPLY_OPT_DAG_SPLIT_MAP_CAP);
   if (n_ranges > APPLY_OPT_DAG_SPLIT_MAP_CAP) return 0;
-  for (u32 i = 0; i < n_ranges && ctx.n < APPLY_OPT_DAG_SPLIT_MAP_CAP; i++) {
+  for (u32 i = 0; i < n_ranges; i++) {
     Term r = ranges[i];
-    if (r == old_leaf) continue;
-    u32 a_id = uop_range_axis_id(r);
-    if (a_id <= target_axis) continue;
-    u32 a_type = uop_range_axis_type(r);
-    u32 a_ext  = uop_range_extent(r);
-    ctx.entries[ctx.n].key = r;
-    ctx.entries[ctx.n].val = uop_range(a_id + 1, a_type, a_ext);
-    ctx.n++;
-  }
-
-  ApplyOptDagSubState st;
-  st.memo_n            = 0;
-  st.map               = &ctx;
-  st.reduce_shift_above = target_axis;
-  st.reduce_swap_a     = 0xFFFFFFFFu;
-  st.reduce_swap_b     = 0xFFFFFFFFu;
-  st.remap_n = 0;
-  return apply_opt_dag_substitute(root, &st);
-}
-
-// Split ownership: tinygrad keeps a split's outer*k + inner in REDUCE.src[1:]
-// (codegen/opt/postrange.py:79-87).  thvm reads the owner off that IADD, as
-// nested reduces all hold `inner`; a walk that missed it would say "not owned".
-static u32 apply_opt_dag_opt_range_aid(Term t) {
-  while (term_tag(t) == TAG_UOP && term_ext(t) == UOP_OPT) {
-    t = uop_opt_target(t);
-  }
-  if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_RANGE) {
-    return 0xFFFFFFFFu;
-  }
-  return uop_range_axis_id(t);
-}
-
-// 1 iff a RANGE leaf of index expression `t` is one of `red`'s axes.
-static int apply_opt_dag_names_leaf_of(Term red, Term t) {
-  UOpWalk w = {0};
-  uop_walk_push(&w, t);
-  int named = 0;
-  for (Term n = uop_walk_pop(&w); n != 0; n = uop_walk_pop(&w)) {
-    if (term_ext(n) == UOP_RANGE
-        && apply_opt_dag_reduce_names(red, uop_range_axis_id(n))) {
-      named = 1;
-      break;
+    if (uop_range_axis_id(r) > target_axis) {
+      apply_opt_dag_map(&m, r, uop_range(uop_range_axis_id(r) + 1, uop_range_axis_type(r), uop_range_extent(r)));
     }
-    apply_opt_dag_push_srcs(&w, n);
   }
-  uop_walk_free(&w);
-  return named;
+  return uop_substitute(root, m.from, m.to, m.n);
 }
 
-// 1 iff IADD `t` adds `inner_aid` to an operand holding one of `red`'s
-// axes: the composition a split of that axis leaves.
-static int apply_opt_dag_composes_split(Term red, Term t, u32 inner_aid) {
-  Term a = heap_read(term_val(t) + 0);
-  Term b = heap_read(term_val(t) + 1);
-  return (apply_opt_dag_opt_range_aid(b) == inner_aid
-          && apply_opt_dag_names_leaf_of(red, a))
-      || (apply_opt_dag_opt_range_aid(a) == inner_aid
-          && apply_opt_dag_names_leaf_of(red, b));
-}
-
+// 1 iff `red` loops the inner half of a split: a split leaves outer*k + inner in
+// the REDUCE's own slot, so of nested reduces only the owner holds it there.
 fn int uop_reduce_owns_split_axis(Term red, u32 inner_aid) {
-  if (term_tag(red) != TAG_UOP || term_ext(red) != UOP_REDUCE) {
+  if (term_tag(red) != TAG_UOP || term_ext(red) != UOP_REDUCE || !uop_reduce_is_ranged(red)) {
     return 0;
   }
-  UOpWalk w = {0};
-  uop_walk_push(&w, uop_reduce_src(red));
-  int owns = 0;
-  for (Term t = uop_walk_pop(&w); t != 0; t = uop_walk_pop(&w)) {
-    if (term_ext(t) == UOP_IADD
-        && apply_opt_dag_composes_split(red, t, inner_aid)) {
-      owns = 1;
-      break;
+  for (u32 i = 0; i < uop_reduce_n_axes(red); i++) {
+    if (uop_reduce_axis(red, i) != inner_aid
+        && apply_opt_dag_find_range(uop_reduce_slot(red, i), inner_aid) != 0) {
+      return 1;
     }
-    apply_opt_dag_push_srcs(&w, t);
   }
-  uop_walk_free(&w);
-  return owns;
+  return 0;
 }
 
 // No group inside another reduce (tinygrad codegen/opt/postrange.py:131-134):
@@ -527,8 +339,7 @@ fn Term uop_dag_apply_group_reduce(Term root, u32 target_axis, u32 k) {
   u32 n_ranges = apply_opt_dag_collect_ranges(root, ranges,
                                               APPLY_OPT_DAG_SPLIT_MAP_CAP);
   if (n_ranges > APPLY_OPT_DAG_SPLIT_MAP_CAP) return 0;
-  ApplyOptDagSplitCtx ctx;
-  ctx.n = 0;
+  ApplyOptDagMap m = {0};
   u32 extent = 0;
   // Every leaf of the axis, not one: an im2col conv indexes x and w through
   // separate RANGE Terms that share the axis id.
@@ -546,13 +357,9 @@ fn Term uop_dag_apply_group_reduce(Term root, u32 target_axis, u32 k) {
     else if (e != extent) {
       return 0;
     }
-    if (ctx.n >= APPLY_OPT_DAG_SPLIT_MAP_CAP) return 0;
-    Term new_leaf = uop_range(target_axis, KAX_GROUP_REDUCE, e);
-    ctx.entries[ctx.n].key = r;
-    ctx.entries[ctx.n].val = uop_opt(new_leaf, UOP_OPT_GROUP_REDUCE, k);
-    ctx.n++;
+    apply_opt_dag_map(&m, r, uop_opt(uop_range(target_axis, KAX_GROUP_REDUCE, e), UOP_OPT_GROUP_REDUCE, k));
   }
-  if (ctx.n == 0) {
+  if (m.n == 0) {
     return 0;
   }
   // A REDUCE must reduce the axis and not sit inside another reduce (tinygrad
@@ -565,98 +372,168 @@ fn Term uop_dag_apply_group_reduce(Term root, u32 target_axis, u32 k) {
   if (open != 0) {
     return 0;
   }
-
-  ApplyOptDagSubState st;
-  st.memo_n             = 0;
-  st.map                = &ctx;
-  st.reduce_shift_above = 0xFFFFFFFFu;
-  st.reduce_swap_a      = 0xFFFFFFFFu;
-  st.reduce_swap_b      = 0xFFFFFFFFu;
-  st.remap_n = 0;
-  return apply_opt_dag_substitute(root, &st);
+  return uop_substitute(root, m.from, m.to, m.n);
 }
 
-// KOP_SWAP: exchange the ids of axes a and b in their RANGE leaves and REDUCE
-// axes.  Returns `root` unchanged when neither axis has a leaf.
+// KOP_SWAP: exchange the ids of axes a and b.  Returns `root` unchanged when
+// neither axis has a leaf.
 fn Term uop_dag_apply_swap(Term root, u32 axis_a, u32 axis_b) {
   if (axis_a == axis_b) return root;
   Term ranges[APPLY_OPT_DAG_SPLIT_MAP_CAP];
   u32 n_ranges = apply_opt_dag_collect_ranges(root, ranges,
                                               APPLY_OPT_DAG_SPLIT_MAP_CAP);
   if (n_ranges > APPLY_OPT_DAG_SPLIT_MAP_CAP) return 0;
-  ApplyOptDagSplitCtx ctx;
-  ctx.n = 0;
-  for (u32 i = 0; i < n_ranges && ctx.n < APPLY_OPT_DAG_SPLIT_MAP_CAP; i++) {
-    Term r = ranges[i];
-    u32 a_id = uop_range_axis_id(r);
-    if (a_id != axis_a && a_id != axis_b) continue;
-    u32 new_id = (a_id == axis_a) ? axis_b : axis_a;
-    u32 a_type = uop_range_axis_type(r);
-    u32 a_ext  = uop_range_extent(r);
-    ctx.entries[ctx.n].key = r;
-    ctx.entries[ctx.n].val = uop_range(new_id, a_type, a_ext);
-    ctx.n++;
+  ApplyOptDagMap m = {0};
+  for (u32 i = 0; i < n_ranges; i++) {
+    Term r  = ranges[i];
+    u32  id = uop_range_axis_id(r);
+    if (id == axis_a || id == axis_b) {
+      apply_opt_dag_map(&m, r, uop_range(id == axis_a ? axis_b : axis_a, uop_range_axis_type(r), uop_range_extent(r)));
+    }
   }
-  if (ctx.n == 0) return root;
-  ApplyOptDagSubState st;
-  st.memo_n            = 0;
-  st.map               = &ctx;
-  st.reduce_shift_above = 0xFFFFFFFFu;
-  st.reduce_swap_a     = axis_a;
-  st.reduce_swap_b     = axis_b;
-  st.remap_n = 0;
-  return apply_opt_dag_substitute(root, &st);
+  return uop_substitute(root, m.from, m.to, m.n);
 }
 
-// Renumber a kernel's RANGE ids and REDUCE axes to 0..n-1 in their order, as
-// each tinygrad kernel's axes start fresh; identical kernels then render
-// byte-identical source.  Returns `root` when the ids are already dense, or
-// when there are too many ranges to renumber them all.
+// The distinct ranged REDUCEs under `root` into *out (malloc'd), and the
+// highest RANGE id in *top; returns the count.
+static u32 apply_opt_dag_collect_reduces(Term root, Term **out, u32 *top) {
+  UOpWalk w = {0};
+  uop_walk_push(&w, root);
+  u32 n = 0, cap = 0;
+  *out = NULL;
+  *top = 0;
+  for (Term t = uop_walk_pop(&w); t != 0; t = uop_walk_pop(&w)) {
+    if (term_ext(t) == UOP_RANGE) {
+      u32 a = uop_range_axis_id(t);
+      *top = a > *top ? a : *top;
+      continue;
+    }
+    if (term_ext(t) == UOP_REDUCE && uop_reduce_is_ranged(t)) {
+      if (n == cap) {
+        cap  = cap ? 2 * cap : 16;
+        *out = (Term *)realloc(*out, cap * sizeof(Term));
+        if (*out == NULL) {
+          thvm_fatal("uop_dag_own_reduce_axes: out of memory");
+        }
+      }
+      (*out)[n++] = t;
+    }
+    aod_walk_children(&w, t, 0);
+  }
+  uop_walk_free(&w);
+  return n;
+}
+
+static int apply_opt_dag_reduces_share_axis(Term a, Term b) {
+  for (u32 i = 0; i < uop_reduce_n_axes(a); i++) {
+    if (apply_opt_dag_reduce_names(b, uop_reduce_axis(a, i))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// `red` over fresh ranges, their ids from `id` up.
+static Term apply_opt_dag_fresh_reduce(Term red, u32 id) {
+  ApplyOptDagMap m = {0};
+  for (u32 i = 0; i < uop_reduce_n_axes(red); i++) {
+    Term r = uop_reduce_range(red, i);
+    apply_opt_dag_map(&m, r, uop_range(id + i, uop_range_axis_type(r), uop_range_extent(r)));
+  }
+  return uop_substitute(red, m.from, m.to, m.n);
+}
+
+static Term apply_opt_dag_own_axes_store(Term store, void *ctx) {
+  (void)ctx;
+  for (;;) {
+    Term *reds;
+    u32   top;
+    u32   n      = apply_opt_dag_collect_reduces(store, &reds, &top);
+    Term  shared = 0;
+    for (u32 i = 1; i < n && shared == 0; i++) {
+      for (u32 j = 0; j < i && shared == 0; j++) {
+        shared = apply_opt_dag_reduces_share_axis(reds[i], reds[j]) ? reds[i] : 0;
+      }
+    }
+    free(reds);
+    if (shared == 0) {
+      return store;
+    }
+    Term fresh = apply_opt_dag_fresh_reduce(shared, top + 1);
+    store = uop_substitute(store, &shared, &fresh, 1);
+  }
+}
+
+// Every REDUCE of a store loops ranges of its own.  A value inlined at two
+// readers' indices leaves two copies of its REDUCE over one range.  tinygrad
+// loops the two together (merge_reduce_ends, codegen/__init__.py:177); here an
+// accumulator is named after its axis and a split axis has one owner.  Neither
+// copy holds the other, so each round leaves one pair less.
+fn Term uop_dag_own_reduce_axes(Term root) {
+  return uop_root_map_stores(root, apply_opt_dag_own_axes_store, NULL);
+}
+
+static int apply_opt_dag_has_id(u32 const *ids, u32 n, u32 id) {
+  for (u32 i = 0; i < n; i++) {
+    if (ids[i] == id) return 1;
+  }
+  return 0;
+}
+
+// Renumber a kernel's RANGE ids to 0..n-1, as each tinygrad kernel's axes start
+// fresh, so identical kernels render byte-identical source.  The axes no REDUCE
+// loops come first, in their order; then each REDUCE's, after those of the
+// REDUCEs in its body, as renumber_range visits them (schedule/rangeify.py:299:
+// graph_rewrite queues a node's sources together and descends into the first).
+// Returns `root` when the ids are already so, or when there are too many ranges
+// to renumber them all.
 fn Term uop_dag_renumber_axes(Term root) {
   if (root == 0 || term_tag(root) != TAG_UOP) return root;
-  Term ranges[APPLY_OPT_DAG_SPLIT_MAP_CAP];
-  u32 n_ranges = apply_opt_dag_collect_ranges(root, ranges,
-                                              APPLY_OPT_DAG_SPLIT_MAP_CAP);
-  if (n_ranges == 0 || n_ranges > APPLY_OPT_DAG_SPLIT_MAP_CAP) return root;
-  u32 ids[APPLY_OPT_DAG_SPLIT_MAP_CAP]; u32 n_ids = 0;
+  // ids[]: the old ids in their new order, the first n_out of them not reduced;
+  // reduced[]: the axes of the REDUCEs met so far, each queued before its body.
+  Term ranges [APPLY_OPT_DAG_SPLIT_MAP_CAP];
+  u32  ids    [APPLY_OPT_DAG_SPLIT_MAP_CAP];
+  u32  reduced[APPLY_OPT_DAG_SPLIT_MAP_CAP + MAX_DIM];
+  u32  n_ranges = 0, n_ids = 0, n_out = 0, n_reduced = 0;
+  UOpWalk w = {0};
+  uop_walk_push(&w, root);
+  for (Term t = uop_walk_pop(&w); t != 0; t = uop_walk_pop(&w)) {
+    if (term_ext(t) == UOP_RANGE) {
+      if (n_ranges == APPLY_OPT_DAG_SPLIT_MAP_CAP) {
+        uop_walk_free(&w);
+        return root;
+      }
+      ranges[n_ranges++] = t;
+      u32 id = uop_range_axis_id(t);
+      if (apply_opt_dag_has_id(ids, n_ids, id)) continue;
+      u32 at = n_ids++;
+      if (!apply_opt_dag_has_id(reduced, n_reduced, id)) {
+        at = n_out++;
+        while (at > 0 && ids[at - 1] > id) at--;
+      }
+      memmove(ids + at + 1, ids + at, (n_ids - 1 - at) * sizeof(u32));
+      ids[at] = id;
+      continue;
+    }
+    if (term_ext(t) == UOP_REDUCE && uop_reduce_is_ranged(t)
+        && n_reduced <= APPLY_OPT_DAG_SPLIT_MAP_CAP) {
+      for (u32 i = 0; i < uop_reduce_n_axes(t); i++) reduced[n_reduced++] = uop_reduce_axis(t, i);
+    }
+    for (u32 i = uop_src_count(t); i-- > 0;) uop_walk_push(&w, uop_src_at(t, i));
+  }
+  uop_walk_free(&w);
+  ApplyOptDagMap m = {0};
   for (u32 i = 0; i < n_ranges; i++) {
-    u32 a = uop_range_axis_id(ranges[i]);
-    int seen = 0;
-    for (u32 j = 0; j < n_ids; j++) if (ids[j] == a) { seen = 1; break; }
-    if (!seen && n_ids < APPLY_OPT_DAG_SPLIT_MAP_CAP) ids[n_ids++] = a;
+    Term r     = ranges[i];
+    u32  dense = 0;
+    while (ids[dense] != uop_range_axis_id(r)) {
+      dense++;
+    }
+    if (dense != ids[dense]) {
+      apply_opt_dag_map(&m, r, uop_range(dense, uop_range_axis_type(r), uop_range_extent(r)));
+    }
   }
-  for (u32 i = 1; i < n_ids; i++) {
-    u32 v = ids[i]; i32 j = (i32)i - 1;
-    while (j >= 0 && ids[j] > v) { ids[j + 1] = ids[j]; j--; }
-    ids[j + 1] = v;
-  }
-  int identity = 1;
-  for (u32 i = 0; i < n_ids; i++) if (ids[i] != i) { identity = 0; break; }
-  if (identity) return root;
-  u32 remap_new[APPLY_OPT_DAG_SPLIT_MAP_CAP];
-  for (u32 i = 0; i < n_ids; i++) remap_new[i] = i;
-  ApplyOptDagSplitCtx ctx; ctx.n = 0;
-  for (u32 i = 0; i < n_ranges && ctx.n < APPLY_OPT_DAG_SPLIT_MAP_CAP; i++) {
-    Term r = ranges[i];
-    u32 a = uop_range_axis_id(r);
-    u32 dense = a;
-    for (u32 j = 0; j < n_ids; j++) if (ids[j] == a) { dense = j; break; }
-    if (dense == a) continue;
-    ctx.entries[ctx.n].key = r;
-    ctx.entries[ctx.n].val = uop_range(dense, uop_range_axis_type(r),
-                                       uop_range_extent(r));
-    ctx.n++;
-  }
-  ApplyOptDagSubState st;
-  st.memo_n             = 0;
-  st.map                = &ctx;
-  st.reduce_shift_above = 0xFFFFFFFFu;
-  st.reduce_swap_a      = 0xFFFFFFFFu;
-  st.reduce_swap_b      = 0xFFFFFFFFu;
-  st.remap_old          = ids;
-  st.remap_new          = remap_new;
-  st.remap_n            = n_ids;
-  return apply_opt_dag_substitute(root, &st);
+  return uop_substitute(root, m.from, m.to, m.n);
 }
 
 fn Term uop_dag_apply_kopt(Term root, KOpt opt) {

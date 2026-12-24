@@ -1,4 +1,4 @@
-(* atp_system.wlt -- TAtpComplete / TAtpNormalForm / TAtpEqualQ: a completed
+(* atp_system.wlt - TAtpComplete / TAtpNormalForm / TAtpEqualQ: a completed
    equational system kept in the engine and queried without completing again. *)
 
 asGroup = {ForAll[{x, y, z}, m[m[x, y], z] == m[x, m[y, z]]], ForAll[x, m[ee, x] == x], ForAll[x, m[i[x], x] == ee]};

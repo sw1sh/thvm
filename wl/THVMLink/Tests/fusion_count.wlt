@@ -1,4 +1,4 @@
-(* fusion_count.wlt -- pin the kernel-count claim of the round-3
+(* fusion_count.wlt - pin the kernel-count claim of the round-3
    tinygrad-style fusion arc.  The numbers were derived for the
    plan at ~/.claude/plans/magical-wondering-biscuit.md (Phase
    "Expected kernel counts"); any regression past these ceilings
@@ -9,8 +9,9 @@
 ClearAll[kernelDelta];
 kernelDelta[before_, after_] := after - before;
 
-(* Linear + MSE forward: matmul-as-REDUCE-tail + L2-loss-as-REDUCE
-   fuses to two kernels (one per REDUCE root). *)
+(* Linear + MSE forward: the dot product of two vectors is no matmul, so
+   the scalar is computed in the kernel of the loss that reads it.  One
+   kernel, as tinygrad. *)
 VerificationTest[
     TInit[];
     x = TTensorCreate @ NumericArray[{1.0, 2.0, 3.0, 4.0}, "Real32"];
@@ -19,8 +20,8 @@ VerificationTest[
     before = TKernelCount[];
     TRealize @ TMSELoss[TDot[w, x], t];
     kernelDelta[before, TKernelCount[]],
-    2,
-    TestID -> "fusion-count/linear-mse-forward-eq-2"
+    1,
+    TestID -> "fusion-count/linear-mse-forward-eq-1"
 ]
 
 (* Linear + MSE forward+backward: 2 forward (Dot, MSELoss) + 1
@@ -42,18 +43,9 @@ VerificationTest[
     TestID -> "fusion-count/linear-mse-forward-plus-backward-eq-2"
 ]
 
-(* Softmax forward.  Naive softmax = exp(x) / sum(exp(x)) -- the
-   exp output is shared by both the REDUCE and the divide, so
-   realize_classify still marks it as a multi-consumer boundary
-   (rule b).  After the Phase-3 softmax-style relaxation, the REDUCE
-   itself fuses into the divide kernel: the chain
-   REDUCE -> RECIP -> EXPAND -> MUL collapses to one kernel because
-   the REDUCE's only consumer (RECIP) sits on a scalar-preserving
-   chain bottoming out at an EXPAND back to vector shape.  Two
-   kernels total (exp, fused divide-with-inlined-reduce).  Tinygrad's
-   fully-fused softmax that ALSO recomputes exp inside the divide
-   stays out of scope -- that needs a "vector-cost" inlining
-   heuristic that the relaxation pass does not yet implement. *)
+(* Softmax of a vector: exp(x - max(x)) holds a reduction of x and is read
+   twice, so it is stored, and the scalar sum is computed in the kernel that
+   divides by it.  Two kernels, as tinygrad. *)
 VerificationTest[
     TInit[];
     x = TTensorCreate @ NumericArray[{1.0, 2.0, 3.0, 4.0}, "Real32"];
@@ -64,7 +56,7 @@ VerificationTest[
     TestID -> "fusion-count/softmax-forward-eq-2"
 ]
 
-(* (a + b) * c -- single elementwise chain fuses to one kernel.
+(* (a + b) * c - single elementwise chain fuses to one kernel.
    Already covered by tensors.wlt's compound-fuses-to-one-kernel
    test; repeated here as the simplest fusion-arc pin. *)
 VerificationTest[
@@ -100,7 +92,7 @@ VerificationTest[
 ]
 
 (* 16-deep elementwise chain alternating ADD / MUL.  Pure scalar
-   op tree, no shared intermediates -- still one kernel. *)
+   op tree, no shared intermediates - still one kernel. *)
 VerificationTest[
     TInit[];
     ts  = Table[
@@ -116,7 +108,7 @@ VerificationTest[
     TestID -> "fusion-count/16-deep-mixed-elementwise-eq-1"
 ]
 
-(* Two-layer MLP forward (linear-relu-linear) -- fuses to 2
+(* Two-layer MLP forward (linear-relu-linear) - fuses to 2
    matmul kernels, one per Dot.  ReLU absorbs into the
    downstream matmul's epilogue (or out as a separate pointwise
    kernel; today's classifier emits a separate pointwise kernel,

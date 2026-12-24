@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* verify.wls -- overfit LeNet on a single MNIST sample for K Adam
+(* verify.wls - overfit LeNet on a single MNIST sample for K Adam
    steps, then assert the trained model predicts THAT sample's
    label correctly.  Strongest integration test (every layer's
    grad rule + the optimizer end-to-end) the cron-loop budget

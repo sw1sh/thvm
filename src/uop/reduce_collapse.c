@@ -32,9 +32,9 @@ static int rc_axis_visit(UOpWalk *w, Term n, u32 aid) {
     default:
       break;
   }
-  u8 ar = uop_arity(term_ext(n));
-  for (u8 i = 0; i < ar; i++) {
-    uop_walk_push(w, heap_read(loc + i));
+  u32 ns = uop_operand_count(n);
+  for (u32 i = 0; i < ns; i++) {
+    uop_walk_push(w, uop_src_at(n, i));
   }
   return 0;
 }
@@ -49,36 +49,6 @@ static int rc_uses_axis(Term t, u32 aid) {
   Term n;
   while (!found && (n = uop_walk_pop(&w)) != 0) {
     found = rc_axis_visit(&w, n, aid);
-  }
-  uop_walk_free(&w);
-  return found;
-}
-
-// First RANGE(aid) under `body`, bound or free (only its extent is read);
-// 0 when there is none.
-static Term rc_find_range(Term body, u32 aid) {
-  UOpWalk w = {0};
-  uop_walk_push(&w, body);
-  Term found = 0;
-  Term n;
-  while (found == 0 && (n = uop_walk_pop(&w)) != 0) {
-    u64 loc = term_val(n);
-    switch (term_ext(n)) {
-      case UOP_RANGE:
-        if ((u32)term_val(heap_read(loc + 0)) == aid) {
-          found = n;
-        }
-        break;
-      case UOP_BUFFER: case UOP_BUFFERIZE: case UOP_KERNEL:
-        break;
-      default: {
-        u8 ar = uop_arity(term_ext(n));
-        for (u8 i = 0; i < ar; i++) {
-          uop_walk_push(&w, heap_read(loc + i));
-        }
-        break;
-      }
-    }
   }
   uop_walk_free(&w);
   return found;
@@ -148,14 +118,7 @@ static Term rc_collapse_one(Term red) {
   // over the body.
   if (term_tag(body) != TAG_UOP || term_ext(body) != UOP_IWHERE) return 0;
 
-  Term range_leaf = rc_find_range(body, aid);
-
-  if (range_leaf == 0) {
-    // The body never reads aid, so there is no RANGE leaf to take the extent
-    // from; rangeify's reduce_unparented owns this case.
-    return 0;
-  }
-  u32 ext = uop_range_extent(range_leaf);
+  u32 ext = uop_range_extent(uop_reduce_range(red, 0));
   if (ext == 0 || ext > (1u << 24)) return 0;          // guard absurd extents
 
   u64 bloc = term_val(body);
@@ -330,7 +293,7 @@ fn Term uop_reduce_arange_collapse(Term root) {
 
 // The same plus pm_load_collapse (codegen/simplify.py:153-157), which tinygrad
 // runs in codegen: it rewrites load addresses, so it waits for the walker
-// rewrite, whose per-axis table is keyed by the INDEX_E nodes rangeify built.
+// rewrite, which builds them from the INDEX nodes.
 fn Term uop_reduce_load_collapse(Term root) {
   static int load = 1;
   if (root == 0) return root;

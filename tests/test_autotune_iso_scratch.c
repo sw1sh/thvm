@@ -7,8 +7,9 @@
 // compose the movement chain into addresses over the buffer, so a shrunk
 // view is read up to the extent its base spans.  A kernel that reads two
 // views of one buffer (x[:, :64] + x[:, 64:], x[0] + x[1], a GLU split)
-// loads both through the slot of the view it visited first, whether that
-// slot is chain-composed or a contiguous view at offset 0 such as x[0].
+// loads both through one slot, x's own.  Each kernel is built twice: with its
+// views as movement ops over x, and with each view a tensor of its own (a
+// realized slice), which has a slot of its own over x's buffer.
 // tinygrad allocates each beam scratch as its PARAM's whole buffer
 // (schedule/rangeify.py:284, codegen/opt/postrange.py:258).
 //
@@ -282,8 +283,8 @@ typedef void (*RefFn)(Case const *k, f32 const *x, f32 *want);
 
 // One kernel over one leaf buffer x of shape `dims`, computing `out`
 // elements and reading x up to element `last`.  The slot x's loads land on
-// is chain-composed iff `composed`, over a TenDesc with `nviews` prior
-// views.  A pair kernel computes out[r * width + j] = x[r * stride + lhs +
+// is x's own, plain, unless each view is a tensor (AS_TENSORS): then it is
+// chain-composed iff `composed`, over a TenDesc with `nviews` prior views.  A pair kernel computes out[r * width + j] = x[r * stride + lhs +
 // j] op x[r * stride + rhs + j] for r < rows and j < width; op 'd' sums
 // those products over j into out[r].  `sums`: an opt may reorder a sum, so
 // results match within a tolerance.
@@ -314,12 +315,18 @@ static u32 leaf_numel(Case const *k) {
   return n;
 }
 
+static int AS_TENSORS;
+
+static Term view_leaf(Term v) {
+  return AS_TENSORS ? term_new(0, TAG_TEN, DT_FP32, view_resolve(v)) : v;
+}
+
 // x.shrink(((0,2),(64,128))) * 2 over x of shape (2,128).
 static Term shrink_mul(Case const *k, Term x) {
   (void)k;
   u32 be[4] = {0, 2, 64, 128};
   u32 yd[2] = {2, 64};
-  return uop_binary(UOP_MUL, uop_shrink(x, 2, be),
+  return uop_binary(UOP_MUL, view_leaf(uop_shrink(x, 2, be)),
                     full_f32(0x40000000u, 2, yd));
 }
 
@@ -337,7 +344,7 @@ static Term merge_sum(Case const *k, Term x) {
   (void)k;
   u32 be[6] = {0, 2, 0, 4, 4, 8};
   u32 md[2] = {2, 16};
-  return uop_reduce(REDUCE_SUM, 1, uop_reshape(uop_shrink(x, 3, be), 2, md));
+  return uop_reduce(REDUCE_SUM, 1, view_leaf(uop_reshape(uop_shrink(x, 3, be), 2, md)));
 }
 
 static void merge_sum_ref(Case const *k, f32 const *x, f32 *want) {
@@ -389,7 +396,7 @@ static Term pair_op(Case const *k, Term a, Term b) {
 static Term cols_pair(Case const *k, Term x) {
   u32 lo[4] = {0, k->rows, k->lhs, k->lhs + k->width};
   u32 hi[4] = {0, k->rows, k->rhs, k->rhs + k->width};
-  return pair_op(k, uop_shrink(x, 2, lo), uop_shrink(x, 2, hi));
+  return pair_op(k, view_leaf(uop_shrink(x, 2, lo)), view_leaf(uop_shrink(x, 2, hi)));
 }
 
 // x[i] op x[j] for i = lhs / width and j = rhs / width: one index along
@@ -411,8 +418,8 @@ static Term rows_pair(Case const *k, Term x) {
   lo[1] = lo[0] + 1;
   hi[0] = k->rhs / k->width;
   hi[1] = hi[0] + 1;
-  Term a = uop_reshape(uop_shrink(x, k->ndim, lo), k->ndim - 1, rest);
-  Term b = uop_reshape(uop_shrink(x, k->ndim, hi), k->ndim - 1, rest);
+  Term a = view_leaf(uop_reshape(uop_shrink(x, k->ndim, lo), k->ndim - 1, rest));
+  Term b = view_leaf(uop_reshape(uop_shrink(x, k->ndim, hi), k->ndim - 1, rest));
   return pair_op(k, a, b);
 }
 
@@ -422,8 +429,8 @@ static Term flat_pair(Case const *k, Term x) {
   u32 lo[2] = {k->lhs, k->lhs + k->width};
   u32 hi[2] = {k->rhs, k->rhs + k->width};
   u32 md[2] = {4, k->width / 4};
-  Term a = uop_reshape(uop_shrink(x, 1, lo), 2, md);
-  Term b = uop_reshape(uop_shrink(x, 1, hi), 2, md);
+  Term a = view_leaf(uop_reshape(uop_shrink(x, 1, lo), 2, md));
+  Term b = view_leaf(uop_reshape(uop_shrink(x, 1, hi), 2, md));
   return pair_op(k, a, b);
 }
 
@@ -443,9 +450,8 @@ static Case const CASES[] = {
   {.name = "merge-sum", .build = merge_sum, .ref = merge_sum_ref,
    .ndim = 3, .dims = {2, 4, 8}, .out = 2, .last = 63, .composed = 1,
    .nviews = 1, .sums = 1},
-  // Two column views of one buffer: both loads land on the first operand's
-  // slot.  With the lower view first, that slot's own view stops short of
-  // the buffer's end (x[:, :64] spans elements 0..191 of 256, x[:, :-1]
+  // Two column views of one buffer.  As tensors, the lower view stops short
+  // of the buffer's end (x[:, :64] spans elements 0..191 of 256, x[:, :-1]
   // 0..130 of 132, x[:, :32] 0..223 of 256).
   COLS("halves-add",     2, 128,  0, 64, 64, '+'),
   COLS("halves-add-rev", 2, 128, 64,  0, 64, '+'),
@@ -453,8 +459,8 @@ static Case const CASES[] = {
   COLS("diff-rev",       4,  33,  1,  0, 32, '-'),
   COLS("glu-halves",     4,  64,  0, 32, 32, '*'),
   COLS("glu-halves-rev", 4,  64, 32,  0, 32, '*'),
-  // Two row views: x[0] is contiguous at offset 0, so its slot binds the
-  // raw buffer without being chain-composed, and x[1]'s loads land on it.
+  // Two row views: x[0] is contiguous at offset 0, so as a tensor its slot
+  // binds the raw buffer without being chain-composed.
   {.name = "rows-add", .build = rows_pair, .ref = pair_ref, .ndim = 2,
    .dims = {2, 128}, .out = 128, .last = 255, .rows = 1, .lhs = 0,
    .rhs = 128, .width = 128, .op = '+'},
@@ -532,8 +538,9 @@ static void check_iso_scratch(Case const *k, u32 kid, Term x) {
   if (leaf >= n) {
     return;
   }
-  CHECK_EQ(ke->input_chain_composed[leaf] != 0, k->composed);
-  CHECK_EQ(TENS[ke->input_tids[leaf]].nviews, k->nviews);
+  CHECK_EQ(ke->input_chain_composed[leaf] != 0, AS_TENSORS && k->composed);
+  CHECK_EQ(TENS[ke->input_tids[leaf]].nviews, AS_TENSORS ? k->nviews : 0);
+  CHECK(AS_TENSORS || ke->input_tids[leaf] == (u32)term_val(x));
 
   snprintf(label, sizeof(label), "autotune-iso/%s/loads-reach-last", k->name);
   TEST_BEGIN(label);
@@ -594,6 +601,34 @@ static void check_iso_scratch(Case const *k, u32 kid, Term x) {
     free(in);
   }
 
+  // A variant that writes nothing, or only a part, leaves the mark, not the last
+  // variant's values.
+  snprintf(label, sizeof(label), "autotune-iso/%s/unwritten-output-fails-the-gate",
+           k->name);
+  TEST_BEGIN(label);
+  if (covered) {
+    axes_reset_to_default(ke);
+    CHECK(kernel_bench_fire(kid));
+    KautotuneOutStat full = kautotune_output_stat(ke);
+    double           tol  = kautotune_stat_tol(ke->output_dtype);
+    kautotune_iso_mark_output(ke, 0xFF);
+    KautotuneOutStat none = kautotune_output_stat(ke);
+    CHECK(full.valid && none.valid);
+    CHECK_EQ(kautotune_stat_accept(&full, &full, tol), 1);
+    CHECK_EQ(kautotune_stat_accept(&full, &none, tol), 0);
+    kautotune_iso_mark_output(ke, 0x3F);
+    none = kautotune_output_stat(ke);
+    CHECK(none.all_finite);
+    CHECK_EQ(kautotune_stat_accept(&full, &none, tol), 0);
+    // A kernel no route takes does not run, and has no time.
+    Term root = ke->cached_lift.store_root;
+    ke->cached_lift.store_root = 0;
+    CHECK_EQ(kernel_bench_fire(kid), 0);
+    CHECK_EQ(kernel_bench_us(kid, 3, 0), KERNEL_DID_NOT_RUN);
+    ke->cached_lift.store_root = root;
+    CHECK(kernel_bench_fire(kid));
+  }
+
   snprintf(label, sizeof(label), "autotune-iso/%s/gate-accepts-candidates",
            k->name);
   TEST_BEGIN(label);
@@ -616,7 +651,7 @@ static void check_iso_scratch(Case const *k, u32 kid, Term x) {
       }
       applied++;
       u64 us = 0;
-      accepted += (u32)kautotune_bench_seq(kid, ke, &seq, 1, &base, 0, &us);
+      accepted += (u32)kautotune_bench_seq(kid, ke, &seq, 1, &base, 0xFF, 0, &us);
     }
     axes_reset_to_default(ke);
     CHECK(base.valid && base.all_finite);
@@ -671,8 +706,10 @@ int main(void) {
   unsetenv("AUTOTUNE");
   thvm_init();
   check_fill();
-  for (u32 i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
-    run_case(&CASES[i]);
+  for (AS_TENSORS = 0; AS_TENSORS < 2; AS_TENSORS++) {
+    for (u32 i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+      run_case(&CASES[i]);
+    }
   }
   thvm_free();
   TEST_REPORT();

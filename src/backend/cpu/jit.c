@@ -71,6 +71,17 @@ static int cpu_jit_native(void) {
 #endif
 }
 
+// 1 iff a compiled kernel's THVM_MAC is one fused instruction (THVM_MAC_SRC).
+static int cpu_jit_fma(void) {
+#if defined(__aarch64__)
+  return 1;
+#elif defined(__x86_64__)
+  return cpu_jit_native() && __builtin_cpu_supports("fma");
+#else
+  return 0;
+#endif
+}
+
 // The on-disk dylib of one kernel (stem "", keyed by its source hash) or of
 // one combined cold-start batch (stem "comb_", keyed by the batch key);
 // "native" marks a cpu_jit_native build.
@@ -255,17 +266,54 @@ static void cpu_jit_warn_compile_failed(char const *what) {
           "compiler; THVM_CPU_JIT_VERBOSE=1 shows its errors.\n", what, cpu_cc());
 }
 
+// Processes that start together build the same files under the same names, so a
+// file is written beside its path and renamed into place: whoever looks at
+// `path` finds no file or a whole one.
+static void cpu_jit_tmp_path(char *out, size_t cap, char const *path) {
+  snprintf(out, cap, "%s.%d.%llx.tmp", path, (int)getpid(),
+           (unsigned long long)cg_now_us());
+}
+
+// Windows renames onto no existing file: the one another process published
+// stands, as the content-hash name makes them equal.
+fn int cpu_jit_publish(char const *tmp, char const *path) {
+  if (rename(tmp, path) == 0) {
+    return 1;
+  }
+  remove(tmp);
+  struct stat st;
+  return stat(path, &st) == 0;
+}
+
+fn int cpu_jit_write_file(char const *path, char const *text) {
+  char tmp[640];
+  cpu_jit_tmp_path(tmp, sizeof tmp, path);
+  FILE *f = fopen(tmp, "w");
+  if (f == NULL) {
+    return 0;
+  }
+  int ok = fputs(text, f) >= 0;
+  ok = fclose(f) == 0 && ok;
+  if (!ok) {
+    remove(tmp);
+    return 0;
+  }
+  return cpu_jit_publish(tmp, path);
+}
+
 // Spawned without a shell; diagnostics are dropped unless `loud` (an injected
 // kernel has no walker to fall back on) or THVM_CPU_JIT_VERBOSE=1.  No errno, as
 // tinygrad compiles (runtime/support/compiler_cpu.py), so a sqrt is an
-// instruction, not a libm call; contraction stays off, so a kernel's floats
-// match the walker's.  tinygrad's -march=native on x86-64 only with clang: gcc
-// 11 with AVX-512 miscompiles a where over three 10x10 buffers.  And without
-// AVX-512, where tinygrad keeps it: clang 14's AVX-512 code for these scalar
-// lanes ran a 512^3 broadcast GEMM in 27 ms, its AVX2 code in 10 (conv 64 -> 32
-// channels 35 -> 39, tinygrad 41).  The dylibs stay in this machine's /tmp.
+// instruction, not a libm call.  Contraction stays off, so a kernel's floats
+// match the walker's; a sum of masked products asks for it by name (THVM_MAC).
+// tinygrad's -march=native on x86-64 only with clang: gcc 11 with AVX-512
+// miscompiles a where over three 10x10 buffers.  And without AVX-512, where
+// tinygrad keeps it: clang 14's AVX-512 code for these scalar lanes ran a 512^3
+// broadcast GEMM in 27 ms, its AVX2 code in 10 (conv 64 -> 32 channels 35 -> 39,
+// tinygrad 41).  The dylibs stay in this machine's /tmp.
 fn int cpu_jit_compile_shared(char const *src_path, char const *dl_path, int loud) {
-  char opt[8], bracket[40];
+  char opt[8], bracket[40], tmp[640];
+  cpu_jit_tmp_path(tmp, sizeof tmp, dl_path);
   snprintf(opt, sizeof opt, "-%s", cpu_jit_opt_tag());
   snprintf(bracket, sizeof bracket, "-fbracket-depth=%d", CPU_JIT_BRACKET_DEPTH);
   char *argv[13];
@@ -284,12 +332,12 @@ fn int cpu_jit_compile_shared(char const *src_path, char const *dl_path, int lou
   argv[ac++] = (char *)"-fPIC";
   argv[ac++] = (char *)"-shared";
   argv[ac++] = (char *)"-o";
-  argv[ac++] = (char *)dl_path;
+  argv[ac++] = tmp;
   argv[ac++] = (char *)src_path;
   argv[ac]   = NULL;
 #ifdef _WIN32
   (void)loud;
-  return _spawnvp(_P_WAIT, argv[0], (char const *const *)argv) == 0;
+  int built = _spawnvp(_P_WAIT, argv[0], (char const *const *)argv) == 0;
 #else
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
@@ -304,8 +352,13 @@ fn int cpu_jit_compile_shared(char const *src_path, char const *dl_path, int lou
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
     }
   }
-  return spawned && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+  int built = spawned && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 #endif
+  if (!built) {
+    remove(tmp);
+    return 0;
+  }
+  return cpu_jit_publish(tmp, dl_path);
 }
 
 // dlopen `dl_path` and resolve `sym`: the symbol, with its image in
@@ -321,6 +374,20 @@ static void *cpu_jit_load(char const *dl_path, char const *sym, void **handle) {
     return NULL;
   }
   *handle = h;
+  return f;
+}
+
+// `sym` of the dylib at dl_path, built from src when none is there or the one
+// there does not load: its name carries the hash of src, so one that loads is
+// current.  Two processes may both build it; either's dylib serves both.
+static void *cpu_jit_load_or_build(char const *src, char const *src_path,
+                                   char const *dl_path, char const *sym,
+                                   int loud, void **handle) {
+  void *f = cpu_jit_load(dl_path, sym, handle);
+  if (f == NULL && cpu_jit_write_file(src_path, src) &&
+      cpu_jit_compile_shared(src_path, dl_path, loud)) {
+    f = cpu_jit_load(dl_path, sym, handle);
+  }
   return f;
 }
 
@@ -365,23 +432,13 @@ static CpuJitFn cpu_jit_build(KernelEntry const *ke, u64 key, const char *src) {
            (unsigned long long)key);
   cpu_jit_dylib_path(dl_path, sizeof dl_path, "", key);
 
-  // The content-hash name is the freshness check: a dylib on disk is reused.
-  struct stat st;
-  if (stat(dl_path, &st) != 0) {
-    FILE *f = fopen(src_path, "w");
-    if (!f) return NULL;
-    fputs(src, f);
-    fclose(f);
-    if (!cpu_jit_compile_shared(src_path, dl_path, 0)) {
-      cpu_jit_warn_compile_failed("compile");
-      return NULL;
-    }
-  }
   void    *h   = NULL;
-  CpuJitFn jfn = (CpuJitFn)cpu_jit_load(dl_path, "k", &h);
-  if (jfn != NULL) {
-    cpu_jit_cache_store(key, jfn, h, ke->n_inputs, dl_path);
+  CpuJitFn jfn = (CpuJitFn)cpu_jit_load_or_build(src, src_path, dl_path, "k", 0, &h);
+  if (jfn == NULL) {
+    cpu_jit_warn_compile_failed("compile");
+    return NULL;
   }
+  cpu_jit_cache_store(key, jfn, h, ke->n_inputs, dl_path);
   return jfn;
 }
 
@@ -441,13 +498,12 @@ static int cpu_jit_eligible(KernelEntry const *ke) {
 }
 
 #ifndef _WIN32
-// One kernel of a cold-start batch: its source, already written, and its entry
-// k_<hex>, unique so many kernels share one combined dylib.
+// One kernel of a cold-start batch: its source and its entry k_<hex>, unique so
+// many kernels share one combined dylib.
 typedef struct {
-  u64  key;
-  char src_path[256];
-  char dl_path[256];
-  char func_name[24];
+  u64   key;
+  char *src;
+  char  func_name[24];
 } CpuJitJob;
 
 // FNV-1a over the jobs' keys, so the same kernels in the same order map to one
@@ -466,35 +522,29 @@ static u64 cpu_jit_batch_key(CpuJitJob const *jobs, u32 njobs) {
 static void *cpu_jit_build_combined(CpuJitJob const *jobs, u32 njobs,
                                     char *out_dl_path, size_t out_cap) {
   if (njobs == 0) return NULL;
-  u64 bk = cpu_jit_batch_key(jobs, njobs);
-  char comb_c[256], comb_dl[256];
-  snprintf(comb_c,  sizeof comb_c,  "/tmp/thvm_jit_comb_%016llx.c",
+  u64  bk = cpu_jit_batch_key(jobs, njobs);
+  char comb_c[256];
+  snprintf(comb_c, sizeof comb_c, "/tmp/thvm_jit_comb_%016llx.c",
            (unsigned long long)bk);
-  cpu_jit_dylib_path(comb_dl, sizeof comb_dl, "comb_", bk);
-  snprintf(out_dl_path, out_cap, "%s", comb_dl);
+  cpu_jit_dylib_path(out_dl_path, out_cap, "comb_", bk);
 
-  struct stat st;
-  if (stat(comb_dl, &st) != 0) {
-    // Repeated #include, typedef and #define lines are identical
-    // redefinitions, which C11 allows.
-    FILE *cf = fopen(comb_c, "w");
-    if (cf == NULL) return NULL;
-    for (u32 i = 0; i < njobs; i++) {
-      FILE *jf = fopen(jobs[i].src_path, "r");
-      if (jf == NULL) { fclose(cf); return NULL; }
-      char buf[8192];
-      size_t r;
-      while ((r = fread(buf, 1, sizeof buf, jf)) > 0) fwrite(buf, 1, r, cf);
-      fputc('\n', jf == NULL ? cf : cf);  // separator
-      fclose(jf);
-    }
-    fclose(cf);
-    if (!cpu_jit_compile_shared(comb_c, comb_dl, 0)) {
-      cpu_jit_warn_compile_failed("parallel compile");
-      return NULL;
-    }
+  // Repeated #include, typedef and #define lines are identical
+  // redefinitions, which C11 allows.
+  char  *text = NULL;
+  size_t n    = 0;
+  FILE  *cf   = open_memstream(&text, &n);
+  if (cf == NULL) return NULL;
+  for (u32 i = 0; i < njobs; i++) {
+    fputs(jobs[i].src, cf);
+    fputc('\n', cf);
   }
-  return dlopen(comb_dl, RTLD_NOW | RTLD_LOCAL);
+  void *h = NULL;
+  if (fclose(cf) != 0 || text == NULL ||
+      cpu_jit_load_or_build(text, comb_c, out_dl_path, jobs[0].func_name, 0, &h) == NULL) {
+    cpu_jit_warn_compile_failed("parallel compile");
+  }
+  free(text);
+  return h;
 }
 #endif  // !_WIN32
 
@@ -515,7 +565,6 @@ fn void cpu_jit_precompile_range(u32 kid_lo, u32 kid_hi) {
   if (kid_hi > KERNELS_NEXT) kid_hi = KERNELS_NEXT;
   if (kid_lo >= kid_hi) return;
 
-  // On the heap: 1024 jobs of ~520 bytes would overflow a safe stack frame.
   enum { CPU_JIT_BATCH_CAP = 1024 };
   CpuJitJob *jobs = (CpuJitJob *)malloc(CPU_JIT_BATCH_CAP * sizeof(CpuJitJob));
   if (jobs == NULL) return;
@@ -549,9 +598,6 @@ fn void cpu_jit_precompile_range(u32 kid_lo, u32 kid_hi) {
     if (s != NULL && s->func != NULL) { free(src); continue; }
     if (cpu_jit_dylib_cached(key)) { free(src); continue; }
 
-    char dl_path[256];
-    cpu_jit_dylib_path(dl_path, sizeof dl_path, "", key);
-
     int dup = 0;
     for (u32 i = 0; i < nseen; i++) if (seen_keys[i] == key) { dup = 1; break; }
     if (dup) { free(src); continue; }
@@ -582,17 +628,8 @@ fn void cpu_jit_precompile_range(u32 kid_lo, u32 kid_hi) {
       src = renamed;
     }
 
-    char src_path[256];
-    snprintf(src_path, sizeof src_path, "/tmp/thvm_jit_comb_src_%016llx.c",
-             (unsigned long long)key);
-    FILE *f = fopen(src_path, "w");
-    if (f != NULL) { fputs(src, f); fclose(f); }
-    free(src);
-    if (f == NULL) continue;
-
     jobs[njobs].key = key;
-    snprintf(jobs[njobs].src_path, sizeof jobs[njobs].src_path, "%s", src_path);
-    snprintf(jobs[njobs].dl_path,  sizeof jobs[njobs].dl_path,  "%s", dl_path);
+    jobs[njobs].src = src;
     snprintf(jobs[njobs].func_name, sizeof jobs[njobs].func_name, "%s", func_name);
     njobs++;
   }
@@ -603,6 +640,9 @@ fn void cpu_jit_precompile_range(u32 kid_lo, u32 kid_hi) {
 
   char comb_dl[256] = {0};
   void *h = cpu_jit_build_combined(jobs, njobs, comb_dl, sizeof comb_dl);
+  for (u32 i = 0; i < njobs; i++) {
+    free(jobs[i].src);
+  }
 
   // Only the first filled slot owns the shared image's handle, so
   // cpu_jit_cache_reset dlcloses it exactly once.

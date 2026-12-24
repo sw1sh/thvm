@@ -28,6 +28,11 @@ fn char const *thvm_realize_error(void) {
   return REALIZE_ERROR;
 }
 
+fn void realize_error_clear(void) {
+  REALIZE_ERROR[0] = '\0';
+  (void)kernel_failed_take();
+}
+
 // The device a realize had to run on and could not (materialize records it), or -1.
 static i32 REALIZE_DEAD_DEVICE = -1;
 
@@ -66,6 +71,19 @@ static int realize_stale_fire_failed(void) {
   return 1;
 }
 
+// Fails the realize or replay when one of its kernels did not run.
+fn int realize_kernel_failed(void) {
+  u32 kid = kernel_failed_take();
+  if (kid == 0) {
+    return 0;
+  }
+  Backend *b = TENS[KERNELS[kid].output_tid].backend;
+  snprintf(REALIZE_ERROR, sizeof REALIZE_ERROR,
+           "kernel kid=%u did not run on %s, so its output holds no result", kid,
+           b != NULL ? thvm_dev_label(backend_device_code(b)) : "no device");
+  return 1;
+}
+
 // Forward-only reclaim (default ON; THVM_FWD_RECLAIM=0 disables).  The
 // per-realize watermark rollback only reclaims buffers allocated DURING the
 // current realize; a buffer an EARLIER realize allocated, that was `preserved`
@@ -76,7 +94,7 @@ static int realize_stale_fire_failed(void) {
 // single forward needs only the running activation + a few captured states.
 // mark_gc_preserve(res) has just marked every buffer reachable from the live
 // root set (result + EXTERN_PINNED_TERMS = all WL-held TTerms + DEFS), so any
-// live buffer still UN-preserved is genuinely unreachable -- free them
+// live buffer still UN-preserved is genuinely unreachable; free them
 // table-wide.  Skipped during JIT capture (recorded buffers are jit_pinned,
 // already excluded, and the per-realize rollback suffices on hot training
 // steps).  Mirror: tinygrad frees a Buffer when its last LazyBuffer refcount
@@ -84,7 +102,8 @@ static int realize_stale_fire_failed(void) {
 // that owns the WL root set.  Call site invariant: mark_gc_preserve(res) has
 // run and thvm_metal_buf_clear_preserved has NOT yet.
 
-// Opt-in CUDA realize-boundary sweep gate (THVM_CUDA_FWD_RECLAIM=1) --
+#ifdef THVM_HAS_CUDA
+// Opt-in CUDA realize-boundary sweep gate (THVM_CUDA_FWD_RECLAIM=1),
 // shared by thvm_realize_fwd_reclaim's sweep call and the post-rollback
 // table-wide preserve clear below (without the clear, a buffer preserved
 // once stays preserved at every later sweep and the reclaim frees nothing).
@@ -96,6 +115,7 @@ static int cuda_fwd_reclaim_enabled(void) {
   }
   return on;
 }
+#endif
 
 fn void thvm_realize_fwd_reclaim(void) {
   if (jit_is_capturing()) return;
@@ -120,7 +140,7 @@ fn void thvm_realize_fwd_reclaim(void) {
   // unreachable from those roots.  Without this scan the table-wide free below
   // reclaims that still-live buffer; the next realize's view_resolve_inner then
   // shares its dead buf_id (tensor_view_of re-increfs the freed slot) and binds
-  // a nil MTLBuffer at a kernel input -- the FLUX Stage-3 VAE flat-image bug.
+  // a nil MTLBuffer at a kernel input; the FLUX Stage-3 VAE flat-image bug.
   // The scan walks the live heap and preserves every TAG_TEN-reachable buffer,
   // a strict superset of the producer chain (see heap_rooted_preserve.c).  Runs
   // only on the (off-by-default) fwd-reclaim path, after the GPU flush the free
@@ -134,7 +154,7 @@ fn void thvm_realize_fwd_reclaim(void) {
   // sweep contract (see cuda_buf_free_unpreserved_all).  OPT-IN
   // (THVM_CUDA_FWD_RECLAIM=1) until the CUDA mark coverage is hardened the
   // way Metal's was: enabling it by default corrupted the Euler-sampler
-  // repro (cold diff 0.296 -- a live buffer the mark pass misses gets
+  // repro (cold diff 0.296; a live buffer the mark pass misses gets
   // freed), so the default path stays byte-identical.
   if (cuda_fwd_reclaim_enabled()) cuda_buf_free_unpreserved_all();
 #endif
@@ -143,7 +163,7 @@ fn void thvm_realize_fwd_reclaim(void) {
   // cross-realize buffer below the watermark would otherwise carry a stale
   // preserved=1 into the next realize's rollback and never be reclaimed.
   thvm_metal_buf_clear_preserved(1);
-  // NOTE: no cuda_buf_clear_preserved(1) here -- unlike Metal, the CUDA pool
+  // NOTE: no cuda_buf_clear_preserved(1) here; unlike Metal, the CUDA pool
   // rollback runs AFTER this function in thvm_realize and still needs the
   // mark bits; a table-wide clear here wiped them and the rollback freed the
   // live result (Euler-sampler corruption).  The post-rollback
@@ -156,7 +176,7 @@ fn void thvm_realize_fwd_reclaim(void) {
 // pressure (the historical trigger) OR device-byte pressure.  The dyn heap
 // fills slowly (a few cells per realize), but the dead graph cells of a
 // discarded prior-realize result still name its LARGE device buffer, and the
-// heap-rooted preserve scan keeps every buffer a heap cell names -- device
+// heap-rooted preserve scan keeps every buffer a heap cell names; device
 // bytes grow ~6-8GB/denoise-step long before the heap-cell trigger fires.  A
 // Cheney collection re-roots through EXTERN_PINNED (the live WL wrappers) and
 // drops nothing WL still holds, but it compacts the heap so the next realize's
@@ -244,7 +264,7 @@ fn void thvm_realize_maybe_gc(Term *res_io) {
   }
   // CUDA device-pressure trigger (opt-in via THVM_CUDA_GC_FLOOR_GB).  Counting
   // CUDA bytes unconditionally made the Cheney fire ~48x during the Krea 24GB
-  // weight upload and poisoned the context with an async ILLEGAL_ADDRESS -- the
+  // weight upload and poisoned the context with an async ILLEGAL_ADDRESS; the
   // upload phase roots weights through EXTERN_PINNED only AFTER each TToDevice
   // returns, so a mid-upload collect drops an in-flight weight.  Gating on a
   // FLOOR (well above the ~22GB resident weight set) sidesteps that: the GC only
@@ -287,7 +307,7 @@ static Term thvm_realize_low_space(Term expr) {
 // === Ceiling-abort cleanup (Q2: the THVM_MAX_LIVE_BYTES retry-leak) ===
 // When the Metal ceiling backstop fires mid-realize it longjmps straight out to
 // the LibraryLink entry's THVM_WL_RECOVER, BYPASSING the pool-rollback at the
-// normal realize exit -- so every buffer this failed realize allocated leaks,
+// normal realize exit; so every buffer this failed realize allocated leaks,
 // and live bytes grow monotonically across retries (28->45 GB over ~333 failed
 // realizes, the 20-min wedge).  We stash the entry pool watermarks + an active
 // flag in globals; thvm_realize_ceiling_cleanup() (called from the recovery
@@ -307,7 +327,7 @@ static u32          REALIZE_ABORT_SCOPE_DEPTH = 0;
 static u32          REALIZE_ABORT_FIRE_DEPTH  = 0;
 
 // Public: invoked by the LibraryLink ceiling-recovery branch (and safe to call
-// when no realize is in flight -- it no-ops).  Frees everything this realize
+// when no realize is in flight; it no-ops).  Frees everything this realize
 // allocated since its entry watermark.
 fn void thvm_realize_ceiling_cleanup(void) {
   if (!REALIZE_ABORT_ACTIVE) return;
@@ -317,7 +337,7 @@ fn void thvm_realize_ceiling_cleanup(void) {
   jit_caprecycle_stats_dump();
   // The longjmp interrupted dispatch mid-flight; drain/flush so a freed buffer
   // is not still referenced by an in-flight GPU command, then hard-roll the
-  // pools (no "preserve" -- the realize FAILED, its buffers are orphaned).
+  // pools (no "preserve"; the realize FAILED, its buffers are orphaned).
   RealizeMarks m = REALIZE_ABORT_MARKS;
   cpu_buf_pool_rollback(m.cpu_wm);
   thvm_metal_buf_pool_rollback_with_preserve(m.metal_wm);
@@ -398,9 +418,9 @@ static Term realize_end(RealizeMarks m, Term res) {
   (void)mark_gc_preserve_all_roots_plus(res, kids, n_extra);
   free(kids);
   // Capture-time mark-park: the fwd_reclaim analogue for the capture path
-  // (which skips fwd_reclaim -- recorded buffers are jit_pinned and exempt
+  // (which skips fwd_reclaim; recorded buffers are jit_pinned and exempt
   // from every free).  A captured intermediate is safe to PARK (recycle its
-  // storage for a later captured output) only if it is genuinely DEAD -- no
+  // storage for a later captured output) only if it is genuinely DEAD; no
   // later realize in this capture will read it.  The root-set walk above marks
   // the result, WNF stack, DEFS and EXTERN_PINNED WL wrappers, but
   // that is NOT sufficient: a per-projection velocity net carries its block
@@ -408,8 +428,8 @@ static Term realize_end(RealizeMarks m, Term res) {
   // the realized lin-output buffers that fragment references live in the dyn
   // heap as TAG_TEN cells that NO root-set wrapper reaches (WL's lazy GC may
   // have dropped the intermediate accumulator's wrapper, or it was never
-  // pinned).  Overlaying mark_heap_rooted_preserve -- the exact scan
-  // fwd_reclaim uses -- preserves every buffer a pending heap fragment still
+  // pinned).  Overlaying mark_heap_rooted_preserve; the exact scan
+  // fwd_reclaim uses; preserves every buffer a pending heap fragment still
   // references, so only buffers with NO future eager read are left unpreserved
   // and parked.  Without this overlay the sweep parks a still-live residual
   // input; a later lin-output adoption then zero-fills + overwrites it, and
@@ -421,11 +441,11 @@ static Term realize_end(RealizeMarks m, Term res) {
   // accumulate across the capture's realizes.  Requires the capture-gated
   // clear_preserved(1) below: the root-set walk + this overlay mark
   // below-watermark buffers too, and without a table-wide clear each realize's
-  // marks accrete -- a buffer preserved ONCE would stay "preserved" (stale) at
+  // marks accrete; a buffer preserved ONCE would stay "preserved" (stale) at
   // every later sweep and never park.
   // THVM_JIT_STATIC_PACK replaces this realize-end reachability sweep with
   // online refcount-death recycling from metal_buf_decref (a buffer is parked
-  // the instant its last live TenDesc drops -- definitive static death, no heap
+  // the instant its last live TenDesc drops; definitive static death, no heap
   // walk).  So skip the mark_heap_rooted_preserve overlay + the sweep under the
   // gate; the decref hook has already parked every dead intermediate.
   if (jit_is_capturing() && !jit_static_pack_enabled()) {
@@ -494,7 +514,7 @@ static Term realize_end(RealizeMarks m, Term res) {
 
   // Kernel-arena GC: free per-kernel heap arrays + decref output
   // TenDescs for kernels no longer reachable from any pinned Term.
-  // Bounds KERNELS_NEXT growth across long training loops -- without
+  // Bounds KERNELS_NEXT growth across long training loops; without
   // this, each Adam step adds ~5K kernels on LeNet, hitting
   // KERNELS_CAP after ~50 steps.
   kernel_gc_sweep(res);
@@ -503,7 +523,7 @@ static Term realize_end(RealizeMarks m, Term res) {
   // forward intermediate emitted as a kernel mid-pass stays reachable
   // for sibling children inside the same materialize loop (the
   // multi-root grad share that drove the cache addition), but does
-  // NOT survive the pool-rollback -- whose freelist push would alias
+  // NOT survive the pool-rollback; whose freelist push would alias
   // a future allocation to the cached tid and corrupt subsequent
   // grad reads (BN-grad NaN repro).  Mirrors tinygrad's per-schedule
   // _realize_cache lifetime: the cache lives only inside one
@@ -515,7 +535,7 @@ static Term realize_end(RealizeMarks m, Term res) {
   uop_mov_cache_reset();
 
   CURRENT_CTX->default_device = m.device;
-  if (realize_stale_fire_failed() || realize_dead_device_failed()) {
+  if (realize_stale_fire_failed() || realize_dead_device_failed() || realize_kernel_failed()) {
     return 0;
   }
   return res;
@@ -525,13 +545,13 @@ static Term realize_roots(Term const *roots, u32 n, u32 label);
 
 fn Term thvm_realize(Term expr) {
   HOT_REALIZE_CALLS++;
-  REALIZE_ERROR[0] = '\0';
+  realize_error_clear();
   (void)kernel_stale_fire_take();
   REALIZE_DEAD_DEVICE = -1;
   expr = thvm_realize_low_space(expr);
   // TEN short-circuit: a Term that's already a TAG_TEN (typical when
   // the user holds onto a TTerm wrapper and re-realizes it) has no
-  // remaining compute -- skip the wnf+materialize loop entirely so
+  // remaining compute; skip the wnf+materialize loop entirely so
   // we don't bump kernel_alloc on a no-op.  term_resolve handles
   // VAR-SUB / ALO chains pointing at a TEN.
   Term resolved = term_resolve(expr);
@@ -561,8 +581,8 @@ fn Term thvm_realize(Term expr) {
 
   // Device routing (tinygrad's "the device is in the graph"): realize the
   // graph on the device its leaves place it on (term_device_in), not a
-  // global session backend.  A uniform-device graph -- all leaves COPY'd
-  // to one device -- realizes wholly on that backend; default_device is
+  // global session backend.  A uniform-device graph; all leaves COPY'd
+  // to one device; realizes wholly on that backend; default_device is
   // scoped for THIS call and restored at the single return below, so a
   // CPU-default session realizes a Metal-placed graph on Metal with no
   // DEV= switch.  dev < 0 (no device in the graph) keeps the session
@@ -592,10 +612,10 @@ fn Term thvm_realize(Term expr) {
 
   RealizeMarks marks = realize_begin(saved_default_device);
 
-  // wnf is the only reducer -- `nf` is the inspector primitive (see
+  // wnf is the only reducer; `nf` is the inspector primitive (see
   // wnf/nf.c), NOT in this hot path.
   //   - wnf walks the head to WHNF using local SUB-bit substitution
-  //     (heap_subst_var) -- O(1) per fire, no global heap_replace
+  //     (heap_subst_var); O(1) per fire, no global heap_replace
   //     cascade.  TAG_REF / TAG_ALO unfold lazily.
   //   - When wnf finishes WHNF on a UOP it ALSO recursively drives
   //     every active child (DP1_GRAD / nested ASSIGN / nested KERNEL
@@ -608,8 +628,8 @@ fn Term thvm_realize(Term expr) {
   //     Materialize is graph -> kernel compile, NEVER fires
   //     interactions.
   // wnf<->materialize fixpoint loop (same shape + guard as
-  // thvm_realize_many), run until a pass makes no progress.  Iteration 0's wnf drives every interaction --
-  // including the FULL chain-rule backward -- on the kernel-free tensor
+  // thvm_realize_many), run until a pass makes no progress.  Iteration 0's wnf drives every interaction;
+  // including the FULL chain-rule backward; on the kernel-free tensor
   // graph, so the complete forward+backward sink emerges before any
   // kernel exists (an activation shared by forward and a backward
   // adjoint stays a single hash-consed node, and grad never descends
@@ -622,7 +642,7 @@ fn Term thvm_realize(Term expr) {
   // cannot materialize until that prior assign has fired, which needs
   // its own materialize+wnf first.  One pass left the outer compute
   // stranded as a live UOP (the assign's dst never updated).  The
-  // fixpoint guard -- no new kernel emitted AND no interaction fired --
+  // fixpoint guard; no new kernel emitted AND no interaction fired;
   // bounds the loop and keeps a converged forward/backward graph at the
   // same two effective passes it always took.  It is the only bound: a
   // chain of writes that each wait for the one before (py's x[0] += 1
@@ -711,11 +731,9 @@ static Term *realize_roots_hoist(Term *src, u32 n, u32 *nt, int cross) {
 // shared forward kernels dedup across roots, then drive each child
 // through wnf to fire any side-effecting nodes (UOP_ASSIGN, etc.).
 //
-// Why this matters: TAdam used to emit a separate TRealize per param,
-// each one re-walking the gradient chain from scratch (8 realizes ->
-// ~5K kernel slots/step on LeNet).  With one bundled realize the
-// forward DAG materialize sees every per-param backward chain in the
-// same pass and emits each forward kernel once.  Tinygrad analogue:
+// Bundling parameter updates into one realize lets the forward DAG
+// materialize see every per-param backward chain in the same pass and
+// emit each shared forward kernel once.  Tinygrad analogue:
 // `loss.realize(*opt.schedule_step())` fires the whole step in one
 // scheduler pass.
 //
@@ -847,7 +865,7 @@ static Term realize_roots(Term const *roots, u32 n, u32 label) {
 
 fn Term thvm_realize_many(Term ctr_term) {
   HOT_REALIZE_CALLS++;
-  REALIZE_ERROR[0] = '\0';
+  realize_error_clear();
   (void)kernel_stale_fire_take();
   REALIZE_DEAD_DEVICE = -1;
   ctr_term = thvm_realize_low_space(ctr_term);

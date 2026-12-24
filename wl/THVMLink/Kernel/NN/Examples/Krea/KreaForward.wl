@@ -147,14 +147,14 @@ krTextFusion[context_, txtMask_, wf_, cfg_] := Module[{stxt, nl, td, fcfg, h, pr
 
 (* layerwise fusion block over a {stxt, L, td} tensor: run the fusion block per
    token row (seq = L).  thvm's attention is 2-D {S,F}; fold the stxt rows into
-   the batch by looping (stxt small) -- a faithful per-token attention over the L
+   the batch by looping (stxt small) - a faithful per-token attention over the L
    tapped-layer axis.  All dims (stxt/nl/td) are host integers (threaded in), so
    the per-row slice + reshape never queries a derived TTerm's shape. *)
 krFusionBlockBatched[h_, stxt_Integer, nl_Integer, td_Integer, wf_, p_, cfg_] := Module[{x, W, mlpW, heads, dh, eps, scale, xf, xn, q4, k4, v4, gate, fold, attn, m},
     (* TextFusionBlock applied to ALL stxt tokens at once: pre-norm gated attention
        over the nl (tapped-layer) axis + SwiGLU MLP, two residuals.  The attention is
        batched over the stxt tokens by FOLDING stxt into THeadAttention's head batch
-       axis (S=nl, H=stxt*heads) -- ONE batched attention, vs the old per-token
+       axis (S=nl, H=stxt*heads) - ONE batched attention, vs the old per-token
        loop+Join that lowered to ~512 pad-adds ({stxt,nl,td} each ~= 27 GB) AND hit a
        3-D-slice+matmul correctness bug (x[[t]] . w returns garbage in thvm).  No GQA
        here (txtKvHeads==txtHeads), no rope.  Fold validated cosine 1.0 vs a per-token
@@ -235,7 +235,7 @@ krRopeTable[pos_List, axesDims_List, theta_, dev_] := Module[{angRows, cosT, sin
     ];                                                       (* {S, head_dim} *)
     (* cos/sin ride the activation dtype (bf16 on GPU): a f32 rope table would
        upcast q/k at TRoPEInterleaved and cascade f32 through the whole DiT stream
-       -- doubling both the captured-intermediate footprint and matmul bandwidth. *)
+       - doubling both the captured-intermediate footprint and matmul bandwidth. *)
     With[{wdt = If[dev === "cpu", "f32", $tisActDtype]},
         cosT = TToDevice[TUOpCast[ArrayReshape[TTensorCreate[N[Cos[angRows]]], {Length[pos], 1, hd}], wdt], dev];
         sinT = TToDevice[TUOpCast[ArrayReshape[TTensorCreate[N[Sin[angRows]]], {Length[pos], 1, hd}], wdt], dev]
@@ -247,7 +247,7 @@ krRopeTable[pos_List, axesDims_List, theta_, dev_] := Module[{angRows, cosT, sin
    sigma -> sinusoid(tdim, cos-first, scaled 1e3) -> tmlp (Lin GELU Lin) -> t {1,F}.
    tvec = tproj (GELU Lin) over t -> {1, 6F}.  The sinusoid is built host-side
    (mmdit.py temb: half = tdim/2; freqs = exp(-log(1e4)*arange(half)/half);
-   args = (sigma*1e3)*freqs; concat[cos, sin]) -- the same cos-first convention
+   args = (sigma*1e3)*freqs; concat[cos, sin]) - the same cos-first convention
    as the NN-library TSinusoidalEmbedding (which scales the input by 1e3 too). *)
 
 krTimeEmbed[sigma_, wf_, cfg_, dev_] := Module[{tdim, sinus, t, tvec},
@@ -266,14 +266,14 @@ krTimeEmbed[sigma_, wf_, cfg_, dev_] := Module[{tdim, sinus, t, tvec},
 
 (* the DiT CORE: takes a PRECOMPUTED timestep embedding (t, tvec) so it is a
    pure velocity net over (img, t, tvec), the JIT-capturable unit.  No per-block
-   TRealize -- the whole 28-block graph stays lazy so the sampler can TJit-capture
+   TRealize - the whole 28-block graph stays lazy so the sampler can TJit-capture
    it ONCE and replay it (rebinding img/t/tvec) each step; that bounds the
    tensor-descriptor count to a single forward (the non-JIT loop re-dispatches the
    entire net every step, which both blows the descriptor pool and is slow). *)
 (* the FIXED precompute (independent of img/t/tvec): the text-fusion context, the
    per-axis RoPE table, and the additive key-padding mask.  krRopeTable / krAddMask
    do host->device builds (TTensorCreate), which MUST stay OUTSIDE the JIT-captured
-   velocity net -- a host op inside the capture makes TJit silently fall back to
+   velocity net - a host op inside the capture makes TJit silently fall back to
    re-running the whole forward every step (the descriptor blowup + the wait).
    Computed ONCE per generation; also avoids recomputing the text-fusion
    sub-transformer 8 times. *)
@@ -294,12 +294,12 @@ krTransformerPre[context_, stxt_, simg_, pos_, mask_, wf_, cfg_] := Module[{addM
 krTransformerBlocks[img_, ctx_, t_, tvec_, rope_, addMask_, stxt_, simg_, wf_, cfg_] := Module[{hidden, combined, real, i, out},
     hidden = krLinearBias[img, wf["first.weight"], wf["first.bias"]];   (* {Simg, F} *)
     combined = Join[ctx, hidden, 1];                                   (* {Stxt+Simg, F} *)
-    (* Default: realize each block -- the fp8 weights decode to a per-matmul bf16
+    (* Default: realize each block - the fp8 weights decode to a per-matmul bf16
        transient (bufferize_fp8_cast_feeds_matmul) freed at end-of-realize, so
        per-block TRealize bounds the DiT working set to ~one block instead of
        pinning the whole 28-block activation set at once.  Under the two-phase JIT
        (THVM_JIT_TWO_PHASE=1) the stack stays LAZY so the sampler's TJit captures
-       one whole-velNet schedule -- safe there because two-phase recording does not
+       one whole-velNet schedule - safe there because two-phase recording does not
        pin (recording peak == eager peak) and the finalize planner interval-packs
        the record onto capture-owned slots. *)
     real = If[Environment["THVM_JIT_TWO_PHASE"] === "1", Identity, TRealize];
@@ -307,7 +307,7 @@ krTransformerBlocks[img_, ctx_, t_, tvec_, rope_, addMask_, stxt_, simg_, wf_, c
     out = combined[[stxt + 1 ;; stxt + simg]];                         (* {Simg, F} *)
     (* realize the returned velocity: a TJit-captured closure must return REALIZED
        tensors (a lazy tail closing over the closure's arguments re-reads its
-       capture-time bindings on replay -- the lazy-return shape is broken by
+       capture-time bindings on replay - the lazy-return shape is broken by
        contract); one {Simg, ch*patch^2} realize is trivial for the eager path too. *)
     TRealize @ krLast[out, simg, t, wf, cfg]
 ]
@@ -337,7 +337,7 @@ krAddMask[mask_, s_, dev_] := If[ mask === None,
     With[{neg = -1.*^9},
         (* TToDevice the host-built mask onto the compute device (else it stays
            CPU-resident and term_device_in routes the whole masked-attention output
-           onto the CPU interpreter -- a 122s scalar walk); cast to the activation
+           onto the CPU interpreter - a 122s scalar walk); cast to the activation
            dtype so the additive mask does not upcast the attention scores.  -1e9
            is representable in bf16 (f32-width exponent) and still masks to -inf. *)
         TToDevice[TUOpCast[TTensorCreate[N @ Table[If[mask[[j]] == 1 || mask[[j]] == 1., 0., neg], {i, s}, {j, s}]], If[dev === "cpu", "f32", $tisActDtype]], dev]

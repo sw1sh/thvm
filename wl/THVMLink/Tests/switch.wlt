@@ -1,4 +1,4 @@
-(* switch.wlt -- TNum / TOp2 / TMatNum + a recursive countdown
+(* switch.wlt - TNum / TOp2 / TMatNum + a recursive countdown
    (REF + MAT + OP2) end to end. *)
 
 VerificationTest[
@@ -82,7 +82,7 @@ VerificationTest[
 ]
 
 (* Slightly more interesting: a single recursive accumulator that
-   sums n down to 0 -- 1+2+3+4+5 = 15. *)
+   sums n down to 0 - 1+2+3+4+5 = 15. *)
 
 VerificationTest[
     TInit[];

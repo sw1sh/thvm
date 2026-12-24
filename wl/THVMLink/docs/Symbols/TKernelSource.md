@@ -15,7 +15,7 @@ RelatedGuides: [THVMLink]
 
 <code>[TKernelSource]()[*kid*, "*backend*"]</code> gives the source code for the named backend, `"C"` or `"Metal"`.
 
-<!-- #| annotation: 26.10.19: The source is rendered from the kernel's lifted UOp DAG under its current KpSchedule plan, by the C renderer (which the CPU backend compiles with clang -O3 into a dylib on first dispatch) or the Metal Shading Language renderer. The default backend follows the DEV environment variable, C otherwise. An empty string means kernel_lift_to_uop declined (too many inputs, no scalar arena) and the kernel runs in the per-op interpreter. There is no CUDA renderer behind this function. TKernel[kid]["Source", backend], which the usage message documents, returns unevaluated (reported 26.10.19). -->
+<!-- #| annotation: 26.10.19: The source is rendered from the kernel's lifted UOp DAG under its current KpSchedule plan, by the C renderer (which the CPU backend compiles with clang -O3 into a dylib on first dispatch) or the Metal Shading Language renderer. The default backend follows the DEV environment variable, C otherwise. An empty string means the backend cannot render the kernel (Metal takes at most 30 inputs) and the kernel runs in the per-op interpreter. There is no CUDA renderer behind this function. TKernel[kid]["Source", backend], which the usage message documents, returns unevaluated (reported 26.10.19). -->
 
 ## Details & Options
 

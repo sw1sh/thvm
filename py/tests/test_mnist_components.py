@@ -12,7 +12,7 @@ far (stable across CPU + CUDA, all numerically correct):
     UNDER-FUSES vs tinygrad (does not fuse the elementwise relu/bn epilogue
     into the conv kernel).
   - max_pool2d 0/1: thvm realizes the windowed max-reduce with ZERO KERNELS
-    entries (a plain max(axis) emits 1) -- correct values, structurally odd.
+    entries (a plain max(axis) emits 1) - correct values, structurally odd.
   - local Metal in-house realize is a stub (dispatch_kernel not implemented);
     in-house thvm.Tensor runs on CPU-walker or CUDA, not local Metal.
 """

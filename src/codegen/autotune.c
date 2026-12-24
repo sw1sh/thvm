@@ -26,8 +26,9 @@
 // and reuse the wrong tuned tile), and a stored winner holds only opts
 // that pass tinygrad's split validation (split_targets, REDUCE membership,
 // no group inside another reduce).  An older entry can name an opt that
-// now bails on replay, so a version mismatch re-searches instead.
-#define KAUTOTUNE_CACHE_VERSION 5
+// now bails on replay, and one before 6 a CUDA tile whose bench ran one block
+// or failed to launch, so a version mismatch re-searches instead.
+#define KAUTOTUNE_CACHE_VERSION 6
 #define KAUTOTUNE_CACHE_PATH_CAP 1024
 // Cap on the per-kernel proposer candidate set.  The rich action space
 // (propose_rich_action_space, codegen/propose.c) ported from tinygrad's
@@ -531,7 +532,7 @@ static int kernel_apply_tune_candidate(KernelEntry *ke, KOpt opt) {
   return kernel_apply_opt(ke, global);
 }
 
-static void kernel_bench_fire(u32 kid);
+static int kernel_bench_fire(u32 kid);
 
 static int kautotune_seq_has_op(KOptSeq const *seq, u8 op) {
   for (u32 i = 0; seq != NULL && i < seq->n; i++) {
@@ -692,6 +693,35 @@ static double kautotune_decode_elem(void const *base, u32 dt, u64 idx) {
   }
 }
 
+// The bytes of the output prefix the gate reads, 0 for a dtype it does not decode.
+static u64 kautotune_scan_bytes(KernelEntry const *ke) {
+  switch (ke->output_dtype) {
+    case DT_FP32: case DT_FP64: case DT_BF16: case DT_FP16:
+    case DT_FP8E4M3: case DT_FP8E5M2: case DT_INT32: break;
+    default: return 0;
+  }
+  u64 scan = ke->output_numel < KAUTOTUNE_STAT_MAX_ELEMS ? ke->output_numel
+                                                         : (u64)KAUTOTUNE_STAT_MAX_ELEMS;
+  return dtype_storage_bytes(ke->output_dtype, scan);
+}
+
+// Fill that prefix of the scratch output with `byte`, so a variant that writes
+// only part of its output, or nothing, does not pass on the last one's values.
+static void kautotune_iso_mark_output(KernelEntry const *ke, u8 byte) {
+  u64 nbytes = kautotune_scan_bytes(ke);
+  if (!ISO.active || ISO.kid != (u32)(ke - KERNELS) || ISO.backend->buf_write == NULL
+      || nbytes == 0) {
+    return;
+  }
+  void *host = malloc((size_t)nbytes);
+  if (host == NULL) {
+    return;
+  }
+  memset(host, byte, (size_t)nbytes);
+  ISO.backend->buf_write(ISO.out_buf_id, host, nbytes);
+  free(host);
+}
+
 // Read the kernel's output buffer to host and reduce a {all_finite, sum_abs}
 // stat over the first min(numel, KAUTOTUNE_STAT_MAX_ELEMS) elements.  Returns
 // a stat with valid=0 (gate skipped) when the buffer can't be read or the
@@ -712,19 +742,9 @@ static KautotuneOutStat kautotune_output_stat(KernelEntry const *ke) {
   }
   u32 dt    = ke->output_dtype;
   u64 numel = ke->output_numel;
-  if (numel == 0) {
-    return st;
-  }
-  // Only decode the dtypes we understand; otherwise leave the gate off
-  // for this kid rather than guess at the byte layout.
-  switch (dt) {
-    case DT_FP32: case DT_FP64: case DT_BF16: case DT_FP16:
-    case DT_FP8E4M3: case DT_FP8E5M2: case DT_INT32: break;
-    default: return st;
-  }
   u64 scan = numel < KAUTOTUNE_STAT_MAX_ELEMS ? numel
                                               : (u64)KAUTOTUNE_STAT_MAX_ELEMS;
-  u64 nbytes = dtype_storage_bytes(dt, scan);
+  u64 nbytes = kautotune_scan_bytes(ke);
   if (nbytes == 0) {
     return st;
   }
@@ -827,7 +847,7 @@ fn u64 kernel_autotune_pruned(void) {
 
 static int kautotune_bench_seq(u32 kid, KernelEntry *ke, KOptSeq const *seq,
                                u32 n_runs, KautotuneOutStat const *baseline,
-                               u64 best_us, u64 *out_us) {
+                               u8 mark, u64 best_us, u64 *out_us) {
   static int seq_tr = -1;
   if (seq_tr < 0) seq_tr = (getenv("THVM_AUTOTUNE_TRACE") != NULL);
   char ops[48 * KAUTOTUNE_SEQ_MAX];
@@ -853,7 +873,15 @@ static int kautotune_bench_seq(u32 kid, KernelEntry *ke, KOptSeq const *seq,
     axes_reset_to_default(ke);
     return 0;
   }
-  kernel_bench_fire(kid);
+  kautotune_iso_mark_output(ke, mark);
+  if (!kernel_bench_fire(kid)) {
+    if (seq_tr) {
+      fprintf(stderr, "[seq] kid=%u%s DID-NOT-RUN\n", kid,
+              kautotune_seq_str(seq, ops, sizeof(ops)));
+    }
+    axes_reset_to_default(ke);
+    return 0;
+  }
   // Correctness gate: read this variant's output and reject it if it
   // diverged from the baseline (or went non-finite).  A rejected variant
   // returns 0 so the caller's `if (!kautotune_bench_seq(...)) continue;`
@@ -1105,9 +1133,21 @@ static void kautotune_iso_end(void) {
   memset(&ISO, 0, sizeof(ISO));
 }
 
-static void kernel_bench_fire(u32 kid) {
+static int kernel_bench_dispatch(Backend *b, KernelEntry *ke, u32 *in_buf_ids,
+                                 u32 out_buf_id) {
+  jit_capture_pause();
+  backend_dispatch_flush_all();
+  int rc = b->dispatch_kernel(ke, in_buf_ids, out_buf_id);
+  backend_dispatch_flush_all();
+  jit_capture_resume();
+  ITRS++;
+  return rc >= 0;
+}
+
+// Dispatch `kid` once and wait for it: 1 when it ran.
+static int kernel_bench_fire(u32 kid) {
   if (kid == 0 || kid >= KERNELS_NEXT) {
-    return;
+    return 0;
   }
   KernelEntry *ke = &KERNELS[kid];
   // Isolated bench: dispatch on the fresh scratch buffers, never touching
@@ -1115,15 +1155,9 @@ static void kernel_bench_fire(u32 kid) {
   if (ISO.active && ISO.kid == kid) {
     Backend *b = ISO.backend;
     if (b == NULL || b->dispatch_kernel == NULL) {
-      return;
+      return 0;
     }
-    jit_capture_pause();
-    backend_dispatch_flush_all();
-    b->dispatch_kernel(ke, ISO.in_buf_ids, ISO.out_buf_id);
-    backend_dispatch_flush_all();
-    jit_capture_resume();
-    ITRS++;
-    return;
+    return kernel_bench_dispatch(b, ke, ISO.in_buf_ids, ISO.out_buf_id);
   }
   u32 resolved_tids[ke->n_inputs ? ke->n_inputs : 1];
   for (u32 i = 0; i < ke->n_inputs; i++) {
@@ -1131,17 +1165,17 @@ static void kernel_bench_fire(u32 kid) {
     if (tid == 0 && ke->input_terms[i] != 0) {
       Term r = term_resolve(ke->input_terms[i]);
       if (term_tag(r) != TAG_TEN) {
-        return;
+        return 0;
       }
       tid = (u32)term_val(r);
     }
     if (tid == 0 || tid >= TENS_NEXT) {
-      return;
+      return 0;
     }
     resolved_tids[i] = tid;
   }
   if (ke->output_tid == 0 || ke->output_tid >= TENS_NEXT) {
-    return;
+    return 0;
   }
   u32 in_buf_ids[ke->n_inputs ? ke->n_inputs : 1];
   for (u32 i = 0; i < ke->n_inputs; i++) {
@@ -1150,27 +1184,24 @@ static void kernel_bench_fire(u32 kid) {
   u32 out_buf_id = TENS[ke->output_tid].buf_id;
   Backend *b = TENS[ke->output_tid].backend;
   if (b == NULL || b->dispatch_kernel == NULL) {
-    return;
+    return 0;
   }
-  jit_capture_pause();
-  backend_dispatch_flush_all();
-  b->dispatch_kernel(ke, in_buf_ids, out_buf_id);
-  backend_dispatch_flush_all();
-  jit_capture_resume();
-  ITRS++;
+  return kernel_bench_dispatch(b, ke, in_buf_ids, out_buf_id);
 }
 
 // Time `n_runs` back-to-back direct dispatches of `kid`; return min
-// wallclock in microseconds.  Min (not mean) filters one-shot OS jitter
-// (page faults, scheduler hiccups).
+// wallclock in microseconds, or KERNEL_DID_NOT_RUN.  Min (not mean) filters
+// one-shot OS jitter (page faults, scheduler hiccups).
 fn u64 kernel_bench_us(u32 kid, u32 n_runs, u64 early_stop) {
   if (n_runs == 0) {
     n_runs = 1;
   }
-  u64 best = (u64)-1;
+  u64 best = KERNEL_DID_NOT_RUN;
   for (u32 i = 0; i < n_runs; i++) {
     u64 t0 = cg_now_us();
-    kernel_bench_fire(kid);
+    if (!kernel_bench_fire(kid)) {
+      return KERNEL_DID_NOT_RUN;
+    }
     u64 dt = cg_now_us() - t0;
     if (dt < best) {
       best = dt;
@@ -1189,7 +1220,8 @@ fn u64 kernel_bench_us(u32 kid, u32 n_runs, u64 early_stop) {
 // Inspect-only sibling of kernel_autotune: bench the no-opt
 // baseline + each proposer candidate, write the per-variant
 // (op, axis, arg, us) tuple into out[].  Slot 0 is the baseline
-// (op = KOP_NONE).  Returns the number of slots written
+// (op = KOP_NONE); a candidate that does not apply or run is KOP_NONE at 0 us.
+// Returns the number of slots written
 // (1 baseline + n_cand).  Restores axes to baseline at exit so
 // the user can pick what to apply via TKernelApplyOpt.
 fn u32 kernel_bench_variants(u32 kid, KOpt *out_opts, u64 *out_us, u32 cap) {
@@ -1216,14 +1248,9 @@ fn u32 kernel_bench_variants(u32 kid, KOpt *out_opts, u64 *out_us, u32 cap) {
   // Each candidate.
   for (u32 i = 0; i + 1 < n_out; i++) {
     axes_reset_to_default(ke);
-    if (!kernel_apply_tune_candidate(ke, cands[i])) {
-      out_opts[i + 1] = (KOpt){ KOP_NONE, 0, 0 };
-      out_us  [i + 1] = 0;
-      continue;
-    }
-    kernel_bench_fire(kid);
-    out_opts[i + 1] = cands[i];
-    out_us  [i + 1] = kernel_bench_us(kid, n_runs, 0);
+    int ran = kernel_apply_tune_candidate(ke, cands[i]) && kernel_bench_fire(kid);
+    out_opts[i + 1] = ran ? cands[i] : (KOpt){ KOP_NONE, 0, 0 };
+    out_us  [i + 1] = ran ? kernel_bench_us(kid, n_runs, 0) : 0;
   }
 
   // Leave at baseline.
@@ -1397,18 +1424,38 @@ static int kautotune_bench_and_store(u32 kid, KernelEntry *ke,
   // a different, slow tile), so we copy + restore both fields directly.
   KpSchedule heuristic_sched = *ke->schedule;
   Term       heuristic_store_root = ke->cached_lift.store_root;
-  u64 heuristic_us = (kernel_bench_fire(kid), kernel_bench_us(kid, n_runs, 0));
+  u64 heuristic_us = kernel_bench_fire(kid) ? kernel_bench_us(kid, n_runs, 0)
+                                            : KERNEL_DID_NOT_RUN;
 
   // Baseline (no opts).  Warm the JIT so the first variant doesn't
   // pay the compile cost alone -- compile each before timing the
   // bench loop, so the measurements compare hot kernels.
   axes_reset_to_default(ke);
-  kernel_bench_fire(kid);
   // Baseline output stat: the reference the correctness gate compares
   // every candidate against.  Read AFTER the no-opt fire so it reflects
-  // the default (assumed-correct) kernel's result.
+  // the default (assumed-correct) kernel's result.  Unwritten elements read
+  // as NaN, or as a finite pattern when the baseline itself leaves some (a
+  // windowed store): then a candidate has to leave the same ones.
+  u8 mark = 0xFF;
+  kautotune_iso_mark_output(ke, mark);
+  int base_ran = kernel_bench_fire(kid);
   KautotuneOutStat baseline_stat = kautotune_output_stat(ke);
-  u64 best_us = kernel_bench_us(kid, n_runs, 0);
+  if (base_ran && baseline_stat.valid && !baseline_stat.all_finite) {
+    mark = 0x3F;
+    kautotune_iso_mark_output(ke, mark);
+    base_ran      = kernel_bench_fire(kid);
+    baseline_stat = kautotune_output_stat(ke);
+  }
+  u64 best_us = base_ran ? kernel_bench_us(kid, n_runs, 0) : KERNEL_DID_NOT_RUN;
+  // Nothing to compare with: leave the kernel as it came, and the dispatch
+  // that asked for the search reports the failure.
+  if (heuristic_us == KERNEL_DID_NOT_RUN || best_us == KERNEL_DID_NOT_RUN) {
+    *ke->schedule = heuristic_sched;
+    ke->cached_lift.store_root = heuristic_store_root;
+    kautotune_iso_end();
+    cg_profile_restore(kid, prof_snap);
+    return 0;
+  }
   KOptSeq best_seq = {0};
   u64 search_start = cg_now_us();
   u64 search_budget_us = kautotune_search_budget_us();
@@ -1439,7 +1486,7 @@ static int kautotune_bench_and_store(u32 kid, KernelEntry *ke,
     seen[n_seen++] = seq;
     u64 us = 0;
     int ok = kautotune_bench_seq(kid, ke, &seq, n_runs, &baseline_stat,
-                                 best_us, &us);
+                                 mark, best_us, &us);
     if (cand_tr) {
       fprintf(stderr,
               "[cand] kid=%u op=%u axis=%u arg=%u -> %s us=%llu (base=%llu)\n",
@@ -1475,7 +1522,8 @@ static int kautotune_bench_and_store(u32 kid, KernelEntry *ke,
           seen[n_seen++] = seq;
         }
         u64 us = 0;
-        if (!kautotune_bench_seq(kid, ke, &seq, n_runs, &baseline_stat, best_us, &us)) {
+        if (!kautotune_bench_seq(kid, ke, &seq, n_runs, &baseline_stat, mark,
+                                 best_us, &us)) {
           continue;
         }
         if (us < best_us) {

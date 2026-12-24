@@ -1,23 +1,25 @@
 # Benchmarks
 
-thvm against tinygrad, PyTorch and MLX, and the ATP engine against Vampire, Twee and its own inner loops. The NN Python scripts take tinygrad from
-the sibling checkout `../tinygrad` (put it on `PYTHONPATH`, or set `TINYGRAD`
-where a script reads it); the thvm ones need `make py` and `PYTHONPATH=py`.
+thvm against tinygrad, PyTorch and MLX, and the automated theorem proving (ATP)
+engine against Vampire, Twee and its own inner loops. The neural network (NN)
+Python scripts take tinygrad from the sibling checkout `../tinygrad` (put it on
+`PYTHONPATH`, or set `TINYGRAD` where a script reads it); the thvm ones need
+`make py` and `PYTHONPATH=py`.
 
 | Benchmark | What it times |
 | --- | --- |
 | [bench_train.py](bench_train.py) | thvm's warm train step of the simple 2-conv net and beautiful_mnist (`MODEL`, `BS`, `NITER`, `DEV`): warm min and mean, loss, peak device bytes. The milestone check. |
 | [bench_tinygrad_beautiful_mnist.py](bench_tinygrad_beautiful_mnist.py) | tinygrad's beautiful_mnist step on a fixed batch, with its warmup, capture and replay counters, for the same table. |
-| `bench_tinygrad.py`, `bench_torch.py`, `bench_mlx.py` | The BS=512 beautiful_mnist step (tinygrad's `examples/beautiful_mnist.py` net, Adam, sparse cross-entropy, real MNIST) per framework: WARMUP=5, then STEPS=20 timed, each on its JIT or compile path. |
-| [mlp_bench/](mlp_bench/README.md) | The warm (JIT-replayed) train step of a real-size MLP on CPU: thvm, tinygrad and PyTorch. |
+| `bench_tinygrad.py`, `bench_torch.py`, `bench_mlx.py` | The batch-size (`BS=512`) beautiful_mnist step (tinygrad's `examples/beautiful_mnist.py` net, Adam, sparse cross-entropy, real Modified National Institute of Standards and Technology (MNIST) digits) per framework: WARMUP=5, then STEPS=20 timed, each on its just-in-time (JIT) or compile path. |
+| [mlp_bench/](mlp_bench/README.md) | The warm (JIT-replayed) train step of a real-size multilayer perceptron (MLP) on central processing unit (CPU): thvm, tinygrad and PyTorch. |
 | [gpt2/](gpt2/README.md) | tinygrad's `examples/gpt2.py` on thvm's Python package, only the imports swapped. |
 | [mnist-step/](mnist-step/README.md), [mnist-train/](mnist-train/README.md), [netmodel-mnist/](netmodel-mnist/README.md) | MNIST steps and training from the Wolfram side (`NetTrain`, LeNet, beautiful_mnist) beside tinygrad. |
-| [xbackend_bench.c](xbackend_bench.c) | Raw kernel dispatch on CPU, Metal and CUDA (`make bin/xbackend_bench`). |
+| [xbackend_bench.c](xbackend_bench.c) | Raw kernel dispatch on CPU, Metal and Compute Unified Device Architecture (CUDA) (`make bin/xbackend_bench`). |
 | [dsv2_decode_bench.c](dsv2_decode_bench.c) | The DeepSeek-V2-Lite BS=1 decode step (`make bin/dsv2_decode_bench`); its weight pack comes from `tools/dsv2/dsv2_pack_weights.py`. |
 | [CASC against Vampire](casc/README.md) | FindProof against Vampire 5.1.2 and 5.0.1 on 9,824 competition problems. One core per solver, 15 seconds per input, two checks per FindProof refutation. |
-| [TPTP sample](#tptp-sample-against-vampire) | In-process ATP portfolio and Vampire on the same 300 problems, followed by a separate proof check. |
+| [TPTP sample](#tptp-sample-against-vampire) | In-process ATP portfolio and Vampire on the same 300 Thousands of Problems for Theorem Provers (TPTP) problems, followed by a separate proof check. |
 | [bench_twee.c](bench_twee.c) | ATP: the prover against Twee on `tests/atp/data/*.pr` at the same step budget (`make bench-twee`, needs `twee`), into `build/bench-twee.csv`. |
-| [bench_flatcore.c](bench_flatcore.c) | ATP: a flatterm match, normalize and KBO core against the IC inner loop on a harvested Sheffer rule set (`make bin/bench_flatcore`). |
+| [bench_flatcore.c](bench_flatcore.c) | ATP: a flatterm match, normalize and Knuth-Bendix ordering (KBO) core against the Interaction Calculus (IC) inner loop on a harvested Sheffer rule set (`make bin/bench_flatcore`). |
 | [bench_wmfpa.c](bench_wmfpa.c) | ATP: the Waldmeister flatterm normalization port (`src/wmfpa/`) against the IC normalize, at several rule-set sizes (`make bin/bench_wmfpa`). |
 
 ## Run

@@ -22,7 +22,7 @@ RelatedTutorials: ["[Learned Guidance: a GNN for Critical-Pair Selection](GnnGui
 
 ## Details & Options
 
-- The result has the keys `"Graphs"` (one [TAtpCpGraph]() Association for each lemma), `"Labels"` (`1` for a lemma of the proof and `0` for a derived rule the proof does not use), `"NPos"`, `"NNeg"` and `"NProofs"`.
+- The result has the keys `"Graphs"` (one [TAtpCpGraph]() [Association]() for each lemma), `"Labels"` (`1` for a lemma of the proof and `0` for a derived rule the proof does not use), `"NPos"`, `"NNeg"` and `"NProofs"`.
 - The lemmas of a proof are its critical-pair and substitution lemmas. The other lemmas are the rules of the completion, without those that equal a lemma of the proof up to a renaming of variables and an exchange of sides.
 - *proof* can be a list of [ProofObject]() expressions, and *lemmas* the `"Lemmas"` spec of [TFindProof]().
 - Only the conjectures that are proved contribute graphs.

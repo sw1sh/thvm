@@ -15,6 +15,7 @@
 #define KPROFILE_CAP   65536
 typedef struct {
   KDispatchKind kind;          // last route taken for this kid
+  u32           timed;         // 1 once min_us holds a time
   u64           dispatch_count; // total fires
   u64           total_us;       // cumulative wall time
   // True GPU execution time, summed across fires.  Only populated on
@@ -878,6 +879,22 @@ int cg_profile_kernel_enabled(void) {
   return enabled;
 }
 
+// Holds one time of `kid` against its floor (codegen/roofline.c), for the dump.
+static void cg_profile_record_floor(u32 kid, u64 us) {
+  if (!cg_profile_kernel_enabled()) {
+    return;
+  }
+  KProfileSlot *s = &K_PROFILE[kid];
+  double floor = cg_kernel_floor_us(&KERNELS[kid], NULL);
+  double ratio = floor / ((double)us + 1.0);
+  s->worst = ratio > s->worst ? ratio : s->worst;
+  if (!s->timed || us < s->min_us) {
+    s->timed    = 1;
+    s->min_us   = us;
+    s->floor_us = floor;
+  }
+}
+
 void cg_profile_record(u32 kid, KDispatchKind kind, u64 elapsed_us) {
   if (kid == 0 || kid >= KPROFILE_CAP) return;
   cg_profile_arm_atexit_once();
@@ -885,14 +902,10 @@ void cg_profile_record(u32 kid, KDispatchKind kind, u64 elapsed_us) {
   s->kind            = kind;
   s->dispatch_count += 1;
   s->total_us       += elapsed_us;
-  if (cg_profile_kernel_enabled()) {
-    double floor = cg_kernel_floor_us(&KERNELS[kid], NULL);
-    double ratio = floor / ((double)elapsed_us + 1.0);
-    s->worst = ratio > s->worst ? ratio : s->worst;
-    if (s->dispatch_count == 1 || elapsed_us < s->min_us) {
-      s->min_us   = elapsed_us;
-      s->floor_us = floor;
-    }
+  // A CUDA launch returns before the kernel runs: only its GPU time
+  // (cg_profile_record_gpu) has a floor.
+  if (kind != KDISPATCH_CUDA_JIT) {
+    cg_profile_record_floor(kid, elapsed_us);
   }
 }
 
@@ -940,10 +953,7 @@ void cg_profile_record_gpu(u32 kid, u64 gpu_us) {
   KProfileSlot *s = &K_PROFILE[kid];
   s->gpu_us      += gpu_us;
   s->gpu_samples += 1;
-  if (cg_profile_kernel_enabled()) {
-    double ratio = cg_kernel_floor_us(&KERNELS[kid], NULL) / ((double)gpu_us + 1.0);
-    s->worst = ratio > s->worst ? ratio : s->worst;
-  }
+  cg_profile_record_floor(kid, gpu_us);
 }
 
 fn u64 cg_kernel_gpu_us(u32 kid) {

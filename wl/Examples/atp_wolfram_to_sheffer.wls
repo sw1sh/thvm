@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* atp_wolfram_to_sheffer.wls -- attempt to prove each of Sheffer's
+(* atp_wolfram_to_sheffer.wls - attempt to prove each of Sheffer's
    three axioms from Wolfram's 2000 single-equation axiomatisation
    of Boolean algebra, using TATP[].
 
@@ -27,7 +27,7 @@ debugPrint[args___] := WriteString["stdout",
 ];
 
 (* --- Retrieve and reshape the axioms ------------------------------ *)
-(* AxiomaticTheory[name] returns the axioms List directly -- no
+(* AxiomaticTheory[name] returns the axioms List directly - no
    ["Axioms"] indexing.  WolframAxioms is a 1-element list (one
    ForAll); ShefferAxioms is a 3-element list. *)
 

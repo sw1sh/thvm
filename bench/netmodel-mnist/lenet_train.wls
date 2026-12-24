@@ -3,7 +3,7 @@
    via the THVMLink tensor surface, and compare to the pretrained
    NetModel["LeNet Trained on MNIST Data"].
 
-   NetModel["LeNet"] returns the (uninitialised) architecture -- on a WL
+   NetModel["LeNet"] returns the uninitialised architecture. On a WL
    older than the model's version its weights come back Automatic, so
    NetExtract is empty and TFromNet has nothing to lift.  NetInitialize
    gives concrete random weights (= "from scratch") on the SAME net, no

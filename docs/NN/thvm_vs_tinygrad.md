@@ -8,8 +8,8 @@
 > - **BEAM is NOT missing.** `src/codegen/autotune.c` (855 lines) is a real
 >   propose -> bench -> cache -> pick-winner search, wired in the fire path
 >   (`uop_kernel.c:255`) and WL-exposed. It was *blocked on the py/JIT path* by a flag
->   bug (hand_opts set the shared `autotuned` flag, suppressing autotune) -- **fixed**
->   (`3c134358`) -- and the candidate **proposer** (`propose.c`) was narrow -- **expanded
+>   bug (hand_opts set the shared `autotuned` flag, suppressing autotune) - **fixed**
+>   (`3c134358`) - and the candidate **proposer** (`propose.c`) was narrow - **expanded
 >   for Metal** (`e5c51194`). With both, `BEAM=2` on Metal beautiful_mnist is **2.07 ms**
 >   (vs 3.57 ms heuristic-only). The remaining proposer gap (full action space, CUDA
 >   re-eval) is medium, not a from-scratch build.
@@ -33,15 +33,15 @@
 ## 1. Executive summary
 
 `thvm` is a faithful C port of tinygrad's UOP-DAG-to-kernel compiler: it reproduces the same pipeline shape (UOP DAG -> realize-seed classify -> consumer-driven rangeify -> materialize -> render -> backend dispatch), the same consumer-divergence fusion model, a near-line-by-line port of tinygrad's hand-coded optimization heuristic (`hand_coded_optimizations` -> `src/codegen/hand_opts.c`), AND a real BEAM autotuner (`src/codegen/autotune.c`). The two diverge in three places that matter. **(1) Realize-seeding:** tinygrad seeds *only* structural boundaries (`COPY`/`CONTIGUOUS`/`STORE`, `indexing.py:28-35`) and derives every other realize from the rangeify walk; thvm seeds `ROOT`, `REDUCE` outputs and a few correctness realizes (`ru_seed_boundary_holds`, section 3.1) and derives the rest the same way. thvm used to default to an over-seeding classifier (`ROOT + MULTI + REDUCE + MATMUL + FANIN_CAP`) with this structural seed as an opt-in **faithful** mode; the measurements below compare the two. **(2) Optimization search:** both pair the hand-coded heuristic with a BEAM autotuner, but thvm's candidate **proposer** (`propose.c`) is narrower than tinygrad's ~200-action `search.py` (and was only recently unblocked on the py/JIT path); thvm also has no second-phase warp-shuffle THREAD reduce. **(3) Symbolic depth:** thvm's index simplifier (`src/uop/index_simplify.c`) ports a *subset* of tinygrad's `symbolic.py`; the unported rules (boolean-OR validity merge, full ShapeTracker view-cancellation, arange-collapse) are where its movement/validity handling stays conservative. The measured tradeoff is the report's headline (warm Metal, BS=8): **thvm over-seeding 3.57 ms / 328 kernels / 31 MB**, **thvm over-seeding + `BEAM=2` 2.07 ms**, **thvm faithful 4.72 ms / 226 kernels / 14.8 MB**, **tinygrad 6.03 ms / 120 kernels / ~1-3 MB**. Over-seeding wins wall-time (over-realization + a thvm-specific occupancy floor maximize per-kernel parallelism; BEAM closes most of the rest); tinygrad wins fusion and memory (heavier fusion + symbolic merge + structural seed). Faithful seeding closes most of the memory gap (31 -> 14.8 MB). On Metal it costs ~1.3x
-wall; on CPU it costs 32x (238 ms vs over-seeding's 7.36 ms) -- see below. **A 2026-06-01
+wall; on CPU it costs 32x (238 ms vs over-seeding's 7.36 ms) - see below. **A 2026-06-01
 audit corrects the kernel-count story:** the honest eager-schedule counts are faithful
 **113**, over-seeding **164**, tinygrad **104** (the 328/226/120 figures were JIT-harness
 counts, ~2x inflated by capture-vs-eager duplication). So faithful is within 9% of
-tinygrad on kernels and the forward fuses MORE -- **fusion parity is essentially met**,
+tinygrad on kernels and the forward fuses MORE - **fusion parity is essentially met**,
 and the boolean-OR-of-valids merge is NOT a kernel-count lever (thvm's per-axis
 divergence realize fuses at least as much as tinygrad's all-or-nothing one). The genuine residual is **codegen quality**: faithful's fused convs miss thvm's
 Accelerate-BLAS matmul path and render unvectorized, so faithful CPU wall is 16x
-tinygrad's -- the real "faithful incl. performance" lever.
+tinygrad's - the real "faithful incl. performance" lever.
 
 ---
 
@@ -52,9 +52,9 @@ Both compilers lower a tensor program to device kernels through structurally ide
 ### thvm stages
 
 1. **UOP DAG construction** (`src/uop/*.c`) - immutable, heap-consed (`TAG_UOP`) so identical subtrees dedup. Opcodes: data (`UOP_LOAD`/`STORE`/`CONST`/`CAST`/`BITCAST`), compute (`ADD`/`MUL`/`NEG`/`DIV`/`REDUCE`), movement (`RESHAPE`/`PERMUTE`/`EXPAND`/`PAD`/`SHRINK`/`FLIP`), special (`RANGE`/`BUFFER`/`OPT`). The UOp constructors constant-fold and apply algebraic identities as they build.
-2. **Bufferize classify / realize-seed** (`src/schedule/bufferize_classify.c`) - marks boundary nodes that must materialize, builds `BUFFERIZE_NODES[]` (per-node UOpInfo: opcode, consumer count, reasons bitmask, realized flag) and `CMAP_LL[]` (linked-list consumer map). This is the seed-mode decision point.
-3. **Rangeify unified** (`src/schedule/rangeify_unified.c`) - the port of `run_rangeify`. Kahn-order reverse-topo walk (`rangeify_unified.c:591-647`) assigning `RU_RANGE_MAP` (per-node in/out range tuples), `RU_REALIZE_MAP` (full/partial realize flags), `RU_ENDING_RANGES` (axes closed by downstream EXPANDs), `RU_REDUCE_RANGES` (injected reduce axes). Emits `UOP_BUFFERIZE` + INDEX at boundaries.
-4. **Materialize** (`src/schedule/materialize.c` + `kernel_lift.c`) - one `KernelEntry` per boundary; `visit()` inlines non-realized upstream UOPs or binds cross-realize buffers; `kernel_lift_to_uop` packages a standalone `UOP_STORE` (`kernel_lift.c:52-88`); cross-realize dedup via `MATERIALIZED_LOC_CACHE`; strand-realize gate for conv-backward fusion.
+2. **Bufferize classify / realize-seed** (`src/schedule/bufferize_classify.c`) - marks boundary nodes that must materialize, builds `BUFFERIZE_NODES[]` (per-node UOpInfo: opcode, consumer count, and the reasons that seed it) and `CMAP_LL[]` (linked-list consumer map). This is the seed-mode decision point.
+3. **Rangeify unified** (`src/schedule/rangeify_unified.c`) - the port of `run_rangeify`. Kahn-order reverse-topo walk assigning `RU_RANGE_MAP` (per-node in/out range tuples), `RU_REALIZE_MAP` (realize flags), `RU_ENDING_RANGES` (axes closed by downstream EXPANDs). `ru_keeps_buffer` decides which realized nodes keep their buffer: those become `UOP_BUFFERIZE`, read through INDEX; every other node is computed in its consumers' kernels, its ranges replaced by each consumer's indices (`ru_read_node`, tinygrad's `substitute`).
+4. **Materialize** (`src/schedule/materialize.c`) - one `KernelEntry` per boundary, whose inputs are the tensors its `UOP_STORE` root reads, numbered at their first read (`kernel_bind_inputs`, tinygrad's `split_store`); cross-realize dedup via `MATERIALIZED_LOC_CACHE`.
 5. **Render** (`src/codegen/render_uop.c` + `hand_opts.c` + `render_metal.c`) - hand-opts mutate the axis schedule, then a shared bottom-up walk emits MSL / CUDA C / C99.
 6. **Backend dispatch + JIT** (`src/backend/{cpu,cuda,metal}/*.c`, `src/jit/capture.c`) - record/replay with buffer pinning and cross-realize span dedup.
 
@@ -76,7 +76,7 @@ Both compilers lower a tensor program to device kernels through structurally ide
 | `pm_generate_realize_map` (structural seed) | `bufferize_classify.c` (default: heuristic seed) / `ru_seed_boundary_holds` faithful (`rangeify_unified.c:163`) | **Simplified by default; faithful matches structural seed** |
 | `run_rangeify` reverse-topo walk | `rangeify_unified.c:733-999` | Faithful walk; conservative on movement/validity merge |
 | `pm_apply_rangeify` rewrite | `rangeify_unified.c:1001+` (BUFFERIZE/INDEX emit) | Faithful |
-| `get_kernel_graph` / `pm_remove_bufferize` / `split_kernels` | `materialize.c` + `kernel_lift.c` | Faithful intent; thvm uses explicit strand checks where tinygrad uses symbolic coverage proofs |
+| `get_kernel_graph` / `pm_remove_bufferize` / `split_kernels` | `materialize.c` | Faithful intent; the substitution is tinygrad's, the choice of what to remove is thvm's (3.5) |
 | `hand_coded_optimizations` | `hand_opts.c` | Near line-by-line port; 3 sections skipped |
 | BEAM `search.py` | `codegen/autotune.c` | **Engine present + wired** (`BEAM>0`/`AUTOTUNE=1`); proposer (`propose.c`) narrower than search.py's ~200 actions |
 | Expander / devectorizer (`late/*.py`) | none: `render_uop.c` applies UPCAST / UNROLL at source emission | **Not ported.** A port of the pre-365f87a8a design never rendered a production kernel and was deleted ([tinygrad_late_passes.md](tinygrad_late_passes.md)) |
@@ -94,7 +94,7 @@ Both compilers lower a tensor program to device kernels through structurally ide
 This section explains the realize-seeding model. **Note (2026-06-01 audit):** the
 honest eager-schedule kernel counts are thvm faithful **113**, default **164**, tinygrad
 **104** (CPU, BS=8, full step; `kernel_count()` delta on a clean realize). Faithful is
-within 9% of tinygrad -- fusion parity is essentially met. The 328/226/120 figures used
+within 9% of tinygrad - fusion parity is essentially met. The 328/226/120 figures used
 below were the JIT-harness counts (~2x inflated by capture-vs-eager duplication, a JIT
 dispatch-redundancy artifact, not a fusion gap). See section 4 / the plan's
 audit-correction entry. The figures are kept inline where they were the basis of a
@@ -104,23 +104,23 @@ historical measurement; treat the eager counts as ground truth.
 
 | Aspect | tinygrad | thvm |
 |---|---|---|
-| Structural seed | `COPY`, `CONTIGUOUS`, `STORE` only (`indexing.py:29`) | `ROOT`, `REDUCE` outputs and the correctness realizes (maxpool input / mask, indexed-op storage, scatter) |
-| Derivation | divergence walk derives all multi-consumer/reduce boundaries | divergence + ending-ranges walk derives the rest |
+| Structural seed | `COPY`, `CONTIGUOUS`, `STORE` only (`indexing.py:29`) | `ROOT`, the contraction of a matmul or a convolution (its data gradient's only on the CPU), the first half of a split reduce and the correctness realizes (maxpool input / mask, indexed-op storage, scatter) |
+| Derivation | divergence walk derives all multi-consumer/reduce boundaries | the same walk, one root at a time: a value another root reads counts as diverging (`xpass_read_elsewhere`) |
 | `ALWAYS_CONTIGUOUS` never-realize set | `CONTIGUOUS, AFTER, COPY, BUFFER, CONST, BIND, DEVICE, MSELECT, MSTACK, PARAM` (`indexing.py:10-11`) | no `BIND`; const/buffer handled ad hoc |
 | Kernels (eager, beautiful_mnist) | 104 | 113 |
 | Peak memory | ~1-3 MB | 14.8 MB |
 
-The key code is `ru_seed_boundary_holds` (`rangeify_unified.c`): it holds only for `ROOT`, `REDUCE` outputs and the correctness realizes; the rest is derived by the walk. This seed closes the kernel-count gap to within 9% of tinygrad (113 vs 104) and the forward pass fuses MORE than tinygrad (13 vs 16). So fusion granularity is NOT the residual gap (the older "fuse REDUCEs is the codegen gap" reading is superseded by the 2026-06-01 audit). The residual that matters is **codegen quality on the fused kernels**: faithful's CPU wall is 238 ms vs tinygrad's 15 ms (vs thvm default's 7.36 ms) because the fused convs miss thvm's Accelerate-BLAS matmul path and render as unvectorized C loops, where tinygrad's CLANG codegen applies UPCAST/UNROLL. That is the real "faithful incl. performance" lever (M1/M4 proposer + hand_opts coverage for fused kernels), not more fusion.
+The key code is `ru_seed_boundary_holds` (`rangeify_unified.c`), which names the seeds that count; the walk derives the rest. `py/tests/test_schedule_parity.py` compares the kernel counts and values of 29 graphs with tinygrad's: they are equal except for the four in its `KNOWN` table, each with the stored value that makes the difference.
 
 ### 3.2 Movement ops & ShapeTracker
 
 - **tinygrad** (`indexing.py:129-145`, `apply_movement_op`): swizzles *ranges* symbolically post-hoc; movement ops never force realization. Consecutive RESHAPE/SHRINK/PERMUTE views are symbolically simplified/merged (graph_rewrite + `pm_simplify_valid`) *before* divmod-decompose, so a split+resplit cancels back to the source iterator.
-- **thvm** (`run_rangeify_unified`): an EXPAND whose consumers diverge stays a shared VIEW, recomputed per consumer rather than materialized; SHRINK / RESHAPE / PERMUTE / FLIP realize on divergence, as tinygrad's do. This reproduces tinygrad's *intent* (no 1.3 GB broadcast materialization) via different mechanics. The shared EXPAND takes consumer 0's ranges, except on an axis it passes through where that range is compound (a PAD's valid, a SHRINK offset): there it takes a fresh range, which each consumer's splice rebinds to its own (`ru_expand_shared_rngs`), the reads tinygrad's realize then `remove_bufferize` substitution give (`schedule/rangeify.py:50-91`). But thvm's `ru_compose_view_chain` (`rangeify_unified.c:1255-1337`) decomposes each `prior_views` step independently; it lacks tinygrad's cross-step symbolic merge, so split+resplit chains (unfold + col2im in conv-backward) don't cancel. Conv-backward fusion routes RESHAPE through `apply_movement_op_reshape_composed` (a placeholder round-trip, `indexing.c`) as a hand-built partial substitute that lets IDIV/IMOD recombine instead of leaking independent decode axes into the cross-product.
+- **thvm** (`run_rangeify_unified`): SHRINK / RESHAPE / PERMUTE / FLIP realize on divergence, as tinygrad's do, and `ru_keeps_buffer` drops the buffer again where the value is cheap. An EXPAND whose consumers diverge stays a view with fresh ranges, which each consumer replaces by its own, and its source realizes if an axis it has diverges (`ru_expand_diverge`): tinygrad has no EXPAND here, its consumers read the source at index 0 of a broadcast axis (`indexing.py:62-67`). But thvm's `ru_compose_view_chain` (`rangeify_unified.c:1255-1337`) decomposes each `prior_views` step independently; it lacks tinygrad's cross-step symbolic merge, so split+resplit chains (unfold + col2im in conv-backward) don't cancel. Conv-backward fusion routes RESHAPE through `apply_movement_op_reshape_composed` (a placeholder round-trip, `indexing.c`) as a hand-built partial substitute that lets IDIV/IMOD recombine instead of leaking independent decode axes into the cross-product.
 
 ### 3.3 Reduce grouping & multi-reduce
 
 - **tinygrad**: reduces are always realized or surface via divergence; *no explicit multi-reduce fusion* - chained reduces (softmax EXP -> SUM -> DIV) fuse implicitly because single-consumer inputs inline into the reduce kernel.
-- **thvm**: `REDUCE` seeded as `BUFFERIZE_REASON_REDUCE`. Named rule `bufferize_reduce_consumer_rule_drop_multi` (`bufferize_classify.c:728-822`) unmarks MULTI from reduces feeding a single chain (enables softmax fusion). A reduce whose absorbing boundary is another REDUCE fuses into it (softmax sum into attn@V; the conv-input-grad pair into one kernel), matching tinygrad.
+- **thvm**: the same, except for the seeds of 3.1: the contraction of a matmul or a convolution keeps its own kernel, which BLAS and the GPU tile kernels run faster than a loop fused with its bias. A convolution's data gradient keeps one only on the CPU, where BLAS outweighs the buffer that holds every window's gradient.
 
 ### 3.4 Ending ranges (EXPAND-triggered realization)
 
@@ -129,13 +129,13 @@ The key code is `ru_seed_boundary_holds` (`rangeify_unified.c`): it holds only f
 
 ### 3.5 Recompute-vs-materialize decision
 
-- **tinygrad**: implicit in the walk; `pm_remove_bufferize` later inlines buffers whose recompute cost is acceptable, relying on symbolic coverage proofs.
-- **thvm**: an explicit strand check - `bufferize_value_would_strand` (`materialize.c`) detects a RANGE axis that would be left unbound (a reduce loop iterating 0 or wrong times) and forces a boundary. The conv-backward strand cap (`RU_STRAND_REALIZE_MAX_NUMEL`, ~4M elem / ~16 MB f32) lets large unfold products fuse as views while still catching genuinely stranded axes. These are correct but more conservative than tinygrad's symbolic proof, so they gate some legal fusions.
+- **tinygrad**: the walk realizes, then `remove_bufferize` (`schedule/rangeify.py:50-102`) substitutes a buffer's value into its reader where recomputing is cheap enough: at most 3 buffers read, no reduce that reads a buffer.
+- **thvm**: the same two gates (`ru_keeps_buffer`), and three buffers of its own that stay: a seed (3.1), a source `ru_limit_bufs` stored, and a computed operand of a matmul or a convolution (`rb_is_contraction`), which the BLAS and GPU tile paths read. The substitution is exact either way (`ru_read_node`), and a kernel that would read a range none of its loops runs is a fatal error (`ru_check_store_ranges`).
 
 ### 3.6 Multi-consumer validity union
 
-- **tinygrad** (`indexing.py:211-213`): merges per-axis validity masks as a boolean OR (`minimum_valid`) so divergent consumers with different boundary guards still fuse.
-- **thvm** (`rangeify_unified.c:838-862`): when axes don't all agree it falls back to `consumer[0]`'s ranges - no boolean-OR of valids (thvm's term algebra lacks the boolean-merge ops), losing those fusions.
+- **tinygrad** (`indexing.py:258-261`): merges per-axis validity masks as a boolean OR (`minimum_valid`) so divergent consumers with different boundary guards still fuse.
+- **thvm** (`ru_shared_rng`): the same.
 
 ### 3.7 Worked examples
 
@@ -157,7 +157,7 @@ The key code is `ru_seed_boundary_holds` (`rangeify_unified.c`): it holds only f
 | GROUPTOP early gate (84-90) | `GROUPTOP` | **PORTED + ENHANCED** | Selects *largest* divisible reduce axis (not just 0,1,2); load-bearing on CUDA (2.2x: 10.8 ms on vs 23.5 ms off); size 16 as tinygrad |
 | Mask UPCAST (93-110) | `UPCAST` | **PORTED (CPU)** | `hand_opt_where_gate_axes` collects the ranges under an `IWHERE` condition; an equal-size cat, stacked as tinygrad's, takes it after `pm_split_ranges` (`src/uop/simplify_ranges.c`) splits its selector off. No IMAGE occupancy branch |
 | Main UPCAST loop (112-137) | `UPCAST` | **PORTED + ENHANCED** | stride heuristic 1:1, its bufs holding the output's address and a bare-range address reading as strideless, as tinygrad's `backward_slice`; thvm adds a reduce-heavy **occupancy floor** (CUDA SM count x 80) - no tinygrad equivalent |
-| UNROLL last reduce (138-150) | `UNROLL` | **PORTED** | full-extent `UNROLL(last,0)` + split-by-4 + the `s<=3` second-axis unroll. `uop_dag_apply_split` keeps an extent-1 reduce RANGE so `rmu_emit_store_reduce` emits straight-line `#pragma unroll(extent)` accumulation (verified bit-exact). Unlike tinygrad's `shift_to` (postrange.py:79-87), `REDUCE.axes` names only the outer half; the renderer and the CPU walker fold the unrolled inner half into the one reduce `uop_reduce_owns_split_axis` names, which matters once a kernel nests reduces. CUDA still skips (V100 register pressure) per heuristic.py:37/109 |
+| UNROLL last reduce (138-150) | `UNROLL` | **PORTED** | full-extent `UNROLL(last,0)` + split-by-4 + the `s<=3` second-axis unroll. `uop_dag_apply_split` keeps an extent-1 reduce RANGE so `rmu_emit_store_reduce` emits straight-line `#pragma unroll(extent)` accumulation (verified bit-exact). Unlike tinygrad's `shift_to` (postrange.py:79-87), `REDUCE.axes` names only the outer half; the renderer and the CPU walker fold the unrolled inner half into the one reduce `uop_reduce_owns_split_axis` names, which matters once a kernel nests reduces. CUDA still skips (V100 register pressure) per heuristic.py:37/109 On the CPU a reduce of exponentials read along its axis splits by 16 or 8 where that divides it, for the arrays the C renderer computes them into (`RmuHeld`, [cpu.md](cpu.md)). |
 | Easy UPCAST fallback (153-155) | `UPCAST` | **PORTED** | identical |
 | LOCAL placement (159-176) | `LOCAL` | **PORTED** | identical ranking + factor picking |
 | THREAD (180-189) | `THREAD` | **MISSING** | no `KOP_THREAD`; CPU goes through cBLAS |
@@ -167,7 +167,7 @@ The key code is `ru_seed_boundary_holds` (`rangeify_unified.c`): it holds only f
 
 **OptOps enum coverage** (tinygrad `opt/__init__.py:6-8` vs thvm `thvm.h:645-657`): `TC` partial, `UPCAST` ported, `UNROLL` partial, `LOCAL` ported, `THREAD` **missing**, `GROUP` ported, `GROUPTOP` ported, `NOLOCALS` ported, `PADTO` ported-but-unused, `SWAP` ported. thvm-only markers (`KOP_GLOBAL`, `KOP_FAST_MATH`, `KOP_SIMD_REDUCE`, `KOP_VEC_LOAD`) exist; only `GLOBAL` is live (TC parallel promotion).
 
-**BEAM (proposer-coverage gap, not a missing engine).** tinygrad's `search.py` enumerates ~200 actions/kernel (UPCAST 6x8, UNROLL 3x5, LOCAL 7x6, GROUPTOP 8x3, GROUP 4x3, optional PADTO, TC specs, SWAP perms, THREAD 10x3), compiles + times each on device (3 runs, early-stop at 3x best), keeps a Pareto top-`amt` per level, iterates to convergence, and disk-caches by `(AST, device, amt)`. **thvm has the equivalent search engine** -- `src/codegen/autotune.c` (`kernel_autotune`: propose -> bench-each-variant over 5 timing runs -> sequence-build up to `KAUTOTUNE_SEQ_MAX` -> pick-winner -> disk-cache), gated on `BEAM>0`/`AUTOTUNE=1` and wired in the fire path (`uop_kernel.c:255`) + WL (`thvm_wl_kernel_autotune`). Two real gaps remain, both addressed or scoped: (a) a flag bug had hand_opts set the shared `autotuned` flag, suppressing autotune on every non-WL path -- **fixed** (`3c134358`, split `hand_coded_done`); (b) the candidate **proposer** (`propose.c`) enumerates far fewer actions than `search.py` -- **expanded for Metal** to UPCAST/LOCAL/GROUPTOP per kernel (`e5c51194`), still missing the full action space (PADTO, SWAP, THREAD) and broad CUDA coverage. So the gap is "widen the proposer + the per-level Pareto beam", NOT "build BEAM". Measured: with the fixes, `BEAM=2` on Metal beautiful_mnist is 2.07 ms vs 3.57 ms heuristic-only.
+**BEAM (proposer-coverage gap, not a missing engine).** tinygrad's `search.py` enumerates ~200 actions/kernel (UPCAST 6x8, UNROLL 3x5, LOCAL 7x6, GROUPTOP 8x3, GROUP 4x3, optional PADTO, TC specs, SWAP perms, THREAD 10x3), compiles + times each on device (3 runs, early-stop at 3x best), keeps a Pareto top-`amt` per level, iterates to convergence, and disk-caches by `(AST, device, amt)`. **thvm has the equivalent search engine** - `src/codegen/autotune.c` (`kernel_autotune`: propose -> bench-each-variant over 5 timing runs -> sequence-build up to `KAUTOTUNE_SEQ_MAX` -> pick-winner -> disk-cache), gated on `BEAM>0`/`AUTOTUNE=1` and wired in the fire path (`uop_kernel.c:255`) + WL (`thvm_wl_kernel_autotune`). Two real gaps remain, both addressed or scoped: (a) a flag bug had hand_opts set the shared `autotuned` flag, suppressing autotune on every non-WL path - **fixed** (`3c134358`, split `hand_coded_done`); (b) the candidate **proposer** (`propose.c`) enumerates far fewer actions than `search.py` - **expanded for Metal** to UPCAST/LOCAL/GROUPTOP per kernel (`e5c51194`), still missing the full action space (PADTO, SWAP, THREAD) and broad CUDA coverage. So the gap is "widen the proposer + the per-level Pareto beam", NOT "build BEAM". Measured: with the fixes, `BEAM=2` on Metal beautiful_mnist is 2.07 ms vs 3.57 ms heuristic-only.
 
 ---
 
@@ -181,9 +181,8 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
 
 | Name | Effect | Default |
 |---|---|---|
-| `SPLIT_REDUCEOP` | tinygrad's split of a large reduce into two (`src/schedule/split_reduceop.c`, CPU only) | 1 |
+| `SPLIT_REDUCEOP` | tinygrad's split of a large reduce into two (`src/schedule/split_reduceop.c`) | 1 |
 | `THVM_TILE` | Enable Metal conv2d tiling (autotune cache key) | unset |
-| `THVM_METAL_FUSION_MAX_INPUTS` | Cap inputs to a fused Metal kernel | unset |
 
 **Hand-coded optimization heuristic** (GPU only)
 
@@ -216,7 +215,7 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
 |---|---|---|
 | `THVM_MAX_BUF_BYTES` | Per-buffer ceiling (0 = unlimited) | 1 GiB |
 | `THVM_MAX_LIVE_BYTES` | Total live backend buffer ceiling | 8 GiB |
-| `THVM_METAL_REUSE_BUFS` / `THVM_CUDA_REUSE_BUFS` | Per-backend buffer reuse (CPU reuse always runs) | backend / backend |
+| `THVM_METAL_REUSE_BUFS` | Buffer reuse within a realize on Metal (the CPU and CUDA plan an arena instead) | 1 |
 | `THVM_GC_KB` / `THVM_HEAP_CELLS` | Heap GC threshold / cell pool | auto / built-in |
 
 **Backend / codegen**
@@ -310,7 +309,7 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
   (`indexing.py:211-213`). tinygrad's per-axis decision is the
   single `all_all_same` flag (indexing.py:208): full view (merge valids) or full-realize
   every axis. thvm partial-realizes only the diverging axes, so it fuses AT LEAST as much
-  as tinygrad's default. The OR-merge only sets WHICH valid the all-same view carries -- a
+  as tinygrad's default. The OR-merge only sets WHICH valid the all-same view carries - a
   correctness nuance thvm handles by deferring valids to address-build (`movement_index.c`
   IAND'd ILT masks). Honest eager counts (faithful 113 vs tg 104) confirm no gap here.
 - **ShapeTracker / movement-op symbolic-merge completion** - *medium/large* (engine exists, subset ported). `ru_compose_view_chain` decomposes per-step and can't cancel split+resplit (unfold+col2im); where: `rangeify_unified.c:1255-1337` + extend `uop/index_simplify.c` toward `symbolic.py`/`indexing.py:141-145`.
@@ -320,14 +319,14 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
   unfused optimizer" claim was an artifact of the inflated 207 count. Cross-param
   multi-output kernels remain a *possible* small win but are not a parity gap. Likewise
   reduce-into-reduce fusion is NOT a gap (forward+backward already matches tinygrad).
-- **Late rewrite / arange-reduce collapse** - *PORTED (2026-06-26)*. `src/uop/reduce_collapse.c` (`uop_reduce_arange_collapse`, wired in materialize.c on `store_root`) folds `REDUCE(SUM)` of a range-affine `IWHERE(ILT(...))` to the closed-form clamped count (mirrors tinygrad `codegen/simplify.py`); the N-trip reduce loop is eliminated, numerically exact. Also fixed the `from_tinygrad` importer reading PAD/SHRINK as `(begin,end)` widths instead of current tinygrad's `(offset,size)` -- which had produced wrong values for arange/padded imports.
+- **Late rewrite / arange-reduce collapse** - *PORTED (2026-06-26)*. `src/uop/reduce_collapse.c` (`uop_reduce_arange_collapse`, wired in materialize.c on `store_root`) folds `REDUCE(SUM)` of a range-affine `IWHERE(ILT(...))` to the closed-form clamped count (mirrors tinygrad `codegen/simplify.py`); the N-trip reduce loop is eliminated, numerically exact. Also fixed the `from_tinygrad` importer reading PAD/SHRINK as `(begin,end)` widths instead of current tinygrad's `(offset,size)` - which had produced wrong values for arange/padded imports.
 - **BIND const-fold UOp + `ALWAYS_CONTIGUOUS` set** - *small*. No `Ops.BIND`; may leak scalar-load kernels. Where: `bufferize_classify.c` recognition + rangeify skip-op gate.
 - **Stranded-range symbolic coverage proof** - *medium*. Strand checks are conservative; tinygrad proves coverage symbolically. Gates some broadcast-reduce fusions.
 
 **Optimization heuristic (opt coverage)**
 
 - **ImageDType float4 UPCAST** - *medium* (small if no image workloads). No `ImageDType`.
-- **Mask UPCAST (WHERE detection)** - *PORTED on the CPU* (`hand_opt_where_gate_axes`); Metal and CUDA wait for a GPU run, as do `split_reduceop` and the range split and merge (`src/uop/simplify_ranges.c`).
+- **Mask UPCAST (WHERE detection)** - *PORTED on the CPU* (`hand_opt_where_gate_axes`); Metal and CUDA wait for a GPU run, as does the range split and merge (`src/uop/simplify_ranges.c`).
 - **THREAD axis + warp-shuffle reduce** - *large*. No `KOP_THREAD`; CPU via cBLAS; CUDA uses 16-thread GROUP_REDUCE instead of 32-lane warp-shuffle (2-3x slower per-warp reduce).
 - **Full-extent UNROLL** - *PORTED*. `hand_opts.c` Section 7 now applies tinygrad's `UNROLL(last, 0)` (full extent) + the `s<=3` second-axis unroll; `uop_dag_apply_split` leaves a live extent-1 reduce RANGE so `rmu_emit_store_reduce` renders straight-line `#pragma unroll(extent)` accumulation (numerically exact). The historical "bare #pragma unroll, no loop" defect predated the multi-axis reduce machinery and no longer reproduces. In a kernel that nests reduces the unrolled inner half lies inside every enclosing reduce's body; it folds only into its owner (`uop_reduce_owns_split_axis`), else an enclosing SUM re-accumulated the inner reduce once per lane (9x on a mean-subtract-then-sum).
 - **Multi-reduce TC (`TC_OPT>=1`)** - *small*. `hand_opt_classify_matmul` requires single reduce axis. Where: `hand_opts.c:192-202`.
@@ -450,12 +449,11 @@ codegen quality and peak memory):
 6. **Opt-section completion** (M4): full-extent UNROLL renderer fix, mask-UPCAST,
    THREAD + CUDA warp-shuffle, multi-reduce TC (`TC_OPT>=1`); **optimizers (LARS/Muon) +
    higher-order grads** (M6); **backend breadth (CL/ROCm, multi-device)** (M7).
-   (Cross-param optimizer multi-output kernels: a possible SMALL win, not a parity gap --
+   (Cross-param optimizer multi-output kernels: a possible SMALL win, not a parity gap -
    tinygrad does not cross-param fuse Adam either.)
 
 **Cross-cutting clean track** (co-equal "clean" goal): retire/document the env-knob
-sprawl, sweep transient comments, and refactor the `render_uop.c` reduce-emission path
-once the symbolic-merge work retires the strand/cap hacks.
+sprawl, sweep transient comments, and refactor the `render_uop.c` reduce-emission path.
 
 ---
 

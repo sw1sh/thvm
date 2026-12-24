@@ -20,21 +20,18 @@ How a high-level UOp DAG gets compiled into GPU/CPU dispatches.
       |     range-bound-aware simplifier folds.
       |
       |  pass 2: schedule                        <- src/schedule/bufferize_classify.c
-      |     walk DAG, mark ROOT/MULTI/REDUCE          src/schedule/rangeify_unified.c
-      |     boundaries; rewrite rules promote /
-      |     remove them.  Rangeify gives each
-      |     boundary a UOP_BUFFERIZE.
+      |     walk DAG, seed the root and a few         src/schedule/rangeify_unified.c
+      |     values that need a buffer; the
+      |     range walk finds the rest and gives
+      |     each boundary a UOP_BUFFERIZE.
       v
    for each boundary in topo order:               <- src/schedule/materialize.c
       |
-      |  pass 3: lift to UOp DAG kernel root     <- src/schedule/kernel_lift.c
-      |     kernel_lift_to_uop synthesises a
-      |     UOP_STORE root from the boundary's
-      |     compute subtree.  Covers every shape
-      |     (matmul via TileGemmInfo, conv2d_flat
-      |     via TileConv2DInfo including im2col
-      |     multi-input, elementwise/reduce/
-      |     movement-fused, BN-grad chain reduces).
+      |  pass 3: bind the kernel's inputs         <- src/schedule/materialize.c
+      |     the boundary's UOP_STORE root, each
+      |     read of a tensor or of another
+      |     boundary made a read of an input
+      |     slot, numbered at its first read.
       v
    pass 4: render                                <- src/codegen/render_uop.c
       |   cg_render_uop_kernel walks UOp DAG
@@ -65,7 +62,7 @@ forms dedup too and no separate pass walks the DAG.
 
 Movement ops (`UOP_PERMUTE` / `UOP_RESHAPE` / `UOP_EXPAND` /
 `UOP_PAD` / `UOP_SHRINK` / `UOP_FLIP`) rewrite to symbolic INDEX
-expressions over `UOP_RANGE` leaves -- a direct port of tinygrad's
+expressions over `UOP_RANGE` leaves - a direct port of tinygrad's
 `apply_movement_op`.  This lets the consumer's address arithmetic
 absorb the movement, eliminating intermediate buffers.
 
@@ -75,6 +72,17 @@ IDIV, affine normalisation, IWHERE-of-IWHERE collapse, etc.  Without
 these folds the addresses in the rendered MSL are giant ASTs the
 shader compiler can't reduce.
 
+`materialize_early_rewrites`
+([src/schedule/materialize.c](../../src/schedule/materialize.c)) then rewrites
+the graph of a realize in place, once:
+
+- a marker (`UOP_DETACH`, `UOP_CONTIGUOUS_BACKWARD`, `UOP_LOAD`) becomes its
+  source;
+- the sources of an elementwise node get the node's shape. The shapes may
+  differ: they align at the last axis, and an axis of extent 1, or a missing
+  one, repeats. An explicit `UOP_RESHAPE` and `UOP_EXPAND` says so to every
+  later pass. Extents that are neither equal nor 1 stop the realize.
+
 ## Pass 2: Schedule (bufferize)
 
 - Files: [src/schedule/bufferize_classify.c](../../src/schedule/bufferize_classify.c),
@@ -82,14 +90,34 @@ shader compiler can't reduce.
 
 The bufferize pass walks the simplified DAG and decides which UOp
 nodes get a backing buffer (kernel boundaries).  ROOT (the value the
-user asked to realize), MULTI (consumed by more than one downstream),
-and REDUCE (output of a reduce that can't fuse into the consumer's
-loop) are seeds.  Named rewrite rules then promote or remove buffer
-boundaries.
+user asked to realize) is a seed, and so are a few values that need a
+buffer whatever reads them: the contraction of a matmul or a convolution
+(BLAS and the GPU tile kernels run it), the first half of a split reduce,
+a maxpool's input and mask, and the operands an indexed op reads as
+storage.  No other reduce is one, as in tinygrad.  A convolution's data
+gradient is one only on the CPU: elsewhere its contraction fuses into the
+sum that scatters it, where alone it would store every window's gradient.
 
-The unified rangeify walk then writes one `UOP_BUFFERIZE` term and
-one store root per boundary (`rangeify_unified_store_root_at`), which
-the lift reads.
+The unified rangeify walk then gives each node its ranges and realizes more nodes,
+as tinygrad does (`schedule/indexing.py:189-320`): one whose readers index it
+differently, and an elementwise op or a REDUCE with ranges that an EXPAND above it
+ended (an elementwise op right below the EXPAND hands them on to its sources).  A
+realized node keeps its buffer only if recomputing it costs something
+(`ru_keeps_buffer`, tinygrad's `remove_bufferize`, `schedule/rangeify.py:46-102`):
+it reads more than three buffers, or holds a REDUCE of one.  A seed keeps its buffer
+too, and so does a computed operand of a matmul or a convolution
+(`rb_is_contraction`), which BLAS and the GPU tile kernels read.  Where the device
+limits a kernel's buffers (Metal, 31), a wider kernel's sources are then stored as
+well and the walk runs again (`ru_limit_bufs`).
+
+Each kernel gets one `UOP_BUFFERIZE` term and one store root
+(`rangeify_unified_store_root_at`), which emission reads.  A consumer reads a
+kernel through a `UOP_INDEX`, one index per axis (tinygrad's
+`STAGE.index(*src_rngs)`, `schedule/indexing.py:93`), and emission turns that into
+an `INDEX_E` of a kernel input at the row-major address of the indices.  A
+consumer reads any other node as its value, the node's ranges replaced by the
+consumer's indices (`ru_read_node`, tinygrad's `substitute`,
+`schedule/rangeify.py:101-102`).
 
 A pending write, `ASSIGN(dst, src)`, is no boundary: wnf fires it
 (`interact_assign`) once its src is a tensor.  Before the classifier
@@ -178,64 +206,56 @@ becomes_map), so it never computes again.  A partial write into a
 pending STAGE first gives it a buffer of its own, as tinygrad's assign
 does (`tensor.py:261-262`).  A STAGE's gradient is the identity.
 
-## Pass 3: Lift kernel boundary to UOp DAG root
+## Pass 3: Bind the kernel's inputs
 
-- File: [src/schedule/kernel_lift.c](../../src/schedule/kernel_lift.c)
+- File: [src/schedule/materialize.c](../../src/schedule/materialize.c)
 
-For each boundary,
-[materialize.c](../../src/schedule/materialize.c) calls
-`emit_kernel_for_boundary` which reserves a `KernelEntry` slot.
-`kernel_lift_to_uop` then synthesises the `UOP_STORE` root that
-represents the kernel's compute:
+For each boundary, in fire order, `emit_kernel_for_boundary` reserves a
+`KernelEntry` and takes the `UOP_STORE` root rangeify wrote for it.  The
+kernel's inputs are the tensors that root reads: `kernel_bind_inputs` rewrites
+each read of a tensor, of another boundary's buffer or of a TLam variable with
+a shape into an `INDEX_E` of a `UOP_BUFFER`, whose instance is the input's slot
+plus 1 (0 is the output), a new slot at the tensor's first read.  This is
+tinygrad's `split_store`, whose `debuf` numbers the buffers of a kernel's AST
+as it meets them (`schedule/rangeify.py:283-290, 335-341`).
 
-- **Elementwise / reduce / movement-fused**: walks the boundary's
-  scalar arena (built by rangeify) -- supports `S_CONST`, `S_LOAD`,
-  `S_LOAD_RAW`, `S_INDEX`, `S_INDEX_E`, `S_ADD`, `S_MUL`,
-  `S_NEG`/`RECIP`/`EXP2`/`LOG2`/`SQRT`, `S_CMPLT`/`CMPEQ`, `S_CAST`,
-  `S_REDUCE_SUM`/`MAX`, `S_STORE`, `S_BUFFERIZE`, `S_RANGE`,
-  `S_FLIP`, `S_SHRINK`, `S_PAD` (with `UOP_IWHERE` bounds-check
-  guard), `S_RESHAPE_V` (factor-decomposition flat-roundtrip), plus
-  the `S_ICONST` / `S_I*` index-arithmetic ops via `scalar_to_uop`.
+A root that still holds a leaf other than a buffer, a range or a constant (a
+pending write, an unfired gradient projection, a variable with no shape) gets no
+kernel (`kernel_ast_is_bound`): the realize loop runs `wnf` on the graph and
+compiles it again.  A movement boundary whose value a stored tensor already
+holds row-major needs none either: the boundary is that tensor (`stored_tid`).
 
-- **Matmul**: when the boundary lacks a scalar arena but
-  `tile_collect_mma_plan` recognises the matmul shape, synthesises
-  the canonical `STORE(C, m*N+n, OPT(REDUCE(MUL(A[m*K+k],
-  B[k*N+n]), SUM, k), TC, 0))` UOp DAG.  The renderer's
-  `OPT(_, TC)` pattern-matcher fires the simdgroup template.
-
-- **Conv2D flat (incl. multi-input X)**: when
-  `tile_analyze_conv2d_flat` matches, decomposes the output index
-  into `(co, bi, oh, ow)` and the reduce index into
-  `(ci, kh_v, kw_v)` via `UOP_IDIV`/`UOP_IMOD`.  Multi-input X
-  (im2col split) emits a nested `UOP_IWHERE` chain selecting the
-  right input slot based on q.
-
-The lifter populates `KernelUopLift { store_root, out_buf, in_bufs,
-n_inputs }` ready for the renderer; `in_bufs` is a heap array with one
-entry per kernel input, so a kernel takes any number of inputs (CPU and
-CUDA have no per-kernel buffer cap; Metal's 31 is enforced before the
-lift).  `uop_buffer_inst`'s slot disambiguator keeps each kernel-arg
-buffer distinct even when shapes coincide.
+After the simplifications, `kernel_inputs_compact` drops the slots whose reads
+all folded away and renumbers the rest, so `n_inputs` is the number of buffers
+the kernel's source declares.  The result is a
+`KernelUopLift { store_root, out_buf, in_bufs, n_inputs }`; `in_bufs` is a heap
+array with one entry per input, so a kernel takes any number of inputs (CPU and
+CUDA have no per-kernel buffer cap; Metal's 31 is enforced before emission).
 
 A kernel root may also be an `UOP_AFTER` chain of `UOP_STORE`s: a
 kernel that writes its output in ordered passes (a scatter's init,
 accumulate and finish stores).  `uop_arity(UOP_AFTER)` is 0, so every
 materialize-time pass over a kernel root goes through `uop_root_map_stores` /
 `uop_root_each_store` ([src/uop/root_map_stores.c](../../src/uop/root_map_stores.c)):
-the arange collapse, the walker rewrite with its REDUCE repair and the
-chain-fold scan each see every store; `uop_dag_renumber_axes` gives all
-stores one dense axis-id space;
+the arange collapse and the binding of the inputs with its REDUCE repair each
+see every store; `uop_dag_own_reduce_axes` gives each
+REDUCE of a store ranges of its own, since a value inlined at two readers'
+indices leaves two copies of its REDUCE over one range;
+`uop_dag_renumber_axes` gives all stores one dense axis-id space, the axes no
+REDUCE loops first, then each REDUCE's after those of the REDUCEs in its body;
 and `out_buf` is the buffer the stores write (`uop_root_store_buf`).
 Emit sets `KernelEntry.no_opts` for such a root, and for any kernel whose
 address holds a load (`uop_dag_has_dynamic_index`, a gather or scatter
 index); hand_opts, BEAM/autotune and `kernel_apply_opt` then leave the
 kernel as a serial loop nest.
 
-The walker rewrite composes an input's view (a SHRINK offset, a permute,
-a prior-view chain) into the addresses over its underlying buffer, and the
-chain-fold scan marks those slots `input_chain_composed` so the backends
-bind that buffer as is: no pre-materialization, and no view-offset bias on
-the UOp walker's pointer.  The marks commit with the rewritten root.
+Movement ops over a tensor are part of the addresses, so a kernel that reads
+`W`, a row of `W` and its transpose has one input, `W`.  A tensor that is
+itself a view (a realized slice, a permute, a prior-view chain) is an input of
+its own: rangeify composes its view into the addresses over its underlying
+buffer (`ru_compose_view_chain`), and the slot is marked
+`input_chain_composed` so the backends bind that buffer as is: no
+pre-materialization, and no view-offset bias on the UOp walker's pointer.
 Such a slot reads past its view's numel (row `t` of `W` reaches `W`'s
 element `t*D+D-1`), so the BEAM / AUTOTUNE / JITBEAM isolated search gives
 a raw-buffer slot a scratch buffer of the whole buffer behind it, as
@@ -286,8 +306,7 @@ identity CONST); without include_self they store base (`I (op) base` for
 MAX and MIN, so an untouched NaN base becomes I as in tinygrad), reset
 every touched position to the identity, then accumulate; REPLACE stores
 base, then writes.  The scatter's BUFFERIZE wraps the SCATTER itself, so
-no consumer inlines it, and every store of a gather or scatter kernel is
-checked for unbound leaves after the walker rewrite.  PROD has no
+no consumer inlines it.  PROD has no
 lowering yet: emit declines its kernel with a stderr line.  The ops' semantics,
 gradients and py surface are in [gather_scatter.md](gather_scatter.md).
 
@@ -338,8 +357,8 @@ grad_edge/assign/flip/core/conv_im2col).
 
 The Metal backend maintains an MTLLibrary cache keyed on the
 `cg_emit_tile_metal` source string.  At first dispatch:
-`cg_emit_tile_metal` -> `cg_emit_via_uop` -> `kernel_lift_to_uop`
--> `cg_render_uop_kernel` -> MSL string ->
+`cg_emit_tile_metal` -> `cg_emit_via_uop` -> `cg_render_uop_kernel`
+-> MSL string ->
 `[MTLDevice newLibraryWithSource:]` -> `MTLComputePipelineState`.
 Subsequent dispatches reuse the PSO.
 
@@ -356,6 +375,6 @@ GROUP_REDUCE modes).  Threads-per-threadgroup are configured from
 | Symbolic index folds | [src/uop/index_simplify.c](../../src/uop/index_simplify.c) |
 | New UOp opcodes | [src/uop/buffer.c](../../src/uop/buffer.c), [store.c](../../src/uop/store.c), [opt.c](../../src/uop/opt.c), [index.c](../../src/uop/index.c) |
 | Bufferize / schedule | [src/schedule/bufferize_classify.c](../../src/schedule/bufferize_classify.c), [rangeify_unified.c](../../src/schedule/rangeify_unified.c) |
-| Kernel boundary -> UOp DAG | [src/schedule/kernel_lift.c](../../src/schedule/kernel_lift.c) |
+| Kernel boundary -> kernel entry and inputs | [src/schedule/materialize.c](../../src/schedule/materialize.c) |
 | MSL renderer | [src/codegen/render_uop.c](../../src/codegen/render_uop.c) |
 | Metal dispatch | [src/backend/metal/_.m](../../src/backend/metal/_.m) |

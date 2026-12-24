@@ -1,4 +1,4 @@
-(* multicomputation.wlt -- VerificationTests for the WL surface of the
+(* multicomputation.wlt - VerificationTests for the WL surface of the
    MultiEvent reduction trace (Multicomputation.wl + the C side in
    src/instrument/multi.c).  Mirrors the C-side tests/test_multi_trace.c
    coverage from WL.
@@ -12,7 +12,7 @@ TInit[];
 
 If[ ! TMultiTraceQ[],
 
-    WriteString["stdout", "multicomputation.wlt: SKIPPED -- trace-free dylib (WL_TRACE=0); rebuild with default `make wl` to exercise these.\n"],
+    WriteString["stdout", "multicomputation.wlt: SKIPPED - trace-free dylib (WL_TRACE=0); rebuild with default `make wl` to exercise these.\n"],
 
     (* === trace-enabled dylib: run the tests ====================== *)
 
@@ -22,7 +22,7 @@ If[ ! TMultiTraceQ[],
         TestID -> "TMultiTraceQ[] is True (dylib built with -DTHVM_TRACE)"
     ];
 
-    (* Trace TCollapse on TDup[TOp2["+", TSup[1,2], 3]] -- fresh labels
+    (* Trace TCollapse on TDup[TOp2["+", TSup[1,2], 3]] - fresh labels
        on the SUP and the DUP, so DUP-SUP commutes (cross product) and
        both projections collapse to {4, 5}.  The trace records the
        OP2-SUP slide, the DUP-SUP commute (SPLIT), the OP2-NUM-NUM
@@ -47,13 +47,13 @@ If[ ! TMultiTraceQ[],
             }
         ],
         {{4, 5}, True, True, True, True, 0},
-        TestID -> "TMultiTrace[dp0] -- fresh labels, cross product, SPLIT not MERGE"
+        TestID -> "TMultiTrace[dp0] - fresh labels, cross product, SPLIT not MERGE"
     ];
 
     (* M1 wire provenance.  Each event carries a "consumed" list of
        producer event ids.  Two properties to check:
         (a) every producer id mentioned in some consumed list is an
-            event id that actually appears in the trace -- no dangling
+            event id that actually appears in the trace - no dangling
             references;
         (b) producers always fire BEFORE their consumers (= the causal
             graph is a DAG, which TCausalGraph also enforces). *)
@@ -75,7 +75,7 @@ If[ ! TMultiTraceQ[],
             }
         ],
         {True, True, True},
-        TestID -> "TMultiTrace -- consumed[] references valid earlier events"
+        TestID -> "TMultiTrace - consumed[] references valid earlier events"
     ];
 
     (* TCausalGraph builds a directed Graph[] from the consumed[]
@@ -105,11 +105,11 @@ If[ ! TMultiTraceQ[],
             }
         ],
         {True, True, True, True, True},
-        TestID -> "TCausalGraph[trace] -- DAG matching consumed[] edges"
+        TestID -> "TCausalGraph[trace] - DAG matching consumed[] edges"
     ];
 
     (* Same shape but the SUP and DUP share label 7: same-label
-       DUP-SUP is IC's annihilate rule -- correct semantics, projects
+       DUP-SUP is IC's annihilate rule - correct semantics, projects
        pointwise to the diagonal.  dp0 -> {4} (= 1+3), dp1 -> {5}
        (= 2+3).  The trace has a MULTI_MERGE / DUP_SUP_ANN where the
        distinct-label version had a MULTI_SPLIT.  Reading this as a
@@ -130,7 +130,7 @@ If[ ! TMultiTraceQ[],
             }
         ],
         {{4}, {5}, True, True},
-        TestID -> "TMultiTrace -- shared label collapses to the diagonal, trace shows MERGE"
+        TestID -> "TMultiTrace - shared label collapses to the diagonal, trace shows MERGE"
     ];
 
     (* Trace recording is scoped to the expr: multi_trace_init resets
@@ -154,7 +154,7 @@ If[ ! TMultiTraceQ[],
             }
         ],
         {True, True},
-        TestID -> "TMultiTrace buffer is reset -- a prior untraced reduction doesn't leak in"
+        TestID -> "TMultiTrace buffer is reset - a prior untraced reduction doesn't leak in"
     ];
 
     (* === DP canonical: pre-resolution wraps body with projection
@@ -277,7 +277,7 @@ If[ ! TMultiTraceQ[],
         TestID -> "TCausalGraph accepts either trace or steps; result is the same"
     ];
 
-    (* TCausalGraph and TMultiwayGraph accept a TTerm directly --
+    (* TCausalGraph and TMultiwayGraph accept a TTerm directly -
        they run TMultiTrace internally with just the keys their
        view needs.  Optional max-steps arg caps iteration. *)
     VerificationTest[
@@ -308,7 +308,7 @@ If[ ! TMultiTraceQ[],
         TestID -> "TMultiwayGraph[term] runs TMultiTrace internally"
     ];
 
-    (* TMultiwayGraph requires steps -- a flat trace is missing the
+    (* TMultiwayGraph requires steps - a flat trace is missing the
        slice info needed to form WPP-style vertices.  Should fail
        loudly rather than producing a wrong-looking graph. *)
     VerificationTest[
@@ -370,7 +370,7 @@ If[ ! TMultiTraceQ[],
             }
         ],
         {True, True},
-        TestID -> "TMultiTrace + TMultiwayGraph on TGrad[2 x, x] -- UOP DAG"
+        TestID -> "TMultiTrace + TMultiwayGraph on TGrad[2 x, x] - UOP DAG"
     ];
 
     (* === TMultiwayGraph edges match canonical transformations, not
@@ -475,8 +475,8 @@ If[ ! TMultiTraceQ[],
                          AllTrue[ous, MemberQ[allIns, #] &]}],
                     dups]
             ]];
-            (* Step 3: first OP2_SUP -- one new DUP, 1-in 2-out, both
-               projections consumed.  Step 4: second OP2_SUP -- two
+            (* Step 3: first OP2_SUP - one new DUP, 1-in 2-out, both
+               projections consumed.  Step 4: second OP2_SUP - two
                DUPs present, both 1-in 2-out, all projections used. *)
             {dupIO[steps[[3]]["Diagram"]],
              dupIO[steps[[4]]["Diagram"]]}

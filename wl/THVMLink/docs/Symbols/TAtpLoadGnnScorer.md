@@ -16,7 +16,7 @@ RelatedTutorials: ["[Learned Guidance: a GNN for Critical-Pair Selection](GnnGui
 
 ## Details & Options
 
-- The model is an Association with the keys `"Kind"` (`"GNN"`), the weights `"W1"` and `"Ws"` (for each round, the weights applied to the average of the neighbors of a node and to the node itself), `"Bh"` (the biases of each round), `"Wout"` and `"Bout"` (the readout to the two outputs), and `"Rounds"`, `"Hidden"` and `"NMax"`.
+- The model is an [Association]() with the keys `"Kind"` (`"GNN"`), the weights `"W1"` and `"Ws"` (for each round, the weights applied to the average of the neighbors of a node and to the node itself), `"Bh"` (the biases of each round), `"Wout"` and `"Bout"` (the readout to the two outputs), and `"Rounds"`, `"Hidden"` and `"NMax"`.
 - The model is the `"Model"` that [TAtpTrainGnn]() gives, and the form that [TAtpGnnScore]() and [TAtpSetGnnScorer]() take.
 - <code>[TAtpSetGnnScorer]()["*file*"]</code> is equivalent to <code>[TAtpSetGnnScorer]()[[TAtpLoadGnnScorer]()["*file*"]]</code>.
 - A file that does not exist issues the message `TAtpLoadGnnScorer::nofile` and gives a [Failure]().

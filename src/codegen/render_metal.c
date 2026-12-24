@@ -30,24 +30,27 @@ static int rmt_collect_conv2d_info(KernelEntry const *ke,
 // included after this file).
 static u32 rmu_group_reduce_factor(Term t);
 
-// (groups, threads) from the DAG's axis types, as render_uop decodes them: LOOP
-// extents index the outputs, LOCAL extents and the GROUP_REDUCE factor fill the
-// threadgroup.  0 without axes, on overflow, or past the hardware cap.
-static int rmt_dag_dispatch_shape(KernelEntry const *ke, u32 *groups_x,
-                                  u32 *threads_x) {
+// (groups, threads) from the DAG's axis types, as render_uop decodes them for
+// Metal and CUDA (whose block is the threadgroup): LOOP and GLOBAL extents index
+// the outputs, LOCAL extents and the GROUP_REDUCE factor fill the threadgroup.
+// 0 without axes, on overflow, or past the hardware cap: 1024 threads on both,
+// a GROUP_REDUCE of at most max_group.
+static int cg_dag_launch_shape(KernelEntry const *ke, u32 max_group,
+                               u32 *groups_x, u32 *threads_x) {
   if (ke == NULL || ke->cached_lift.store_root == 0) return 0;
   u32 ids[MAX_AXES], types[MAX_AXES], exts[MAX_AXES];
   u32 n = uop_dag_collect_axes(ke->cached_lift.store_root, ids, types,
                                exts, MAX_AXES);
   if (n == 0) return 0;
-  u64 total = 1;            // product of promoted-LOOP output extents
+  u64 total = 1;            // product of the output extents on the grid
   u64 local_total = 1;      // product of KAX_LOCAL extents
   int has_group_reduce = 0;
   // An empty reduce axis loops zero times inside its thread; only an empty
   // output axis leaves nothing to launch.
   for (u32 i = 0; i < n; i++) {
     switch (types[i]) {
-      case KAX_LOOP:         total *= (u64)exts[i]; break;
+      case KAX_LOOP:
+      case KAX_GLOBAL:       total *= (u64)exts[i]; break;
       case KAX_LOCAL:        local_total *= (u64)exts[i]; break;
       case KAX_GROUP_REDUCE: has_group_reduce = 1; break;
       // KAX_UPCAST / KAX_UNROLL / KAX_REDUCE: in-thread, not in `tid`.
@@ -59,19 +62,17 @@ static int rmt_dag_dispatch_shape(KernelEntry const *ke, u32 *groups_x,
   if (total == 0 || local_total == 0 || total > 0xFFFFFFFFu) return 0;
   u32 groups, threads;
   if (group_reduce_extent != 0) {
-    if (group_reduce_extent > 256) return 0;
-    if (total > 0xFFFFFFFFu) return 0;
+    if (group_reduce_extent > max_group) return 0;
     // GROUP_REDUCE with LOCAL axes (matvec: GROUP the reduce, LOCAL the row)
     // puts both in the threadgroup, the group innermost in tt.
     u64 t = (u64)group_reduce_extent * local_total;
-    if (t > 1024) return 0;                 // Apple maxTotalThreadsPerTG
+    if (t > 1024) return 0;
     groups  = (u32)total;
     threads = (u32)t;
   } else if (local_total > 1) {
-    if (local_total > 1024) return 0;     // Apple maxTotalThreadsPerTG
+    if (local_total > 1024) return 0;
     // One threadgroup per LOOP tuple (tg), the LOCAL extents across it (tt), as
     // render_uop's RmuGlobalDecode.has_local decodes them.
-    if (total > 0xFFFFFFFFu) return 0;
     threads = (u32)local_total;
     groups  = (u32)total;
   } else {
@@ -84,7 +85,7 @@ static int rmt_dag_dispatch_shape(KernelEntry const *ke, u32 *groups_x,
   return 1;
 }
 
-static int rmt_dag_has_opt_axes(KernelEntry const *ke) {
+static int cg_dag_has_opt_axes(KernelEntry const *ke) {
   if (ke == NULL || ke->cached_lift.store_root == 0) return 0;
   u32 ids[MAX_AXES], types[MAX_AXES], exts[MAX_AXES];
   u32 n = uop_dag_collect_axes(ke->cached_lift.store_root, ids, types,
@@ -477,8 +478,8 @@ int cg_tile_metal_dispatch_shape(KernelEntry *ke, u32 *groups_x,
       }
     }
     // Opt axes in the DAG: size it from the axis types, as render_uop decodes it.
-    if (!tc_template && rmt_dag_has_opt_axes(ke)
-        && rmt_dag_dispatch_shape(ke, groups_x, threads_x)) {
+    if (!tc_template && cg_dag_has_opt_axes(ke)
+        && cg_dag_launch_shape(ke, 256, groups_x, threads_x)) {
       return 1;
     }
   }
@@ -511,7 +512,7 @@ int cg_tile_metal_dispatch_shape(KernelEntry *ke, u32 *groups_x,
 
 
 // The MSL of a kernel's lifted DAG, buffer slots read off UOP_BUFFER.instance
-// (slot + 1, kernel_lift.c).  Caller frees; NULL if it cannot render.
+// (slot + 1).  Caller frees; NULL if it cannot render.
 static char *cg_emit_via_uop(KernelEntry const *ke) {
   // Metal caps buffer arguments at index 30: the output and 30 inputs.
   if (ke->n_inputs > 30) {

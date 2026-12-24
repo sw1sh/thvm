@@ -10,7 +10,7 @@
                          src/schedule/materialize.c
 
    Shape inference depends on Shape.wl's broadcastShape / dropAxes /
-   tenShapeOf -- both files share WolframInstitute`THVMLink`Private` so the calls
+   tenShapeOf - both files share WolframInstitute`THVMLink`Private` so the calls
    resolve directly. *)
 
 BeginPackage["WolframInstitute`THVMLink`"];
@@ -20,7 +20,7 @@ Begin["`Private`"];
 (* === arity ============================================================ *)
 
 uopArity[$UopMaterialize] = 1
-uopArity[$UopKernel] = 2 (* output_buf, NUM(kid) -- kid skipped *)
+uopArity[$UopKernel] = 2 (* output_buf, NUM(kid) - kid skipped *)
 uopArity[$UopConst] = 0
 uopArity[$UopAdd] = 2
 uopArity[$UopMul] = 2

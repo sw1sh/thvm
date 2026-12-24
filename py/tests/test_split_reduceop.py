@@ -1,27 +1,30 @@
-"""A large reduce takes tinygrad's split_reduceop (schedule/prepare.py:110-132).
+"""A large reduce takes tinygrad's split_reduceop (schedule/prepare.py:103-125).
 
 A SUM or MAX of at least 32768 elements into at most 2**19 outputs becomes two
 reduces: the first sums contiguous chunks of one reduced, unexpanded axis into
 up to 256 partials per output, the second reduces the partials.  The split
-reaches the first reduce again, so a 4096x2048 sum takes three kernels.  thvm
-splits on the CPU backend (src/schedule/split_reduceop.c); a GEMM or GEMV,
-whose operands broadcast, keeps its matmul path.
+reaches the first reduce again, so a 4096x2048 sum takes three kernels
+(src/schedule/split_reduceop.c).  A GEMM or GEMV, whose operands broadcast,
+keeps its matmul path.
 
 The cases cover a full and a partial sum, a max, a keepdim sum, an int32 sum,
 a reduce over a permuted, a broadcast and a padded view, an unbroadcast
 product, a GEMV, a graph built before a realize that splits a reduce it
 shares, and the gradients of a sum and of a max, against float64
-numpy, on both CPU routes (the C JIT and the UOp walker) in child processes.
+numpy, on both CPU routes (the C JIT and the UOp walker) in child processes, and
+on Metal or CUDA in this process with DEV=metal or DEV=cuda.
 test_schedule_parity.py checks the kernel counts against tinygrad.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_split_reduceop.py -q
 """
+import os
 import unittest
 
 import numpy as np
 
 import helpers
 from thvm import Tensor
+from thvm.helpers import GlobalCounters
 
 R = np.random.default_rng(0)
 
@@ -132,6 +135,22 @@ class TestSplitOff(unittest.TestCase):
             1800, DEV="cpu", SPLIT_REDUCEOP="0")
         lines = [ln for ln in out.stdout.splitlines() if ln.startswith("CASE ")]
         self.assertEqual(len(lines), len(ROUTE_CASES), f"child failed:\n{out.stdout}\n{out.stderr[-4000:]}")
+
+
+@unittest.skipUnless(os.environ.get("DEV") in ("metal", "cuda"), "GPU kernels")
+class TestGPU(unittest.TestCase):
+    def test_values(self):
+        for name, case in ROUTE_CASES:
+            with self.subTest(name):
+                case()
+
+    def test_a_full_reduce_is_two_kernels(self):
+        x = Tensor(X).realize()
+        for name, f in (("sum", x.sum), ("max", x.max), ("mean of row sums", lambda: x.sum(axis=1).mean())):
+            with self.subTest(name):
+                GlobalCounters.reset()
+                f().realize()
+                self.assertEqual(GlobalCounters.kernel_count, 2)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* lenet_metal_tutorial.wls -- end-to-end LeNet on MNIST through the THVMLink
+(* lenet_metal_tutorial.wls - end-to-end LeNet on MNIST through the THVMLink
    tensor surface, trained by the inert-loop NetTrain and run on the Metal GPU.
 
    Pipeline (exactly what the Train tutorial walks through):

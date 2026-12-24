@@ -1,4 +1,4 @@
-(* dtype_f64.wlt -- float64 round-trip and arithmetic.  Verifies the
+(* dtype_f64.wlt - float64 round-trip and arithmetic.  Verifies the
    native f64 ALU path landed in Phase C alongside f16 / bf16 (which
    ride on promote-to-f32). *)
 

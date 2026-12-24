@@ -1,4 +1,4 @@
-(* grad-add-xx: gradient of (x + x) with respect to x -- the simplest
+(* grad-add-xx: gradient of (x + x) with respect to x - the simplest
    case where the chain rule's recursion meets a *repeated* target.
    The ADD case in interact_grad ([src/interact/uop_grad.c:118-126])
    emits two independent uop_grad calls, both reaching the same x leaf;

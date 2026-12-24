@@ -37,7 +37,7 @@ Reference:
 | 15 | `i4`        | packed   | int4     | y      | UnsignedInteger8 *   | none            |
 | 16 | `u4`        | packed   | uint4    | n      | UnsignedInteger8 *   | none            |
 
-`*` -- raw-bytes carrier.  The NumericArray bytes do not represent
+`*` - raw-bytes carrier.  The NumericArray bytes do not represent
 their numeric value directly; the WL surface decodes via the dtype-
 specific helper (`TFP16ToReal`, `TFP8E4M3ToReal`, `TUnpackInt4`,
 etc.), and TTensorCreate accepts these dtypes by packing the input
@@ -50,7 +50,7 @@ logical shape via `TTensorShape[]`.
 
 ## ALU strategy
 
-Native lanes -- f32, f64, the integer family.  The kernel reads /
+Native lanes - f32, f64, the integer family.  The kernel reads /
 writes the dtype's storage directly and runs typed arithmetic.  On the
 CPU JIT a reduce accumulates in its dtype, as tinygrad allocates the
 accumulator like the reduce (reduce_ranges_to_acc,
@@ -83,7 +83,7 @@ wraps to a narrower dtype only at a CAST, a REDUCE or the store.  A
 compiler that fuses `a * b + c` into one multiply-add (clang does on
 arm64 by default) rounds once where the walker rounds twice.
 
-Promote-to-f32 lanes -- f16, bf16, fp8e4m3, fp8e5m2.  No native ALU
+Promote-to-f32 lanes - f16, bf16, fp8e4m3, fp8e5m2.  No native ALU
 on the CPU.  The CPU JIT declines any kernel with a buffer of these
 dtypes (`cpu_jit_narrow_float` in
 [src/backend/cpu/jit.c](../../src/backend/cpu/jit.c)), so the kernel runs
@@ -168,7 +168,7 @@ devectorizer types each accumulator from the reduce's body, a STACK of
 lanes and a lowered inner reduce included, and combines a bool SUM as
 it does a MAX, which is an OR on {0, 1}.
 
-Packed nibble lanes -- i4, u4.  Storage is 2 nibbles per byte, low
+Packed nibble lanes - i4, u4.  Storage is 2 nibbles per byte, low
 nibble first ([src/dtype/nibble.c](../../src/dtype/nibble.c)).  No
 kernel handles them: the UOp walker has no nibble load or store, and
 the C renderer would type an i4 / u4 buffer as float.  A realize that
@@ -237,6 +237,12 @@ two narrow integer CONSTs wraps to their dtype; an index fold
 (`uop_index_const`) is exact, int32 while the value fits and int64
 past it.
 
+An index node renders in int64 where its bounds leave int32, as in
+tinygrad's `select_dtype` (uop/ops.py:1655-1659).  On Metal a descending
+index (a difference, or a negative factor or offset, over ranges alone)
+is int64 too: Metal's compiler drops loads from a loop whose int32 index
+goes down.
+
 Folding rules, all at the constructor level:
 - `CAST(x, x.dtype) -> x`
 - `CAST(CONST(v, src), dst) -> CONST(v, dst)` when src and dst are
@@ -296,7 +302,7 @@ a = TTensorCreate @ NumericArray[{1.5, 2.5, 3.5}, "Real64"];   (* f64 *)
 b = TTensorCreate @ NumericArray[{1, 2, 3, 4}, "Integer8"];    (* i8 *)
 c = TTensorCreate @ NumericArray[{1, -1, 0, 1}, "UnsignedInteger8"]; (* u8 *)
 
-(* Raw-bytes carrier dtypes -- pack from a Real / Integer list *)
+(* Raw-bytes carrier dtypes - pack from a Real / Integer list *)
 d = TTensorCreate[{1.5, 2.5, 3.5}, "f16"];          (* fp16: packed bf16 raw bytes inside *)
 e = TTensorCreate[{1.0, 2.0, 4.0, 8.0}, "fp8e4m3"]; (* fp8 *)
 f = TTensorCreate[{1, -2, 3, -4}, "i4"];            (* packed nibbles *)
@@ -307,14 +313,14 @@ Normal @ TTensorData[a]                 (* {1.5, 2.5, 3.5} *)
 Normal @ TTensorData[b]                 (* {1, 2, 3, 4} *)
 TFP16ToReal @ TTensorData[d]            (* {1.5, 2.5, 3.5} *)
 TFP8E4M3ToReal @ TTensorData[e]         (* {1.0, 2.0, 4.0, 8.0} *)
-TUnpackInt4[TTensorData[f], 4]          (* {1, -2, 3, -4} -- numel passed since
+TUnpackInt4[TTensorData[f], 4]          (* {1, -2, 3, -4} - numel passed since
                                            bytes / 2 is ambiguous on odd-numel *)
 
-(* Cast across dtypes -- value-preserving *)
+(* Cast across dtypes - value-preserving *)
 TRealize @ TUOpCast[a, "f32"]
 TRealize @ TUOpCast[b, "i32"]
 
-(* Bitcast same-itemsize -- bit-level reinterpret *)
+(* Bitcast same-itemsize - bit-level reinterpret *)
 TRealize @ TUOpBitcast[
     TTensorCreate @ NumericArray[{1.0, 2.0}, "Real32"],
     "i32"

@@ -1,5 +1,5 @@
 (* ::Package:: *)
-(* Einx.wl -- einx-style index-pattern verbs on top of the TTerm UOp
+(* Einx.wl - einx-style index-pattern verbs on top of the TTerm UOp
    graph.
 
    einx is the einops-extended string DSL: each tensor axis carries a
@@ -32,7 +32,7 @@
                       TEinEq, TEinLt, TEinWhere
        Contraction    TEinDot
        Indexing       TEinGetAt, TEinSetAt, TEinAddAt, TEinSubAt
-                      (host-side List[Integer] index only -- dynamic-
+                      (host-side List[Integer] index only - dynamic-
                        tensor index needs a future UOP_GATHER opcode;
                        see TEmbedding's note in NN.wl.)
 
@@ -88,7 +88,7 @@ Begin["`Private`"];
 
 (* === parser ====================================================== *)
 
-(* einxTokenize -- flat token stream.  Tokens are the literal
+(* einxTokenize - flat token stream.  Tokens are the literal
    delimiters "(", ")", "[", "]", identifier strings, or integers
    (size literals like 1 / 4). *)
 einxTokenize[str_String] := StringCases[
@@ -102,13 +102,13 @@ einxTokenize[str_String] := StringCases[
 
 einxParseFail[reason_String, ctx___] := Throw @ Failure["EinxParse", <|"Reason" -> reason, ctx|>]
 
-(* einxFoldStep -- state machine over the token stream.  State
+(* einxFoldStep - state machine over the token stream.  State
    association has:
-     "slots"     -- list of String | Integer | List[String|Integer]
+     "slots"     - list of String | Integer | List[String|Integer]
                     (List = composite-axis group)
-     "bracketed" -- list of axis names seen inside [...]
-     "mode"      -- "top" | "bracket" | "brkEnd" | "group" | "brkGroup"
-     "cur"       -- accumulator for current composite group *)
+     "bracketed" - list of axis names seen inside [...]
+     "mode"      - "top" | "bracket" | "brkEnd" | "group" | "brkGroup"
+     "cur"       - accumulator for current composite group *)
 einxFoldStep[state_, tok_] := Block[{slots = state["slots"], bracketed = state["bracketed"], mode = state["mode"], cur = state["cur"]},
     Switch[mode
         ,
@@ -325,13 +325,13 @@ einxGlobalAxes[parsed_, outNames_, reduceNames_] := DeleteDuplicates @ Join[outN
 
 (* === alignment =================================================== *)
 
-(* einxLiftInput -- align one input to globalAxes ordering, leaving
+(* einxLiftInput - align one input to globalAxes ordering, leaving
    the result with shape == sizes /@ globalAxes (with size-1 broadcast
    for axes not present in this input).
 
    Strategy:
-     1. Reshape to split composites (if any) -- new rank = Length[flatAxes].
-     2. Reshape to drop integer-literal-1 slots -- new rank = Length[stringAxes].
+     1. Reshape to split composites (if any) - new rank = Length[flatAxes].
+     2. Reshape to drop integer-literal-1 slots - new rank = Length[stringAxes].
      3. Permute stringAxes into globalAxes order.
      4. Reshape to insert size-1 dims for axes missing from this input.
      5. Expand size-1 dims to their globalAxes size.
@@ -368,7 +368,7 @@ einxReduceAlong[term_, axes_, name_String, kind_String] := Block[{pos = Position
 
 (* === final permute + composite merge ============================= *)
 
-(* einxFinalize -- given the combined / reduced TTerm whose axes are
+(* einxFinalize - given the combined / reduced TTerm whose axes are
    `curAxes` and the output spec, produce the final TTerm:
      1. Permute curAxes to outFlatNames order.
      2. Reshape: merge composites + insert literal-1 axes per
@@ -445,7 +445,7 @@ TEinRearrange[pattern_String, x_TTerm, rest___] := Catch @ Block[{parsed, split,
     einxMovement[parsed, prep]
 ]
 
-(* TEinFlip -- bracketed axes are the ones to flip.  Position lookup
+(* TEinFlip - bracketed axes are the ones to flip.  Position lookup
    in globalAxes uses 0-based axis ids (matching TUOpFlip's mask). *)
 TEinFlip[pattern_String, x_TTerm, rest___] := Catch @ Block[{parsed, split, prep, flipAxisIds, term, finalParsed},
     parsed = parseEinxPattern[pattern];
@@ -458,7 +458,7 @@ TEinFlip[pattern_String, x_TTerm, rest___] := Catch @ Block[{parsed, split, prep
     einxFinalize[term, prep["globalAxes"], finalParsed, prep["outNames"], prep["sizes"]]
 ]
 
-(* TEinRoll -- one bracketed axis; circular shift by `shift`.
+(* TEinRoll - one bracketed axis; circular shift by `shift`.
    Lowered as Shrink + Pad + sum (no concat op).  Two halves:
      lo = shrink(x, axis = [(L - shift) mod L, L])    length = shift
      hi = shrink(x, axis = [0, (L - shift) mod L])    length = L - shift
@@ -568,7 +568,7 @@ TEinVar[pattern_String, x_TTerm, rest___] := Catch @ Block[{parsed, split, prep,
 
 TEinStd[pattern_String, x_TTerm, rest___] := Sqrt @ TEinVar[pattern, x, rest]
 
-(* einxBroadcastBack -- take a reduced term whose axes are `curAxes`
+(* einxBroadcastBack - take a reduced term whose axes are `curAxes`
    (a subset of `globalAxes`) and re-introduce the missing dims as
    size-1, then expand to the full globalAxes shape.  Used by softmax
    / layernorm / etc. so the elementwise tail has matching shapes. *)
@@ -695,7 +695,7 @@ TEinLt[pattern_String, rest__] := Catch @ Block[{parsed, split},
     einxElementVerb[TUOpCmplt, parsed, split["tensors"], split["hints"]]
 ]
 
-(* TEinWhere -- cond * a + (1 - cond) * b.  Inputs are {cond, a, b}
+(* TEinWhere - cond * a + (1 - cond) * b.  Inputs are {cond, a, b}
    in the order given. *)
 TEinWhere[pattern_String, rest__] := Catch @ Block[{parsed, split, prep, cond, a, b, lifted, result},
     parsed = parseEinxPattern[pattern];
@@ -733,7 +733,7 @@ TEinDot[pattern_String, rest__] := Catch @ Block[{parsed, split, prep, lifted, p
 
    Lowering follows TEmbedding / TEmbeddingMatrix in NN.wl: per-index
    Shrink + Reshape + PAD-sum stitch.  Dynamic-tensor idx needs a
-   future UOP_GATHER opcode -- raised as Failure["EinxNotImplemented"]
+   future UOP_GATHER opcode - raised as Failure["EinxNotImplemented"]
    in that case (mirrors the TEmbedding TODO).
 *)
 

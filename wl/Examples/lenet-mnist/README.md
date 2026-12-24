@@ -41,7 +41,7 @@ Softmax) with random weights, then forwards 5 random MNIST
 training samples through `TFromNet[net, x]` and reports the
 predicted digit + softmax confidence per sample.
 
-Predictions are essentially random (~10% accuracy) -- no training
+Predictions are essentially random (~10% accuracy) - no training
 has happened.  This is the framework smoke test: end-to-end
 materialize + dispatch through every layer type LeNet uses.
 
@@ -77,25 +77,25 @@ Metal-tile candidates during dispatch.
 
 ## Files
 
-  - `forward.wls`         -- the forward demo script.
-  - `autotune.wls`        -- bounded LeNet autotune walkthrough:
+  - `forward.wls`         - the forward demo script.
+  - `autotune.wls`        - bounded LeNet autotune walkthrough:
                              materialize, inspect proposer
                              candidates, tune, rerun, and compare
                              probabilities.
-  - `bench-train.wls`     -- LeNet training benchmark with warmup,
+  - `bench-train.wls`     - LeNet training benchmark with warmup,
                              optional bounded autotune, per-step
                              timing, losses, and dispatch summary.
-  - `grad-check.wls`      -- end-to-end forward + grad smoke test:
+  - `grad-check.wls`      - end-to-end forward + grad smoke test:
                              materializes the full LeNet chain
                              and takes `TGrad[loss, x]`,
                              asserting a finite, correctly-shaped
                              {1, 28, 28} gradient.
-  - `grad-perweight.wls`  -- diagnostic: TGrad against each of
+  - `grad-perweight.wls`  - diagnostic: TGrad against each of
                              LeNet's 8 weight tensors
                              individually.  Useful for
                              localising which weight's chain
                              breaks if backprop ever regresses.
-  - `train.wls`           -- 4 Adam steps on a fixed MNIST sample
+  - `train.wls`           - 4 Adam steps on a fixed MNIST sample
                              through the full LeNet stack
                              (Conv -> ReLU -> Pool -> Conv ->
                              ReLU -> Pool -> Flatten -> Linear ->
@@ -107,7 +107,7 @@ Metal-tile candidates during dispatch.
                              Metal training follows the same loss
                              curve as CPU on the fixed sample when
                              run with `DEV=metal`.
-  - `verify.wls`          -- end-to-end correctness check: trains
+  - `verify.wls`          - end-to-end correctness check: trains
                              on one sample (4 Adam steps), then
                              asserts the trained model predicts
                              that sample's true label correctly
@@ -120,4 +120,4 @@ Metal-tile candidates during dispatch.
                              in true class typically goes from
                              ~0.07 (chance) to ~1.0 (lr 0.05;
                              see verify.wls comment).
-  - `README.md`           -- this file.
+  - `README.md`           - this file.

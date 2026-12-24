@@ -1,4 +1,4 @@
-(* atp_twee.wlt -- TTweeProof external-CLI wrapper tests. *)
+(* atp_twee.wlt - TTweeProof external-CLI wrapper tests. *)
 
 tweeAvailable := StringQ[WolframInstitute`THVMLink`ATP`Private`tweeBinary[Automatic]];
 

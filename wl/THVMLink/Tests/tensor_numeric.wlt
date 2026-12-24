@@ -1,4 +1,4 @@
-(* tensor_numeric.wlt -- end-to-end numerical tests that exercise
+(* tensor_numeric.wlt - end-to-end numerical tests that exercise
    the full build -> materialize -> kernelize -> dispatch pipeline.
 
    Style notes:
@@ -6,7 +6,7 @@
        instead of explicit TUOpAdd/TUOpMul/etc.  The UpValues in
        Tensor.wl rewrite Plus/Times/Minus/Power into UOp graphs
        automatically.
-     - TRealize[expr] == TWnf[TMaterialize[expr]] -- the
+     - TRealize[expr] == TWnf[TMaterialize[expr]] - the
        one-liner end of the pipeline.
      - TTensorData returns a NumericArray; wrap in `Normal` to
        compare against plain lists.
@@ -53,7 +53,7 @@ VerificationTest[
 VerificationTest[
     TInit[];
     a = TTensorCreate @ NumericArray[{1.0, 2.0, 3.0}, "Real32"];
-    (* 2 * a + 1 -- scalars lift to UOP_CONST. *)
+    (* 2 * a + 1 - scalars lift to UOP_CONST. *)
     Normal @ TTensorData @ TRealize[2.0 * a + 1.0],
     {3.0, 5.0, 7.0},
     TestID -> "numeric/scalar-broadcast"

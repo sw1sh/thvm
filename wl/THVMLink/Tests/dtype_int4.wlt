@@ -1,4 +1,4 @@
-(* dtype_int4.wlt -- packed int4 / uint4 round-trip and arithmetic.
+(* dtype_int4.wlt - packed int4 / uint4 round-trip and arithmetic.
    Storage: 2 nibbles per byte, low nibble first.  numel is the
    logical nibble count; dtype_storage_bytes(numel) = (numel+1)/2.
    Arithmetic wraps at 4 bits; movement ops keep the logical nibble

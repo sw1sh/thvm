@@ -1,4 +1,4 @@
-(* atp_process.wlt -- the problem files the process methods (VampireProcess, EproverProcess,
+(* atp_process.wlt - the problem files the process methods (VampireProcess, EproverProcess,
    TweeProcess, WaldmeisterProcess) write for a named theorem.  They come from the theory
    itself, so an installed paclet needs no problem files and the working directory does not
    matter.  No prover binary is needed. *)

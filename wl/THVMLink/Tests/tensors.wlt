@@ -1,4 +1,4 @@
-(* tensors.wlt -- WL surface for TTensor + TUOp constructors.
+(* tensors.wlt - WL surface for TTensor + TUOp constructors.
    Step 12 commit 2: graph building only, no materialize / dispatch yet.
 *)
 
@@ -148,7 +148,7 @@ VerificationTest[
 VerificationTest[
     TInit[];
     a    = TTensor[{3}, {1.0, 2.0, 3.0}];
-    (* Go through TUOpAdd directly -- `a + a` would be simplified to
+    (* Go through TUOpAdd directly - `a + a` would be simplified to
        `2*a` by WL's Orderless Plus before our UpValue fires.
        Materialize dedups the duplicate input, so the kernel has
        n_inputs == 1.  Pre THVM_PHASE_C7_FREE_PROGRAM the test also
@@ -194,14 +194,23 @@ VerificationTest[
     TestID -> "tensors/sugar-broadcast-incompatible"
 ]
 
-(* The raw constructors refuse operands that would read past a buffer: different element
-   counts, a reshape to another count, a non-permutation, an expand the source cannot take. *)
+(* The raw constructors refuse operands that would read past a buffer: shapes that do not
+   broadcast (equal element counts do not help), a reshape to another count, a non-permutation,
+   an expand the source cannot take. *)
 VerificationTest[
-    With[{m = TTensorCreate[{{1., 5.}, {3., 2.}}], v = TTensorCreate[{1., 2., 3.}]},
-        Head /@ {TUOpAdd[m, v], TUOpReshape[v, {2, 2}], TUOpPermute[m, {1, 1}], TUOpExpand[v, {3, 2}]}],
-    {TUOpAdd, TUOpReshape, TUOpPermute, TUOpExpand},
-    {TUOpAdd::shape, TUOpReshape::shape, TUOpPermute::shape, TUOpExpand::shape},
+    With[{m = TTensorCreate[{{1., 5.}, {3., 2.}}], v = TTensorCreate[{1., 2., 3.}], w = TTensorCreate[{1., 2., 3., 4.}]},
+        Head /@ {TUOpAdd[m, v], TUOpAdd[w, m], TUOpReshape[v, {2, 2}], TUOpPermute[m, {1, 1}], TUOpExpand[v, {3, 2}]}],
+    {TUOpAdd, TUOpAdd, TUOpReshape, TUOpPermute, TUOpExpand},
+    {TUOpAdd::shape, TUOpAdd::shape, TUOpReshape::shape, TUOpPermute::shape, TUOpExpand::shape},
     TestID -> "tensors/uop-shape-checks"
+]
+
+(* A raw constructor broadcasts a column against a row, bound by a lambda or not. *)
+VerificationTest[
+    With[{col = TTensorCreate[{{1.}, {2.}}], row = TTensorCreate[{{10., 20.}}]},
+        Normal @ TRealize[#] & /@ {TUOpAdd[col, row], TApp[TLam[x, TUOpAdd[x, row]], col]}],
+    {{{11., 21.}, {12., 22.}}, {{11., 21.}, {12., 22.}}},
+    TestID -> "tensors/uop-broadcasts"
 ]
 
 (* Input that is not a term or tensor data gives a message and stays unevaluated, instead of

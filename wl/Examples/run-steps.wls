@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* run-steps.wls -- step a single example one interaction at a time
+(* run-steps.wls - step a single example one interaction at a time
    via TStep[] and render the heap graph + IC diagram at each step.
 
    Run from the repo root:
@@ -7,8 +7,8 @@
        wolframscript -f wl/Examples/run-steps.wls grad-mul
 
    For each step, writes to wl/Examples/<id>/steps/:
-     step-NN.png         -- THeapGraph snapshot
-     step-NN-diagram.png -- THeapDiagram snapshot
+     step-NN.png         - THeapGraph snapshot
+     step-NN-diagram.png - THeapDiagram snapshot
    plus an index file listing the ITRS at each step.
 
    Stops when TStep makes no progress (TItrs delta == 0) or after
@@ -57,7 +57,7 @@ renderDiagram[term_, file_] := Export[file,
     "PNG", ImageResolution -> 144
 ]
 
-(* Per-render time budget (seconds) -- some IC diagrams blow up. *)
+(* Per-render time budget (seconds) - some IC diagrams blow up. *)
 $renderBudget = 30;
 
 renderBoth[term_, n_Integer] := With[{

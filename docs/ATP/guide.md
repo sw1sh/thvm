@@ -172,8 +172,8 @@ Push-time state is reproduced from logs the layer keeps itself, so no
 push and no row move reaches it:
 
 - goal versions: the goal (normal form) the CPs pushed from a seq on are
-  scored against, logged where the goal can change -- `thvm_atp_set_goals`,
-  both goal checks of a step, the WM intake (one version from seq 0) --
+  scored against, logged where the goal can change - `thvm_atp_set_goals`,
+  both goal checks of a step, the WM intake (one version from seq 0) -
   at `cp_seq_next`.  A version no CP was pushed under is replaced.
   `tests/atp/test_atp_guide.c` checks the resulting push features against the
   history export's `F` records seq by seq.

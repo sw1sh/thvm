@@ -1,6 +1,6 @@
-#! / usr / bin / env wl
+#!/usr/bin/env wl
 
-(* flux_generate.wls -- runnable end-to-end FLUX.2-klein-4B text->image
+(* flux_generate.wls - runnable end-to-end FLUX.2-klein-4B text->image
    generator.  Tokenizes the prompt(s), runs the Qwen3-4B text encoder, the
    MMDiT velocity net (4-step Euler flow-match, TJit-captured ONCE and shared
    across the batch), and the AutoencoderKLFlux2 decoder, then Exports each
@@ -35,7 +35,7 @@ If[ Environment["THVM_MMAP_NO_WILLNEED"] === $Failed,
 
 (* Raise the live-buffer ceiling: the zero-copy wrap excludes the 7.75GB of
    weights from the live-byte count, but a full-forward JIT capture still pins
-   ~8.5GB of block activations -- over the 8GiB default backstop.  Actual peak
+   ~8.5GB of block activations - over the 8GiB default backstop.  Actual peak
    RSS stays ~7-8GB (the wrap's mmap weights are clean file-cache, ~0 footprint).
    Set before the runtime caches getenv; the caller can override for a tighter cap. *)
 

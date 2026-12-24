@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* inference.wls -- Phase 12 of the tinygrad-parity arc.
+(* inference.wls - Phase 12 of the tinygrad-parity arc.
 
    What this demonstrates:
    1. TFromNet now handles enough GPT-2 layer kinds to convert
@@ -12,7 +12,7 @@
         - ThreadingLayer[Plus|Times] (residual / multiplicative threading)
         - ElementwiseLayer           (any function whose body uses Plus,
                                       Times, Tanh, Power[t, n_Integer],
-                                      Exp, Log, Sqrt -- the WL UpValues
+                                      Exp, Log, Sqrt - the WL UpValues
                                       installed in Tensor.wl construct
                                       the equivalent UOp graph
                                       automatically)
@@ -206,7 +206,7 @@ genWindow = prompt;   (* host-side rolling window of length seq *)
 
 Print["  prompt: ", prompt, "  generating ", nGen, " tokens"];
 
-(* Eager loop -- TFromNet builds a fresh graph per token, runs
+(* Eager loop - TFromNet builds a fresh graph per token, runs
    through the full per-call materialise + dispatch path. *)
 t0 = AbsoluteTime[];
 generated = Reap[

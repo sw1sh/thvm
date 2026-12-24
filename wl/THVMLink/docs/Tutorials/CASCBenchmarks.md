@@ -51,7 +51,7 @@ Tabular @ KeyValueMap[
 ```
 <!-- => A table of eight assets and their dimensions -->
 
-Count a solve when the prover returns a conclusive [SZS status](https://tptp.org/Seminars/SZSOntologies/Presentation.html). Assign opposite signs to refutation and satisfiability statuses. Timeouts, errors and other inconclusive responses have sign zero. Check the proof separately.
+Count a solve when the prover returns a conclusive [SZS (Sutcliffe-Zimmer-Schulz) status](https://tptp.org/Seminars/SZSOntologies/Presentation.html). Assign opposite signs to refutation and satisfiability statuses. Timeouts, errors and other inconclusive responses have sign zero. Check the proof separately.
 
 ```wl
 polarity[status_] := Which[
@@ -741,7 +741,7 @@ Run `tools/casc/benchmark_sample.py` from the source tree containing this tutori
 
 On macOS Arm64, one solver ran at a time with one search slot. The runner sorted problem names and alternated which prover ran first, giving each prover the first run on 150 problems. Each process had a 15-second solver limit, a 20-second external timeout and a 1,400 MiB process-group memory guard. Timing included startup. The timed run omitted `--proof` for [TFindProof](). Vampire emitted 179 proofs in competition mode despite `--proof off`. Its elapsed times include that output. Neither external guard fired. All solves finished within 15 elapsed seconds.
 
-On this Mac the Homebrew build of Vampire reported translating instruction limits into time limits and warned that it did not recognize the internal options `sil` and `i`. On 30 problems it also warned that the `z3` choice of SAT solver was unavailable. All 30 `THF` logs reported a general first-order schedule. The results describe this release and configuration.
+On this Mac the Homebrew build of Vampire reported translating instruction limits into time limits and warned that it did not recognize the internal options `sil` and `i`. On 30 problems it also warned that the `z3` choice of Boolean satisfiability (SAT) solver was unavailable. All 30 `THF` logs reported a general first-order schedule. The results describe this release and configuration.
 
 The follow-up script `tools/casc/replay_sample.py` verifies the solver hash before rerunning refutations. It writes the extended table to a separate directory. The measured solver used `-O2` and the checker used `-O1`.
 

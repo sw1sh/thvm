@@ -22,7 +22,7 @@ RelatedGuides: [THVMLink]
 - When the label reduces to the eraser <code>[TEra]()[]</code>, the DDU reduces to the eraser, and a superposed label gives a superposition of two DDUs, one for each branch of the label.
 - The label decides how the copies meet a superposition in *v*: with the same label the two copies take one branch each, and with a different label each copy keeps both branches.
 - All three arguments are [TTerm]() objects; a number is written <code>[TNum]()[*n*]</code>.
-- The canonical form of an unreduced DDU, `Term["DDU", loc, ext]`, does not show its arguments.
+- The canonical form of an unreduced DDU, <code>[Term]()["DDU", *loc*, *ext*]</code>, does not show its arguments.
 
 ## Basic Examples
 

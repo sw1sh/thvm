@@ -1,4 +1,4 @@
-(* Gguf.wl -- native import of an ollama / llama.cpp DeepSeek-V2 GGUF into the
+(* Gguf.wl - native import of an ollama / llama.cpp DeepSeek-V2 GGUF into the
    thvm decode weights, with no intermediate file.  GGUF stores deepseek2 tensors
    as reversed-ne (= the HF [out, in] layout dsvHfWeights consumes) with Q8_0
    quantization (blocks of 32: one f16 scale + 32 int8).  Each tensor is mmapped
@@ -164,7 +164,7 @@ dsvGgufTensor[path_, ds_, spec_, dev_] := Block[{n, shape, raw, out},
             (* materialize host-side into a FRESH device tensor: the F32 tensors
                are tiny (norms + gates, ~14MB total), and a movement realize of
                a borrowed mmap WRAP on Metal reads garbage (open core bug,
-               Tests/pending_metal_mmap_movement.wlt) -- the transposed WGate
+               Tests/pending_metal_mmap_movement.wlt) - the transposed WGate
                was NaN on metal.  Custom kernels reading wraps linearly are fine
                (the q8 expert path); only movement-realized wraps are hit. *)
             dsvUp[TTensorCreate @ NumericArray[
@@ -184,7 +184,7 @@ dsvGgufHeader::magic = "`1` does not start with the GGUF magic bytes, so it is n
 
 (* Raw Q8_0 passthrough (cfg "ExpertsQ8"): the block stream mmaps to the device
    untouched; the q8 MoE kernels read scale+int8 in place.  Skipping the expert
-   dequant is the memory win -- the experts are ~90% of the model. *)
+   dequant is the memory win - the experts are ~90% of the model. *)
 dsvGgufRaw[path_, ds_, spec_, dev_] := Block[{nb = ggufQ8Bytes[ggufNumel[spec]]},
     dsvUp[TTensorMMap[path, ds + spec["Offset"], nb, "u8", {nb}], dev]
 ]
@@ -224,7 +224,7 @@ dsvGgufLayerRoles[cfg_, l_] := Join[
 
 (* Build the decode weights layer-by-layer.  Each layer's GGUF tensors are
    dequantized into a small HF-named sd, transformed by dsvHfLayer, and then the
-   intermediates drop -- so only ONE layer's dequant is resident at a time.  The
+   intermediates drop - so only ONE layer's dequant is resident at a time.  The
    earlier version realized the WHOLE dequantized model into an sd and then let
    dsvHfWeights transpose it into a second copy (~2x the model in RAM, the OOM);
    this interleaves so peak RAM is one model + one layer, matching the lazy-mmap

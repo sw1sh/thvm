@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* test_reductions.wls -- for every wl/Examples/<id>/ folder that has
+(* test_reductions.wls - for every wl/Examples/<id>/ folder that has
    both `term.wl` and `term-reduced.wl`, run TWnf on the constructed
    term and verify TTermExpr of the result equals TTermExpr of the
    expected reduced term.

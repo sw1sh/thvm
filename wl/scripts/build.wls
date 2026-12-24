@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* build.wls -- build the current-platform THVMLink native library, pack
+(* build.wls - build the current-platform THVMLink native library, pack
    the paclet, and install it locally so `Needs["WolframInstitute`THVMLink`"]` loads THIS
    build (no PacletDirectoryLoad, and no stale repository copy shadowing
    it).  Run from anywhere:

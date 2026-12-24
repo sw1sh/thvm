@@ -29,6 +29,7 @@
 // The realized repros run end to end through thvm_realize, and each
 // kernel again through the walker.
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include <dlfcn.h>
 
@@ -276,9 +277,9 @@ static void build_kernel(Kern *k, u32 dt, u32 kind, u32 shape) {
   if (shape == SH_MAX_OF_SUM) {
     Term kk   = uop_range(2, KAX_REDUCE, NK);
     Term addr = iadd(imul(iadd(imul(i, ic(NJ)), j), ic(NK)), kk);
-    body = uop_reduce(REDUCE_SUM, 2, uop_index_e(k->ins[0], addr));
+    body = kernel_reduce(REDUCE_SUM, 2, uop_index_e(k->ins[0], addr));
   }
-  Term value = uop_reduce(kind, 1, body);
+  Term value = kernel_reduce(kind, 1, body);
   if (shape_has_y(shape)) {
     value = uop_binary(UOP_ADD, value, uop_index_e(k->ins[2], i));
   }

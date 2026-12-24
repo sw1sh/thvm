@@ -103,8 +103,8 @@ VerificationTest[
     (* NON-IDEMPOTENT kernel under capture: a capture call must execute each
        recorded dispatch exactly ONCE.  Before the trace_capture_skipped gate
        (jit/capture.c jit_capture_end_common) the finalize-time one-shot
-       replay -- armed unconditionally, though only Metal ever skips the eager
-       dispatch -- re-ran the whole recorded stream inside the capture call:
+       replay - armed unconditionally, though only Metal ever skips the eager
+       dispatch - re-ran the whole recorded stream inside the capture call:
        pure kernels just rewrote the same bytes, but this counter went +2 (the
        DeepSeekV2 decode-step corruption: rope applied twice, device position
        bumped twice per captured step). *)

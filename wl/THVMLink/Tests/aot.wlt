@@ -1,4 +1,4 @@
-(* aot.wlt -- VerificationTest specs for the AOT WL surface.
+(* aot.wlt - VerificationTest specs for the AOT WL surface.
 
    Covers TAOTEmit / TAOTCompile / TAOTRun / TAOTPath end-to-end.
    The runner (run.wls) loads the paclet first; this file is data.
@@ -125,9 +125,32 @@ VerificationTest[
     TestID -> "TAOTRun on never-compiled name returns a Failure"
 ]
 
+(* === A def with no compiled form, and a recursion without end === *)
+
+VerificationTest[
+    TInit[];
+    TDef["aotTensor", TTensor[{1., 2.}]];
+    Head /@ {TAOTEmit["aotTensor"], TAOTCompile["aotTensor"]},
+    {Failure, Failure},
+    {TAOTEmit::noform, TAOTCompile::fail},
+    TestID -> "A def that holds a tensor has no compiled form"
+]
+
+VerificationTest[
+    TInit[];
+    TDef["aotEndless",
+        TLam[n, TMatChain[<|0 -> TNum[0]|>,
+            TLam[k, TOp2["+", TApp[TRef["aotEndless"], k], TApp[TRef["aotEndless"], k]]]][n]]];
+    TAOTCompile["aotEndless"];
+    {Head[TAOTRun["aotEndless", 1]], TTermVal[TAOTRun["aotEndless", 0]]},
+    {Failure, 0},
+    {TAOTRun::noterm},
+    TestID -> "A recursion without end returns a Failure and leaves the kernel running"
+]
+
 (* === fib(N) end-to-end: exercises value-position TOp2 emit + recursion ===
    Iter C-D landed TAG_OP2/TAG_APP in value position; the recursive
-   args here (k - 1, k - 2) hit that path.  NUM in / NUM out -- fits
+   args here (k - 1, k - 2) hit that path.  NUM in / NUM out - fits
    the dylib model (no cross-heap CTR marshalling needed).
 *)
 
@@ -307,7 +330,7 @@ VerificationTest[
          so TAOTRun returns the unreduced redex.  TWnf reduces it,
          which fires the PRI primitive that enqueues the (slot, val)
          pair for the WL callback.  This is the EXPLICIT side-effect
-         pattern -- TWnf isn't a no-op for value-expression bodies. *)
+         pattern - TWnf isn't a no-op for value-expression bodies. *)
       TWnf[TAOTRun["pri_lit", 7]];
       TPriDrain[];
       captured],
@@ -327,7 +350,7 @@ VerificationTest[
         {k, {3, 7, 11}}];
       {captured, results}],
     {{42, 42, 42}, {3, 7, 11}},
-    TestID -> "TAOTRun TPri repeated calls -- cb captures 42 each time, cont returns x"
+    TestID -> "TAOTRun TPri repeated calls - cb captures 42 each time, cont returns x"
 ]
 
 (* === Multi-arg TAOTRun: list form passes up to 4 args ===
@@ -365,7 +388,7 @@ VerificationTest[
 ]
 
 (* 2-arg build that takes a depth + leaf-value, returns a CTR tree.
-   Then sums via tsum -- exercises the multi-arg + CTR-output round
+   Then sums via tsum - exercises the multi-arg + CTR-output round
    trip in one go.  Result has DP-wrapped leaves (auto-dup of x);
    TCnf forces them through DUP-NUM before tsum reads. *)
 
@@ -484,7 +507,7 @@ VerificationTest[
                             applies the fallback to the matched
                             value)
    Dead-arm pruning was tightened to require 2+ nested LAMs in a
-   handler before assuming CTR-only dispatch -- single TLam can
+   handler before assuming CTR-only dispatch - single TLam can
    be either a CTR destructure or a HOF return.
 
    mkfn dispatches on a NUM and returns DIFFERENT lambdas per arm,
@@ -503,7 +526,7 @@ VerificationTest[
      TTermVal[TWnf[TApp[TAOTRun["mkfn", 1], TNum[7]]]],
      TTermVal[TWnf[TApp[TAOTRun["mkfn", 99], TNum[11]]]]},
     {7, 5, 11},
-    TestID -> "TAOTRun mkfn -- HOF returning identity / const / default-id per NUM key"
+    TestID -> "TAOTRun mkfn - HOF returning identity / const / default-id per NUM key"
 ]
 
 (* === TAG_SUP value-position emit ===
@@ -512,7 +535,7 @@ VerificationTest[
    used by non-linear duplication (DUP-SUP commute) and ATP-style
    enumeration.  TAG_DUP (the explicit binder form) is rare in
    typical defs since multi-use bound vars produce TAG_DP0/DP1
-   directly via the heap-time TLam machinery -- deferred.
+   directly via the heap-time TLam machinery - deferred.
 
    Test: a def that returns &7{ x, NUM(42) } given NUM x.
 *)
@@ -549,7 +572,7 @@ VerificationTest[
      TTermVal[TAOTRun["fact", 8]],
      TTermVal[TAOTRun["fact", 10]]},
     {1, 120, 40320, 3628800},
-    TestID -> "TAOTRun fact -- 0/5/8/10 = 1/120/40320/3628800"
+    TestID -> "TAOTRun fact - 0/5/8/10 = 1/120/40320/3628800"
 ]
 
 VerificationTest[
@@ -569,7 +592,7 @@ VerificationTest[
      TTermVal[TAOTRun["ack", {3, 3}]],
      TTermVal[TAOTRun["ack", {3, 5}]]},
     {6, 3, 7, 61, 253},
-    TestID -> "TAOTRun ack -- (0,5)/(1,1)/(2,2)/(3,3)/(3,5) = 6/3/7/61/253 (nested matches)"
+    TestID -> "TAOTRun ack - (0,5)/(1,1)/(2,2)/(3,3)/(3,5) = 6/3/7/61/253 (nested matches)"
 ]
 
 VerificationTest[
@@ -591,7 +614,7 @@ VerificationTest[
       nat[n_] := Nest[Function[k, TCtr[1, k]], TCtr[0], n];
       Table[TTermVal[TAOTRun["fib_nat", nat[k]]], {k, 0, 10}]],
     {0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55},
-    TestID -> "TAOTRun fib_nat -- NAT input -> NUM Fibonacci sequence (0..10)"
+    TestID -> "TAOTRun fib_nat - NAT input -> NUM Fibonacci sequence (0..10)"
 ]
 
 (* nat_len: convert NAT input -> NUM count of SUCs. *)
@@ -609,13 +632,13 @@ VerificationTest[
        TTermVal[TAOTRun["nat_len", nat[5]]],
        TTermVal[TAOTRun["nat_len", nat[20]]]}],
     {0, 5, 20},
-    TestID -> "TAOTRun nat_len -- SUC^N ZER -> N (CTR-counting recursion)"
+    TestID -> "TAOTRun nat_len - SUC^N ZER -> N (CTR-counting recursion)"
 ]
 
 (* === List ops via cons/nil CTRs ===
    Standard ADT shape: nil = TCtr[0], cons(h, t) = TCtr[1, h, t].
    Single-arg defs that walk the spine and accumulate.  Exercises
-   CTR-arm peel binding 2 LAMs (TLam[h, TLam[t, ...]]) -- the
+   CTR-arm peel binding 2 LAMs (TLam[h, TLam[t, ...]]) - the
    classical List destructure pattern.
 *)
 
@@ -635,7 +658,7 @@ VerificationTest[
        TTermVal[TAOTRun["llen", fromList[Range[10]]]],
        TTermVal[TAOTRun["llen", fromList[Range[50]]]]}],
     {0, 3, 10, 50},
-    TestID -> "TAOTRun llen -- list length via cons/nil destructure"
+    TestID -> "TAOTRun llen - list length via cons/nil destructure"
 ]
 
 VerificationTest[
@@ -654,7 +677,7 @@ VerificationTest[
        TTermVal[TAOTRun["lsum", fromList[Range[10]]]],
        TTermVal[TAOTRun["lsum", fromList[Range[100]]]]}],
     {0, 6, 55, 5050},
-    TestID -> "TAOTRun lsum -- list sum via cons/nil destructure"
+    TestID -> "TAOTRun lsum - list sum via cons/nil destructure"
 ]
 
 (* lmap: HOF that takes a function (via TRef) and a list, applies f
@@ -705,11 +728,11 @@ VerificationTest[
      TTermVal[TAOTRun["power", {3, 5}]],
      TTermVal[TAOTRun["power", {7, 4}]]},
     {1, 256, 243, 2401},
-    TestID -> "TAOTRun power -- a^n: 2^0/2^8/3^5/7^4 = 1/256/243/2401"
+    TestID -> "TAOTRun power - a^n: 2^0/2^8/3^5/7^4 = 1/256/243/2401"
 ]
 
 (* Mutual recursion: even / odd defined in terms of each other.
-   Cross-def TRef dispatch falls back to wnf for the other def --
+   Cross-def TRef dispatch falls back to wnf for the other def -
    correct, but slower than self-recursion.  Tests that the AOT'd
    even can call into odd (the other AOT'd def) via TRef without
    collapsing. *)
@@ -732,10 +755,10 @@ VerificationTest[
      TTermVal[TAOTRun["lsum", TCnf[TAOTRun["repeat", {7, 3}]]]],
      TTermVal[TAOTRun["lsum", TCnf[TAOTRun["repeat", {10, 5}]]]]},
     {0, 21, 50},
-    TestID -> "TAOTRun repeat -- (0,7)/(7,3)/(10,5) summed = 0/21/50"
+    TestID -> "TAOTRun repeat - (0,7)/(7,3)/(10,5) summed = 0/21/50"
 ]
 
-(* range(n): [0, 1, ..., n-1] -- accumulator builder. *)
+(* range(n): [0, 1, ..., n-1] - accumulator builder. *)
 VerificationTest[
     TInit[];
     TDef["range_aux", TLam[n, TLam[acc, TMatChain[
@@ -758,10 +781,10 @@ VerificationTest[
      TTermVal[TAOTRun["lsum", TCnf[TAOTRun["range", 10]]]],
      TTermVal[TAOTRun["lsum", TCnf[TAOTRun["range", 20]]]]},
     {0, 10, 45, 190},  (* sum(0..n-1) = n*(n-1)/2 *)
-    TestID -> "TAOTRun range -- range(0/5/10/20) summed = 0/10/45/190"
+    TestID -> "TAOTRun range - range(0/5/10/20) summed = 0/10/45/190"
 ]
 
-(* reverse via accumulator -- exercises tail-recursive list spine. *)
+(* reverse via accumulator - exercises tail-recursive list spine. *)
 VerificationTest[
     TInit[];
     TDef["revAux", TLam[xs, TLam[acc, TMatChain[
@@ -786,7 +809,7 @@ VerificationTest[
        TTermVal[TAOTRun["lsum", TCnf[TAOTRun["reverse", fromList[Range[5]]]]]],
        TTermVal[TAOTRun["lsum", TCnf[TAOTRun["reverse", fromList[Range[20]]]]]]}],
     {0, 15, 210},
-    TestID -> "TAOTRun reverse -- nil/[1..5]/[1..20] reversed; sum-invariant"
+    TestID -> "TAOTRun reverse - nil/[1..5]/[1..20] reversed; sum-invariant"
 ]
 
 (* === Victor Taelin's Bend2 par_* benchmark series ===
@@ -813,7 +836,7 @@ VerificationTest[
      TTermVal[TAOTRun["pow2", 10]],
      TTermVal[TAOTRun["pow2", 15]]},
     {1, 32, 1024, 32768},
-    TestID -> "TAOTRun par_pow2_u32 -- 2^0/5/10/15 = 1/32/1024/32768"
+    TestID -> "TAOTRun par_pow2_u32 - 2^0/5/10/15 = 1/32/1024/32768"
 ]
 
 (* par_quadtree: 4-ary tree.  build_quad(d) returns a depth-d
@@ -840,7 +863,7 @@ VerificationTest[
      TTermVal[TAOTRun["qsum", TCnf[TAOTRun["build_quad", 2]]]],
      TTermVal[TAOTRun["qsum", TCnf[TAOTRun["build_quad", 3]]]]},
     {4, 16, 64},
-    TestID -> "TAOTRun par_quadtree -- depth 1/2/3 -> 4/16/64 (4^d leaves of 1)"
+    TestID -> "TAOTRun par_quadtree - depth 1/2/3 -> 4/16/64 (4^d leaves of 1)"
 ]
 
 (* par_merkle: build a binary tree with leaves carrying derived ints
@@ -873,11 +896,11 @@ VerificationTest[
      TTermVal[TAOTRun["mhash", TCnf[TAOTRun["build_inc", {3, 0}]]]],
      TTermVal[TAOTRun["mhash", TCnf[TAOTRun["build_inc", {5, 0}]]]]},
     {1, 114695, 4026531870},
-    TestID -> "TAOTRun par_merkle -- XOR-rotate hash on inc-leaved trees (deterministic)"
+    TestID -> "TAOTRun par_merkle - XOR-rotate hash on inc-leaved trees (deterministic)"
 ]
 
 (* par_sort_merge (merge half): merge two sorted cons-lists.
-   Not full mergesort -- the split + recurse + merge composition
+   Not full mergesort - the split + recurse + merge composition
    blows the heap on auto-dup of the spine.  But the merge primitive
    itself works: 3-level nested match (a / b / cmp) exercising the
    App-of-Mat recursion in arm-handler + the new OP_LT comparison. *)
@@ -918,12 +941,12 @@ VerificationTest[
        lmerge2sum[{1, 3, 5}, {2, 4, 6}],
        lmerge2sum[{1, 4, 7}, {2, 3, 9}]}],
     {3, 3, 10, 21, 26},
-    TestID -> "TAOTRun par_sort_merge (merge primitive) -- 3-level nested match + OP_LT"
+    TestID -> "TAOTRun par_sort_merge (merge primitive) - 3-level nested match + OP_LT"
 ]
 
 (* === More numeric programs exercising the new OP codes === *)
 
-(* GCD via Euclidean: gcd(a, b) -- uses OP_MOD. *)
+(* GCD via Euclidean: gcd(a, b) - uses OP_MOD. *)
 VerificationTest[
     TInit[];
     TDef["gcd", TLam[a, TLam[b, TMatChain[
@@ -936,7 +959,7 @@ VerificationTest[
      TTermVal[TCnf[TAOTRun["gcd", {17, 13}]]],
      TTermVal[TCnf[TAOTRun["gcd", {123, 456}]]]},
     {6, 25, 1, 3},
-    TestID -> "TAOTRun gcd Euclidean -- (48,18)/(100,75)/(17,13)/(123,456)"
+    TestID -> "TAOTRun gcd Euclidean - (48,18)/(100,75)/(17,13)/(123,456)"
 ]
 
 (* Collatz step count: collatz(n, c) iterates 3n+1 / n/2 until n=1. *)
@@ -960,7 +983,7 @@ VerificationTest[
      TTermVal[TCnf[TAOTRun["collatz", {7, 0}]]],
      TTermVal[TCnf[TAOTRun["collatz", {27, 0}]]]},
     {0, 1, 16, 111},
-    TestID -> "TAOTRun collatz step-count -- 1/2/7/27 = 0/1/16/111"
+    TestID -> "TAOTRun collatz step-count - 1/2/7/27 = 0/1/16/111"
 ]
 
 (* Sum of decimal digits via OP_MOD + OP_DIV. *)
@@ -977,7 +1000,7 @@ VerificationTest[
      TTermVal[TCnf[TAOTRun["digsum", 99999]]],
      TTermVal[TCnf[TAOTRun["digsum", 1000000]]]},
     {0, 6, 45, 1},
-    TestID -> "TAOTRun digsum -- 0/123/99999/1000000 = 0/6/45/1"
+    TestID -> "TAOTRun digsum - 0/123/99999/1000000 = 0/6/45/1"
 ]
 
 (* Triangular sum: tri(n) = sum 1..n.  Linear recursion. *)
@@ -993,7 +1016,7 @@ VerificationTest[
      TTermVal[TCnf[TAOTRun["tri", 100]]],
      TTermVal[TCnf[TAOTRun["tri", 1000]]]},
     {0, 55, 5050, 500500},
-    TestID -> "TAOTRun tri -- triangular sums 0/10/100/1000 = 0/55/5050/500500"
+    TestID -> "TAOTRun tri - triangular sums 0/10/100/1000 = 0/55/5050/500500"
 ]
 
 (* === Tree analytics: min, max, depth, count === *)
@@ -1019,7 +1042,7 @@ VerificationTest[
        TTermVal[TAOTRun["tmin", node[leaf[3], leaf[5]]]],
        TTermVal[TAOTRun["tmin", big]]}],
     {7, 3, 1},
-    TestID -> "TAOTRun tmin -- min over leaf-NUM tree (inner comparison dispatch)"
+    TestID -> "TAOTRun tmin - min over leaf-NUM tree (inner comparison dispatch)"
 ]
 
 (* tmax: same structural pattern as tmin with > instead of <. *)
@@ -1042,7 +1065,7 @@ VerificationTest[
        TTermVal[TAOTRun["tmax", node[leaf[3], leaf[5]]]],
        TTermVal[TAOTRun["tmax", big]]}],
     {7, 5, 42},
-    TestID -> "TAOTRun tmax -- max over leaf-NUM tree"
+    TestID -> "TAOTRun tmax - max over leaf-NUM tree"
 ]
 
 (* tcount: count leaves.  Pure linear sum over the spine, no
@@ -1065,12 +1088,12 @@ VerificationTest[
        TTermVal[TAOTRun["tcount", node[leaf[1], leaf[2]]]],
        TTermVal[TAOTRun["tcount", big]]}],
     {1, 2, 5},
-    TestID -> "TAOTRun tcount -- count tree leaves"
+    TestID -> "TAOTRun tcount - count tree leaves"
 ]
 
 (* tdepth: tree depth.  Naive `1 + max(tdepth l, tdepth r)` recomputes
    tdepth twice per child + auto-dup blows the heap.  Solution: route
-   through an imax helper that takes both depths as args -- so
+   through an imax helper that takes both depths as args - so
    tdepth(l) / tdepth(r) are computed ONCE each and the comparison
    is on plain NUMs (atomic dups).  Demonstrates a pattern for
    avoiding HOF-style heap explosion via specialised helpers. *)
@@ -1097,14 +1120,14 @@ VerificationTest[
        TTermVal[TAOTRun["tdepth", node[leaf[1], leaf[2]]]],
        TTermVal[TAOTRun["tdepth", big]]}],
     {0, 1, 3},
-    TestID -> "TAOTRun tdepth via imax helper -- avoids dup-explosion of dual self-call result"
+    TestID -> "TAOTRun tdepth via imax helper - avoids dup-explosion of dual self-call result"
 ]
 
 (* === Bit ops + numeric algorithms === *)
 
 (* popcount: count 1-bits via SHR + AND.  Linear recursion that
    exits when n reaches 0.  Three uses of n per level (dispatch,
-   n & 1, n >> 1) -- works because each recursion's n is fresh. *)
+   n & 1, n >> 1) - works because each recursion's n is fresh. *)
 VerificationTest[
     TInit[];
     TDef["popcount", TLam[n, TMatChain[
@@ -1120,7 +1143,7 @@ VerificationTest[
      TTermVal[TAOTRun["popcount", FromDigits["AAAAAAAA", 16]]],
      TTermVal[TAOTRun["popcount", FromDigits["FFFFFFFF", 16]]]},
     {0, 1, 8, 16, 32},
-    TestID -> "TAOTRun popcount -- 0/1/255/0xAAAAAAAA/0xFFFFFFFF -> 0/1/8/16/32"
+    TestID -> "TAOTRun popcount - 0/1/255/0xAAAAAAAA/0xFFFFFFFF -> 0/1/8/16/32"
 ]
 
 (* sum_squares: sum i^2 for i=1..n.  Linear recursion. *)
@@ -1137,11 +1160,11 @@ VerificationTest[
      TTermVal[TAOTRun["sumsq", 10]],
      TTermVal[TAOTRun["sumsq", 100]]},
     {0, 1, 385, 338350},
-    TestID -> "TAOTRun sumsq -- sum i^2 for i in 1..n; 0/1/10/100 -> 0/1/385/338350"
+    TestID -> "TAOTRun sumsq - sum i^2 for i in 1..n; 0/1/10/100 -> 0/1/385/338350"
 ]
 
 (* tsumsq: sum of squares over a tree of NUM leaves.  The leaf arm
-   returns sq(v) -- a cross-def TApp on TRef -- which produces an
+   returns sq(v) - a cross-def TApp on TRef - which produces an
    unreduced TAG_APP that the parent SPLIT cont's OP_ADD would read
    as a heap loc.  Iter U fix: arm-handler value-fallback detects
    compound result tags (APP, OP2, REF, MAT, DP) and emits a
@@ -1168,7 +1191,7 @@ VerificationTest[
        TTermVal[TAOTRun["tsumsq", t4]],
        TTermVal[TAOTRun["tsumsq", t8]]}],
     {9, 5, 30, 204},
-    TestID -> "TAOTRun tsumsq -- sum of squares over tree (cross-def TRef in leaf arm)"
+    TestID -> "TAOTRun tsumsq - sum of squares over tree (cross-def TRef in leaf arm)"
 ]
 
 (* === Programs using the new TLam[body] 1-arg sugar === *)
@@ -1205,7 +1228,7 @@ VerificationTest[
        TTermVal[TAOTRun["llen", TCnf[TAOTRun["psum", fromList[Range[6]]]]]],
        TTermVal[TAOTRun["lsum", TCnf[TAOTRun["psum", fromList[Range[10]]]]]]}],
     {20, 6, 220},
-    TestID -> "TAOTRun psum -- prefix sum [1,2,3,4]/[1..6]/[1..10] -- sum 20, len 6, sum 220"
+    TestID -> "TAOTRun psum - prefix sum [1,2,3,4]/[1..6]/[1..10] - sum 20, len 6, sum 220"
 ]
 
 (* Modular exponentiation via repeated squaring.  Six uses of
@@ -1238,7 +1261,7 @@ VerificationTest[
      TTermVal[TCnf[TAOTRun["modpow", {5, 6, 1000}]]],
      TTermVal[TCnf[TAOTRun["modpow", {7, 13, 10000}]]]},
     {24, 87, 625, 407},  (* 2^10%1000=24, 3^7%100=87, 5^6%1000=625, 7^13%10000=407 *)
-    TestID -> "TAOTRun modpow -- 2^10/3^7/5^6/7^13 mod 1000/100/1000/10000"
+    TestID -> "TAOTRun modpow - 2^10/3^7/5^6/7^13 mod 1000/100/1000/10000"
 ]
 
 (* zipSum: 2 sorted/equal-length lists, sum corresponding elements
@@ -1272,7 +1295,7 @@ VerificationTest[
        TTermVal[TAOTRun["lsum",
         TCnf[TAOTRun["zipSum", {fromList[Range[5]], fromList[Range[10, 14]]}]]]]}],
     {66, 75},  (* (1+10)+(2+20)+(3+30) = 66; (1+10)+(2+11)+(3+12)+(4+13)+(5+14) = 75 *)
-    TestID -> "TAOTRun zipSum -- elementwise sum of two cons-lists"
+    TestID -> "TAOTRun zipSum - elementwise sum of two cons-lists"
 ]
 
 (* lmax: max element of a cons-list.  Routes the spine via imax
@@ -1296,7 +1319,7 @@ VerificationTest[
        TTermVal[TAOTRun["lmax", fromList[{100, 50, 200}]]],
        TTermVal[TAOTRun["lmax", fromList[{42}]]]}],
     {9, 200, 42},
-    TestID -> "TAOTRun lmax -- max over cons-list (uses imax helper)"
+    TestID -> "TAOTRun lmax - max over cons-list (uses imax helper)"
 ]
 
 (* matsum: sum NUM entries in a list-of-lists matrix. *)
@@ -1327,7 +1350,7 @@ VerificationTest[
        TTermVal[TAOTRun["matsum",
         fromMatrix[{{10, 20, 30}, {40, 50, 60}}]]]}],
     {21, 25, 210},
-    TestID -> "TAOTRun matsum -- sum NUM entries of list-of-lists matrix"
+    TestID -> "TAOTRun matsum - sum NUM entries of list-of-lists matrix"
 ]
 
 (* take(n, xs): first n elements.  Two binders n & xs both
@@ -1359,9 +1382,9 @@ VerificationTest[
       {takeSum[0, Range[5]],
        takeSum[3, Range[10]],
        takeSum[7, Range[10]],
-       takeSum[10, Range[5]]}],  (* take past end -- depends on impl *)
+       takeSum[10, Range[5]]}],  (* take past end - depends on impl *)
     {0, 6, 28, 15},  (* take(10, [1..5]) returns whole list -> sum 15 *)
-    TestID -> "TAOTRun take -- first n of list (n=0/3/7/over-len)"
+    TestID -> "TAOTRun take - first n of list (n=0/3/7/over-len)"
 ]
 
 VerificationTest[
@@ -1386,5 +1409,5 @@ VerificationTest[
        TTermVal[TAOTRun["odd", nat[7]]],
        TTermVal[TAOTRun["odd", nat[12]]]}],
     {1, 0, 1, 1, 0},
-    TestID -> "TAOTRun even/odd -- mutual recursion via cross-def TRef"
+    TestID -> "TAOTRun even/odd - mutual recursion via cross-def TRef"
 ]

@@ -20,7 +20,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 ## Details & Options
 
-- [TRelevantAxioms]() gives an Association with the keys `"Kept"` (the kept axioms), `"Dropped"` (an Association for each dropped axiom, with its `"Axiom"`, `"Symbols"` and `"Reason"`) and `"Mode"` (the filter used).
+- [TRelevantAxioms]() gives an [Association]() with the keys `"Kept"` (the kept axioms), `"Dropped"` (an [Association]() for each dropped axiom, with its `"Axiom"`, `"Symbols"` and `"Reason"`) and `"Mode"` (the filter used).
 - [TFindProof]() applies the same filter to the axioms of a named theory before it starts the proof search, and issues a `TFindProof::dropax` message when `"Connected"` or `"SInE"` drops an axiom. Its `"RelevantAxioms"` spec gives the partition.
 - The filter is set by the `"AxiomRelevance"` suboption of [Method](), as in `Method -> {"AxiomRelevance" -> "SInE"}`. The possible settings are:
 

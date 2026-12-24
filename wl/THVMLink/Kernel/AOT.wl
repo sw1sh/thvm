@@ -33,8 +33,8 @@ BeginPackage["WolframInstitute`THVMLink`", {"GeneralUtilities`"}];
 SetUsage[TAOTEmit, "TAOTEmit[name$] returns the C source string that thvm_aot_emit_program produces for the def registered under name$.
 Inspect, save, or compile manually; TAOTCompile and TAOTRun automate those steps on top of this lower-level surface."];
 
-SetUsage[TAOTCompile, "TAOTCompile[name$] emits the def under name$, wraps it with the thvm runtime plus an aot_program_<name>_run entry, invokes clang to produce a dylib, stashes the path so TAOTRun can dlopen it, and returns the dylib path string.
-Caching is by content, so an unchanged source reuses the same path and skips the clang call."];
+SetUsage[TAOTCompile, "TAOTCompile[name$] emits the def under name$, wraps it with the thvm runtime plus an aot_program_<name>_run entry, invokes the C compiler to produce a dylib, stashes the path so TAOTRun can dlopen it, and returns the dylib path string.
+Caching is by content, so an unchanged source reuses the same path and skips the compiler call."];
 
 SetUsage[TAOTRun, "TAOTRun[name$, input$] dlopens the AOT'd dylib for name$ (TAOTCompile'd first), invokes its run entry with input$ as the argument Term, and returns the result wrapped as a TTerm. input$ may be a TTerm or a raw Integer (wrapped as TNum).
 TAOTRun[name$, {arg$1, arg$2, $$}] runs a multi-argument def (up to 4 args); missing slots default to 0.
@@ -85,8 +85,9 @@ $aotRun4PooledFn := $aotRun4PooledFn = load["thvm_wl_aot_run4_pooled", {"UTF8Str
    dlopen for a given name.  Per-session; not persisted. *)
 $aotPaths = <||>
 
-TAOTEmit[name_String]  := (ensureInit[]; $aotEmitFn[TDefName[name], name])
-TAOTEmit[name_Integer] := (ensureInit[]; $aotEmitFn[name, "def" <> ToString[name]])
+TAOTEmit[name_String] := (ensureInit[]; aotSource[TDefName[name], name])
+TAOTEmit[name_Integer] := (ensureInit[]; aotSource[name, "def" <> ToString[name]])
+aotSource[id_Integer, name_String] := Replace[$aotEmitFn[id, name], "" :> thvmFailure[TAOTEmit::noform, name]]
 
 TAOTCompile[name_String] := (
     ensureInit[];
@@ -115,7 +116,7 @@ TAOTPath[name_String] := Lookup[$aotPaths, name, Missing["NotCompiled"]]
 (* A run that fails, or whose backend this build lacks (the Metal stubs off macOS), returns
    word 0, the APP at loc 0, which no run produces: a term built on it reduces through
    itself without end. *)
-aotResult[name_String, 0] := thvmFailure[TAOTRun::noterm, name]
+aotResult[name_String, 0 | _LibraryFunctionError] := thvmFailure[TAOTRun::noterm, name]
 aotResult[_String, raw_Integer] := TTerm[raw]
 
 TAOTRun[name_String, input_TTerm] := (
@@ -153,7 +154,8 @@ TAOTRun[name_String, inputs_List] := (
 )
 TAOTRun::nargs = "TAOTRun supports up to 4 args (got `1`).";
 TAOTRun::notcompiled = "`1` is not compiled; compile it with TAOTCompile first.";
-TAOTCompile::fail = "The C compiler did not build `1`.";
+TAOTEmit::noform = "`1` is not a definition, or it holds a term that has no compiled form, such as a tensor.";
+TAOTCompile::fail = "`1` did not compile: it is not a definition, it holds a term that has no compiled form, such as a tensor, or the C compiler failed.";
 TAOTRun::method = "Method `1` not supported in this build.";
 TAOTRun::noterm = "The run of `1` returned no term: it failed, or its backend is not in this build.";
 
@@ -308,9 +310,7 @@ TAOTRun[name_String, args_, Method -> spec_] := Module[{head, opts},
    Bare "CPU" or n=1: serial dispatch via existing TAOTRun[name, args].
 
    {"CPU", "NumThreads" -> n} with n>1: parallel dispatch through
-   thvm_wl_aot_run4_pooled, which dlopens the dylib's
-   aot_program_<name>_run_pooled entry and calls aot_run_parallel
-   (the work-stealing pool). *)
+   thvm_wl_aot_run4_pooled (aot_run_parallel, the work-stealing pool). *)
 aotCpuRunImpl[name_String, args_, spec_] := Module[{path, raws, slots, threads},
     path = TAOTPath[name];
     If[MissingQ[path], path = TAOTCompile[name]];

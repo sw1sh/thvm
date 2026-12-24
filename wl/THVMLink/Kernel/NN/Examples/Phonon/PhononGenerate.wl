@@ -1,4 +1,4 @@
-(* PhononGenerate.wl -- PhononSynthesize: English text to speech with Gradium's Phonon 31M
+(* PhononGenerate.wl - PhononSynthesize: English text to speech with Gradium's Phonon 31M
    (gradium/phonon-31m-en, Apache 2.0) on thvm.
 
    The text is normalised (PhononText.wl), split into chunks of sentences, and each chunk is spoken on

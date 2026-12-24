@@ -7,13 +7,28 @@
 #ifndef THVM_TU_PROBES_H
 #define THVM_TU_PROBES_H
 
+// --- hand-built kernels ---------------------------------------------------
+// The kernel REDUCE over the ranges `axes` that `src` reads.
+static Term kernel_reduce_multi(u32 kind, u32 n, u32 const *axes, Term src) {
+  Term ranges[MAX_DIM];
+  for (u32 i = 0; i < n; i++) {
+    ranges[i] = ru_find_axis_range(src, axes[i]);
+    if (ranges[i] == 0) thvm_fatal("kernel_reduce: src does not read the axis");
+  }
+  return uop_reduce_ranges(kind, n, ranges, src);
+}
+
+static Term kernel_reduce(u32 kind, u32 axis, Term src) {
+  return kernel_reduce_multi(kind, 1, &axis, src);
+}
+
 // --- bufferize_classify: per-node classification -------------------------
 static u8 bufferize_is_realized(Term uop_term) {
   if (term_tag(uop_term) != TAG_UOP) return 0;
   if (term_ext(uop_term) == UOP_KERNEL) return 1;   // already realized
   u32 idx = bufferize_info_find(term_val(uop_term));
   if (idx == 0xFFFFFFFFu) return 0;
-  return BUFFERIZE_NODES[idx].realized;
+  return BUFFERIZE_NODES[idx].reasons != 0;
 }
 
 static u32 bufferize_consumer_count(Term uop_term) {
@@ -43,15 +58,29 @@ static int rangeify_unified_has_ranges_at(u32 node_idx) {
   return RU_RANGE_MAP[node_idx].has_ranges ? 1 : 0;
 }
 
+static u32 rangeify_unified_out_ndim_at(u32 node_idx) {
+  return node_idx < BUFFERIZE_NODES_LEN ? RU_RANGE_MAP[node_idx].out_ndim : 0;
+}
+
+static Term rangeify_unified_out_rng_at(u32 node_idx, u32 axis) {
+  return node_idx < BUFFERIZE_NODES_LEN && axis < RU_MAX_AXES ? RU_RANGE_MAP[node_idx].out_rngs[axis] : 0;
+}
+
+// The walk's decision, which ru_keeps_buffer may undo; a node with a buffer has a
+// rangeify_unified_bufferize_at.
+static int rangeify_unified_is_realized(u32 node_idx) {
+  return node_idx < BUFFERIZE_NODES_LEN && RU_REALIZE_MAP[node_idx].realized;
+}
+
 static u32 rangeify_unified_reduce_n_ranges_at(u32 node_idx) {
   if (node_idx >= BUFFERIZE_NODES_LEN) return 0;
-  return RU_REDUCE_RANGES[node_idx].n;
+  Term rngs[MAX_DIM];
+  return ru_reduce_ranges(node_idx, rngs);
 }
 
 static Term rangeify_unified_reduce_range_at(u32 node_idx, u32 i) {
-  if (node_idx >= BUFFERIZE_NODES_LEN) return 0;
-  if (i >= RU_REDUCE_RANGES[node_idx].n) return 0;
-  return RU_REDUCE_RANGES[node_idx].ranges[i];
+  Term rngs[MAX_DIM];
+  return i < rangeify_unified_reduce_n_ranges_at(node_idx) && ru_reduce_ranges(node_idx, rngs) ? rngs[i] : 0;
 }
 
 static Term rangeify_unified_subst_at(u32 node_idx) {

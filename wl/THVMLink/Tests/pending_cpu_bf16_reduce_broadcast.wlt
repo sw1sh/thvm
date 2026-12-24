@@ -56,7 +56,7 @@ VerificationTest[
        (x@w).sum() chain-fuse misrender): after leaf -> RMS-norm -> matmul
        realizes, a FRESH reduce over CAST(RESHAPE(SHRINK(matmul))) (the rank-1
        slice kva[[1, 1;;32]]) emits its reduce kernel but never fires the
-       cast producer -- the dispatch trace shows ONE dispatch -- and the
+       cast producer - the dispatch trace shows ONE dispatch - and the
        reduce reads a stale buffer (got 25.2872, expect 5.31702,
        deterministic).  The rank-2 slice kva[[All, 1;;32]] fuses the view
        chain into the reduce and is correct; NN/Examples/DeepSeekV2/Decode.wl

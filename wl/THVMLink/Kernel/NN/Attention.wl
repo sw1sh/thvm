@@ -16,7 +16,7 @@ SetUsage[TCausalMask, "TCausalMask[seq$] returns a {seq$, seq$} TTerm whose entr
 SetUsage[TCausalMaskSym, "TCausalMaskSym[vid$, hi$] returns the symbolic-sequence causal mask: a {S, S} TTerm (S the kvar dimension vid$, upper bound hi$) with 0 at (i, j) for j <= i and a large negative bias at j > i. Built eagerly from a symbolic ramp so a symbolic-seq TMultiHeadAttention can add it to scores before softmax. Use in place of TCausalMask[seq] when the sequence axis is a kvar, passing the result as TMultiHeadAttention's mask argument."];
 SetUsage[TPaddingCausalMask, "TPaddingCausalMask[attentionMask$] returns the {S, S} additive causal+padding bias for a host attention mask attentionMask$ (a length-S list, 1 for a real token / 0 for padding): 0 where token i may attend to j (j <= i causal AND attentionMask$[j] real), a large negative bias elsewhere.
 TPaddingCausalMask[attentionMask$, neg$] uses neg$ as the masked-out bias (default -1e9)."];
-SetUsage[TRoPEInterleaved, "TRoPEInterleaved[x$, cos$, sin$] applies the interleaved rotary embedding (the FLUX.2 DiT convention, use_real_unbind_dim=-1) to x$ {S, H, D}: adjacent pairs (x$[2i], x$[2i+1]) rotate to (-x$[2i+1], x$[2i]); cos$, sin$ are {S, 1, D} broadcast over heads. The Qwen3 text encoder uses TRoPEHalfSplit instead -- the two conventions are NOT interchangeable."];
+SetUsage[TRoPEInterleaved, "TRoPEInterleaved[x$, cos$, sin$] applies the interleaved rotary embedding (the FLUX.2 DiT convention, use_real_unbind_dim=-1) to x$ {S, H, D}: adjacent pairs (x$[2i], x$[2i+1]) rotate to (-x$[2i+1], x$[2i]); cos$, sin$ are {S, 1, D} broadcast over heads. The Qwen3 text encoder uses TRoPEHalfSplit instead - the two conventions are NOT interchangeable."];
 SetUsage[TRoPEHalfSplit, "TRoPEHalfSplit[x$, cos$, sin$] applies the half-split rotary embedding (the Qwen3 / GPT-NeoX rotate_half convention) to x$ {S, H, D}: rotate_half(x$) = concat[-x$[D/2:], x$[:D/2]], y = x$ cos$ + rotate_half(x$) sin$; cos$, sin$ are {S, 1, D} broadcast over heads. The FLUX DiT uses TRoPEInterleaved instead."];
 SetUsage[TRoPEHalfSplitTable, "TRoPEHalfSplitTable[seq$, headDim$, theta$] builds the half-split (NEOX) rotary cos/sin tables for the Qwen3 convention: inv_freq[i] = theta$^(-2i/headDim$), freqs = outer(pos, inv_freq), emb = concat[freqs, freqs]. Returns {cos, sin} each {seq$, 1, headDim$} so they broadcast over the head axis, ready for TRoPEHalfSplit."];
 SetUsage[TRepeatKV, "TRepeatKV[x$, rep$] is the grouped-query-attention head expansion: a {S, Hkv, D} tensor whose Hkv kv heads each serve rep$ query heads, broadcast to {S, Hkv*rep$, D} in HF repeat_interleave order (kv head j serves query heads rep$*j .. rep$*j+rep$-1). Insert a unit axis, expand it to rep$, fold back so the repeats land contiguously per kv head."];
@@ -44,7 +44,7 @@ mhaBmm[a_, bm_, bb_, m_, kk_, nn_] := TUOpReduce[TUOpMul[TUOpExpand[TUOpReshape[
    {seqQ, nHeads, dHead}: the merge to {seqQ, dim} is then a CONTIGUOUS reshape,
    not a {nHeads,seqQ,dHead}->transpose->{seqQ,dim} non-mergeable reshape (the
    latter lowers to an IDIV/IMOD view that the downstream output-projection
-   matmul reads -- a non-affine operand cblas/simdgroup both reject, forcing a
+   matmul reads - a non-affine operand cblas/simdgroup both reject, forcing a
    scalar reduce: 12x140ms on the GPT-2 CPU forward).  A is read transposed
    (affine strided), so the bmm itself still routes through the batched-gemm
    BLAS classifier. *)
@@ -143,8 +143,8 @@ symDimQ[d_] := IntegerQ[d] && d >= $kvarPackBase
 symVid[d_] := d - $kvarPackBase  (* recover vid from a packed dim *)
 
 (* True when a TTerm's leading axis is a kvar-packed (symbolic) dim.
-   Safe on a $Failed shape -- symLeadingQ short-circuits to False rather
-   than indexing into $Failed -- so it can guard the symbolic dispatch. *)
+   Safe on a $Failed shape - symLeadingQ short-circuits to False rather
+   than indexing into $Failed - so it can guard the symbolic dispatch. *)
 symLeadingQ[t_TTerm] := With[{s = tUopShape[t]},
     ListQ[s] && Length[s] >= 1 && symDimQ[First[s]]
 ]
@@ -154,7 +154,7 @@ symLeadingQ[t_TTerm] := With[{s = tUopShape[t]},
    axis (view_apply_shrink decodes a packed bound via kvar_extent_runtime). *)
 TKVarPack[vid_Integer] := $kvarPackBase + vid
 
-(* TCausalMaskSym[vid, hi] -- the symbolic-sequence causal mask, built
+(* TCausalMaskSym[vid, hi] - the symbolic-sequence causal mask, built
    EAGER from a symbolic ramp (the validated construction in
    symbolic.wlt's "symbolic/causal-attention-eager").  Each reduce /
    broadcast-EXPAND is realized to a contiguous leaf before the next op
@@ -171,7 +171,7 @@ TCausalMaskSym[vid_Integer, hi_Integer] := Module[{sym, er, ramp, ri, rj},
 
 (* === KV-cache decode attention =========================================== *)
 
-(* TAppendAt[cache, src, posVid] -- the in-place KV-cache APPEND: write `src`
+(* TAppendAt[cache, src, posVid] - the in-place KV-cache APPEND: write `src`
    (a {1, ...} row) into `cache` ({nCtx, ...}) at the runtime row offset bound
    to kvar `posVid`, leaving other rows untouched.  An ASSIGN whose dst is a
    SHRUNK view of the cache at the kvar offset (tinygrad's
@@ -186,13 +186,13 @@ TAppendAt[cache_TTerm, src_TTerm, posVid_Integer] := Module[{p = TKVarPack[posVi
     cache
 ]
 
-(* TDecodeAttend -- GPT-2's per-step DECODE attention over a KV cache (tinygrad
+(* TDecodeAttend - GPT-2's per-step DECODE attention over a KV cache (tinygrad
    gpt2.py with T=1, start_pos driving the append + prefix length).  A single new
    query q1 ({1, dim}) attends a symbolic-length cached K/V prefix.  Two kvars:
    `posVid` (the append ROW, runtime = pos) and `lenVid` (the cached PREFIX
    LENGTH, runtime = pos + 1).  This is JUST `TMultiHeadAttention` at seqQ == 1
    (literal) over a symbolic seqK == len, with no causal mask (a single new query
-   attends every cached key, all causally prior -- tinygrad's T=1 mask=None):
+   attends every cached key, all causally prior - tinygrad's T=1 mask=None):
      1. APPEND kNew/vNew ({1, dim}) into the {nCtx, dim} caches at row posVid.
      2. MARK the {len, dim} cached prefix symbolic on lenVid.
      3. Attend q1 over the symbolic prefix via the unified TMultiHeadAttention.
@@ -216,7 +216,7 @@ TMultiHeadAttention[q_TTerm, k_TTerm, v_TTerm, nHeads_Integer, mask_ : None] := 
    attention, and the single-query decode step over a KV cache).  `mask` is an
    additive {seqQ, seqK} bias (TCausalMask / TCausalMaskSym) or None.
 
-   The seq axes may be LITERAL or kvar-PACKED (symbolic length S) -- ONE fully
+   The seq axes may be LITERAL or kvar-PACKED (symbolic length S) - ONE fully
    lazy body either way, no eager realize, no special-casing.  `ArrayReshape` /
    `Transpose` / `TUOpShrink` / `Dot` / `TSoftmax` / `headStitch` index a
    symbolic axis correctly by relying on two engine behaviors: view_apply_shrink

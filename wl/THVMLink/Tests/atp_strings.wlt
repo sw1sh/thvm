@@ -1,4 +1,4 @@
-(* atp_strings.wlt -- VerificationTest specs for the string-rewriting
+(* atp_strings.wlt - VerificationTest specs for the string-rewriting
    surface: TFindStringProof (WFR FindStringProof port: words as
    CenterDot terms + the associativity bridge axiom, with axioms
    written as Rules installed PRE-ORIENTED for one-directional

@@ -1,11 +1,11 @@
-(* flux_jit_replay.wlt -- TJit capture/replay correctness on a chained
+(* flux_jit_replay.wlt - TJit capture/replay correctness on a chained
    multi-root forward (the FLUX.2-klein transformer shape) on Metal.
 
    Regression for the Metal indirect-command-buffer (ICB) replay bug: a
    chained forward whose blocks realize TWO roots together
    (TRealize[{img, txt}], the FLUX double block) produces a captured replay
    stream in which the scheduler recycles an output buf_id across kernels.
-   Batching such a stream into one ICB is unsafe -- two ICB commands writing
+   Batching such a stream into one ICB is unsafe - two ICB commands writing
    the same physical MTLBuffer have undefined order on Apple GPUs even with
    [cmd setBarrier], and no encoder / command-buffer barrier recovers it.
    The replay then read stale bytes and diverged from the direct forward
@@ -23,7 +23,7 @@
    Model-free: random real-dim-shaped weights, no safetensors.  Skipped on
    non-Metal platforms (TContextNew returns 0).  Multi-trial: the bug's
    manifestation is buffer-layout-dependent, so a single trial can pass by
-   luck -- the loop over seeds reliably triggered the pre-fix divergence. *)
+   luck - the loop over seeds reliably triggered the pre-fix divergence. *)
 
 (* --- minimal FLUX double-stream block, inlined (the Examples/flux glue is
        not a paclet file).  img0/txt0 {S*, dim}; the joint attention sub-DAG
@@ -98,7 +98,7 @@ VerificationTest[
 ]
 
 (* a hazard-FREE chained forward (each step a single root, distinct output
-   buffers) must STILL match -- the fix must not regress the safe ICB path. *)
+   buffers) must STILL match - the fix must not regress the safe ICB path. *)
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], rnd, w, fwd, x0, direct, jc, rep},
@@ -124,7 +124,7 @@ VerificationTest[
    warm replay (the second JIT input, feeding the block matmuls like the FLUX
    context embedding).  Capture on txtA, replay on a very different txtB: the
    replay must match a direct forward on txtB AND differ from the txtA capture.
-   This isolates that single-shot multi-input rebind is correct -- the residual
+   This isolates that single-shot multi-input rebind is correct - the residual
    warm-prompt-collapse below is the per-step-loop interaction, not this.
    Model-free; skipped on non-Metal. *)
 VerificationTest[
@@ -163,8 +163,8 @@ VerificationTest[
 ]
 
 (* REGRESSION (weights-gated) for the FLUX.2-klein warm-prompt-collapse.  A warm
-   FluxGenerate -- a second prompt on a cached session, OR any prompt after the
-   first in a batch -- once decoded the FIRST prompt's image content: "a blue
+   FluxGenerate - a second prompt on a cached session, OR any prompt after the
+   first in a batch - once decoded the FIRST prompt's image content: "a blue
    bird" after "a red apple on a table" (same session) came out an APPLE.  Root
    cause was the JIT replay's GATHER handling in src/jit/capture.c: a conv im2col
    that unfolds a freshly-realized activation records a replayable JIT_OP_GATHER,
@@ -181,7 +181,7 @@ VerificationTest[
         If[ ! FileExistsQ @ FileNameJoin[{md, "transformer",
                 "diffusion_pytorch_model.safetensors"}], Return[True, Module]];   (* skip: no weights *)
         (* COLD captures the velocity on the apple prompt; the WARM bird replay must
-           NOT collapse to the apple -- a clearly different image (different prompt).
+           NOT collapse to the apple - a clearly different image (different prompt).
            Fully-qualify FluxGenerate: the bare symbol parses into Global` (the .wlt's
            read context) BEFORE the in-body Needs runs, so it would stay unevaluated. *)
         apple = WolframInstitute`THVMLink`Examples`FluxGenerate["a red apple on a table",

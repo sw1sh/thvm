@@ -60,25 +60,12 @@ static CpuCustomFn cpu_custom_build(KernelEntry const *ke, u64 key) {
   snprintf(dl_path,  sizeof dl_path,  "/tmp/thvm_custom_%016llx_%s.dylib",
            (unsigned long long)key, cpu_jit_opt_tag());
 
-  struct stat st;
-  if (stat(dl_path, &st) != 0) {
-    FILE *f = fopen(src_path, "w");
-    if (f == NULL) return NULL;
-    fputs(ke->custom_program, f);
-    fclose(f);
-    if (!cpu_jit_compile_shared(src_path, dl_path, 1)) {
-      fprintf(stderr, "thvm: cpu_custom_build: %s failed for custom "
-                      "kernel '%s' (source at %s)\n", cpu_cc(), ke->custom_name,
-              src_path);
-      return NULL;
-    }
-  }
-
   void       *h   = NULL;
-  CpuCustomFn jfn = (CpuCustomFn)cpu_jit_load(dl_path, ke->custom_name, &h);
+  CpuCustomFn jfn = (CpuCustomFn)cpu_jit_load_or_build(ke->custom_program, src_path, dl_path,
+                                                       ke->custom_name, 1, &h);
   if (jfn == NULL) {
-    fprintf(stderr, "thvm: cpu_custom_build: could not load entry point '%s' "
-                    "from %s\n", ke->custom_name, dl_path);
+    fprintf(stderr, "thvm: cpu_custom_build: no entry point '%s' from %s "
+                    "(source at %s)\n", ke->custom_name, cpu_cc(), src_path);
     return NULL;
   }
   CpuCustomSlot *s = cpu_custom_lookup_slot(key);

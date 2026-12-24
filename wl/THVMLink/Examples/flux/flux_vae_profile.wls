@@ -1,5 +1,5 @@
 #!/usr/bin/env wl
-(* flux_vae_profile.wls -- isolate the VAE decode for per-kernel profiling.
+(* flux_vae_profile.wls - isolate the VAE decode for per-kernel profiling.
    Builds ONLY the VAE jit (mirrors fxSessionGet's VAE context), decodes a fixed
    random latent, then uses TProfileDelta over ONE warm replay so every reported
    kernel is a VAE kernel.  Prints top kernels by TotalUs with output numel + an
@@ -79,7 +79,7 @@ fingerprint[kid_] := TInContext[ctx, Module[{src = TKernelSource[kid, "Metal"]},
         True, "elementwise"]]];
 
 (* TMetalPerOpProfile gives TRUE GPU span (GPUEndTime-GPUStartTime), NOT inflated
-   by the per-op commit+wait floor -- the honest per-kernel ranking under PEROP. *)
+   by the per-op commit+wait floor - the honest per-kernel ranking under PEROP. *)
 gpuProf = TInContext[ctx, TMetalPerOpProfile[]];
 rows = TInContext[ctx, KeyValueMap[Function[{kid, p},
     <|"kid" -> kid, "us" -> Lookup[gpuProf, kid, <|"GpuUs" -> 0|>]["GpuUs"],

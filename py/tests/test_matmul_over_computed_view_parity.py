@@ -1,6 +1,6 @@
 """Regression: a MUL+REDUCE (matmul) whose operand is a movement-op VIEW
 (reshape/shrink/permute) over another op's UNREALIZED output must fuse
-correctly -- the view's offset/strides must be composed into the reduce's
+correctly - the view's offset/strides must be composed into the reduce's
 index, not dropped.  This is the GPT2 head-split pattern
 (`qkv[:, :, i].transpose(1, 2) @ ...`, a getitem-view of the c_attn
 matmul+bias output).

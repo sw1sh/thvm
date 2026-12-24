@@ -1,8 +1,8 @@
-(* profile.wlt -- baseline regression tests for runtime allocation
+(* profile.wlt - baseline regression tests for runtime allocation
    counts.  These guard against accidental bloat in heap usage,
    kernel size, or interaction count for known-shape grad workloads.
 
-   Tolerances are generous (~20-30%) -- the goal is to catch a
+   Tolerances are generous (~20-30%) - the goal is to catch a
    regression that doubles allocations, not pin exact numbers.  When
    intentional changes shift the baselines, update the expected
    ranges here.
@@ -10,7 +10,7 @@
    Baseline numbers were captured at commit cf52924 (Newton example
    landed; CONST cache + dynamic kernel arrays in place). *)
 
-(* withinPct[actual, expected, pct] -- True iff actual is within
+(* withinPct[actual, expected, pct] - True iff actual is within
    pct% of expected (or below). *)
 withinPct[actual_, expected_, pct_] := actual <= expected * (1 + pct/100)
 

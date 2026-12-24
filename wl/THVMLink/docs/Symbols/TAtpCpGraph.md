@@ -16,7 +16,7 @@ RelatedTutorials: ["[Learned Guidance: a GNN for Critical-Pair Selection](GnnGui
 
 ## Details & Options
 
-- [TAtpCpGraph]() gives an Association with the keys `"NodeTypes"`, `"NodeFeatures"`, `"Edges"`, `"NNodes"`, `"NEdges"`, `"NodeLabels"` and `"Symbols"`.
+- [TAtpCpGraph]() gives an [Association]() with the keys `"NodeTypes"`, `"NodeFeatures"`, `"Edges"`, `"NNodes"`, `"NEdges"`, `"NodeLabels"` and `"Symbols"`.
 - Node `0` stands for the whole equation. The other nodes stand for the occurrences of subterms of *lhs* and then *rhs*, for the distinct operators and constants, and for the distinct variables. Their `"NodeTypes"` are `0` for the equation, `1` for a subterm, `2` for an operator or constant and `3` for a variable.
 - `"Edges"` is a list of triples `{`*from*`, `*to*`, `*type*`}` that link a subterm to its head and its arguments, and the equation to its two sides.
 - `"NodeFeatures"` has one row of 12 numbers for each node, which describe its kind, arity and number of occurrences and do not depend on the names of operators, constants and variables. Equations that differ only by a renaming of their symbols give the same graph, apart from `"NodeLabels"` and `"Symbols"`.

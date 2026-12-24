@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 # docs/core/aot_emitted_examples/_gen.sh
 #
-# Regenerate the emit snapshots in this directory.  Each snapshot
-# is produced by a fresh wolframscript invocation -- chaining
-# TInit/TDef/TAOTEmit in one session segfaults the kernel
-# (reproducible going back to legacy AOT; tracked there too,
-# unrelated to the new emit code).
+# Regenerate the emit snapshots in this directory, each from a fresh
+# kernel, so that every program is def 0.
 #
 # Run from repo root:
 #     bash docs/core/aot_emitted_examples/_gen.sh
@@ -25,14 +22,15 @@ emit_one() {
 
     local body
     body=$(wolframscript -code "
-        PacletDirectoryLoad[\"wl/THVMLink\"]; Get[\"THVMLink\`\"];
+        PacletDirectoryLoad[\"wl/THVMLink\"]; Get[\"WolframInstitute\`THVMLink\`\"];
         TInit[];
         TDef[\"$name\", $wl_def];
         WriteString[\"stdout\", TAOTEmit[\"$name\"]];
+        Exit[]
     ")
 
     local commented_header
-    commented_header=$(printf '%s\n' "$header" | awk '{print "// " $0}')
+    commented_header=$(printf '%s\n' "$header" | awk '{print "//" ($0 == "" ? "" : " " $0)}')
 
     cat > "$out" <<EOF
 // docs/core/aot_emitted_examples/$name.c
@@ -45,7 +43,7 @@ $body
 EOF
 }
 
-# 1. identity_lam -- smallest possible AOT'd def
+# 1. identity_lam - smallest possible AOT'd def
 emit_one "identity_lam" \
     "TLam[x, x]" \
     "Identity (id : a -> a).  Smallest possible AOT'd def.
@@ -54,16 +52,11 @@ Shows:
   - the FN_<name> constant
   - par_<name>_entry as the only function (no conts)
   - aot_program_<name>_dispatch + aot_program_<name>_register
-  - body uses the iter-1 stub fallback because identity isn't
-    an App-of-Mat shape -- the emit returns NUM(0) regardless
-    of input.  That's fine for the outer-scaffolding demo;
-    real defs hit one of the recognised body shapes."
+  - the value fallback: the body is no dispatch, so the program
+    returns it as a term"
 
-# 2. tree_sum -- TOp2 sibling SPLIT on distinct destructured children
-#    Avoids the auto-dup that count(p,p) would trigger (using p twice
-#    in WL inserts an IC DUP/DP0/DP1 pair the emitter doesn't yet
-#    lower).  sum(node{l, r}) destructures into distinct l and r, so
-#    each sub-call uses its own binding -- no DUP, clean SPLIT emit.
+# 2. tree_sum - TOp2 sibling SPLIT on distinct destructured children:
+#    each sub-call uses its own binding, so no variable is duplicated.
 emit_one "tree_sum" \
     "TLam[t, TMatChain[
        <|0 -> TLam[v, v],
@@ -90,9 +83,8 @@ Shows:
 Pairs with tree_build below; together they're the canonical
 fork-friendly workload Bend2 uses to demo MT scaling."
 
-# 3. tree_build -- TCtr2 sibling SPLIT + node{} cont.  Requires
-#    DP* support (auto-dup of `dd` and `x` since each is used
-#    twice in the node{} arm); landed alongside this example.
+# 3. tree_build - TCtr2 sibling SPLIT + node{} cont, with `dd` and `x`
+#    each used twice in the node{} arm and so duplicated.
 emit_one "tree_build" \
     "TLam[d, TLam[x, TMatChain[
        <|0 -> TCtr[1, x]|>,
@@ -105,20 +97,17 @@ Bend2's compiled parallel tree sum's
 \`build\` def (same fork shape, different surface syntax).
 
 Shows:
-  - default-arm TLam destructure (binds \`dd\` to dv -- the
+  - default-arm TLam destructure (binds \`dd\` to dv - the
     matched value, since this is the chain's catch-all)
   - sibling-pair TCtr2 -> aot_alloc_cont + aot_make_split,
     cont wraps in aot_make_ctr2(2u, t->args[0], t->args[1])
     (the \`node{l, r}\` reassembly)
   - 2-arity self-call via aot_make_task(FN_tree_build, ...)
-  - DP* construction with shared runtime cells: \`dd\` and \`x\`
-    are each used twice in the node{} arm, so auto-dup wraps
-    them into TAG_DP0/TAG_DP1.  The emit memoizes by source
-    dup_loc, so DP0 and DP1 of the SAME source dup share ONE
-    runtime cell (named dup_K_loc) -- Bend2 sharing semantics,
-    matches the hand-coded reference programs
-  - Dispatch forces dv = wnf(t->args[0]) so DP-wrapped CTRs
-    unwrap before the tag check fires"
+  - variables used twice: \`dd\` and \`x\` each become the two
+    sides of a dup.  aot_dup_side copies a number and gives the
+    two sides of anything else one shared cell (dup_K_loc)
+  - the dispatch reduces an input that is no constructor or
+    number yet, so one behind a dup reaches the tag check"
 
 echo
-echo "done -- regenerate any time with: bash docs/core/aot_emitted_examples/_gen.sh"
+echo "done - regenerate any time with: bash docs/core/aot_emitted_examples/_gen.sh"

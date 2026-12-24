@@ -23,7 +23,7 @@ RelatedGuides: [THVMLink]
 - A label that reduces to anything else, such as a lambda, leaves the DSU unreduced.
 - The label decides how the superposition meets a duplication: a <code>[TDup]()</code> with the same label takes one branch per projection, and one with a different label copies both branches.
 - All three arguments are [TTerm]() objects; a number is written <code>[TNum]()[*n*]</code>.
-- The canonical form of an unreduced DSU, `Term["DSU", loc, ext]`, does not show its arguments.
+- The canonical form of an unreduced DSU, <code>[Term]()["DSU", *loc*, *ext*]</code>, does not show its arguments.
 
 ## Basic Examples
 

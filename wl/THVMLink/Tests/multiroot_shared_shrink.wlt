@@ -1,15 +1,15 @@
-(* multiroot_shared_shrink.wlt -- cross-root buffer-lifetime regression.
+(* multiroot_shared_shrink.wlt - cross-root buffer-lifetime regression.
 
    TRealize[{a, b}] bundles its roots in a TAG_CTR and materializes each
    child as a SEPARATE sub-pass (thvm_materialize recurses per child).  A
-   forward activation reached by BOTH roots -- here a shared lazy matmul
-   sliced by two SHRINK views, one per root -- looks single-consumer
+   forward activation reached by BOTH roots - here a shared lazy matmul
+   sliced by two SHRINK views, one per root - looks single-consumer
    WITHIN the first child's sub-pass, so the legacy freelist memory planner
    (mem_plan_record) used to record + freelist-push its output buffer; a
    later same-size allocation in the SIBLING child's sub-pass then recycled
    the still-live bytes.  The CPU/CUDA arena planner already extends such a
    buffer's lifetime via xpass_is_shared (whole-bundle root walk); Metal
-   rides the freelist, which had NO cross-root protection -- so the offset-0
+   rides the freelist, which had NO cross-root protection - so the offset-0
    (second-materialized) root's slice was corrupted at SwiGLU-buffer scale.
 
    Fix: gate mem_plan_record on !xpass_is_shared(boundary_loc), the freelist
@@ -19,7 +19,7 @@
 
    The bug is Metal-only and surfaces only at real (SwiGLU) buffer scale; on
    CPU the assertion holds unconditionally.  Run the suite under DEV=metal
-   to exercise the Metal path -- the multi-root result must match the
+   to exercise the Metal path - the multi-root result must match the
    single-root reference exactly (max|d| == 0). *)
 
 VerificationTest[

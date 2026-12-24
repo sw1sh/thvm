@@ -121,7 +121,7 @@ VerificationTest[
 VerificationTest[
     (* Q8_0 MoE kernels (cfg "ExpertsQ8"): on crafted Q8_0 data whose dequant is
        exact in bf16 (scale 1.0, small-int quants), the q8 kernels must match
-       the bf16 kernels BITWISE -- same accumulation order, no rounding slack *)
+       the bf16 kernels BITWISE - same accumulation order, no rounding slack *)
     Block[{d = 64, e = 8, mi = 64, kTop = 3, si = 128, mk, bf, f32c, i32c, q8stream, mkq8, runMoe,
         wgQ, wuQ, wdQ, x, swg, swu, swd, sel, probs, hBf, oBf, hQ8, oQ8},
         TReset[];
@@ -168,7 +168,7 @@ VerificationTest[
 VerificationTest[
     (* dsvHfWeights mapping: in-memory HF-LAYOUT bf16 weights (nn.Linear
        {out,in} matrices, un-split kv_b_proj, per-expert matrices) map into the
-       decode layouts by movement + exact casts only -- every spot-checked
+       decode layouts by movement + exact casts only - every spot-checked
        tensor must equal the host-side transform of the same bf16 values
        EXACTLY, and the mapped state must decode against the host reference
        like the synthetic one *)

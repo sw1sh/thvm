@@ -18,7 +18,7 @@ RelatedGuides: [THVMLink]
 ## Details & Options
 
 - [TSpeechRecognize]() is shaped after the built-in [SpeechRecognize](): audio in, a string out.
-- *audio* is an [Audio]() object, the path of an audio file or [File]()[*path*], or a list of samples.
+- *audio* is an [Audio]() object, the path of an audio file or <code>[File]()[*path*]</code>, or a list of samples.
 - The [Method]() option chooses the model. `"Whisper"`, the default, is OpenAI's Whisper of [WhisperRecognize]().
 - The other options are those of the chosen recognizer, such as `"Model"` and [Language]() for `"Whisper"`.
 

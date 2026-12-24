@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* check.wls -- run the ProoVer checker over a corpus of TSTP proofs.
+(* check.wls - run the ProoVer checker over a corpus of TSTP proofs.
 
    Usage:
        wolframscript -f check.wls [corpusDir]

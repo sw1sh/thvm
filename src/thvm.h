@@ -323,6 +323,8 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
                              // n_axes==1 case retains 4-cell layout
                              // [src, kind, n_axes=1, axis_0] -- builder
                              // uop_reduce(kind, axis, src) wraps n=1.
+                             // In a kernel the axis cells hold the RANGEs
+                             // themselves (uop_reduce_ranges).
 // UOP_DEFINE_VAR: the runtime value of a symbolic (kvar) extent, an int.
 //   Heap = [NUM(packed_extent)] (kvar_pack_extent).  Arity 0.  tinygrad's
 //   DEFINE_VAR (uop/ops.py); reduce_unparented multiplies a SUM reduce by
@@ -474,7 +476,7 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
 // 41, 42 = UOP_IOR / UOP_IXOR (declared in the Symbolic INDEX layer above).
 // Identity-forward, STOP-backward marker (tinygrad UOp detach / stop-grad).
 // uop_grad treats it as a leaf w.r.t. its child (the cotangent dies), and
-// materialize strips it (materialize_strip_detach) before lifting, so no
+// materialize strips it (materialize_early_rewrites) before lifting, so no
 // kernel/render/walker path ever sees it.  Used by BatchNorm.calc_stats
 // (`y = x - mean.detach()`) so the variance gradient does not flow back
 // through the mean -- mathematically d(var)/d(mean)=0, so the result is
@@ -487,9 +489,15 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
                              //   thvm_threefry (codegen/threefry.c) in kernels and the walker.
 // Identity forward; the cotangent passing it back is made contiguous (tinygrad
 // Ops.CONTIGUOUS_BACKWARD, mixin/gradient.py:68).  Heap = [src].  materialize
-// strips it with DETACH (materialize_strip_detach).
+// strips it with DETACH (materialize_early_rewrites).
 #define UOP_CONTIGUOUS_BACKWARD 47
-// 48-50: unassigned.
+// A scheduled read of a STAGE: heap = [bufferize, NUM(n), idx_0 .. idx_{n-1}],
+// one index per axis of the staged value (tinygrad's Ops.INDEX,
+// schedule/indexing.py:93).  pm_apply_rangeify builds it and kernel emission
+// turns it into an INDEX_E, so no kernel holds one; uop_arity counts it as a
+// leaf, and a walker that must see its indices takes uop_operand_count.
+#define UOP_INDEX       48
+// 49, 50: unassigned.
 // UOP_COPY: lazy device transfer.  Heap = [src, NUM(device+1)] (arity 1,
 //   src is the only child; the trailing NUM holds the EXPLICIT target
 //   device, device+1 so generic=-1 stores as 0).  The COPY carries src's
@@ -885,15 +893,9 @@ static inline u64 thvm_live_byte_ceiling(void) {
 // === KernelEntry ===
 // A unit of compute produced by materialize; consumed by the
 // backend's dispatch_kernel.  The kernel body lives on the lifted
-// UOp DAG rooted at `cached_lift.store_root`; visit() walks the
-// pre-bufferize UOp graph and records input bindings on the entry,
-// then kernel_lift_to_uop produces the canonical post-lift DAG that
-// the renderers / DAG-side encoder / cpu_uop_walk all consume.
-
-#define KSRC_INPUT_FLAG  0x80000000u
-#define KSRC_AS_INPUT(n) (KSRC_INPUT_FLAG | (u32)(n))
-#define KSRC_IS_INPUT(s) (((s) & KSRC_INPUT_FLAG) != 0)
-#define KSRC_INDEX(s)    ((s) & 0x7FFFFFFFu)
+// UOp DAG rooted at `cached_lift.store_root`, which the renderers, the
+// DAG-side encoder and cpu_uop_walk consume; its inputs are the tensors
+// that DAG reads, numbered as kernel_bind_inputs (materialize.c) meets them.
 
 // Matmul shape facts (M/N/K/ldA/ldB/flags/dtype/a_input/b_input)
 // flow through UopDagGemmShape (src/uop/dag_scan.c) read from
@@ -930,10 +932,6 @@ typedef struct {
 } TileConv2DInfo;
 
 // === Kernel lift to UOp DAG (forward decl) ===
-// Full prose lives near the kernel_lift_to_uop declaration further down;
-// the typedef is hoisted here so KernelEntry can embed it by-value as
-// `cached_lift`.
-//
 // in_bufs is a heap array of in_cap slots, one per kernel input, so a
 // lifted kernel takes any number of inputs: tinygrad caps kernel buffers
 // only on WEBGPU (schedule/rangeify.py:170), and wide fusions are real
@@ -993,8 +991,8 @@ typedef struct KernelEntry {
   Shape     output_shape;
   u32       output_numel;
 
-  // Original root UOP term that this kernel was built from.  The
-  // walker rewrites parent cells to UOP_KERNEL but leaves the
+  // Original root UOP term that this kernel was built from.
+  // thvm_materialize rewrites parent cells to UOP_KERNEL but leaves the
   // source UOP cells in the heap (now "orphaned" -- no live
   // references reach them through the rewritten parents).  Grad
   // chain-rule walks this term directly: heap_read on its child
@@ -1003,28 +1001,13 @@ typedef struct KernelEntry {
   // recurses into the original UOp graph naturally.
   Term      source_uop;
 
-  // Phase C dual-write: post-lift UOp DAG root for this kernel's
-  // compute (the UOP_STORE produced by kernel_lift_to_uop).  0 / NULL
-  // when the lift hasn't been attempted (gemm/conv2d-only kernels
-  // before dispatch) or declines.  Populated by emit_kernel_for_boundary
-  // alongside cached_lift below.  Heap-resident terms are evacuated by
-  // gc_evacuate_side_tables (heap/collect.c).
-  //
-  // The topo walker selects this kernel's boundary from
-  // RU_BUFFERIZE_TERM[] (the unified-pass main-heap UOP_BUFFERIZE node)
-  // and stashes it here. Mirror source: tinygrad/schedule/indexing.py:77
-  // (the BUFFERIZE node consumed by create_kernel via the lowered DAG).
-  // Heap-resident; gc_evacuate_side_tables walks it.
-  Term      compute_bufferize;
-
   // A pending ASSIGN whose readers read this kernel's output instead
   // (materialize_write_forward): its write fires once, from the output the
   // first dispatch filled.  Heap-resident; gc_evacuate_side_tables walks it.
   Term      post_write;
 
-  // Cached output of kernel_lift_to_uop, populated by
-  // emit_kernel_for_boundary.  When the lift declines,
-  // cached_lift.store_root stays 0.  All Term-typed fields
+  // The kernel's UOp DAG, filled by emit_kernel_for_boundary; a raw
+  // injected program (kernel_custom.c) has none.  All Term-typed fields
   // (store_root, out_buf, in_bufs[0..n_inputs)) are heap-resident
   // and walked by gc_evacuate_side_tables across collections.
   // Embedded by-value; its in_bufs array is reserved with the
@@ -1560,6 +1543,9 @@ fn void heap_perm_reset(void);
 fn int  gc_enabled(void);
 fn u64  gc_from_start(void);
 fn u64  gc_from_end(void);
+fn u64  heap_end(void);
+fn void heap_host_end_set(u64 end);
+fn void thvm_register_core_prims(void);
 // First cell of the live heap: the active semi-space's first node cell, 0
 // without the collector.  After an odd number of collections the live cells
 // sit in the high half and the low half is dead, so a heap walk starts here.
@@ -1625,9 +1611,8 @@ u32          kvar_collect_from_dag(Term root, u32 *out_ids, u32 cap);
 u32          kernel_kvar_value(struct KernelEntry const *ke, u32 var_id);
 
 // === schedule ===
-// bufferize_classify walks the UOp DAG rooted at `root`, marks
-// kernel boundaries (root + multi-consumer + REDUCE), runs the named
-// realize-rewrite rules and then the unified rangeify pass.
+// bufferize_classify walks the UOp DAG rooted at `root`, seeds the nodes that
+// must be buffers (BUFFERIZE_REASON_*), then runs the unified rangeify pass.
 // UOpInfo / BUFFERIZE_NODES is the dense per-walked-UOp table that
 // the classifier populates and materialize.c walks.
 #define BUFFERIZE_NODES_CAP 16384
@@ -1637,7 +1622,6 @@ typedef struct {
   u32 reasons;
   u32 cmap_head;          // linked-list head into CMAP_LL; UINT32_MAX = empty
   u8  op;
-  u8  realized;
 } UOpInfo;
 extern UOpInfo BUFFERIZE_NODES[BUFFERIZE_NODES_CAP];
 extern u32     BUFFERIZE_NODES_LEN;
@@ -1654,52 +1638,31 @@ typedef struct { u64 consumer_loc; u32 next; } CMapNode;
 extern CMapNode CMAP_LL[CMAP_LL_CAP];
 extern u32      CMAP_LL_LEN;
 
-// Why bufferize_classify realizes a node (UOpInfo.reasons bits).
-#define BUFFERIZE_REASON_ROOT        (1u << 0)
-#define BUFFERIZE_REASON_MULTI       (1u << 1)
-#define BUFFERIZE_REASON_REDUCE      (1u << 2)
-#define BUFFERIZE_REASON_FANIN_CAP   (1u << 3)
-#define BUFFERIZE_REASON_INLINE      (1u << 4)
-// Maxpool-input pre-realize (ROUTE A): the activation a REDUCE_MAX reduces must
-// be a materialized buffer so the forward window-max and the backward argmax
-// mask (CMPEQ) read ONE buffer and ties are bit-exact (else count 0 -> RECIP(0)
-// NaN in the /count tie-split).  This is a CORRECTNESS realize, so the faithful
-// seed honors it too (not just the heuristic MULTI seed).
-#define BUFFERIZE_REASON_MAXPOOL_INPUT (1u << 5)
-#define BUFFERIZE_REASON_MATMUL      (1u << 6)
-// Maxpool backward mask pre-realize (ROUTE A, part 2): the argmax mask
-// CMPEQ(a, lift(MAX(a))) and its mask_norm (= mask * RECIP(count)) must
-// materialize in their OWN kernel so the windowed /count tie-split divide does
-// not fuse into the downstream conv-weight backward SUM-reduce.  Fused into an
-// N=1 weight-grad reduce, the walker's nested-reduce-iter mis-reads the count
-// over the size-1 batch axis -> the mask matches nothing -> zero grad (a
-// BatchNorm between relu and maxpool makes the activation a longer elementwise
-// chain than the bare relu case).  Like MAXPOOL_INPUT this is a CORRECTNESS
-// realize, so the faithful seed honors it too (not just the heuristic MULTI
-// seed, which faithful drops).
-#define BUFFERIZE_REASON_MAXPOOL_MASK (1u << 7)
-// Bit 8 is unassigned.
-// fp8 weight -> bf16 cast force-realized to feed a matmul (see
-// bufferize_fp8_cast_feeds_matmul).  Without realizing the cast the scalar
-// matmul re-decodes each fp8 weight element M times in its inner reduce loop
-// (5x slower).  But the realized bf16 IS a single-use transient -- its only
-// consumer is the matmul reduce in the SAME realize -- so it must be FREED at
-// end-of-realize.  On Metal it gets a legacy (non-arena) alloc whose kloc+0
-// output cell mark_heap_rooted_preserve would otherwise pin forever (the
-// 13MB-per-matmul leak: 24GB base + per-step growth).  This reason flags the
-// boundary so emit records its tid in FP8_TRANSIENT_TIDS and end-of-realize
-// frees it after the consuming matmul has fired.
-#define BUFFERIZE_REASON_FP8_TRANSIENT (1u << 9)
-// A storage operand of an indexed op (GATHER slot 0, SCATTER slots 1 and 2)
-// is read through an address the op builds itself (ru_index_leaf), so it
-// must be a leaf the address reaches through views alone
-// (uop_indexed_operand_is_structural) or a buffer.  This reason realizes
-// the compute source under such an operand's view chain; the faithful
-// seed honors it and rangeify reads the buffer through it.
-#define BUFFERIZE_REASON_INDEXED_SRC (1u << 10)
-// Every SCATTER is its own kernel: a serial read-modify-write of its
-// output (rangeify_unified.c ru_lower_scatter).  The faithful seed honors it.
-#define BUFFERIZE_REASON_SCATTER (1u << 11)
+// Why bufferize_classify seeds a node as a buffer (UOpInfo.reasons bits): the root,
+// a contraction or the first half of a split reduce (REDUCE; MATMUL marks a matmul
+// among them), and what must be a buffer for a right value.
+#define BUFFERIZE_REASON_ROOT          (1u << 0)
+#define BUFFERIZE_REASON_REDUCE        (1u << 1)
+#define BUFFERIZE_REASON_MATMUL        (1u << 2)
+// The activation a REDUCE_MAX reduces: the window max and the backward argmax mask
+// (CMPEQ) must read one buffer, or a tie counts 0 and RECIP(0) is NaN.
+#define BUFFERIZE_REASON_MAXPOOL_INPUT (1u << 3)
+// The argmax mask CMPEQ(a, lift(MAX(a))) and its mask_norm (mask * RECIP(count)):
+// fused into a conv weight's gradient at batch 1, the walker reads the count over the
+// size-1 batch axis, the mask matches nothing, and the gradient is zero.
+#define BUFFERIZE_REASON_MAXPOOL_MASK  (1u << 4)
+// An fp8 weight's cast to bf16 under a matmul (bufferize_fp8_cast_feeds_matmul):
+// fused, the matmul decodes each weight once per row.  Emit records the buffer in
+// FP8_TRANSIENT_TIDS and the end of the realize frees it, as the matmul is its only
+// reader; without that Metal keeps it for good.
+#define BUFFERIZE_REASON_FP8_TRANSIENT (1u << 5)
+// A storage operand of an indexed op (GATHER slot 0, SCATTER slots 1 and 2), read at
+// an address the op computes (ru_index_leaf): a leaf under views
+// (uop_indexed_operand_is_structural) or a buffer.
+#define BUFFERIZE_REASON_INDEXED_SRC   (1u << 6)
+// A SCATTER, its own kernel: a serial read-modify-write of its output
+// (ru_lower_scatter).
+#define BUFFERIZE_REASON_SCATTER       (1u << 7)
 
 // Leaf utilities other compilation units (realize_classify,
 // gc_mark, wnf/redex, interact/uop_kernel) reference.
@@ -1772,6 +1735,7 @@ u64  uop_dag_content_hash(Term root);
 // Time `n_runs` back-to-back fires of `kid`; return min wallclock
 // us.  Used by autotune internally + exposed via LibraryLink for
 // the WL TKernelVariants surface.
+#define KERNEL_DID_NOT_RUN ((u64)-1)   // kernel_bench_us of a kernel that did not run
 fn u64 kernel_bench_us(u32 kid, u32 n_runs, u64 early_stop);
 
 // === tensor/ ===
@@ -1897,6 +1861,10 @@ fn Term uop_index_const(i64 v);
 fn u32  uop_reduce_kind   (Term red);
 fn u32  uop_reduce_n_axes (Term red);
 fn u32  uop_reduce_axis   (Term red, u32 i);   // i in [0..n_axes)
+fn Term uop_reduce_ranges (u32 kind, u32 n, Term const *ranges, Term src);
+fn int  uop_reduce_is_ranged(Term red);
+fn Term uop_reduce_slot   (Term red, u32 i);
+fn Term uop_reduce_range  (Term red, u32 i);
 fn Term uop_reduce_src    (Term red);
 
 // === Symbolic INDEX layer ===
@@ -1909,6 +1877,7 @@ fn Term uop_iwhere   (Term cond, Term then_v, Term else_v);
 fn int  uop_int_bounds(Term t, i64 *lo, i64 *hi);                 // tinygrad vmin/vmax; 0 = unknown
 fn u32  uop_src_count(Term t);                                    // the sources a rewrite reaches
 fn Term uop_src_at(Term t, u32 i);
+fn u32  uop_operand_count(Term t);                                // uop_arity's sources, plus an INDEX's
 
 // === Movement-op range swizzlers ===
 // RESHAPE handler. Maps consumer's `out_rngs` (rank = out_ndim, with extents
@@ -1935,21 +1904,22 @@ fn void run_rangeify_unified                   (Term root);
 // bufferize_classify; split_reduceop_keeps names the first REDUCEs it made.
 fn void split_reduceop                         (Term root);
 fn int  split_reduceop_keeps                   (u64 loc);
+// materialize.c: whether another root of the realize reads loc.
+fn int  xpass_read_elsewhere                   (u64 loc, u32 here);
 // THVM_FUSE_MATMUL_INPUT gate (default OFF): fuse a single-consumer elementwise
 // producer into its consuming matmul's reduce/A-staging load.  Read by both the
 // scheduler (rangeify_unified.c) and the codegen (render_uop.c).
 fn int  ru_fuse_matmul_input_on                (void);
 // THVM_FUSE_MATMUL_EPILOGUE gate (default OFF): un-realize a single-consumer
 // OPT_TC matmul reduce so its consuming elementwise chain fuses into the matmul
-// kernel's STORE (the epilogue).  Read by both the scheduler (rangeify_unified.c,
-// remove_bufferize) and the recogniser (recognise_tc.c, which must wrap the
+// kernel's STORE (the epilogue).  Read by both the scheduler (ru_keeps_buffer in
+// rangeify_unified.c) and the recogniser (recognise_tc.c, which must wrap the
 // nested REDUCE in OPT_TC even though it is no longer the bare store value).
 fn int  ru_fuse_epilogue_on                    (void);
 fn void pm_apply_rangeify                      (Term root);
 // Main-heap UOP_STORE Term at this node's realize boundary (0 if not
-// a boundary or if dtype inference declined).  Structurally equivalent
-// to `cached_lift.store_root` from kernel_lift_to_uop; serves as the
-// substrate for the lifter-bypass cutover.
+// a boundary or if dtype inference declined), which
+// emit_kernel_for_boundary rewrites into `cached_lift.store_root`.
 fn Term rangeify_unified_store_root_at         (u32 node_idx);
 // === UOP_RANGE field accessors ===
 // Wrap the [NUM(axis_id), NUM(axis_type), NUM(extent)] heap layout;
@@ -2003,9 +1973,10 @@ int uop_dag_is_reduce_unroll_kernel(Term root);
 
 // Enumerate the distinct UOP_RANGE leaves of the DAG rooted at `root`,
 // ordered by ascending axis_id; writes (axis_id, axis_type, extent)
-// triples to the parallel out_* arrays.  Returns the count (clipped to
-// `cap`).  Used by kernel_hand_coded_opts to inspect the current axis
-// structure between kernel_apply_opt mutations.
+// triples to the parallel out_* arrays.  Returns the count, at most `cap`:
+// what does not fit is a plain REDUCE axis, or the count is 0.  Used by
+// kernel_hand_coded_opts to inspect the current axis structure between
+// kernel_apply_opt mutations.
 u32 uop_dag_collect_axes(Term root, u32 *out_axis_id, u32 *out_axis_type,
                          u32 *out_extent, u32 cap);
 
@@ -2341,8 +2312,8 @@ fn Term uop_dag_apply_global(Term root, u32 axis_id);
 // === UOp DAG renderer ===
 
 // Structural-mode entry points.  Discover the kernel's buffer slots
-// from the DAG itself via UOP_BUFFER.instance (kernel_lift.c sets
-// instance=0 on the output and instance=slot+1 on input slot k).
+// from the DAG itself via UOP_BUFFER.instance (0 on the output,
+// slot + 1 on input slot k: kernel_input, materialize.c).
 // Production callers (cg_emit_via_uop, cpu_jit_build) pass
 // ke->cached_lift.store_root directly; no out_buf/in_bufs[] tuple
 // needed.
@@ -2408,9 +2379,14 @@ fn Term thvm_materialize(Term term);
 // result buffer back.  thvm_realize_many bundles a TAG_CTR of
 // independent roots into one pass, ordering roots that read a buffer
 // before roots that overwrite it; it returns 0 when those orderings form
-// a cycle, and thvm_realize_error() then says why ("" otherwise).
+// a cycle.  Both return 0 when a kernel did not run (kernel_failed_note).
+// thvm_realize_error() then says why ("" otherwise).
 fn Term thvm_realize(Term expr);
 fn Term thvm_realize_many(Term ctr_term);
+fn void realize_error_clear(void);
+fn int  realize_kernel_failed(void);
+fn void kernel_failed_note(u32 kid);
+fn u32  kernel_failed_take(void);
 
 // === codegen/ + profile/ ===
 // UOp-DAG source emitter (render_uop.c) + per-kid dispatch profiling.

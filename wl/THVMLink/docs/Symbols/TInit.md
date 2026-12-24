@@ -23,7 +23,7 @@ RelatedGuides: [THVMLink]
 - Initializing again starts the runtime from scratch: the dynamic heap, the interaction counter of <code>[TItrs]()</code>, the label counter of <code>[TFreshLabel]()</code>, the pin table and the table of compiled kernels all start empty.
 - Terms built before a new initialization refer to cells that no longer exist and are not to be used afterwards.
 - The default device for new tensors is chosen when the runtime initializes, from the `DEV` environment variable, and is the central processing unit (CPU) when the variable is unset.
-- *ctx* is a [TContext]() handle, such as `TContext[0]` for the default context.
+- *ctx* is a [TContext]() handle, such as <code>[TContext]()[0]</code> for the default context.
 - <code>[TReset]()</code> empties the heap and the counters without initializing the runtime again.
 
 ## Basic Examples

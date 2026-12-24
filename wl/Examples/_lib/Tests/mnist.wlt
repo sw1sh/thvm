@@ -1,4 +1,4 @@
-(* mnist.wlt -- TMnistLoad / TMnistBatch smoke tests.  Loads a
+(* mnist.wlt - TMnistLoad / TMnistBatch smoke tests.  Loads a
    small slice (10 samples) so the test runs in <2s even on a
    cold ResourceData cache.
 
@@ -43,7 +43,7 @@ VerificationTest[
     TestID -> "mnist/labels-valid-digit-class"
 ]
 
-(* === TMnistBatch -- random minibatch sampler === *)
+(* === TMnistBatch - random minibatch sampler === *)
 
 VerificationTest[
     TInit[];

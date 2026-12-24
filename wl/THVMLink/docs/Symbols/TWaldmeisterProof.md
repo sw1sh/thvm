@@ -12,7 +12,7 @@ RelatedTutorials: ["[The Waldmeister Method in THVMLink](Waldmeister)", "[Method
 
 ## Usage
 
-<code>[TWaldmeisterProof]()["*file*"]</code> runs the Waldmeister prover on the problem in *file*, and gives an Association describing the result.
+<code>[TWaldmeisterProof]()["*file*"]</code> runs the Waldmeister prover on the problem in *file*, and gives an [Association]() describing the result.
 
 <code>[TWaldmeisterProof]()["*theory*", "*theorem*"]</code> runs Waldmeister on a named theorem of an [AxiomaticTheory]() theory.
 
@@ -29,7 +29,7 @@ RelatedTutorials: ["[The Waldmeister Method in THVMLink](Waldmeister)", "[Method
 | `"Strategy"` | `"waldmeister-auto"` |
 | `"Seconds"` | the time Waldmeister took |
 | `"ProofLength"` | the number of steps of the proof |
-| `"Inferences"` | the steps of the proof, one Association for each |
+| `"Inferences"` | the steps of the proof, one [Association]() for each |
 | `"RawProtocol"` | the output of Waldmeister |
 
 - Each inference has the keys `"Name"`, `"Role"`, `"Formula"`, `"Rule"` and `"Parents"`. The rule is `"orient"` for an equation turned into a rule, `"superposition"` for a critical pair, `"forward_demodulation"` for a rewrite, and `"file"` for an axiom or the goal.

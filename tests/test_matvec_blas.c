@@ -38,7 +38,7 @@ int main(void){ thvm_init(); int f=0;
   printf("  M=2 ctrl: bad=%d gemm=%llu | M=1: bad=%d gemm=%llu | LM-head: bad=%d gemm=%llu\n",
          b2, (unsigned long long)g2, b1, (unsigned long long)g1, blm, (unsigned long long)glm);
   if (b2 || b1 || blm) f++;                  // numerics
-  if (g2==0 || g1==0 || glm==0) {            // BLAS must fire on each
+  if (HAVE_BLAS && (g2==0 || g1==0 || glm==0)) {  // BLAS must fire on each
     printf("  (BLAS did not fire on an M=1 matvec)\n"); f++;
   }
   printf("  %s (%d failures)\n", f==0?"ok":"FAIL", f); return f==0?0:1; }

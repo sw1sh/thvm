@@ -1,4 +1,4 @@
-(* permute.wlt -- UOP_PERMUTE axis reorder.  axes is a list where
+(* permute.wlt - UOP_PERMUTE axis reorder.  axes is a list where
    axes[i] is the source axis index that becomes output axis i. *)
 
 VerificationTest[

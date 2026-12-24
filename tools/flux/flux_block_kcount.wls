@@ -1,7 +1,6 @@
-(* flux_block_kcount.wls -- kernel-count probe for ONE FLUX double/single block at
-   velocity shapes (synthetic weights, no parity).  Reports TJitOpCount per block
-   so the matmul-epilogue fusion can be measured by KERNEL COUNT (thermal-
-   independent), not warm time.  DEV=metal.  Run from repo root:
+(* Count kernels for one FLUX double or single block with synthetic weights.
+   TJitOpCount measures the effect of fusing the matrix multiplication
+   epilogue without relying on timings. Run from the repository root.
 
      DEV=metal wolframscript -f tools/flux/flux_block_kcount.wls
 *)

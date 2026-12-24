@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* grad-perweight.wls -- diagnostic.  For each of LeNet's 8 weight
+(* grad-perweight.wls - diagnostic.  For each of LeNet's 8 weight
    tensors, materialize TGrad[loss, w] in isolation and print its
    shape, min, max + a flag if it contains $Failed / NaN / Inf /
    absurd magnitudes.  Identifies which weight's chain breaks
@@ -94,7 +94,7 @@ probe[idx_Integer, name_String] := Module[{loss, weights, w, g, host, flat},
     g = TRealize @ TGrad[loss, w];
     host = TTensorData @ g;
     If[ host === $Failed,
-        debugPrint["  ", name, ": FAILED -- TTensorData returned $Failed"];
+        debugPrint["  ", name, ": FAILED - TTensorData returned $Failed"];
         Return[]];
     flat = Flatten @ Normal @ host;
     debugPrint["  ", name,

@@ -6,9 +6,9 @@
 // output through different views of b's own axis (the two halves of a cat
 // along dim 1, two shrink offsets), the consumers disagree on that axis and
 // each must index b with its own range.  A shared EXPAND is spliced into
-// each consumer by rebinding the RANGEs of its shared ranges
-// (ru_build_axis_subst), so a compound shared range (a PAD's valid, a
-// SHRINK offset) carried one consumer's index into the other consumer's
+// each consumer with the RANGEs of its shared ranges replaced by the
+// consumer's (ru_read_node), so a compound shared range (a PAD's valid, a
+// SHRINK offset) would carry one consumer's index into the other consumer's
 // kernel.  On b's broadcast axis the consumers may disagree freely (the
 // source reads row 0 there), and that EXPAND stays a fused view.
 //

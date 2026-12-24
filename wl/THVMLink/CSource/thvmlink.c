@@ -10,7 +10,7 @@
 #include "WolframNumericArrayLibrary.h"
 
 // Tell prims_core.c not to emit the weak no-op default for
-// thvm_pri_wl_invoke_returning -- we provide the strong definition
+// thvm_pri_wl_invoke_returning - we provide the strong definition
 // further down in this TU.
 #define THVM_HAS_WL_BRIDGE 1
 #ifndef _WIN32
@@ -44,7 +44,7 @@ static void extern_pin_manager(WolframLibraryData libData, mbool mode, mint id) 
 // THVM_WL_RECOVER(tag) at the top of a GPU/heap-touching LibraryLink entry arms
 // a setjmp target: a thvm_fatal() raised anywhere inside (the THVM_MAX_LIVE_BYTES
 // ceiling backstop in the Metal backend, or a heap_alloc exhaust) longjmps back
-// here and the entry returns LIBRARY_FUNCTION_ERROR -- the WolframKernel keeps
+// here and the entry returns LIBRARY_FUNCTION_ERROR - the WolframKernel keeps
 // running instead of being killed by exit(1) (the FLUX large-ImageSize OOM that
 // crashed the user's kernel).  THVM_WL_DONE() disarms before a normal return so
 // a later non-armed entry's exhaust can't longjmp into this entry's dead frame.
@@ -66,7 +66,7 @@ static void extern_pin_manager(WolframLibraryData libData, mbool mode, mint id) 
       WNF_S_POS = _thvm_s_pos_##tag;                                           \
     }                                                                          \
     WNF_HOLD_PRI = 0;                                                          \
-    fprintf(stderr, "thvm_wl_" #tag ": thvm fatal caught -- returning "        \
+    fprintf(stderr, "thvm_wl_" #tag ": thvm fatal caught - returning "        \
                     "LIBRARY_FUNCTION_ERROR (kernel preserved)\n");            \
     return LIBRARY_FUNCTION_ERROR;                                             \
   }
@@ -174,7 +174,7 @@ EXTERN_C DLLEXPORT int thvm_wl_term_new(WolframLibraryData libData, mint argc,
   u8  tag = (u8) MArgument_getInteger(args[1]);
   u32 ext = (u32)MArgument_getInteger(args[2]);
   u64 val = (u64)MArgument_getInteger(args[3]);
-  // No automatic LAM_ERA_MASK injection here -- this entry point is
+  // No automatic LAM_ERA_MASK injection here - this entry point is
   // also used by HeapInitialize's packCell to rebuild snapshot cells,
   // where val may refer to a book loc (not yet populated in the dyn
   // heap), and lam_seal_ext would walk the wrong cells.  WL's TLam
@@ -232,7 +232,7 @@ EXTERN_C DLLEXPORT int thvm_wl_term_unpin(WolframLibraryData libData, mint argc,
 // Binds a fresh ManagedLibraryExpression["ExternPin"] handle id to
 // the Term it should keep pinned.  When WL's GC eventually
 // collects the handle, extern_pin_manager fires and the pin
-// drops -- standard Wolfram-host lifetime tracking.
+// drops - standard Wolfram-host lifetime tracking.
 EXTERN_C DLLEXPORT int thvm_wl_extern_pin_associate(WolframLibraryData libData,
                                                     mint argc, MArgument *args,
                                                     MArgument res) {
@@ -317,15 +317,15 @@ EXTERN_C DLLEXPORT int thvm_wl_heap_pos(WolframLibraryData libData, mint argc,
 // loc (decodeAtpTerm -> $heapReadFn) AFTER thvm_wl_atp_run_proof
 // returns, so the run cannot pop its own terms.  Across repeated proofs
 // in one kernel HEAP_NEXT then climbs monotonically (~2M cells/DeMorgan)
-// until a heavy run trips the Cheney semi-space limit -- a GC fires on a
+// until a heavy run trips the Cheney semi-space limit - a GC fires on a
 // heap whose ATP terms are reachable only by raw loc (not in any root
 // set), relocating cells out from under the loc integers a persistent
 // KBO/LPO/FV index still holds -> SIGSEGV.  Fix: the WL ATP entry calls
-// this BEFORE encoding each run.  The FIRST call is a no-op (nothing
-// prior to reclaim); every later call reclaims the PREVIOUS run's terms
-// once the next run begins (by which point the prior run's ProofObject +
-// every requested return-spec are fully decoded into loc-free WL
-// expressions).  Reclaiming with a full Cheney collection
+// this AFTER decoding each outermost run (atpReleasingHeap), and BEFORE
+// encoding the next, for a run that kept its cells: every requested
+// return-spec is a loc-free WL expression by then.  The FIRST call is a
+// no-op (nothing prior to reclaim), and so is a call with nothing
+// allocated since the last one.  Reclaiming with a full Cheney collection
 // (gc_collect) instead of a raw HEAP_NEXT pop is semi-space-consistent by
 // construction: the prior run's ATP terms are unreachable once its
 // ProofObject is decoded, so the collector frees them, while live tensors
@@ -342,7 +342,7 @@ EXTERN_C DLLEXPORT int thvm_wl_heap_pos(WolframLibraryData libData, mint argc,
 // the heap-pressure check `HEAP_NEXT - gc_from_start()` underflowed (unsigned)
 // to a huge value, forcing a spurious collection that evacuated nothing (the
 // new run's terms sat outside from-space) and stranded them ABOVE HEAP_NEXT
-// -- subsequent allocations overwrote live rule/goal cells, corrupting the
+// - subsequent allocations overwrote live rule/goal cells, corrupting the
 // reduction order into a non-terminating search (a cross-run hang).  A
 // collection sidesteps the absolute
 // checkpoint entirely: it always leaves HEAP_NEXT correct relative to
@@ -362,6 +362,9 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_heap_recycle(WolframLibraryData libData,
     g_atp_heap_base     = hn;
     g_atp_heap_base_set = 1;
     branch = "init";
+  } else if (hn == g_atp_heap_base) {
+    // Nothing allocated since the last call: the run before gave its cells back.
+    branch = "clean";
   } else if (gc_enabled()) {
     // Reclaim the previous run's leaked ATP terms with a full collection.
     // Semi-space-consistent by construction and mixed-session safe (live
@@ -695,14 +698,14 @@ EXTERN_C DLLEXPORT int thvm_wl_wnf(WolframLibraryData libData, mint argc,
   THVM_WL_RECOVER(wnf);
   if (dbg) {
     fprintf(stderr, "[wnf-dbg] enter abortq=%d rss=%lldMB\n",
-            libData->AbortQ(), thvm_atp_live_rss_bytes() >> 20);
+            (int)libData->AbortQ(), (long long)(thvm_atp_live_rss_bytes() >> 20));
     fflush(stderr);
   }
   Term r = wnf(t);
   THVM_WL_DONE();
   if (dbg) {
     fprintf(stderr, "[wnf-dbg] exit abortq=%d rss=%lldMB\n",
-            libData->AbortQ(), thvm_atp_live_rss_bytes() >> 20);
+            (int)libData->AbortQ(), (long long)(thvm_atp_live_rss_bytes() >> 20));
     fflush(stderr);
   }
   MArgument_setInteger(res, (mint)r);
@@ -714,7 +717,7 @@ EXTERN_C DLLEXPORT int thvm_wl_wnf(WolframLibraryData libData, mint argc,
 // want every chain-rule-produced UOp surfaced before materialize
 // (otherwise wnf's WHNF discipline leaves grads nested inside
 // elementwise wrappers unfired).  Excludes TAG_REF / TAG_ALO from
-// eager firing -- recursive named definitions would non-
+// eager firing - recursive named definitions would non-
 // terminatingly unfold.
 EXTERN_C DLLEXPORT int thvm_wl_nf(WolframLibraryData libData, mint argc,
                                   MArgument *args, MArgument res) {
@@ -731,7 +734,7 @@ EXTERN_C DLLEXPORT int thvm_wl_nf(WolframLibraryData libData, mint argc,
   return LIBRARY_NO_ERROR;
 }
 
-// thvm_wl_cnf -- collapsed-normal-form readback exposed to WL as TCnf.
+// thvm_wl_cnf - collapsed-normal-form readback exposed to WL as TCnf.
 // Lifts SUPs to the top recursively; fires plain DUP-XXX during the
 // walk.  Useful when callers want a DP-free reading of a term without
 // the heap-wide nf sweep.
@@ -746,7 +749,7 @@ EXTERN_C DLLEXPORT int thvm_wl_cnf(WolframLibraryData libData, mint argc,
   return LIBRARY_NO_ERROR;
 }
 
-// thvm_wl_collapse -- enumerate SUP-tree leaves of a term.
+// thvm_wl_collapse - enumerate SUP-tree leaves of a term.
 // Walks `t` recursively: at each step cnfs to surface a head;
 // SUP -> recurse into both branches; ERA -> drop; otherwise -> emit.
 // Returns the leaves as a 1-D Integer MTensor (each entry a packed
@@ -825,7 +828,7 @@ EXTERN_C DLLEXPORT int thvm_wl_itrs(WolframLibraryData libData, mint argc,
 // Snapshot the per-context HotCounters block into a {Integer, 1}
 // MTensor.  Order matches `hot_counters_snapshot` in
 // `src/instrument/hot_counters.c` and `$hotCounterNames` in
-// `wl/THVMLink/Kernel/Profile.wl` -- keep them in sync.
+// `wl/THVMLink/Kernel/Profile.wl` - keep them in sync.
 EXTERN_C DLLEXPORT int thvm_wl_hot_counters(WolframLibraryData libData, mint argc,
                                             MArgument *args, MArgument res) {
   (void)argc; (void)args;
@@ -850,7 +853,7 @@ EXTERN_C DLLEXPORT int thvm_wl_hot_counters_reset(WolframLibraryData libData, mi
 
 // === multicomputation reduction trace ===
 // WL surface for the MultiEvent log (src/instrument/multi.c, gated by
-// THVM_TRACE -- which the WL dylib *is* built with; see the Makefile).
+// THVM_TRACE - which the WL dylib *is* built with; see the Makefile).
 // thvm_wl_multi_trace_supported returns 1 in a trace build, 0 in the
 // stub build below so the WL side (Multicomputation.wl) can degrade
 // gracefully.  Event rows carry {id, rule, family, term_a, term_b,
@@ -976,7 +979,7 @@ EXTERN_C DLLEXPORT int thvm_wl_multi_wire_prov_snapshot(WolframLibraryData libDa
   return LIBRARY_NO_ERROR;
 }
 
-#else  // !THVM_TRACE -- stubs so the dylib still links and the WL
+#else  // !THVM_TRACE - stubs so the dylib still links and the WL
        // surface reports "trace not compiled in" instead of failing
        // to load.
 
@@ -1057,7 +1060,7 @@ EXTERN_C DLLEXPORT int thvm_wl_multi_wire_prov_snapshot(WolframLibraryData libDa
 // (0 = "no root, heap scan only") and returns the redex count.
 //
 // thvm_wl_interact takes a redex Term and returns the rewrite result
-// (0 if the input wasn't actually a redex -- WL converts to Failure).
+// (0 if the input wasn't actually a redex - WL converts to Failure).
 
 #define REDEX_BUF_CAP 4096
 static Term REDEX_BUF[REDEX_BUF_CAP];
@@ -1226,7 +1229,7 @@ EXTERN_C DLLEXPORT int thvm_wl_mark_symbolic_axis(WolframLibraryData libData, mi
   if (tid != 0 && tid < TENS_NEXT && axis < TENS[tid].view.shape.ndim
       && kvar_hi(vid) == TENS[tid].view.shape.dims[axis]) {
     // Non-mutating: build a VIEW ALIAS (shares the buffer) with the marked
-    // axis, leaving the original tensor UNCHANGED -- so a persistent KV-cache
+    // axis, leaving the original tensor UNCHANGED - so a persistent KV-cache
     // can be re-marked every decode step without its extent drifting (a
     // mutated cache re-marked at step 2 had extent != hi -> wrong view).
     View v = TENS[tid].view;
@@ -1256,7 +1259,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_write(WolframLibraryData libData, mint arg
       d->backend->buf_write(d->buf_id, tmp, (u64)n * sizeof(f32));
       free(tmp);
     } else if (d->dtype == DT_FP64) {
-      // Already double-precision -- pass through.
+      // Already double-precision - pass through.
       d->backend->buf_write(d->buf_id, src, (u64)n * sizeof(f64));
     } else if (d->dtype == DT_FP16 || d->dtype == DT_BF16) {
       // Promote double -> f32 -> narrow float; lane.c handles the
@@ -1312,7 +1315,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_write(WolframLibraryData libData, mint arg
 // tensor round-trips back to a Real32 NumericArray with no loss
 // or copy beyond the single memcpy into NumericArray-owned storage.
 // A NumericArray read above this many elements is treated as a runaway (e.g. an
-// unbound/unresolved symbolic dim) and refused -- the WolframKernel stays alive
+// unbound/unresolved symbolic dim) and refused - the WolframKernel stays alive
 // rather than OOM'ing, in the spirit of the heap-exhaust longjmp guard.
 #define THVM_WL_READ_NUMEL_CAP (1ULL << 31)
 
@@ -1342,12 +1345,12 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc
   // can never drive the NumericArray alloc; refuse a runaway count cleanly.
   u64 numel = wl_resolved_dims(d, dims);
   if (numel > THVM_WL_READ_NUMEL_CAP) {
-    fprintf(stderr, "tensor_read: refusing a %llu-element read -- shape carries "
+    fprintf(stderr, "tensor_read: refusing a %llu-element read - shape carries "
             "an unresolved / runaway dim (bind the symbolic dim with TKVarSet "
             "first); WolframKernel preserved.\n", (unsigned long long)numel);
     return LIBRARY_FUNCTION_ERROR;
   }
-  // A rank-0 (scalar) result -- e.g. a full reduce like TDot -- has
+  // A rank-0 (scalar) result - e.g. a full reduce like TDot - has
   // numel 1.  WL's MNumericArray_new mishandles rank 0, so emit a
   // rank-1 length-1 array; the logical scalar shape is recovered via
   // TTensorShape[] and Normal yields a 1-element list.
@@ -1386,7 +1389,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc
     // int4 / uint4: 2 nibbles per byte, packed.  Read returns the
     // raw byte buffer; WL helpers (TUnpackInt4 etc.) walk the
     // logical numel.  Shape carries the LOGICAL nibble count, so
-    // the returned NumericArray has length ceil(numel/2) -- callers
+    // the returned NumericArray has length ceil(numel/2) - callers
     // must reconstruct the source numel from TTensorShape[].
     case DT_INT4:
     case DT_UINT4:   t = MNumericArray_Type_UBit8;  break;
@@ -1401,7 +1404,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc
   void *dst = libData->numericarrayLibraryFunctions->MNumericArray_getData(out);
 
   // The buffer is sized at the kvar STATIC (hi) extent on every symbolic axis,
-  // so an INNER symbolic axis leaves the valid bound region hi-strided -- the
+  // so an INNER symbolic axis leaves the valid bound region hi-strided - the
   // first `numel` elements are NOT the {S, ..} corner (e.g. a {S,S} mask is a
   // {hi,hi}-strided buffer whose valid {S,S} lives at stride hi, not S).  Only
   // a purely outer-symbolic output ({S} leading, literal-contiguous trailing)
@@ -1425,7 +1428,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc
     // Strided gather: walk the bound index space, reading each element from
     // its static-strided buffer offset.  Read the whole hi-padded buffer once,
     // then scatter the bound corner into the tight NumericArray.  elem-size
-    // dtypes only (the symbolic path is f32/f64/int) -- nibble dtypes never
+    // dtypes only (the symbolic path is f32/f64/int) - nibble dtypes never
     // carry a symbolic dim here.
     u64 esz       = dtype_storage_bytes(d->dtype, 1);
     u64 buf_numel = d->view.numel;
@@ -1455,7 +1458,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc
 // Build a tensor by *sharing* the bytes of a NumericArray passed in
 // with "Shared" passing mode.  The tensor holds the NumericArray alive
 // (via MNumericArray_disown on release) and reads its buffer pointer
-// directly -- zero copy on the CPU backend.
+// directly - zero copy on the CPU backend.
 EXTERN_C DLLEXPORT int thvm_wl_tensor_from_na(WolframLibraryData libData, mint argc,
                                               MArgument *args, MArgument res) {
   (void)argc;
@@ -1511,7 +1514,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_from_na(WolframLibraryData libData, mint a
         naData, nbytes, release_numeric_array, (void *)na);
   } else {
     // Other backends (Metal): allocate + memcpy.  The
-    // NumericArray reference is released right after the copy --
+    // NumericArray reference is released right after the copy -
     // the data lives in backend-owned storage.
     d->buf_id = CURRENT_BACKEND->buf_alloc(nbytes);
     CURRENT_BACKEND->buf_write(d->buf_id, naData, nbytes);
@@ -1773,7 +1776,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_refcount(WolframLibraryData libData, mint 
 // grad-leaf mark: INTERNAL mechanism (the TenDesc.requires_grad field),
 // NOT a user-facing flag.  Both frontends auto-mark every in-scope float
 // leaf right before the grad walk (WL TGrad / Python backward) and unmark
-// after -- tinygrad spec: no requires_grad anywhere; .grad flows to every
+// after - tinygrad spec: no requires_grad anywhere; .grad flows to every
 // reachable float leaf, and the optimizer's param list decides what
 // updates.  Consulted by uop_grad's leaf rule (grad_leaf_sup target==0).
 EXTERN_C DLLEXPORT int thvm_wl_tensor_set_requires_grad(WolframLibraryData libData,
@@ -1809,7 +1812,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_requires_grad(WolframLibraryData libData,
 
 // TenDesc.grad accessors: read the chain-rule accumulator (populated
 // by grad_leaf_sup's target==0 path when requires_grad==1) and clear
-// it.  Returned Term is lazy -- caller wraps with TTerm and realizes.
+// it.  Returned Term is lazy - caller wraps with TTerm and realizes.
 EXTERN_C DLLEXPORT int thvm_wl_tensor_grad(WolframLibraryData libData,
                                             mint argc,
                                             MArgument *args, MArgument res) {
@@ -1838,7 +1841,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_clear_grad(WolframLibraryData libData,
 // Stream a disk-mmap weight OUT of resident memory after a block retires.
 // args[0] = a weight Term (TAG_TEN over a disk-mmap CPU buffer).  Two drops:
 //   1. release its Metal zero-copy wrap (the borrowed MTLBuffer that aliased
-//      the weight's mmap pages -- thvm_kernel_input_drop_wrap), so the wrapped
+//      the weight's mmap pages - thvm_kernel_input_drop_wrap), so the wrapped
 //      pages stop being held resident by the GPU and the wrapper object is
 //      freed (the per-realize rollback skips borrowed slots, so without this
 //      one wrap per block would accumulate for the whole model);
@@ -2211,16 +2214,14 @@ static u64 wl_shape_numel(const Shape *s) {
   return n;
 }
 
-// An elementwise kernel reads each source by element count, so operands of different counts
-// read past the smaller buffer; a single-element operand broadcasts.  An unshapeable operand
-// (a lambda-bound VAR) has nothing to check yet.
+// The operands of an elementwise operation broadcast to one shape.  An unshapeable operand
+// (a lambda-bound VAR) has nothing to check yet; materialize checks it once it is bound.
 static int wl_elementwise_ok(Term a, Term b) {
-  Shape sa = {0}, sb = {0};
+  Shape sa = {0}, sb = {0}, out;
   if (!term_shape_in(a, 0, &sa) || !term_shape_in(b, 0, &sb)) {
     return 1;
   }
-  u64 na = wl_shape_numel(&sa), nb = wl_shape_numel(&sb);
-  return na == nb || na == 1 || nb == 1;
+  return shape_broadcast2(&sa, &sb, &out);
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_uop_binary(WolframLibraryData libData, mint argc,
@@ -2657,30 +2658,20 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_source_c(WolframLibraryData libData,
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  KernelUopLift lift = {0};
-  if (!kernel_lift_to_uop(&KERNELS[kid], &lift)) {
-    kernel_lift_release(&lift);
+  KernelUopLift const *lift = &KERNELS[kid].cached_lift;
+  if (lift->store_root == 0) {
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  // Prefer the cached lift's mutated store_root when apply_opt has
-  // updated it post-realize.  kernel_lift_to_uop reads the unified
-  // pass's pre-opt root from the rangeify side table; cached_lift's
-  // store_root reflects subsequent TKernelApplyOpt mutations.
-  Term store_root = (KERNELS[kid].cached_lift.store_root != 0)
-                  ? KERNELS[kid].cached_lift.store_root
-                  : lift.store_root;
   // Render into a temp file (portable across macOS/Linux/Windows) and
-  // read it back, rather than a fixed stack buffer -- no length cap.
+  // read it back, rather than a fixed stack buffer - no length cap.
   FILE *fp = tmpfile();
   if (fp == NULL) {
-    kernel_lift_release(&lift);
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  cg_render_uop_kernel_c(store_root, "k", lift.out_buf,
-                         lift.in_bufs, lift.n_inputs, fp);
-  kernel_lift_release(&lift);
+  cg_render_uop_kernel_c(lift->store_root, "k", lift->out_buf,
+                         lift->in_bufs, lift->n_inputs, fp);
   long n = ftell(fp);
   if (n <= 0) {
     fclose(fp);
@@ -2705,8 +2696,7 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_source_c(WolframLibraryData libData,
 }
 
 // Same but for the Metal renderer.  Routes through cg_emit_metal ->
-// cg_emit_tile_metal -> cg_emit_via_uop (kernel_lift_to_uop +
-// cg_render_uop_kernel) so the WL inspector sees exactly the MSL
+// cg_emit_tile_metal -> cg_emit_via_uop, so the WL inspector sees exactly the MSL
 // the dispatch ladder will hand to MTLLibrary.
 EXTERN_C DLLEXPORT int thvm_wl_kernel_source_metal(WolframLibraryData libData,
                                                    mint argc, MArgument *args,
@@ -2955,12 +2945,15 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_bench_us(WolframLibraryData l, mint a,
   u32 kid    = (u32)MArgument_getInteger(args[0]);
   u32 n_runs = (u32)MArgument_getInteger(args[1]);
   u64 us = (kid > 0 && kid < KERNELS_NEXT) ? kernel_bench_us(kid, n_runs, 0) : 0;
+  if (us == KERNEL_DID_NOT_RUN) {
+    us = 0;
+  }
   MArgument_setInteger(res, (mint)us);
   return LIBRARY_NO_ERROR;
 }
 
 // Bench every proposer candidate + the no-opt baseline.  Returns a
-// flat {Integer, 1} of (op, axis, arg, us) quads -- slot 0 is
+// flat {Integer, 1} of (op, axis, arg, us) quads - slot 0 is
 // baseline.  Restores axes to baseline at exit so WL TKernelVariants
 // can surface raw measurements without committing any opt.
 EXTERN_C DLLEXPORT int thvm_wl_kernel_bench_variants(WolframLibraryData libData,
@@ -3043,7 +3036,7 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_program_key(WolframLibraryData libData,
 // Register a shape annotation for a TLam-bound variable.  args[0]
 // is the LAM's heap loc; args[1] is a rank-1 Int array of
 // dimension extents (length = ndim).  TVAR(loc) lookups via
-// term_shape_in then return this shape -- letting materialize
+// term_shape_in then return this shape - letting materialize
 // compile bodies whose bound vars are still pre-substitution.
 EXTERN_C DLLEXPORT int thvm_wl_lam_shape_set(WolframLibraryData libData,
                                               mint argc,
@@ -3097,7 +3090,7 @@ EXTERN_C DLLEXPORT int thvm_wl_term_shape_in(WolframLibraryData libData,
 
 // Run term_dtype_in on an arbitrary Term and return its dtype code as
 // an Int.  term_dtype_in always succeeds (defaults to DT_FP32), so the
-// caller gets a usable dtype for any shapeable term -- including an
+// caller gets a usable dtype for any shapeable term - including an
 // unrealized UOP whose dtype the runtime infers without materializing.
 EXTERN_C DLLEXPORT int thvm_wl_term_dtype_in(WolframLibraryData libData,
                                              mint argc,
@@ -3373,7 +3366,7 @@ EXTERN_C DLLEXPORT int thvm_wl_metal_buf_summary(WolframLibraryData libData, min
   return LIBRARY_NO_ERROR;
 }
 
-// thvm_wl_metal_gpu_time() -- {total_gpu_us, flush_count}.  total_gpu_us
+// thvm_wl_metal_gpu_time() - {total_gpu_us, flush_count}.  total_gpu_us
 // is the summed [cmd GPUEndTime]-[cmd GPUStartTime] microseconds across
 // every command-buffer flush/submit since metal_init; flush_count is
 // the number of flushes/submits (incl. empty).  Zero/zero on a non-
@@ -3396,12 +3389,12 @@ EXTERN_C DLLEXPORT int thvm_wl_metal_gpu_time(WolframLibraryData libData, mint a
   return LIBRARY_NO_ERROR;
 }
 
-// thvm_wl_metal_perop_profile() -- per-kernel true GPU-time breakdown.
+// thvm_wl_metal_perop_profile() - per-kernel true GPU-time breakdown.
 // Returns a flat Integer MTensor of 6-tuples
 //   [kid, gpu_us, gpu_samples, dispatch_count, flops, dispatch_kind]
 // one row per live kernel that has at least one GPU-time sample (i.e.
 // fired under THVM_METAL_PROFILE_PEROP=1 on the Metal backend).  Empty
-// (0-row) tensor when no kernel has samples -- including non-Metal
+// (0-row) tensor when no kernel has samples - including non-Metal
 // builds and runs without THVM_METAL_PROFILE_PEROP=1.  WL side reads
 // via TMetalPerOpProfile[].
 EXTERN_C DLLEXPORT int thvm_wl_metal_perop_profile(WolframLibraryData libData, mint argc,
@@ -3524,7 +3517,7 @@ EXTERN_C DLLEXPORT int thvm_wl_aot_compile(WolframLibraryData libData,
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  // path is malloc'd by build.c -- WL takes ownership via UTF8String
+  // path is malloc'd by build.c - WL takes ownership via UTF8String
   // and frees via UTF8String_disown when done.  Hand it over.
   MArgument_setUTF8String(res, path);
   return LIBRARY_NO_ERROR;
@@ -3538,7 +3531,9 @@ EXTERN_C DLLEXPORT int thvm_wl_aot_run(WolframLibraryData libData,
   const char *nm   = MArgument_getUTF8String(args[1]);
   u64 input        = (u64)MArgument_getInteger(args[2]);
 
+  THVM_WL_RECOVER(aot_run);
   u64 result = thvm_aot_load_and_run(path, nm, input);
+  THVM_WL_DONE();
 
   if (libData != NULL && libData->UTF8String_disown != NULL) {
     libData->UTF8String_disown((char *)path);
@@ -3561,7 +3556,9 @@ EXTERN_C DLLEXPORT int thvm_wl_aot_run4(WolframLibraryData libData,
   u64 in2 = (u64)MArgument_getInteger(args[4]);
   u64 in3 = (u64)MArgument_getInteger(args[5]);
 
+  THVM_WL_RECOVER(aot_run4);
   u64 result = thvm_aot_load_and_run4(path, nm, in0, in1, in2, in3);
+  THVM_WL_DONE();
 
   if (libData != NULL && libData->UTF8String_disown != NULL) {
     libData->UTF8String_disown((char *)path);
@@ -3613,9 +3610,8 @@ EXTERN_C DLLEXPORT int thvm_wl_term_new_book_ctr(WolframLibraryData libData,
 // Phase 7 iter J + Q: parallel-pool variant.  Args:
 //   [path, name, n_threads, arg0, arg1, arg2, arg3]
 // Dispatches the AOT'd def through aot_run_parallel with n_threads
-// workers via the dylib's pooled run entry.  iter Q's per-worker
-// CURRENT_WNF_STATE init in aot_worker_main makes spawned pthreads
-// safe for AOT bodies that re-enter wnf.
+// workers.  Each worker's own CURRENT_WNF_STATE (aot_worker_main) makes
+// bodies that re-enter wnf safe.
 EXTERN_C DLLEXPORT int thvm_wl_aot_run4_pooled(WolframLibraryData libData,
                                                 mint argc, MArgument *args,
                                                 MArgument res) {
@@ -3760,7 +3756,7 @@ EXTERN_C DLLEXPORT int thvm_wl_aot_metal_run_n(
 //
 // Args (mint Integer):
 //   args[0] : def_id (looks up DEFS[def_id] for the book root)
-//   args[1] : MTensor of args (Integer, 1d) -- caller args as Term raws
+//   args[1] : MTensor of args (Integer, 1d) - caller args as Term raws
 // Returns: Integer Term (the WHNF result, dyn-migrated unless KEEP_BOOK).
 
 extern Term thvm_aot_metal_ic_def_run(Term root, Term *args, u32 n_args,
@@ -3839,9 +3835,9 @@ EXTERN_C DLLEXPORT int thvm_wl_aot_ic_collapse(
 // final eta vector after convergence or max_iters.
 //
 // Args:
-//   args[0] : MTensor [Integer, 1] cnf_lits flat -- all signed lits
+//   args[0] : MTensor [Integer, 1] cnf_lits flat - all signed lits
 //             concatenated across clauses
-//   args[1] : MTensor [Integer, 1] cnf_bounds -- bounds[c+1] is the
+//   args[1] : MTensor [Integer, 1] cnf_bounds - bounds[c+1] is the
 //             exclusive end index in cnf_lits of clause c (n_clauses+1
 //             elements; bounds[0] always 0)
 //   args[2] : Integer n_vars
@@ -4085,7 +4081,7 @@ EXTERN_C DLLEXPORT int thvm_wl_aot_cnf_bitmask(
 //       slots whose callback is a CompiledFunction (the ONLY thing
 //       ConnectLibraryCallbackFunction accepts).  Re-entry is safe
 //       because compiled code runs in OUR thread, not the kernel
-//       evaluator -- no deadlock.  Restriction: CompiledFunction's
+//       evaluator - no deadlock.  Restriction: CompiledFunction's
 //       body must be numerical; Print/$var/patterns hit cfex and
 //       silently fail INSIDE the re-entry.  WL surface checks the
 //       Head and routes to this path only for CompiledFunctions.
@@ -4108,7 +4104,7 @@ static u32           PRI_QUEUE_LEN = 0;
 static mint          PRI_CB_ID[THVM_PRI_SLOT_CAP] = {0};   // 0 = unbound
 
 // (C) FOREIGN CALLBACK pointers: CreateForeignCallback in WL produces
-// a libffi closure -- a regular C function pointer that, when called,
+// a libffi closure - a regular C function pointer that, when called,
 // transitions back into the WL kernel evaluator and runs the registered
 // WL function.  Re-entry is safe (libffi handles the kernel state) and
 // works for ARBITRARY WL functions (no Compile restriction).
@@ -4193,7 +4189,7 @@ static Term pri_snapshot_value(Term v) {
 //
 // Only the foreign-callback path can RETURN a value (libffi marshalls
 // the WL fn's Integer return back as int64).  CompiledFunction +
-// queued paths are observe-only -- they always yield 0 here.
+// queued paths are observe-only - they always yield 0 here.
 Term thvm_pri_wl_invoke_returning(u32 slot, Term value) {
   if (slot < THVM_PRI_SLOT_CAP && PRI_FOREIGN_CB[slot] != NULL) {
     return (Term)PRI_FOREIGN_CB[slot]((int64_t)value);
@@ -4217,7 +4213,7 @@ Term thvm_pri_wl_invoke_returning(u32 slot, Term value) {
   return 0;
 }
 
-// Legacy void variant -- kept for compatibility; just discards the
+// Legacy void variant - kept for compatibility; just discards the
 // returned override.
 void thvm_pri_wl_invoke(u32 slot, Term value) {
   (void)thvm_pri_wl_invoke_returning(slot, value);

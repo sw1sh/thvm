@@ -1,10 +1,10 @@
-(* beautiful_mnist.wlt -- bm2 of the bench arc.  Verifies the
+(* beautiful_mnist.wlt - bm2 of the bench arc.  Verifies the
    tinygrad-style architecture (Conv 1->32 + Conv 32->64 +
    MaxPool 2x2 + Flatten + Linear -> 10 + Softmax) builds
    end-to-end on a synthetic 28x28 input, the forward output
    has the right shape (10 probabilities summing to 1), and a
    small TGrad through one weight produces a same-shape
-   gradient.  No accuracy claims -- just structural / shape
+   gradient.  No accuracy claims - just structural / shape
    parity. *)
 
 buildBeautiful[wH1_, bH1_, wH2_, bH2_, wH3_, bH3_, img_] :=
@@ -27,7 +27,7 @@ buildBeautiful[wH1_, bH1_, wH2_, bH2_, wH3_, bH3_, img_] :=
         {probs, {w1, b1, w2, b2, w3, b3}}
     ]
 
-(* Random init -- shape correctness only. *)
+(* Random init - shape correctness only. *)
 SeedRandom[123];
 glorotInit[shape_List] := With[{
     fanIn = If[Length[shape] >= 2, Times @@ Drop[shape, 1], shape[[1]]]

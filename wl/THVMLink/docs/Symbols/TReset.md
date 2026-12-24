@@ -23,7 +23,7 @@ RelatedGuides: [THVMLink]
 - The tensors and compiled kernels that belong to terms on the heap are released, and tensor ids restart at 1.
 - Constructors stored in the book heap with [TBookCtr]() survive the reset.
 - Cells are reused, not cleared: a [TTerm]() made before the reset refers to cells that the next terms overwrite.
-- *ctx* is a [TContext]() handle, such as `TContext[0]` for the default context. <code>[TReset]()[*ctx*]</code> resets that context and leaves the current context as it is.
+- *ctx* is a [TContext]() handle, such as <code>[TContext]()[0]</code> for the default context. <code>[TReset]()[*ctx*]</code> resets that context and leaves the current context as it is.
 - [TInit]() initializes the runtime; [TReset]() starts a fresh computation in a runtime that is already initialized.
 
 ## Basic Examples

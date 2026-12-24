@@ -51,7 +51,7 @@ int main(void) {
   CHECK_EQ(bufferize_is_realized(mul2), 1);
   CHECK(bufferize_reasons(mul2) & BUFFERIZE_REASON_ROOT);
 
-  TEST_BEGIN("realize-classify/shared-subexpr-multi-consumer-realized");
+  TEST_BEGIN("realize-classify/shared-subexpr-is-no-seed");
   // shared = a + b; out = shared * shared (two distinct parents
   // would be needed to trigger multi-consumer; MUL[shared, shared]
   // dedups to one).  Build a real fan-out:
@@ -59,17 +59,14 @@ int main(void) {
   //   left   = shared * c
   //   right  = shared * a
   //   root   = left + right
-  // shared has 2 distinct UOp parents (left, right) -> realized.
+  // shared has 2 distinct UOp parents (left, right), which the walk weighs.
   Term shared = uop_binary(UOP_ADD, a, b);
   Term left   = uop_binary(UOP_MUL, shared, c);
   Term right  = uop_binary(UOP_MUL, shared, a);
   Term root   = uop_binary(UOP_ADD, left, right);
   bufferize_classify(root);
   CHECK_EQ(bufferize_consumer_count(shared), 2);
-  CHECK_EQ(bufferize_is_realized(shared), 1);
-  CHECK(bufferize_reasons(shared) & BUFFERIZE_REASON_MULTI);
-  // The single-consumer intermediates (left, right) are NOT
-  // realized.
+  CHECK_EQ(bufferize_is_realized(shared), 0);
   CHECK_EQ(bufferize_is_realized(left), 0);
   CHECK_EQ(bufferize_is_realized(right), 0);
   // The root is always realized.
@@ -87,27 +84,25 @@ int main(void) {
   CHECK_EQ(bufferize_is_realized(x), 0);   // single consumer, not realized
   CHECK_EQ(bufferize_is_realized(sq), 1);
 
-  TEST_BEGIN("realize-classify/reduce-always-realizes");
-  // (a + b) reduced -- ADD is a single-consumer intermediate
-  // BUT REDUCE outputs always realize regardless of consumer
-  // count.
+  // tinygrad seeds no REDUCE (schedule/indexing.py:29-49): the walk makes one a
+  // buffer where its ranges end or its consumers' ranges differ.
+  TEST_BEGIN("realize-classify/a-root-reduce-is-only-a-root");
   Term tmp     = uop_binary(UOP_ADD, a, b);
   Term reduced = uop_reduce(REDUCE_SUM, 0, tmp);
   bufferize_classify(reduced);
-  CHECK_EQ(bufferize_is_realized(tmp), 0);     // ADD not REDUCE, single consumer
-  CHECK_EQ(bufferize_is_realized(reduced), 1); // REDUCE always realizes
-  CHECK(bufferize_reasons(reduced) & BUFFERIZE_REASON_ROOT);
-  CHECK(bufferize_reasons(reduced) & BUFFERIZE_REASON_REDUCE);
+  CHECK_EQ(bufferize_is_realized(tmp), 0);
+  CHECK_EQ(bufferize_is_realized(reduced), 1);
+  CHECK_EQ(bufferize_reasons(reduced), BUFFERIZE_REASON_ROOT);
 
-  TEST_BEGIN("realize-classify/reduce-mid-graph-realizes");
-  // ((a + b) reduced) * c -- the REDUCE is in the middle,
-  // not the root.  REDUCE rule should still fire.
+  TEST_BEGIN("realize-classify/a-reduce-mid-graph-is-no-seed");
+  // ((a + b) reduced) * one: one is a tensor, not a broadcast scalar.
+  Term one      = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor(1));
   Term tmp2     = uop_binary(UOP_ADD, a, b);
   Term reduced2 = uop_reduce(REDUCE_SUM, 0, tmp2);
-  Term out      = uop_binary(UOP_MUL, reduced2, c);
+  Term out      = uop_binary(UOP_MUL, reduced2, one);
   bufferize_classify(out);
   CHECK_EQ(bufferize_is_realized(tmp2), 0);
-  CHECK_EQ(bufferize_is_realized(reduced2), 1);   // mid-graph REDUCE
+  CHECK_EQ(bufferize_is_realized(reduced2), 0);
   CHECK_EQ(bufferize_is_realized(out), 1);
 
   TEST_BEGIN("realize-classify/non-uop-leaves-are-not-realized");
@@ -120,13 +115,11 @@ int main(void) {
   bufferize_classify(a);
   CHECK_EQ(BUFFERIZE_NODES_LEN, 0);
 
-  TEST_BEGIN("realize-classify/reduce-read-twice-by-one-op-realizes");
-  // MUL[r, r] reads the REDUCE through one consumer; a REDUCE realizes
-  // regardless.
+  TEST_BEGIN("realize-classify/a-reduce-read-twice-by-one-op-is-no-seed");
   Term rr    = uop_reduce(REDUCE_SUM, 0, a);
   Term rr_sq = uop_binary(UOP_MUL, rr, rr);
   bufferize_classify(rr_sq);
-  CHECK_EQ(bufferize_is_realized(rr), 1);
+  CHECK_EQ(bufferize_is_realized(rr), 0);
   CHECK_EQ(bufferize_is_realized(rr_sq), 1);
 
   TEST_BEGIN("realize-classify/thvm-materialize-populates-table");
@@ -149,94 +142,47 @@ int main(void) {
   CHECK_EQ(bufferize_is_realized(times_cc), 1);
   CHECK_EQ(bufferize_consumer_count(aa_plus_bb), 1);
 
-  TEST_BEGIN("realize-classify/broadcast-reduce-bn-mean-chain-inlines");
-  // The broadcast-reduce predicate must accept the BatchNorm-mean
-  // chain shape produced by WL's `reduce / N` lowering:
-  //
-  //   REDUCE_SUM -> MUL(reduce, EXPAND(CONST 1/N))
-  //              -> RESHAPE({1, C, 1, 1})
-  //              -> EXPAND({B, C, H, W})
-  //
-  // The MUL's other operand is `EXPAND(CONST)` (not a bare CONST)
-  // because liftNumeric/broadcastScalar wraps the literal scalar.
-  // RESHAPE+PERMUTE must be valid chain hops.  Without these
-  // relaxations every BN reduce stays realized and the canary kernel
-  // count stays at the unfused 1070+.
+  TEST_BEGIN("realize-classify/a-reduce-read-through-a-broadcast-is-no-seed");
+  // x + expand(reshape(sum(x) * s)): a BatchNorm mean when s is 1/N, and the
+  // same shape with s a tensor.
   thvm_free();
   thvm_init();
-  u32 t_bn = alloc_f32_tensor2(2, 4);     // {B*H*W, C} flattened source
-  Term bn_x  = term_new(0, TAG_TEN, DT_FP32, t_bn);
-  Term bn_r  = uop_reduce(REDUCE_SUM, 0, bn_x);    // shape {4}
-  Term bn_inv_n = uop_const(DT_FP32, 0x3F000000u); // 0.5 (just any scalar)
-  u32 bn_inv_dims[1] = {4};
-  Term bn_inv_b = uop_expand(bn_inv_n, 1, bn_inv_dims);
-  Term bn_mean  = uop_binary(UOP_MUL, bn_r, bn_inv_b);   // {4}
-  u32 bn_rs_dims[2] = {1, 4};
-  Term bn_rs    = uop_reshape(bn_mean, 2, bn_rs_dims);   // {1, 4}
-  u32 bn_ex_dims[2] = {2, 4};
-  Term bn_ex    = uop_expand(bn_rs, 2, bn_ex_dims);      // {2, 4}
-  Term bn_root  = uop_binary(UOP_ADD, bn_x, bn_ex);
-  bufferize_classify(bn_root);
-  // The reduce should be inlined by the broadcast-reduce prune that
-  // bufferize_classify pre-seeds (formerly the named
-  // inline-softmax-broadcast-reduce rule, now folded inline).
-  CHECK_EQ(bufferize_is_realized(bn_r), 0);
-  CHECK(bufferize_reasons(bn_r) & BUFFERIZE_REASON_INLINE);
+  for (u32 tensor_scale = 0; tensor_scale < 2; tensor_scale++) {
+    Term bx = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor2(2, 4));
+    Term br = uop_reduce(REDUCE_SUM, 0, bx);
+    Term bs = tensor_scale
+        ? term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor(4))
+        : uop_expand(uop_const(DT_FP32, 0x3F000000u), 1, (u32[]){4});
+    Term bm = uop_reshape(uop_binary(UOP_MUL, br, bs), 2, (u32[]){1, 4});
+    Term bo = uop_binary(UOP_ADD, bx, uop_expand(bm, 2, (u32[]){2, 4}));
+    bufferize_classify(bo);
+    CHECK_EQ(bufferize_is_realized(br), 0);
+    CHECK_EQ(bufferize_is_realized(bo), 1);
+  }
 
-  TEST_BEGIN("realize-classify/broadcast-reduce-rejects-non-broadcast-tail");
-  // Negative test: REDUCE whose parent ALU has a NON-CONST sibling
-  // (here `nb_x` itself, broadcast back to the reduce shape via a
-  // separate REDUCE chain) breaks the predicate.  Without a CONST
-  // sibling the post-reduce-shape invariant doesn't hold and the
-  // chain must NOT inline.
-  thvm_free();
-  thvm_init();
-  u32 t_nb = alloc_f32_tensor2(4, 8);
-  Term nb_x = term_new(0, TAG_TEN, DT_FP32, t_nb);
-  Term nb_r = uop_reduce(REDUCE_SUM, 0, nb_x);  // shape {8}
-  // Sibling is a scalar tensor of unrelated shape, NOT a const wrapper.
-  u32 t_sib = alloc_f32_tensor(8);
-  Term nb_sib = term_new(0, TAG_TEN, DT_FP32, t_sib);
-  Term nb_alu = uop_binary(UOP_MUL, nb_r, nb_sib);  // sibling is TEN, not CONST
-  u32 nb_ex_dims[2] = {4, 8};
-  Term nb_root = uop_expand(uop_reshape(nb_alu, 2,
-                                        (u32[]){1, 8}),
-                            2, nb_ex_dims);
-  bufferize_classify(nb_root);
-  CHECK_EQ(bufferize_is_realized(nb_r), 1);    // no broadcast-of-CONST sibling
-
-  TEST_BEGIN("realize-classify/reduce-epilogue-keeps-a-tensor-tail");
-  // reduce(x) * y with y a tensor, not a broadcast scalar: the epilogue
-  // reads another buffer per element, so the reduce stays a realized
-  // boundary.
-  thvm_free();
-  thvm_init();
-  u32 t_ep = alloc_f32_tensor2(4, 8);
-  Term ep_x = term_new(0, TAG_TEN, DT_FP32, t_ep);
-  Term ep_r = uop_reduce(REDUCE_SUM, 0, ep_x);          // shape {8}
-  Term ep_y = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor(8));
-  Term ep_root = uop_binary(UOP_MUL, ep_r, ep_y);
-  bufferize_classify(ep_root);
-  CHECK_EQ(bufferize_is_realized(ep_root), 1);           // the root
-  CHECK_EQ(bufferize_is_realized(ep_r), 1);              // reduce realized
-
-  TEST_BEGIN("realize-classify/reduce-epilogue-fuse");
-  // reduce(x) * 0.5, with the scalar-MUL as the realize root: the
-  // single-consumer reduce whose sole consumer is the shape-preserving
-  // scalar-broadcast MUL fuses into the epilogue's kernel -- the reduce
-  // is no longer a realized boundary.
-  thvm_free();
-  thvm_init();
-  u32 t_ep2 = alloc_f32_tensor2(4, 8);
-  Term ep2_x = term_new(0, TAG_TEN, DT_FP32, t_ep2);
-  Term ep2_r = uop_reduce(REDUCE_SUM, 0, ep2_x);         // shape {8}
-  Term ep2_half = uop_const(DT_FP32, 0x3F000000u);       // 0.5f
-  Term ep2_root = uop_binary(UOP_MUL, ep2_r,
-                             uop_expand(ep2_half, 1, (u32[]){8}));
-  bufferize_classify(ep2_root);
-  CHECK_EQ(bufferize_is_realized(ep2_root), 1);          // the root stays
-  CHECK_EQ(bufferize_is_realized(ep2_r), 0);             // reduce fused away
-  CHECK(bufferize_reasons(ep2_r) & BUFFERIZE_REASON_INLINE);
+  TEST_BEGIN("realize-classify/a-matmul-is-a-seed");
+  // p times a vector, broadcast to p's rows, keeps its buffer for the GEMM
+  // dispatch, the vector stored as a row or a column.  The rest are no matmul: row
+  // by row products, p scaled, p squared, a sum, a maximum.
+  {
+    Term p   = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor2(4, 8));
+    Term q   = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor2(4, 8));
+    Term y   = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor(4));
+    Term col = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor2(8, 1));
+    u32  row[2] = { 1, 8 }, all[2] = { 4, 8 }, swap[2] = { 1, 0 };
+    Term v   = uop_expand(uop_reshape(term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor(8)), 2, row), 2, all);
+    Term w   = uop_expand(uop_permute(col, 2, swap), 2, all);
+    Term src[8] = { uop_binary(UOP_MUL, p, v), uop_binary(UOP_MUL, w, p), uop_binary(UOP_MUL, p, q),
+                    uop_binary(UOP_MUL, p, uop_expand(uop_const(DT_FP32, 2.0f), 2, all)),
+                    uop_binary(UOP_MUL, p, p), uop_binary(UOP_ADD, p, v), uop_binary(UOP_ADD, p, q),
+                    uop_binary(UOP_MUL, p, v) };
+    for (u32 i = 0; i < 8; i++) {
+      Term r = uop_reduce(i == 7 ? REDUCE_MAX : REDUCE_SUM, 1, src[i]);
+      bufferize_classify(uop_binary(UOP_ADD, r, y));
+      CHECK_EQ(bufferize_is_realized(r), i < 2);
+      CHECK_EQ((bufferize_reasons(r) & BUFFERIZE_REASON_MATMUL) != 0, i < 2);
+    }
+  }
 
   TEST_BEGIN("realize-classify/packed-dtype-realize-stops");
   // No kernel computes or reads i4 / u4, so classify stops a realize of

@@ -7,6 +7,7 @@
 // dispatcher takes the DAG path when cached_lift.store_root is populated.
 
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 #include <string.h>
 
@@ -45,7 +46,7 @@ static Term build_matmul_root(Term *out_a, Term *out_b, Term *out_c) {
   Term a_load = uop_index_e(A, a_addr);
   Term b_load = uop_index_e(B, b_addr);
   Term mul    = uop_binary(UOP_MUL, a_load, b_load);
-  Term reduce = uop_reduce(REDUCE_SUM, 2, mul);
+  Term reduce = kernel_reduce(REDUCE_SUM, 2, mul);
   Term root   = uop_store(C, c_addr, reduce);
 
   if (out_a != NULL) *out_a = A;
@@ -475,7 +476,7 @@ static Term build_wide_row_sum_root(int wide) {
   Term mk  = uop_int_binary(UOP_IADD,
                             uop_int_binary(UOP_IMUL, r_m, uop_const(DT_INT32, 32)),
                             r_k);
-  Term sum = uop_reduce(REDUCE_SUM, 1,
+  Term sum = kernel_reduce(REDUCE_SUM, 1,
                         add_wide_term(uop_index_e(X, mk), r_m, wide));
   return uop_store(O, r_m, sum);
 }
@@ -499,9 +500,9 @@ static Term build_nested_reduce_root(int wide) {
   Term mjk = uop_int_binary(UOP_IADD,
                             uop_int_binary(UOP_IMUL, mj, uop_const(DT_INT32, 16)),
                             r_k);
-  Term inner = uop_reduce(REDUCE_MAX, 2,
+  Term inner = kernel_reduce(REDUCE_MAX, 2,
                           add_wide_term(uop_index_e(Y, mjk), r_m, wide));
-  Term outer = uop_reduce(REDUCE_SUM, 1,
+  Term outer = kernel_reduce(REDUCE_SUM, 1,
                           uop_binary(UOP_MUL, uop_index_e(X, mj), inner));
   return uop_store(O, r_m, outer);
 }
@@ -583,7 +584,7 @@ static void test_hand_opts_unroll_skips_orphan_reduce_axis(void) {
   Term mj = uop_int_binary(UOP_IADD,
                            uop_int_binary(UOP_IMUL, r_m, uop_const(DT_INT32, 32)),
                            uop_int_binary(UOP_IMUL, r_j, uop_const(DT_INT32, 4)));
-  Term red  = uop_reduce(REDUCE_MAX, 1,
+  Term red  = kernel_reduce(REDUCE_MAX, 1,
                          uop_index_e(X, uop_int_binary(UOP_IADD, mj, r_o)));
   Term root = uop_store(O, r_m, red);
 
@@ -625,7 +626,7 @@ static void test_hand_opts_upcasts_bare_output_range(void) {
   Term r_k = uop_range(1, KAX_REDUCE, 64);
   Term addr = uop_int_binary(UOP_IADD,
                              uop_int_binary(UOP_IMUL, r_m, uop_const(DT_INT32, 64)), r_k);
-  Term root = uop_store(O, r_m, uop_reduce(REDUCE_SUM, 1, uop_index_e(X, addr)));
+  Term root = uop_store(O, r_m, kernel_reduce(REDUCE_SUM, 1, uop_index_e(X, addr)));
 
   u32 kid = kernel_alloc();
   KernelEntry *ke = &KERNELS[kid];
@@ -647,6 +648,46 @@ static void test_hand_opts_upcasts_bare_output_range(void) {
   }
   CHECK_EQ(upcast, 1);
   CHECK_EQ(unroll, 1);
+}
+
+// An axis counts as used by an address whatever the arithmetic around it, as
+// tinygrad's `rng in idx.backward_slice` (heuristic.py:121-132): in out[b, c] =
+// sum_k x[b, 3k mod 64] * w[c, k / 2] neither load is a plain sum of axes, w
+// lacks b and x lacks c, so c and then b take UPCAST 4.
+static void test_hand_opts_upcasts_beside_a_mod(void) {
+  unsetenv("NOOPT");
+  setenv("HAND_CODED_OPTS", "1", 1);
+  u32 dimsX[2] = { 128, 64 }, dimsW[2] = { 32, 32 }, dimsO[2] = { 128, 32 };
+  Term X = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsX, 1);
+  Term W = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsW, 2);
+  Term O = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsO, 0);
+  Term b = uop_range(0, KAX_LOOP, 128), c = uop_range(1, KAX_LOOP, 32), k = uop_range(2, KAX_REDUCE, 64);
+  Term mod = uop_int_binary(UOP_IMOD, uop_int_binary(UOP_IMUL, k, uop_const(DT_INT32, 3)),
+                            uop_const(DT_INT32, 64));
+  Term div = uop_int_binary(UOP_IDIV, k, uop_const(DT_INT32, 2));
+  Term x   = uop_index_e(X, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, b, uop_const(DT_INT32, 64)), mod));
+  Term w   = uop_index_e(W, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, c, uop_const(DT_INT32, 32)), div));
+  Term out = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, b, uop_const(DT_INT32, 32)), c);
+  Term root = uop_store(O, out, kernel_reduce(REDUCE_SUM, 2, uop_binary(UOP_MUL, x, w)));
+
+  u32 kid = kernel_alloc();
+  KernelEntry *ke = &KERNELS[kid];
+  kernel_lift_reserve(&ke->cached_lift, 2);
+  ke->cached_lift.store_root = root;
+  ke->cached_lift.out_buf    = O;
+  ke->cached_lift.in_bufs[0] = X;
+  ke->cached_lift.in_bufs[1] = W;
+  ke->cached_lift.n_inputs   = 2;
+  ke->n_inputs = 2;
+  CHECK(kernel_hand_coded_opts(ke) > 0);
+
+  u32 ids[MAX_AXES], types[MAX_AXES], exts[MAX_AXES];
+  u32 n = uop_dag_collect_axes(ke->cached_lift.store_root, ids, types, exts, MAX_AXES);
+  int upcast = 0;
+  for (u32 i = 0; i < n; i++) {
+    if (types[i] == KAX_UPCAST && exts[i] == 4) upcast++;
+  }
+  CHECK_EQ(upcast, 2);
 }
 
 // The masked-axis upcast (heuristic.py:93-110): a stack's selector, a small
@@ -862,6 +903,7 @@ int main(void) {
                                                     test_hand_opts_unroll_skips_orphan_reduce_axis();
   TEST_BEGIN("hand_opts_upcasts_bare_output_range");
                                                     test_hand_opts_upcasts_bare_output_range();
+  TEST_BEGIN("hand_opts_upcasts_beside_a_mod");    test_hand_opts_upcasts_beside_a_mod();
   TEST_BEGIN("hand_opts_upcasts_masked_axis");     test_hand_opts_upcasts_masked_axis();
   TEST_BEGIN("apply_swap_axes");                   test_apply_swap_axes();
   TEST_BEGIN("apply_swap_noop_when_axes_equal");   test_apply_swap_noop_when_axes_equal();

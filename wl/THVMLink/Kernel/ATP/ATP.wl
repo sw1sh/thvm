@@ -16,7 +16,7 @@
      TFindProof[conjecture, axioms, opts]
      TFindProof["Theorem", "Theory", opts]
          Run thvm's C ATP completion engine on the conjecture +
-         axioms and return a real WL ProofObject -- the same head
+         axioms and return a real WL ProofObject - the same head
          FindEquationalProof returns, supporting the property
          interface (p["ProofDataset"], p["ProofGraph"],
          p["ProofFunction"], p["ProofLength"], ...).  The string
@@ -72,7 +72,7 @@ Options: MaxSteps, TimeConstraint, Method, PortfolioFrontLoad. Method accepts Au
 
 SetUsage[TFindEquationalProof, "TFindEquationalProof[$$] is a deprecated alias for TFindProof; every call forwards to TFindProof. New code should call TFindProof."];
 
-SetUsage[CounterexampleObject, "CounterexampleObject[method$, proposition$, axioms$, data$] is the equational dual of ProofObject -- the disproof artifact TFindProof[conjecture$, axioms$, \"Counterexample\"] returns when the goal is refutable, mirroring the Wolfram Function Repository's FindEquationalCounterexample result.
+SetUsage[CounterexampleObject, "CounterexampleObject[method$, proposition$, axioms$, data$] is the equational dual of ProofObject - the disproof artifact TFindProof[conjecture$, axioms$, \"Counterexample\"] returns when the goal is refutable, mirroring the Wolfram Function Repository's FindEquationalCounterexample result.
 It renders as a summary box and supports a property interface co[prop$]: \"Method\", \"Proposition\"/\"Goal\", \"Axioms\"/\"Hypotheses\", \"Setup\"/\"Model\" (the refuting model), \"Counterexample\"/\"Witness\" (the falsifying assignment), \"NormalForms\", \"Domain\", \"FalsificationFunction\" (a nullary function returning False in the model), \"VerificationFunction\" (returns True since the axioms hold), \"Data\", \"Properties\".
 For a finite model (a ground congruence-closure quotient) \"Model\" follows the FindFiniteModels structure: a Cayley table per operator and an element per constant over {0, $$, k$-1}. For an infinite initial term algebra it carries the convergent rules, and \"NormalForms\" the two normal forms separating the goal's sides."];
 
@@ -153,7 +153,7 @@ SetUsage[PortfolioFrontLoad, "PortfolioFrontLoad is an option for TFindProof tha
 
 (* (The IC primitives TDef / TRef / TLam / TCollapse / ... are owned by
    the depth-4 sibling Switch.wl, which already loaded before this
-   depth-5 file -- bare references resolve via the context path
+   depth-5 file - bare references resolve via the context path
    WolframInstitute`THVMLink` pushed by the BeginPackage second arg.) *)
 
 Begin["`Private`"];
@@ -193,7 +193,7 @@ atpProcessArgv[bin_String, file_String, defaults_List, arguments_] := Switch[arg
    dispatch defensively Block-localizes Global`a..z + xN names
    (see [[project_atp_tfindproof_iter_leak]]) and some of those
    names (i, s, t, e) overlap private context symbols inside this
-   package -- the shdw message is benign (the Block fires at runtime
+   package - the shdw message is benign (the Block fires at runtime
    under the package context, not load) but the warning is noisy.
    Restored at End[] below so the user's own shdw conditions still
    surface. *)
@@ -253,7 +253,7 @@ load = WolframInstitute`THVMLink`Private`load;
 (* Same aliasing for ensureInit: atpEncodeProblem / TAtpBench call it
    before their first heap-touching library call.  Without the alias the
    bare name would be a fresh (undefined) WolframInstitute`THVMLink`ATP`Private`
-   symbol and the call a silent no-op -- masked historically by an eager
+   symbol and the call a silent no-op - masked historically by an eager
    load-time init in Pool.wl; with lazy init it must actually fire. *)
 ensureInit = WolframInstitute`THVMLink`Private`ensureInit;
 
@@ -267,7 +267,7 @@ atpDbgFail[tag_] := If[ TrueQ[$AtpDebugDataset] ||
     WriteString["stderr", "atp-fail @ ", tag, "\n"]];
 
 (* When True (default), resolveTrace emits a SubstitutionLemma per
-   TRACE_NORM_STEP -- linear chain extraction.  When False,
+   TRACE_NORM_STEP - linear chain extraction.  When False,
    NORM_STEP entries are transparent (pass through their parent's
    resolved info), so resolveTrace's ORIENT/SIMPLIFY branch reaches
    the CP directly and the older emitNorm BFS bridges the chain.
@@ -292,7 +292,7 @@ $atpRunFn := $atpRunFn = load[
 
 (* Waldmeister loader canonicalization (SpezNormierung): takes the
    packed problem wire, returns Int64 NumericArray
-   [n_ax, order_0.., swap_0..] -- the canonical intake permutation
+   [n_ax, order_0.., swap_0..] - the canonical intake permutation
    (0-based input indices in canonical rank order) and per-axiom LR
    swap flags.  The Waldmeister preset applies it BEFORE encoding so
    axiom numbering / sides in the ProofObject match FEQ / the external
@@ -304,7 +304,7 @@ $atpWmIntakeOrderFn := $atpWmIntakeOrderFn = load[
 ]
 
 (* Proof runner: $atpRunFn + proof extraction.  Returns one
-   self-describing Int64 NumericArray -- a 5-int header
+   self-describing Int64 NumericArray - a 5-int header
    [status, n_rules, n_trace, n_cps, n_steps] followed by the
    rules / r_trace / trace / steps blocks (see thvmlink_atp.c). *)
 $atpRunProofFn := $atpRunProofFn = load[
@@ -335,35 +335,35 @@ $atpRunProofFn := $atpRunProofFn = load[
         "BackwardGroundJoin"; OFF by default = the WM -gj default) *)
      Integer,
      (* args[39] = push-time queue-vs-queue subsumption gate (Method
-        "QueueSubsume"; thvm-native, no WM counterpart -- ON by
+        "QueueSubsume"; thvm-native, no WM counterpart - ON by
         default, OFF in the "Waldmeister"* presets) *)
      Integer,
      (* args[40] = Waldmeister CP-emission ORDER (Method
         "EmissionOrder"; sorts each new fact's CP batch into WM's
         emission order so equal-weight CPs receive their FIFO ages in
-        WM's order -- OFF by default, ON in the "Waldmeister"* presets) *)
+        WM's order - OFF by default, ON in the "Waldmeister"* presets) *)
      Integer,
      (* args[41] = Waldmeister loader-level axiom INTAKE (Method
         "IntakeOrder"; SpezNormierung canonical sort of the initial
         axiom set + the initial=ultimate MIN_INT/FIFO stamp so axioms
-        pop first in sorted order -- OFF by default, ON in the
+        pop first in sorted order - OFF by default, ON in the
         "Waldmeister"* presets) *)
      Integer,
      (* args[42] = Waldmeister normal-form STRATEGY (Method
         "MixmostNF"; the -nf mixmost default = local fixpoint at the
         reduced position + ancestor ascent, plus the Regelbaum
-        within-position retrieval order -- OFF by default, ON in the
+        within-position retrieval order - OFF by default, ON in the
         "Waldmeister"* presets) *)
      Integer,
      (* args[43] = Waldmeister -einsstern CP filter (Method "Einsstern";
-        EinsSternUeberlappung, INF/Unifikation1.c:1039-1055 -- keep only
+        EinsSternUeberlappung, INF/Unifikation1.c:1039-1055 - keep only
         CPs whose overlap position is on the "1*" leftmost-argument
         spine.  OFF by default = WM's -einsstern default; live CP-gen
         gate, NOT in the "Waldmeister"* presets) *)
      Integer,
      (* args[44] = Waldmeister -nusfu CP filter (Method
         "NoOverlapBelowSkolem"; NusfUeberlappung, Unifikation1.c:
-        1082-1090 -- skip overlap positions inside a skolem-function
+        1082-1090 - skip overlap positions inside a skolem-function
         subterm.  OFF by default; inert on ground goals, no skolem
         symbols) *)
      Integer,
@@ -413,7 +413,7 @@ $atpRunProofFn := $atpRunProofFn = load[
      Integer,
      (* args[54] = Waldmeister CP-formation FIFO lineage (Method
         "FormationFifo"; the faithful-stack master knob.  CP formation
-        emits natively in WM's U1 order -- the single-walk former -- so
+        emits natively in WM's U1 order - the single-walk former - so
         this arms only the shared WM order refinements outside
         formation: the IR-victim drain-order keys and the
         distinguished-direction E-set subsumption).  OFF by default *)
@@ -425,7 +425,7 @@ $atpRunProofFn := $atpRunProofFn = load[
      Integer,
      (* args[56] = off-heap packed proof trace (Method "TracePack"; the
         on-heap trace is ~99.9% of the GC live set on a deep completion,
-        see atpTracePackOpt -- trajectory byte-identical, ON in the
+        see atpTracePackOpt - trajectory byte-identical, ON in the
         "Waldmeister"* presets).  TRI-STATE: -1 = Automatic (engine
         default: on-heap, or THVM_ATP_TRACE_PACK=1 env), 0 = off,
         1 = on *)
@@ -468,7 +468,7 @@ $atpRunProofFn := $atpRunProofFn = load[
         "FullInterreduce") *)
      Integer,
      (* args[65] = "FlattenGoal" fresh-constant labels (inner-first
-        collection order) for the minimal precedence band -- the WL
+        collection order) for the minimal precedence band - the WL
         problem transform (atpFlattenGoalTransform) appends the
         definitional axioms and cEngineProof resolves the fresh names
         to labels here; empty = inert *)
@@ -506,7 +506,7 @@ $atpRunFileFn := $atpRunFileFn = load[
 
 (* ENIGMA Tier 1: push a trained CP-selection model into the engine.
    Takes a flat Real parameter vector (kind, hidden, mean[14],
-   inv_std[14], then LINEAR or MLP weights -- see TAtpSetLearnedScorer);
+   inv_std[14], then LINEAR or MLP weights - see TAtpSetLearnedScorer);
    an EMPTY list clears the model and reverts to the baked-in logistic
    regression.  Returns 1 on success, 0 on a malformed blob. *)
 $atpSetLearnedScorerFn := $atpSetLearnedScorerFn = load[
@@ -517,7 +517,7 @@ $atpSetLearnedScorerFn := $atpSetLearnedScorerFn = load[
 
 (* ENIGMA Tier 2: anonymised CP hypergraph for a single equation.  Takes
    the two Term integer values (lhs, rhs); returns one self-describing
-   Real (f64) NumericArray -- a 4-real header [ok, n_nodes, n_edges,
+   Real (f64) NumericArray - a 4-real header [ok, n_nodes, n_edges,
    feat_dim] followed by node_type[n_nodes], node_feat[n_nodes*feat_dim]
    (row-major), edge_src[n_edges], edge_dst[n_edges], edge_type[n_edges]
    (see thvm_wl_atp_cp_graph in thvmlink_atp.c). *)
@@ -550,7 +550,7 @@ $atpProofFreeFn := $atpProofFreeFn = load[
    then per-round W1/Ws/Bh, then Wout/Bout); an EMPTY list clears it.
    _set_gnn_period sets the re-rank period on a persistent proof handle,
    so thvm_atp_step itself re-ranks the queue every N selections by
-   running the GCN forward on thvm's OWN tensor runtime -- no WL in the
+   running the GCN forward on thvm's OWN tensor runtime - no WL in the
    per-step loop. *)
 $atpSetGnnScorerFn := $atpSetGnnScorerFn = load[
     "thvm_wl_atp_set_gnn_scorer", {{Real, 1}}, Integer]
@@ -599,7 +599,7 @@ TAtpSetLearnedScorer[model : (_Association | Clear | None | {})] := $atpSetLearn
    parameter blob (thvm_atp_set_gnn_scorer layout): {R, H}, then per round
    r the row-major W1[r] ({in_r, H}), Ws[r] ({in_r, H}), Bh[r] ({H}), then
    Wout ({H, 2}) and Bout ({2}).  in_r is the GCN feature dim
-   (ATP_CPG_FEAT_DIM, 12 in the phase-2 schema) on round 0 and H thereafter -- TAtpTrainGnn builds W1/Ws as {in_r, H} TGlorot
+   (ATP_CPG_FEAT_DIM, 12 in the phase-2 schema) on round 0 and H thereafter - TAtpTrainGnn builds W1/Ws as {in_r, H} TGlorot
    matrices, so Flatten gives the row-major order the C side reads.  Clear
    / None / {} -> {} (clears the model). *)
 serializeGnnModel[Clear | None | {}] := {}
@@ -882,7 +882,7 @@ TAtpTrainScorer[dataset_Association, opts : OptionsPattern[]] := Module[{
    `TAtpTrainScorer[conjectures, axioms]` returns a ready model.  Dataset
    options (Method = the base prover, TimeConstraint, MaxSteps) and
    training options ("Hidden", MaxTrainingRounds, "LearningRate",
-   "Method" = the optimizer -- a STRING key, distinct from the Method
+   "Method" = the optimizer - a STRING key, distinct from the Method
    symbol) are routed to the right callee by FilterRules.  The result
    carries the dataset stats back too (NProofs).  Push the model with
    TAtpSetLearnedScorer to activate Method -> "ENIGMA". *)
@@ -980,21 +980,21 @@ encodeAtpTerm[s_Symbol, state_Association] := Block[{sym = ToString[Unevaluated[
 (* A numeric literal (e.g. the `1` in OverTilde[1], the identity-
    element marker AbelianGroup / McCune / Tarski axiom sets use) is a
    0-arity constant: encode it by value.  Without this rule the
-   general clause below folds over List @@ n -- a non-list for an
-   atom -- and the encoder diverges. *)
+   general clause below folds over List @@ n - a non-list for an
+   atom - and the encoder diverges. *)
 encodeAtpTerm[n : (_Integer | _Real | _Rational), state_Association] := Block[{sym = ToString[n, InputForm], lab, st},
     {lab, st} = ensureSym[sym, state];
     {$termNewCtrFn[lab, {}], st}
 ]
 
-(* A String literal -- the user spelling an atom as `"a"` instead of
+(* A String literal - the user spelling an atom as `"a"` instead of
    bare `a` (useful when the symbol name isn't a valid WL identifier,
    e.g. starts with a digit or contains punctuation; also the natural
    TPTP-import form before tptpInternalize runs).  Encode it as a
    0-arity constant whose label uses the string verbatim, so two
    distinct strings -> two distinct labels and equal strings collapse
    to the same label.  Without this rule the general clause below
-   folds over List @@ "a" -- a non-list for an atom -- and the
+   folds over List @@ "a" - a non-list for an atom - and the
    encoder diverges. *)
 encodeAtpTerm[s_String, state_Association] := Block[{lab, st},
     {lab, st} = ensureSym[s, state];
@@ -1029,7 +1029,7 @@ encodeAtpTermInit[] := <|
        Hold[symbol] for every USER symbol the encoder sees.  The proof
        decoder (decodeAtpTerm) restores these held originals instead of
        re-interning Symbol[name] in the ambient $Context, so a decoded
-       term carries the caller's actual symbols -- identity-preserving and
+       term carries the caller's actual symbols - identity-preserving and
        context-free (a Global`-forced string-rewriting symbol round-trips
        the same whatever context the lift runs in).  Engine-introduced
        labels (cAtp1/cAtp2, FVI extension vars) have no entry and fall back
@@ -1067,7 +1067,7 @@ atpCpSides[_] := $Failed
 (* Decode the self-describing f64 NumericArray $atpCpGraphFn returns into
    the public graph Association.  Header [ok, n_nodes, n_edges, feat_dim]
    then node_type, node_feat (row-major), edge_src, edge_dst, edge_type,
-   and (tail) node_label -- the concrete symbol identity per node for exact
+   and (tail) node_label - the concrete symbol identity per node for exact
    reconstruction.  "NodeLabels" are the raw intern keys; atpCpGraphFromSides
    resolves them to "Symbols" using the live encoder state. *)
 atpCpGraphDecode[raw_List] := Module[{
@@ -1102,11 +1102,11 @@ atpCpGraphDecode[raw_List] := Module[{
    single deduped node, then call the C extractor + decode.  The final
    encoder state carries the symbol/variable name <-> label maps, so we
    resolve each SYMBOL / VAR node's raw label to its concrete name and
-   attach the per-node "Symbols" list -- the un-anonymised identity that
+   attach the per-node "Symbols" list - the un-anonymised identity that
    makes TAtpCpGraphEquation an exact inverse. *)
 atpCpGraphFromSides[{lhsHC_HoldComplete, rhsHC_HoldComplete}] := Module[{st = encodeAtpTermInit[], lr, rr, lt, rt, fin, symInv, varInv, g},
     (* encodeAtpTerm writes heap terms through $termNewCtrFn, so the
-       runtime must be up -- TAtpCpGraph is reachable on a fresh kernel
+       runtime must be up - TAtpCpGraph is reachable on a fresh kernel
        (unlike the TFindProof path, which inits in atpEncodeProblem). *)
     ensureInit[];
     lr = encodeAtpTerm[lhsHC[[1]], st];
@@ -1169,7 +1169,7 @@ TAtpCpGraphEquation[graph_Association] := Module[{
    `f[x_, i[x_]]` and `f[y_, i[y_]]` collapse.  This is the WL-level
    dedup key for separating proof-essential positives from the saturated
    negatives + dropping duplicate rows.  (The C extractor anonymises far
-   more aggressively -- it is structural by design for the GNN -- but
+   more aggressively - it is structural by design for the GNN - but
    that bit-identity is too coarse for distinguishing dataset rows.) *)
 
 (* Rewrite an (inert) equation side to its canonical form, threading a
@@ -1212,7 +1212,7 @@ $AtpPositiveLemmaTypes = {"CriticalPairLemma", "SubstitutionLemma"};
 (* Pull a ProofObject's proof chain as a genuine Association keyed by
    the {Type, k} tuples.  The bare 4th arg's "Proof" value is a List of
    Rules, so we go through the public ProofDataset property (a Dataset)
-   and Normal it -- that yields the {Type, k} -> <|Statement, ...|>
+   and Normal it - that yields the {Type, k} -> <|Statement, ...|>
    Association the entry lookups below need. *)
 atpProofChain[p_] := If[ MatchQ[p, _ProofObject],
     With[{nd = Quiet[Normal[p["ProofDataset"]]]},
@@ -1303,7 +1303,7 @@ atpGraphDatasetFromRows[rows_, nProofs_] := Module[{graphs, labels, nPos},
     |>
 ]
 
-(* From verified ProofObjects directly -- the core source the
+(* From verified ProofObjects directly - the core source the
    conjecture / theory forms reduce to.  TAtpGraphDataset[po] yields
    POSITIVES only (the proof-essential CriticalPairLemma /
    SubstitutionLemma lemmas, label 1); a bare ProofObject does not carry
@@ -1367,7 +1367,7 @@ atpGnnTensors[dataset_Association] := atpGnnTensors[dataset, Infinity]
 (* nCap bounds the padded node dim: n = Min[nCap, max NNodes], and any
    graph with more than n nodes is truncated to its first n (features +
    self-loops capped, out-of-range edges dropped).  nCap = Infinity (the
-   1-arg form) is byte-identical to the uncapped batch -- every graph has
+   1-arg form) is byte-identical to the uncapped batch - every graph has
    NNodes <= n, so no truncation fires.  Minibatched TAtpTrainGnn passes a
    finite cap so one large graph can't inflate the whole padded batch and
    memory stays O(B * nCap^2). *)
@@ -1491,7 +1491,7 @@ TAtpTrainGnn[dataset_Association, opts : OptionsPattern[]] := Module[{
     ms = (TZeros[TTensorShape[#]] &) /@ params;
     vs = (TZeros[TTensorShape[#]] &) /@ params;
     (* {logits, yT} for the graphs at indices `ix`, capped at nCap and
-       padded to that slice's own node count -- a fresh forward per call
+       padded to that slice's own node count - a fresh forward per call
        so only this slice is ever live (bounded O(|ix| * nCap^2)). *)
     fwd[ix_] := Module[{bt = atpGnnTensors[
             <|"Graphs" -> graphs[[ix]], "Labels" -> labels[[ix]]|>, nCap]},
@@ -1504,7 +1504,7 @@ TAtpTrainGnn[dataset_Association, opts : OptionsPattern[]] := Module[{
          TTensorCreate[bt["Y"]]}];
     If[ nG <= bs,
         (* Whole dataset fits one batch (memory already bounded): keep the
-           fast path -- build the batch once and run `rounds` Adam steps in
+           fast path - build the batch once and run `rounds` Adam steps in
            a C-side loop (no per-step re-materialize). *)
         Module[{lg = fwd[Range[nG]], logits, yT, loss, grads, lr, name},
             logits = lg[[1]];  yT = lg[[2]];
@@ -1593,7 +1593,7 @@ atpTrainGnnOnCorpus[f_Failure, _] := f
 (* Score a graph dataset with a trained GNN model (the "Model" from
    TAtpTrainGnn): run the same forward with the model's weights as
    constant TTensors, returning the per-graph proof-relevance score
-   logit_pos - logit_neg.  This is the inference path -- used for the
+   logit_pos - logit_neg.  This is the inference path - used for the
    held-out (by-problem) measure and, later, the engine re-rank hook. *)
 TAtpGnnScore[model_Association, dataset_Association] := Module[{bt, b, n, f, hH, rR, xT, aT, maskRowT, nNodesT, w1s, wss, bhs, wout, bout, logits, p},
     bt = atpGnnTensors[dataset];
@@ -1769,7 +1769,7 @@ forAllToPattern[axHC_HoldComplete] := Replace[axHC, {
             List @@ Hold[vars]],
     (* ForAll wrapping TwoWayRule / Inactive[TwoWayRule] (`a <-> b`):
        semantically an equation, just a different surface syntax.  Flag
-       stays 0 -- the engine still picks the orientation via KBO. *)
+       stays 0 - the engine still picks the orientation via KBO. *)
     HoldComplete[ForAll[v_Symbol, TwoWayRule[a_, b_]]] :>
         applyForAllSubst[HoldComplete @@ Hold[Equal[a, b]], {v}],
     HoldComplete[ForAll[Verbatim[List][vars__Symbol],
@@ -1783,7 +1783,7 @@ forAllToPattern[axHC_HoldComplete] := Replace[axHC, {
         applyForAllSubst[HoldComplete @@ Hold[Equal[a, b]],
             List @@ Hold[vars]],
     (* ForAll wrapping Inactive[Equal] / Inactive[Unequal]: same
-       reason as Rule -- single-pass Replace would leave the Inactive
+       reason as Rule - single-pass Replace would leave the Inactive
        wrapper if only the generic ForAll-strip below fired. *)
     HoldComplete[ForAll[v_Symbol, Inactive[Equal][a_, b_]]] :>
         applyForAllSubst[HoldComplete @@ Hold[Equal[a, b]], {v}],
@@ -1829,7 +1829,7 @@ forAllToPattern[axHC_HoldComplete] := Replace[axHC, {
 (* Inspect the raw HoldComplete-wrapped axiom (BEFORE forAllToPattern
    converts Rule to Equal) and return its orientation flag: 0 =
    equation (engine orients via KBO), 1 = pre-oriented (use lhs ->
-   rhs directly).  Read off the syntactic head only -- a bare `Rule`
+   rhs directly).  Read off the syntactic head only - a bare `Rule`
    or `Inactive[Rule]` (with or without a ForAll wrapper) means the
    user wants direction trust.  No HoldAll: the caller always passes
    HoldComplete-wrapped values, which already prevent inner
@@ -1894,7 +1894,7 @@ atpWmSwapHeld[hc_] := Replace[hc, {
     HoldComplete[ForAll[v_, (h : Equal | Inactive[Equal])[l_, r_]]] :> HoldComplete[ForAll[v, h[r, l]]]
 }]
 
-(* True iff the held axiom has a shape atpWmSwapHeld can swap -- the
+(* True iff the held axiom has a shape atpWmSwapHeld can swap - the
    gate for the loader canonicalization pass (pre-oriented Rule-form
    axioms and anything exotic keep their input order). *)
 atpWmSwappableQ[hc_] := MatchQ[hc,
@@ -1935,7 +1935,7 @@ atpEncodeHeld[axHCsRawIn_List, cjHeldWhole_HoldComplete, skolemize_] := Block[{
     axTerms = axTermsAndState[[1]];
     st = axTermsAndState[[2]];
     (* Conjecture forms: None means "no goal" (completion mode, n_goals
-       0 -- the C runner saturates the axioms instead of running a goal
+       0 - the C runner saturates the axioms instead of running a goal
        check); a List is a multi-goal conjunction (every conjunct proved
        off ONE saturation, FindEquationalProof[{g1, g2}, axioms]
        parity); anything else is the single-conjecture case. *)
@@ -1951,7 +1951,7 @@ atpEncodeHeld[axHCsRawIn_List, cjHeldWhole_HoldComplete, skolemize_] := Block[{
        fixed instance, so strip the bound variables' Pattern wrappers
        to bare constants.  KBO totally orders constants, so an
        unorientable equation (commutativity-style) becomes ordered-
-       applicable to the goal -- the single-NF check then closes a
+       applicable to the goal - the single-NF check then closes a
        symmetric goal the variable-keyed goal could not.  Done inside
        HoldComplete so a reflexive `f[x] == f[x]` does not collapse to
        True before encoding. *)
@@ -2143,7 +2143,7 @@ TATP[axioms_, conjecture_, OptionsPattern[]] := Catch[
    threaded through cEngineProof as the
    {cpWeight, ordering, autoPrec, useMnf} tuple.
 
-   "CriticalPairWeight" -- Waldmeister ClasHeuristics CP-selection
+   "CriticalPairWeight" - Waldmeister ClasHeuristics CP-selection
      weight (which pending critical pair to process next):
        "Add"  CH_AddWeight  (bare wl+wr symbol-count sum)
        "Max"  CH_MaxWeight
@@ -2152,9 +2152,9 @@ TATP[axioms_, conjecture_, OptionsPattern[]] := Catch[
        "Mix"  CH_MixWeight   "Mix2" CH_MixWeight2
        "Unif" CH_Unifikationsmass
        Automatic -> engine default (Gt).
-   "Ordering" -- reduction ordering: "KBO" (default) | "LPO" |
+   "Ordering" - reduction ordering: "KBO" (default) | "LPO" |
      Automatic (-> KBO).
-   "AutoPrecedence" -- True/Automatic = Waldmeister structure-driven
+   "AutoPrecedence" - True/Automatic = Waldmeister structure-driven
      precedence (PhilMarlow port), False = identity precedence. *)
 $AtpCpWeightCodes = <|
     "Add" -> 0,
@@ -2176,13 +2176,13 @@ $AtpCpWeightCodes = <|
                          appears in the conjecture get weight 1, others
                          get weight 4 (E's fweight=4 vs conj_fweight=1
                          penalty).  Cheap symbol-set biasing toward
-                         goal-relevant CPs -- a poor man's "Goal" mode
+                         goal-relevant CPs - a poor man's "Goal" mode
                          that does not need structural matching. *)
     "Diversity" -> 11, (* E DiversityWeight (HEURISTICS/
                          che_diversityweight.c::DiversityWeightCompute).
                          base + #distinct CTR labels + #distinct FVR
                          ids.  Penalizes CPs whose sides drag in many
-                         unrelated symbols / variables -- favors
+                         unrelated symbols / variables - favors
                          structurally compact CPs.  Linear shape
                          (E's fdiff1=1, fdiff2=0, vdiff1=1, vdiff2=0). *)
     "RelLevel" -> 12,  (* E RelevanceLevelWeight (HEURISTICS/
@@ -2231,7 +2231,7 @@ TFindProof::badrel =
     "Unrecognized \"AxiomRelevance\" `1`; using \"Safe\".";
 TFindProof::badorient =
     "Pre-oriented axiom `1` has variables on the right-hand side not \
-present on the left -- the rewrite would introduce fresh variables \
+present on the left - the rewrite would introduce fresh variables \
 and may loop the rewriter.  Use `lhs == rhs` instead, or rewrite the \
 axiom so vars(rhs) is a subset of vars(lhs).  The rule was installed \
 anyway; downstream behavior is undefined.";
@@ -2261,7 +2261,7 @@ atpMaxWeightOpt[o_Association] := With[{w = Lookup[o, "MaxWeight", 0]},
 atpGoalInterleaveOpt[o_Association] := With[{n = Lookup[o, "GoalInterleave", 0]},
     If[ IntegerQ[n] && n > 0, n, 0]];
 (* "GroundJoin" -> True: drop ground-joinable critical pairs (a sound
-   Martin-Nipkow / Twee redundancy criterion -- every ground instance of
+   Martin-Nipkow / Twee redundancy criterion - every ground instance of
    the CP joins, so it adds nothing).  False/Automatic = off. *)
 atpGroundJoinOpt[o_Association] := Switch[Lookup[o, "GroundJoin", Automatic],
     True, 1, False | Automatic, 0, _, 0];
@@ -2305,7 +2305,7 @@ atpRandomSeedOpt[o_Association] := With[{s = Lookup[o, "RandomSeed", 0]},
     If[ IntegerQ[s], s, 0]];
 (* "KboWeightScheme" -> "InvPrecedence": derive per-symbol KBO weights
    from the just-computed precedence (max_prec - prec + 1).  Mirrors
-   Vampire `kws=inv_precedence` -- frequent operators (high precedence
+   Vampire `kws=inv_precedence` - frequent operators (high precedence
    under sp=reverse_frequency) get LOW weight, so the KBO ordering's
    weight and precedence components reinforce rather than fight.
    Default 0 = off (uniform-1 weights, engine byte-identical). *)
@@ -2313,7 +2313,7 @@ atpKboWeightSchemeOpt[o_Association] :=
     Switch[Lookup[o, "KboWeightScheme", Automatic],
         "InvPrecedence", 1, False | Automatic, 0, _, 0];
 (* "RHSInterreduce" -> True: Waldmeister IR_InterreduktionRechts in the
-   -irrp default "modify rule" mode -- when a new fact touches an
+   -irrp default "modify rule" mode - when a new fact touches an
    oriented rule's RHS, that RHS is brought to full R+E normal form IN
    PLACE (no requeue); an unorientable equation with a reducible RHS
    face is dropped and re-queued (GMInterred).  Keeps R fully reduced
@@ -2330,7 +2330,7 @@ atpUnfailingCPOpt[o_Association] := Switch[Lookup[o, "UnfailingCP", Automatic],
    (KPVerwaltung.c:439-467 under the lohntSichBehandlung < 50 raw-size
    gate): a small CP gets the doR-only generation-time normalize +
    joined-drop and queues on its treated form; a CP at-or-above the
-   gate is queued RAW -- untreated, weighed on the raw pair -- with the
+   gate is queued RAW - untreated, weighed on the raw pair - with the
    joinability verdict deferred to selection time.  Engine-side lever
    thvm_atp_set_use_lazy_normalize; the push site is
    atp_push_cps_traced in src/atp/_.c.
@@ -2357,7 +2357,7 @@ atpLazyNormalizeOpt[o_Association] := Switch[Lookup[o, "LazyNormalize", Automati
    instead so the StringForm::sfr noise doesn't fire on every call. *)
 TFindProof::lazyunsafe =
     "LazyNormalize -> True without CPSetInterreduce -> True or a MaxWeight cap is unbounded: the raw-queued (>= 50 symbol) CP class can grow until the kernel OOMs on a saturating workload.  It bypasses AutoMaxWeight by design (WM KPBehandelt raw queuing); pair with 'CPSetInterreduce -> True' or 'MaxWeight -> 20'.";
-(* "CPSetInterreduce" -> True: Waldmeister KPV_KPMengeInterreduzieren --
+(* "CPSetInterreduce" -> True: Waldmeister KPV_KPMengeInterreduzieren -
    periodically re-normalize the whole CP queue against the full rule set,
    deleting CPs that became joinable and reweighting the rest, so the
    heap-min selection tracks live, irreducible CPs.  True = on; the engine
@@ -2365,7 +2365,7 @@ TFindProof::lazyunsafe =
 atpCPSetInterreduceOpt[o_Association] := Switch[Lookup[o, "CPSetInterreduce", Automatic],
     True, 1, False | Automatic, 0, _, 0];
 (* "Connectedness" -> True: Bachmair-Dershowitz connectedness CP deletion
-   (Twee section 6.2) -- drop a critical pair whose two sides join through
+   (Twee section 6.2) - drop a critical pair whose two sides join through
    intermediate terms STRICTLY BELOW the peak in the reduction order.  A
    sound generation-cut redundancy criterion (stronger than trivial
    joinability): such a CP is a consequence of smaller overlaps, so it adds
@@ -2400,7 +2400,7 @@ atpSymbolWeightsOpt[o_Association] :=
 atpVarWeightOpt[o_Association] :=
     Replace[Lookup[o, "VarWeight", 0], Automatic -> 0];
 (* "FreeVarInstance" -> True | False | Automatic: Waldmeister
-   RechtsUnfreiErzeugen (FVI) -- when an unorientable equation is added
+   RechtsUnfreiErzeugen (FVI) - when an unorientable equation is added
    to R, also push a grounded sibling that substitutes the engine-
    reserved minimal constant (cAtp1) for every free RHS variable
    absent from the LHS.  Required to crack the FVI-gated theorems
@@ -2419,7 +2419,7 @@ atpFreeVarInstanceOpt[o_Association] := Switch[Lookup[o, "FreeVarInstance", Auto
    path.  Functional end-to-end (push/select/IR routed) but OPT-IN:
    flipping the WM presets measures 2.8x steps and +55% wall on the
    mccune probe (PROVED both ways) and RAISES peak RSS (+17% mccune,
-   2.13x AndAssoc) -- the 20B descriptor saving is swamped by implicit
+   2.13x AndAssoc) - the 20B descriptor saving is swamped by implicit
    slots pinning their raw overlap terms via the trace GC root plus a
    ~2x larger live queue from losing queue-vs-queue subsumption.
    Default Automatic / False -> 0. *)
@@ -2434,11 +2434,11 @@ atpImplicitCpOpt[o_Association] := Switch[Lookup[o, "UseImplicitCp", Automatic],
    leaves R immediately (so the new fact's critical pairs never
    overlap it) but re-enters the passive queue only AFTER the new
    fact's CPs are generated, with its ORIGINAL sides, a fresh
-   heuristic weight, and a fresh FIFO age -- plus WM's KPBehandelt
+   heuristic weight, and a fresh FIFO age - plus WM's KPBehandelt
    `-kg r` treatment (combined-size < 50 gate, oriented-rules-only
    renormalize, joined victims discarded).  False/off keeps the legacy
    behavior: the slice-reduced pair re-queues during interreduction
-   (engine byte-identical).  On in the "Waldmeister" preset -- it
+   (engine byte-identical).  On in the "Waldmeister" preset - it
    closes the McCune-II selection-4 trajectory fork against wmcli. *)
 atpWmDemoteOpt[o_Association] := Switch[Lookup[o, "DemoteOnLhsSimplify", Automatic],
     True, 1, False | Automatic, 0, _, 0];
@@ -2448,8 +2448,8 @@ atpWmDemoteOpt[o_Association] := Switch[Lookup[o, "DemoteOnLhsSimplify", Automat
    per-rule lebtNoch liveness bit).  True selects WM's layout: a queued
    CP whose parent rule was interreduced away is discarded lazily at
    selection time (for free, no queue sweep), and the eager
-   interreduce-time queue sweep -- a thvm extra WM does not have, which
-   changes live-queue composition (heap size, FIFO ages) -- is gated
+   interreduce-time queue sweep - a thvm extra WM does not have, which
+   changes live-queue composition (heap size, FIFO ages) - is gated
    OFF.  Requeued interreduction victims (TRACE_SIMPLIFY entries) are
    never orphaned, matching WM's NULL-parent = alive convention.
    False/Automatic keeps the legacy layout (eager sweep ON, lazy
@@ -2464,9 +2464,9 @@ atpOrphanMurderOpt[o_Association] := Switch[Lookup[o, "OrphanMurder", Automatic]
    INF/KPVerwaltung.c:667).  A popped CP whose R+E-normalized pair is
    UNORIENTABLE (WM Unvergleichbar) and subsumed by an existing
    unorientable equation is dropped before orientation.  Subsumption
-   (SS_TermpaarSubsummiertVonGM, INF/Subsumption.c:91): the pair -- or
+   (SS_TermpaarSubsummiertVonGM, INF/Subsumption.c:91): the pair - or
    the subpair reached by stripping the common context along the unique
-   differing-subterm path -- is an instance of an E-member under one
+   differing-subterm path - is an instance of an E-member under one
    substitution covering both sides, in either orientation.
    False/Automatic keeps the legacy behavior (no pop-time subsumption,
    engine byte-identical).  On in the "Waldmeister"* presets. *)
@@ -2480,7 +2480,7 @@ atpPopSubsumeOpt[o_Association] := Switch[Lookup[o, "PopSubsume", Automatic],
    new unorientable equation destroys every existing E-member it
    subsumes (SS_TermpaarSubsummiertTermpaar, Subsumption.c:104-110:
    one substitution covering both sides, either pattern orientation,
-   context-stripping descent) -- twin included, with no requeue and
+   context-stripping descent) - twin included, with no requeue and
    no CP made.  False/Automatic keeps the legacy behavior (no E-vs-E
    subsumption, engine byte-identical).  On in the "Waldmeister"*
    presets. *)
@@ -2488,7 +2488,7 @@ atpESetSubsumeOpt[o_Association] := Switch[Lookup[o, "ESetSubsume", Automatic],
     True, 1, False | Automatic, 0, _, 0];
 
 (* "QueueSubsume" -> True | False: push-time queue-vs-queue
-   subsumption (atp_cp_queue_subsumed) -- a freshly-generated CP that
+   subsumption (atp_cp_queue_subsumed) - a freshly-generated CP that
    is a substitution instance of an already-QUEUED CP (either side
    order) is dropped before reaching the heap.  thvm-native filter
    with NO Waldmeister counterpart: WM's recentCPinsert
@@ -2510,7 +2510,7 @@ atpQueueSubsumeOpt[o_Association] :=
    ties on it; the mirror sorts each new fact's CP batch into WM's
    emission order (U1_KPsBildenZuFaktum phase walk: toplevel overlaps
    per new-face subterm in preorder, then eTT overlaps in DSBaum
-   LEAF-LIST order -- depth classes, insert-after-head) before
+   LEAF-LIST order - depth classes, insert-after-head) before
    pushing.  Closes the McCune-II equal-weight FIFO-tie residual
    (selection-sequence identity 118/118 vs wmcli).  False/Automatic =
    off (engine byte-identical); True set in the "Waldmeister"*
@@ -2538,12 +2538,12 @@ atpIntakeOrderOpt[o_Association] :=
    (src/atp/ft_norm.c).  WM's `-nf` default "mixmost"
    (RUN/Parameter.c:418-419; NF/NFBildung.c:349-377) re-reduces a
    reduced position to a LOCAL fixpoint and then re-tries only the
-   ancestors along the path -- never a rescan from the root (thvm's
-   legacy walk = WM's "outermost") -- and the Regelbaum retrieval
+   ancestors along the path - never a rescan from the root (thvm's
+   legacy walk = WM's "outermost") - and the Regelbaum retrieval
    order (MO_RegelGefunden, INF/MatchOperationen.c:565-651) fires the
    most-specific pattern when several rules match one position.  On a
    non-confluent mid-completion R the strategies reach different
-   normal forms, deciding generation-time CP join verdicts -- the
+   normal forms, deciding generation-time CP join verdicts - the
    duplicate-CP multiplicity alignment class (WM queues a copy thvm
    joined away: McCune EqualityOfInverses, HigmanNeumann
    Associativity).  False/Automatic = off (engine byte-identical);
@@ -2567,7 +2567,7 @@ atpMixmostNfOpt[o_Association] :=
    A/C/extended-C shaped facts (PROTECT_3_PERMS -> GZ_wertvoll).
    False/Automatic = off, matching the WM CLI default (-gj defaults
    FALSE, RUN/Parameter.c:317, and no strategy table enables it), so
-   the "Waldmeister"* presets do NOT set it -- the faithful default is
+   the "Waldmeister"* presets do NOT set it - the faithful default is
    OFF on both sides. *)
 atpBwdGroundJoinOpt[o_Association] :=
     Switch[Lookup[o, "BackwardGroundJoin", Automatic],
@@ -2622,7 +2622,7 @@ atpReclassifyOpt[o_Association] :=
 (* "ReversedCompletion" -> True | False: WM -kern head-stand / reversed
    completion (KernUeberlappung, Unifikation1.c:1243-1268), a CP filter
    gated on the combinator-consultation stage KO_Stufe (Konsulat.c) and
-   the existential backward-reasoning apparatus -- VACUOUS on the
+   the existential backward-reasoning apparatus - VACUOUS on the
    ground-goal comparison surface (thvm routes existential conjectures
    through a separate narrowing lane).  Exposed for coverage;
    False/Automatic = off. *)
@@ -2633,7 +2633,7 @@ atpReversedCompletionOpt[o_Association] :=
 (* "SUEManagement" -> True | False: WM -sue SUE (Selected-Unselected-
    Equation) management (RUN/Parameter.c:138-145).  The -sue InfoString
    (default "") only selects which SUE statistics module is reported
-   (SUE_ParamInfo); it carries no trajectory-affecting parameter -- the
+   (SUE_ParamInfo); it carries no trajectory-affecting parameter - the
    queue economics are the -clas/-pq/-ki knobs, already covered by
    CriticalPairWeight / SelectionRatio / CPSetInterreduce.  Exposed for
    coverage; False/Automatic = off, a pure statistics selector. *)
@@ -2647,7 +2647,7 @@ atpSueManagementOpt[o_Association] :=
    PM_Existenzziele (a conclusion containing a variable, WASIC/
    SymbolOperationen.c:315-326): every conclusion in the ground-goal
    corpus is skC*-ground, so the CG heap is empty and the lane is
-   provably INERT (inventory row B/G, double vacuity -- -cg default ""
+   provably INERT (inventory row B/G, double vacuity - -cg default ""
    never schedules, and the heap it would walk is empty).  Exposed for
    coverage; False/Automatic = off. *)
 atpCriticalGoalInterreduceOpt[o_Association] :=
@@ -2665,7 +2665,7 @@ atpCriticalGoalWeightOpt[o_Association] :=
 (* "BackwardGoalArgue" -> True | False: WM -back backward-argue critical
    goals (RueckwartigeUeberlappung, Unifikation1.c:1313, registered with
    the combinator apparatus :2005-2008).  Drives WM's backward critical-
-   goal reasoning -- the existential / CG-paramodulation lane, against
+   goal reasoning - the existential / CG-paramodulation lane, against
    which thvm has no comparable baseline (existential conjectures take
    thvm's narrowing budget).  Exposed for coverage; False/Automatic =
    off, inert on the universal/ground-goal surface. *)
@@ -2746,9 +2746,9 @@ atpEsetDistdirOpt[o_Association] :=
    on-heap trace's raw CP terms are ~99.9% of the GC live set on a deep
    completion (WolframAxioms/OrAssociativity: 32.4M of 46.8M live
    K-nodes; 35 heap-pressure collections = 6.6s, 25% of the bench
-   wall), so packing the (lhs, rhs) pairs off-heap at push -- NUM
+   wall), so packing the (lhs, rhs) pairs off-heap at push - NUM
    sentinels on-heap, every search-time reader through
-   atp_trace_eq_load -- collapses the GC tax with the trajectory
+   atp_trace_eq_load - collapses the GC tax with the trajectory
    byte-identical (steps/rules/cps exact on the full alignment
    battery).  The bridge's post-run thvm_atp_materialize_trace rebuilds
    live Term entries before extraction, so the WL lift is unaffected.
@@ -2764,10 +2764,10 @@ atpTracePackOpt[o_Association] :=
    (S x y z = (xz)(yz)) as a directed rule so goal normalization applies it
    unconditionally, matching WM -auto's orient(7,x).  The redex side is
    detected on either LHS or RHS, so it fires through the WL wire's flipped
-   SpezNormierung orientation too -- closing the BCKWToSKI combinator -auto
+   SpezNormierung orientation too - closing the BCKWToSKI combinator -auto
    byte-parity gap on the WL/FEQ path.  The src/atp/_.c criterion
-   (thvm_atp_orient_and_add) fires only on combinator definitions --
-   symmetric axioms (nand on both sides) and Y fixpoints are excluded -- so
+   (thvm_atp_orient_and_add) fires only on combinator definitions -
+   symmetric axioms (nand on both sides) and Y fixpoints are excluded - so
    non-combinator theorems are byte-identical.  ON in the "Waldmeister"*
    presets. *)
 atpForceCombinatorOrientOpt[o_Association] :=
@@ -2776,7 +2776,7 @@ atpForceCombinatorOrientOpt[o_Association] :=
 
 (* True iff at least one axiom in `axParts` (atpAxiomParts triples
    {vars, lhs, rhs}) has a side whose variables are not a subset of
-   the other side -- i.e. a free-on-one-side variable that the
+   the other side - i.e. a free-on-one-side variable that the
    Waldmeister `RechtsUnfreiErzeugen` (FVI) hook can ground against
    the reserved minimal constant (src/atp/_.c:12515-12547).  Used by
    atpAnalyzeStructure as a precondition flag; an axiom-set autotuner
@@ -2802,7 +2802,7 @@ atpRecordNormOpt[o_Association] := Switch[Lookup[o, "RecordNorm", Automatic],
     False, 0, True | Automatic, 1, _, 1];
 (* "LRS" -> True: Vampire Limited Resource Strategy (Riazanov & Voronkov,
    JSC 36, 2003).  Under a wall-clock budget, periodically prune the CP
-   queue of CPs above the predicted-reachable weight horizon -- the
+   queue of CPs above the predicted-reachable weight horizon - the
    saturator concentrates on the budget-tractable subset.  The reach
    estimate runs on process CPU time, so machine load does not move the
    horizon (the analog of CASC Vampire's sil instruction estimate).
@@ -2812,7 +2812,7 @@ atpRecordNormOpt[o_Association] := Switch[Lookup[o, "RecordNorm", Automatic],
 atpLRSOpt[o_Association] := Switch[Lookup[o, "LRS", Automatic],
     True, 1, False | Automatic, 0, _, 0];
 (* "SetOfSupport" -> True: bias CP-queue priority toward CPs whose
-   terms share symbols with the goal.  Sound -- the heap ordering
+   terms share symbols with the goal.  Sound - the heap ordering
    shifts but no CP is dropped, so completeness is preserved.  Mirrors
    Vampire's --sos / E-prover's -S sos in spirit; tailored for the
    equational-completion engine where the "support set" is symbols
@@ -2864,7 +2864,7 @@ atpBwdDemodOpt[o_Association] :=
 (* "SimplerJoin" -> True | 2 | False: Twee's simplerThan-gated CP join
    discipline (Twee Join.hs allSteps; CLI --simpler-join / env
    THVM_ATP_SIMPLER_JOIN).  True = generation-time treatment AND
-   selection; 2 = selection-only (Twee's own placement -- consider
+   selection; 2 = selection-only (Twee's own placement - consider
    runs at dequeue), skipping the per-generated-CP push tax.  Every
    unorientable-equation rewrite in the join verdict runs behind the
    simplerThan gate, so proof-critical lemmas a comm-heavy ungated
@@ -2873,7 +2873,7 @@ atpBwdDemodOpt[o_Association] :=
 atpSimplerJoinOpt[o_Association] := Switch[Lookup[o, "SimplerJoin", Automatic],
     True | 1, 1, 2, 2, False, 0, _, -1];
 (* "EncompassDemod" -> True: Twee's reducesSkolem encompassment
-   demodulation -- an unorientable skolem-ground equation may rewrite
+   demodulation - an unorientable skolem-ground equation may rewrite
    left-to-right at positions where the redex STRICTLY ENCOMPASSES the
    LHS (CLI --encompass-demod / env THVM_ATP_ENCOMPASS; thvm.h
    use_encompass_demod). *)
@@ -2882,7 +2882,7 @@ atpEncompassDemodOpt[o_Association] := Switch[Lookup[o, "EncompassDemod", Automa
 (* "GoalNarrow" -> True: ground-congruence-closure + goal-cone
    e-matching endgame (src/atp/goal_narrow.c; CLI --goal-narrow / env
    THVM_ATP_GOAL_NARROW).  Periodically builds an E-graph of the goal
-   cone over the current R and e-matches rule instances into it -- the
+   cone over the current R and e-matches rule instances into it - the
    closer for goals whose join needs an instantiation completion's
    NF check never reaches.  The gn-* tuning caps (stride / iters /
    node caps) stay env-only; their defaults are the tuned CLI values. *)
@@ -2897,7 +2897,7 @@ atpGoalNarrowOpt[o_Association] := Switch[Lookup[o, "GoalNarrow", Automatic],
    CLI --cp-set-ir-budget / env THVM_ATP_CP_SET_IR_BUDGET. *)
 atpCPSetIRBudgetOpt[o_Association] := With[{n = Lookup[o, "CPSetIRBudget", 0]},
     If[ IntegerQ[n] && n > 0, n, 0]];
-(* "PopRulesOnly" -> True: Twee pop-join base discipline -- the
+(* "PopRulesOnly" -> True: Twee pop-join base discipline - the
    pop-time BASE normalize is oriented-rules-only (Twee Rule.hs
    simplify), never the ungated doR+doE join that deletes
    proof-critical unorientable lemmas on comm-heavy theories (the
@@ -2906,20 +2906,20 @@ atpCPSetIRBudgetOpt[o_Association] := With[{n = Lookup[o, "CPSetIRBudget", 0]},
    THVM_ATP_POP_RULES_ONLY. *)
 atpPopRulesOnlyOpt[o_Association] := Switch[Lookup[o, "PopRulesOnly", Automatic],
     True, 1, False, 0, _, -1];
-(* "GjDeleteRule" -> True: Twee interreduce1 rule-delete port -- a
+(* "GjDeleteRule" -> True: Twee interreduce1 rule-delete port - a
    ground-joinable rule is DELETED rather than WM-sterilized (diverges
    from WM).  CLI --gj-delete-rule / env THVM_ATP_GJ_DELETE_RULE; the
    gj-budget / gj-index caps stay env-only. *)
 atpGjDeleteRuleOpt[o_Association] := Switch[Lookup[o, "GjDeleteRule", Automatic],
     True, 1, False, 0, _, -1];
-(* "FullInterreduce" -> True: Twee full-R interreduction port -- every
+(* "FullInterreduce" -> True: Twee full-R interreduction port - every
    rule re-reduced against the whole system after each addition
    (diverges from WM's incremental discipline).  CLI
    --full-interreduce / env THVM_ATP_FULL_INTERREDUCE. *)
 atpFullInterreduceOpt[o_Association] := Switch[Lookup[o, "FullInterreduce", Automatic],
     True, 1, False, 0, _, -1];
 atpParseMethod[Automatic] := atpParseCompletionOpts[{}, 0];
-(* Accept the string form "Automatic" as a synonym for the symbol --
+(* Accept the string form "Automatic" as a synonym for the symbol -
    users typing Method -> "Automatic" alongside the other string-named
    presets ("Waldmeister", "Twee", ...) shouldn't trip the badmethod
    message just because the canonical spec uses the symbol Automatic. *)
@@ -2973,8 +2973,8 @@ $AtpPresetDefaults = <|
         (* WM CLI default: -ki ships with no period and no checkpoints
            (RUN/Parameter.c:378-387), so KPV_KPMengeInterreduzieren
            never fires (KPVerwaltung.c:1030-1043), and no Sinai
-           strategy -- including the Orkus fallback StdS
-           (Sinai.h:109,131) -- enables it.  The option stays
+           strategy - including the Orkus fallback StdS
+           (Sinai.h:109,131) - enables it.  The option stays
            available, mirroring -ki. *)
         "CPSetInterreduce" -> False,
         "DemoteOnLhsSimplify" -> True,
@@ -2983,24 +2983,24 @@ $AtpPresetDefaults = <|
         "ESetSubsume" -> True,
         (* thvm-native push-time queue-vs-queue subsumption has no WM
            counterpart (recentCPinsert queues every treated survivor;
-           see atpQueueSubsumeOpt) -- OFF for WM-exact queue ages. *)
+           see atpQueueSubsumeOpt) - OFF for WM-exact queue ages. *)
         "QueueSubsume" -> False,
         (* WM CP-emission ORDER: equal-weight CPs receive their FIFO
            ages (w2) in Waldmeister's emission order (see
-           atpEmissionOrderOpt) -- selection-sequence identity. *)
+           atpEmissionOrderOpt) - selection-sequence identity. *)
         "EmissionOrder" -> True,
         (* WM loader-level axiom INTAKE: canonical sort of the initial
            axiom set + the initial=ultimate MIN_INT/FIFO stamp (see
-           atpIntakeOrderOpt) -- axioms pop first in WM's order. *)
+           atpIntakeOrderOpt) - axioms pop first in WM's order. *)
         "IntakeOrder" -> True,
         (* WM normal-form STRATEGY: -nf mixmost local-fixpoint walk +
-           Regelbaum retrieval order (see atpMixmostNfOpt) --
+           Regelbaum retrieval order (see atpMixmostNfOpt) -
            generation-time join-verdict identity. *)
         "MixmostNF" -> True,
         (* WM CP-generation filter knobs (KPFilterErgaenzen,
            INF/Unifikation1.c:1947-2014).  Every one defaults OFF in the
            unconfigured .pr Orkus run, so the faithful preset leaves them
-           off -- byte-identical to the engine default.  Listed for full
+           off - byte-identical to the engine default.  Listed for full
            WM-knob coverage / TAtpDescribeMethod visibility. *)
         "Einsstern" -> False,
         "NoOverlapBelowSkolem" -> False,
@@ -3027,7 +3027,7 @@ $AtpPresetDefaults = <|
         "RecordNorm" -> False,
         (* Stays opt-in: the measured flip costs 2.8x steps, +55%
            wall, +17% peak RSS on mccune and 2.13x peak RSS on
-           AndAssoc -- see atpImplicitCpOpt. *)
+           AndAssoc - see atpImplicitCpOpt. *)
         "UseImplicitCp" -> False,
         (* WM CP-SELECTION-FAITHFUL stack.  CP formation emits natively
            in WM's U1 order (the single-walk former), so the selection
@@ -3048,8 +3048,8 @@ $AtpPresetDefaults = <|
            et al. to byte-parity (thvm = wmcli -auto).  The src/atp/_.c
            criterion detects the redex on either side (the WL wire flips the
            .pr's redex-on-LHS to redex-on-RHS) and fires ONLY on combinator
-           definitions -- symmetric/nand axioms and Y fixpoints are excluded
-           -- so every non-combinator theorem is byte-identical (see
+           definitions - symmetric/nand axioms and Y fixpoints are excluded
+           - so every non-combinator theorem is byte-identical (see
            atpForceCombinatorOrientOpt). *)
         "ForceCombinatorOrient" -> True|>,
     "WaldmeisterLazy" -> <|
@@ -3066,17 +3066,17 @@ $AtpPresetDefaults = <|
         "QueueSubsume" -> False,
         (* WM CP-emission ORDER: equal-weight CPs receive their FIFO
            ages (w2) in Waldmeister's emission order (see
-           atpEmissionOrderOpt) -- selection-sequence identity. *)
+           atpEmissionOrderOpt) - selection-sequence identity. *)
         "EmissionOrder" -> True,
         (* WM loader-level axiom INTAKE: canonical sort of the initial
            axiom set + the initial=ultimate MIN_INT/FIFO stamp (see
-           atpIntakeOrderOpt) -- axioms pop first in WM's order. *)
+           atpIntakeOrderOpt) - axioms pop first in WM's order. *)
         "IntakeOrder" -> True,
         (* WM normal-form STRATEGY: -nf mixmost local-fixpoint walk +
-           Regelbaum retrieval order (see atpMixmostNfOpt) --
+           Regelbaum retrieval order (see atpMixmostNfOpt) -
            generation-time join-verdict identity. *)
         "MixmostNF" -> True,
-        (* WM CP-generation filter knobs -- all default OFF (see the
+        (* WM CP-generation filter knobs - all default OFF (see the
            "Waldmeister" entry). *)
         "Einsstern" -> False,
         "NoOverlapBelowSkolem" -> False,
@@ -3142,7 +3142,7 @@ $AtpPresetDefaults = <|
         "RHSInterreduce" -> True,
         "UnfailingCP" -> True|>,
     (* Vampire's `lrs+10_32:to=lpo:sp=arity:nwc=1:fgj=on:bd=all:
-       random_seed=...` cracking config -- the third portfolio entry
+       random_seed=...` cracking config - the third portfolio entry
        that proves McCuneAxioms/EqualityOfInverses in 2.45s
        (tools/baselines/vampire_raw/McCuneAxioms__EqualityOfInverses
        .out config 3).  Random selection alone is not the cracking
@@ -3172,7 +3172,7 @@ $AtpPresetDefaults = <|
        the learned score, so a cold/over-fit model only slows a proof,
        never loses one.  Coops by default ("CoopWeight" -> "Gt",
        "CoopRatio" -> 2): every 2nd selection uses the hand-tuned GT
-       weight, the rest the learned scorer -- pure-learned selection is
+       weight, the rest the learned scorer - pure-learned selection is
        markedly slower (measured), so this mirrors real ENIGMA's
        cooperative selection.  Override with "CoopRatio" -> 0 for
        pure-learned.  See docs/ATP/ml_guidance.md. *)
@@ -3207,7 +3207,7 @@ $AtpPresetDefaults["WaldmeisterAuto"] = Join[$AtpPresetDefaults["Waldmeister"], 
     "FEQIntake" -> False|>];
 
 (* Per-preset default for the GoalDirected (MNF front) toggle.  Mostly
-   False -- VampireUEQ is the lone True per Vampire's `tgt=full`. *)
+   False - VampireUEQ is the lone True per Vampire's `tgt=full`. *)
 $AtpPresetGoalDirected = <|
     "Waldmeister" -> False,
     "WaldmeisterLazy" -> False,
@@ -3272,13 +3272,13 @@ atpParseMethod[{"Completion", subopts___Rule}] :=
    while MNF watches for a front collision; the list form takes the same
    Ordering / AutoPrecedence / CriticalPairWeight knobs as "Completion"
    so the front search can run over an LPO-oriented, structure-precedence
-   rule set -- the combination the hard Sheffer cross-axiom goals need. *)
+   rule set - the combination the hard Sheffer cross-axiom goals need. *)
 atpParseMethod[m : ("GoalDirected" | "MNF")] := atpParseCompletionOpts[{}, 1];
 atpParseMethod[{("GoalDirected" | "MNF"), subopts___Rule}] :=
     atpParseCompletionOpts[{subopts}, 1];
 
 (* Method -> "Waldmeister": the faithful Waldmeister DEFAULT strategy for
-   an unrecognized (single-operator nand / Sheffer / Wolfram) problem --
+   an unrecognized (single-operator nand / Sheffer / Wolfram) problem -
    the "Orkus" fallback StdS = kbo(std), itl(mi), zb(mnf) (Sinai.h:109,
    :131).  StdS carries no cph(...) clause, so the classification
    defaults to Heu_MixWeight (NewClassification.c:850); the itl(mi)
@@ -3295,7 +3295,7 @@ atpParseMethod[{("GoalDirected" | "MNF"), subopts___Rule}] :=
        orient the goal's commutativity equation)
      - SelectionRatio -> 51  (itl(mi) = interleave fifo:heuristic 1:50,
        YFiles.c:114-122; CPdimension fairness, KPVerwaltung.c:582)
-     - RHSInterreduce -> True  (IR_InterreduktionRechts -- the
+     - RHSInterreduce -> True  (IR_InterreduktionRechts - the
        divergence that made the deep theorems unreachable)
      - UnfailingCP -> True  (faithful unfailing completion)
      - CPSetInterreduce -> False  (the -ki default carries no period
@@ -3319,11 +3319,11 @@ atpParseMethod[{("GoalDirected" | "MNF"), subopts___Rule}] :=
    bidirectional front; thvm's MNF front search re-expands its whole
    node table every time a rule is added (O(n_nodes) per selection),
    which dominates a deep completion.  The preset runs the completion
-   path -- whose single-normal-form goal check closes every goal WM's
-   StdS closes -- and only adds the MNF front when
+   path - whose single-normal-form goal check closes every goal WM's
+   StdS closes - and only adds the MNF front when
    "GoalDirected" -> True is requested for a symmetric goal the
    single-NF check cannot reach. *)
-(* Method -> "Waldmeister": Waldmeister's own default configuration --
+(* Method -> "Waldmeister": Waldmeister's own default configuration -
    the config FindEquationalProof (and `wmcli -auto` on an Orkus-class
    problem) actually runs: kbo(std), MixWeight classification,
    itl(mi) = 1 FIFO per 50 heuristic picks (SelectionRatio 51), the
@@ -3364,7 +3364,7 @@ atpParseMethod[{"WaldmeisterLazy", subopts___Rule}] :=
         $AtpPresetGoalDirected["WaldmeisterLazy"], {subopts}];
 
 (* Method -> "VampireUEQ": a preset modeled on the Vampire 5.0.1 UEQ
-   portfolio entry that cracks ShefferAxioms/AndAssociativity --
+   portfolio entry that cracks ShefferAxioms/AndAssociativity -
        dis+10_6_to=lpo:tgt=full:fde=none:sp=arity:nwc=1.2:bs=unit_only:
        bd=all:av=off:gtg=exists_sym
    Decoded to thvm knobs (best-effort mapping; Vampire's
@@ -3376,7 +3376,7 @@ atpParseMethod[{"WaldmeisterLazy", subopts___Rule}] :=
        AutoPrecedence reduces to the arity ladder for single-operator
        Sheffer-shape problems; for multi-operator problems we add
        inverse/distributor structure on top, which Vampire's sp=arity
-       does not -- a strict superset for the cases that need it).
+       does not - a strict superset for the cases that need it).
      - SelectionRatio -> 10            (`dis+10` = age:weight 1:10
        in Vampire; our SelectionRatio is the inverse FIFO ratio).
      - UnfailingCP -> True             (necessary completeness for
@@ -3408,7 +3408,7 @@ atpParseMethod[{"VampireUEQDefault", subopts___Rule}] :=
     atpDispatchPreset[$AtpPresetDefaults["VampireUEQDefault"],
         $AtpPresetGoalDirected["VampireUEQDefault"], {subopts}];
 
-(* Method -> "Twee": a preset modeled on Twee 2.x's defaults --
+(* Method -> "Twee": a preset modeled on Twee 2.x's defaults -
        cfg_lhsweight=4, cfg_rhsweight=1, cfg_depthweight=2,
        cfg_dupcost=1, cfg_ground_join=True,
        cfg_use_connectedness_standalone=True, and unfailing CP
@@ -3431,7 +3431,7 @@ atpParseMethod[{"VampireUEQDefault", subopts___Rule}] :=
        symmetric RHS sweep too).
      - AutoMaxWeight -> 20            (Twee's heap doesn't bound CP
        size explicitly, but the growing-bound stash keeps the queue
-       budget-tractable on hard saturations -- same effect Twee gets
+       budget-tractable on hard saturations - same effect Twee gets
        from its tight join-loop runtime budget).
    Subopts override any default, mirroring the "Waldmeister" and
    "VampireUEQ" preset shape. *)
@@ -3513,7 +3513,7 @@ $AtpMethodPresets = {"Waldmeister", "WaldmeisterAuto",
     "SMT"};
 
 (* Method -> "VampirePortfolio": a 12-entry rotation modeled on the
-   portfolio-cycling shape Vampire 5.0.1 ships for UEQ -- many short
+   portfolio-cycling shape Vampire 5.0.1 ships for UEQ - many short
    strategy slices rather than one tuned config.  With TimeConstraint
    -> T, each entry runs at T / 12 wall time.  Designed to exercise
    the full knob surface (CP weight modes, orderings, redundancy
@@ -3609,12 +3609,12 @@ atpParseMethod[m_] := (
    own one-element schedule (no portfolio).  Ordering matters: cheap,
    broadly-effective configs first so easy goals close immediately and
    only hard goals pay for the later ordering/weight variants.
-     1. Mix2 weight   -- the single best general weight (default).
-     2. LPO + auto-precedence -- structural / combinator reductions
+     1. Mix2 weight   - the single best general weight (default).
+     2. LPO + auto-precedence - structural / combinator reductions
         KBO cannot orient (variable-duplicating rules).
-     3. GT weight     -- the engine's bare default; occasionally
+     3. GT weight     - the engine's bare default; occasionally
         reaches a proof the others' CP order misses.
-     4. GoalDirected  -- the MNF bidirectional front search, the only
+     4. GoalDirected  - the MNF bidirectional front search, the only
         config that closes a symmetric goal whose two sides never meet
         at a single normal form (Boolean Noncontradiction /
         ExcludedMiddle / DoubleNegation, Sheffer Commutativity).  Last
@@ -3624,7 +3624,7 @@ atpParseMethod[m_] := (
 
    THE ZOO IS REACHED THROUGH STRUCTURE-AWARE FRONT-LOADING by
    atpTunedSchedule (Method -> Automatic), not by extending this
-   sequential schedule -- a 4-entry default keeps Method -> Automatic
+   sequential schedule - a 4-entry default keeps Method -> Automatic
    fast on the easy 95% of inputs and only the matched structure case
    pays for the specialized preset (Waldmeister / SInE / deep MNF). *)
 $AtpSchedule = {
@@ -3709,7 +3709,7 @@ atpStatisticsAssoc[cRes_] := <|
    terminates and (b) the saturated set contains no unorientable equation
    (those have equal size on both sides), so the rules form an ordinary
    terminating TRS whose joinable critical pairs (saturation) make it
-   convergent for the FULL theory -- and NF comparison decides ground
+   convergent for the FULL theory - and NF comparison decides ground
    equality soundly and completely.  If any rule fails the gate (AC /
    commutative-saturated theories) we decline rather than risk an unsound
    verdict. *)
@@ -3740,8 +3740,8 @@ $atpCeProps = {"Status", "Method", "Proposition", "Goal", "Axioms",
    The equational dual of ProofObject's GenerateFalsificationFunction /
    GenerateVerificationFunction, mirroring the WFR FindEquationalCounterexample's
    FalsificationFunction / VerificationFunction: a nullary Function that
-   evaluates the goal in the refuting model -- co["FalsificationFunction"][]
-   returns False (the goal fails there) -- or the axioms --
+   evaluates the goal in the refuting model - co["FalsificationFunction"][]
+   returns False (the goal fails there) - or the axioms -
    co["VerificationFunction"][] returns True (they hold there). *)
 
 atpCeKind[d_Association] := Which[
@@ -3772,7 +3772,7 @@ atpCeAxiomInstances[axioms_List, k_Integer] := Flatten @ Map[
         {ax}],
     axioms];
 
-(* {lhs, rhs} of each axiom (ForAll stripped) -- the rewrite-rule case checks
+(* {lhs, rhs} of each axiom (ForAll stripped) - the rewrite-rule case checks
    both sides normalize to the same term. *)
 atpCeAxiomPairs[axioms_List] := Map[
     ax |-> With[{body = If[ MatchQ[ax, _ForAll], ax[[2]], ax]},
@@ -3781,7 +3781,7 @@ atpCeAxiomPairs[axioms_List] := Map[
 
 (* The produced functions are self-contained and built only from System`
    heads (ReplaceAll, ReplaceRepeated, And, SameQ, Apply) over the model
-   interpretation -- no private-context symbols, Slot `##` (as in the WFR's
+   interpretation - no private-context symbols, Slot `##` (as in the WFR's
    `table[[##]]&`) carries operator arities. *)
 atpCeFalsificationFunction[CounterexampleObject[_, p_, _, d_Association]] :=
     Switch[atpCeKind[d],
@@ -3832,7 +3832,7 @@ atpCeVerificationFunction[CounterexampleObject[_, _, ax_, d_Association]] :=
 (CounterexampleObject[m_, p_, ax_, d_Association])[All] := d;
 
 (* A small static icon (a 3x3 operation-table grid with the falsifying cell
-   highlighted) -- self-contained boxes, no front end / Graph layout needed,
+   highlighted) - self-contained boxes, no front end / Graph layout needed,
    so it renders in a headless documentation build. *)
 $atpCeIcon := $atpCeIcon = With[{red = RGBColor[0.86, 0.21, 0.27]},
     Graphics[
@@ -3900,7 +3900,7 @@ atpFiniteModelFromClasses[classes_List] :=
         <|"Model" -> model, "Domain" -> Length[classes], "Index" -> idx|>];
 
 (* A problem is ground when neither goal nor axioms carry a quantifier or a
-   pattern variable -- the precondition for the congruence-closure route. *)
+   pattern variable - the precondition for the congruence-closure route. *)
 atpGroundProblemQ[goal_, axioms_] :=
     FreeQ[{goal, axioms},
         ForAll | Exists | _Pattern | _Blank | _BlankSequence | _BlankNullSequence];
@@ -3937,7 +3937,7 @@ $atpFiniteModelCap = 64;
    operators, normalizing at each step, until a fixpoint (finite model) or the
    cap (treat as infinite -> decline, fall back to the rule presentation).
    When it closes, the carrier IS the initial algebra and the operation tables
-   are exact, so the model is in FindFiniteModels structure -- the saturated
+   are exact, so the model is in FindFiniteModels structure - the saturated
    analog of the congruence-closure quotient. *)
 atpFiniteModelFromRules[rules_List, varSyms_List, seedTerms_List] :=
     Module[{rl, normalize, ops, consts, dom, idxOf, model = <||>, changed = True, elt},
@@ -4234,7 +4234,7 @@ atpReturnValue[bundle_, "AppliedMethod"] :=
         Missing[___] :> Automatic];
 (* "WallTime" -> seconds (AbsoluteTiming) the C-engine cEngineProof
    call took for the SINGLE config that produced this bundle.  For a
-   portfolio run this is the WINNING config's slice only -- earlier
+   portfolio run this is the WINNING config's slice only - earlier
    non-proving slices are not summed in. *)
 atpReturnValue[bundle_, "WallTime"] :=
     Replace[Lookup[bundle, "WallTime", Missing["NotAvailable"]],
@@ -4283,9 +4283,9 @@ atpRunReason[bundle_, spec_] := Switch[
 
 Options[TFindProof] = {
     (* Automatic resolves per-Method at run time (atpResolveMaxSteps):
-       500000 under the "Waldmeister"/"WaldmeisterLazy" presets -- the
+       500000 under the "Waldmeister"/"WaldmeisterLazy" presets - the
        validated deep-proof path, sized so the WolframAxioms class fits
-       (OrAssociativity needs 263,551 selections) -- and the historical
+       (OrAssociativity needs 263,551 selections) - and the historical
        200000 for every other method.  An explicit number always wins. *)
     MaxSteps -> Automatic,
     Method -> Automatic,
@@ -4320,7 +4320,7 @@ atpConjList[cj_] := {cj};
 (* === AxiomaticTheory snapshot cache ================================ *)
 (* The kernel's FIRST AxiomaticTheory call pays a ~0.4s one-time data
    load (measured: 0.40s first call, ~1ms every call after, any theory,
-   offline) -- the single largest fixed cost of the bare named-theorem
+   offline) - the single largest fixed cost of the bare named-theorem
    TFindProof call, and one FindEquationalProof never pays (it takes
    explicit axioms, so its callers resolve the theory before timing).
    Snapshot every theory's axiom list + NotableTheorems table into a
@@ -4432,7 +4432,7 @@ TFindProof["TPTP" -> text_String, opts : OptionsPattern[]] :=
 (* Named NotableTheorem of a named theory.  DISAMBIGUATION: a 2-string
    call whose SECOND string is a return spec (e.g.
    TFindProof["AbelianGroupAxioms", "Lemmas"]) is the named-
-   theory COMPLETION form, NOT a (theorem, theory) prove -- the prove
+   theory COMPLETION form, NOT a (theorem, theory) prove - the prove
    form would otherwise read the spec as a theorem name.  The /; guard
    on the prove form (theory =!= a return spec) sends it to the
    completion form below. *)
@@ -4519,14 +4519,14 @@ TFindProof[thm_String, theory_String, returnSpec_ ? atpReturnSpecQ, opts : Optio
 
 (* A conjecture against a NAMED theory's axioms.  conjecture may be a
    single equation, a list of equations, or an Association whose Values
-   are taken (e.g. the NotableTheorems table) -- so both
+   are taken (e.g. the NotableTheorems table) - so both
      TFindProof[#, "WolframAxioms"] & /@
        AxiomaticTheory["WolframAxioms", "NotableTheorems"]
    and
      TFindProof[
        AxiomaticTheory["WolframAxioms", "NotableTheorems"], "WolframAxioms"]
-   work.  The /; guard keeps a (axioms, returnSpec) COMPLETION call --
-   whose 2nd arg is a return-spec String, not a theory name -- from
+   work.  The /; guard keeps a (axioms, returnSpec) COMPLETION call -
+   whose 2nd arg is a return-spec String, not a theory name - from
    matching here. *)
 TFindProof[cj : (_List | _ForAll | _Equal | _Unequal | Inactive[Equal][_, _] | Inactive[Unequal][_, _]), theory_String, opts : OptionsPattern[]] /; ! atpReturnSpecQ[theory] :=
     atpProveFromTheory[cj, theory, opts];
@@ -4542,7 +4542,7 @@ TFindProof[thms_Association, theory_String, returnSpec_ ? atpReturnSpecQ, opts :
    conjecture + axioms, decode the equational rewrite chain, and
    wrap it in a verifier-shaped WL ProofObject.  Returns $Failed
    when the goal is not proved (or the proof is not expressible in
-   the axiom-citing dataset -- a completion-derived chain).
+   the axiom-citing dataset - a completion-derived chain).
 
    atpEncodeProblem validates axiom/conjecture shape and surfaces
    the encoder state (the Variables list + the Term decoder maps). *)
@@ -4551,7 +4551,7 @@ TFindProof[thms_Association, theory_String, returnSpec_ ? atpReturnSpecQ, opts :
        the Axioms.
      - a string containing "cnf(": parse inline, then prove.
    If the file has no conjecture (axioms only), dispatch to the
-   single-arg completion form -- saturate the axioms and return the
+   single-arg completion form - saturate the axioms and return the
    completed rule set as the default "Lemmas" projection.
    The parser handles the TPTP UEQ fragment (one equational literal
    per cnf clause).  fof / tff / thf clauses + include directives are
@@ -4566,7 +4566,7 @@ TFindProof[File[path_String], opts : OptionsPattern[]] :=
     tptpDispatch[tptpImport[File[path]], opts]
 TFindProof[s_String ? atpTptpTextQ, opts : OptionsPattern[]] :=
     tptpDispatch[tptpImport[s], opts]
-(* A bare filename string is accepted as the TPTP file -- no File[...] wrapper
+(* A bare filename string is accepted as the TPTP file - no File[...] wrapper
    needed.  The FileExistsQ pattern test makes this more specific than the
    theory-name string form, so an existing path is read as a file, not resolved
    through AxiomaticTheory. *)
@@ -4605,11 +4605,11 @@ tptpDispatch[imported_Association, returnSpec_ ? atpReturnSpecQ, opts : OptionsP
 (* Convert TPTP's String-headed terms ("and"[X, Y], "a"[]) into
    Symbol-headed terms so atpEncodeProblem and the WL ProofObject verifier
    (which expect Symbol heads) work as usual.  The symbols land in Global`
-   with their plain TPTP names -- so a parsed problem reads and prints as
+   with their plain TPTP names - so a parsed problem reads and prints as
    ordinary WL (inverse[inverse[a]], not a qualified private symbol).  Each
    is force-cleared on internalization so a pre-existing Global definition
    (a user's `a`, or a previous parse) cannot evaluate it; it stays inert.
-   The conversion is one-way at dispatch time -- TPTPImport's user-visible
+   The conversion is one-way at dispatch time - TPTPImport's user-visible
    output stays String-headed for clean InputForm display. *)
 (* CamelCase-fold underscored names so Symbol[] accepts them.
    sk_c1 -> skC1, op_overtilde -> opOvertilde, $true -> Dollar$true.
@@ -4635,7 +4635,7 @@ tptpStringToSymbol[s_String] := With[
 (* Internalize: convert "h"[args...] -> Tptp$h[args...].  Nullary
    "a"[] (with empty args) collapses to bare Symbol Tptp$a so it
    matches the WL ProofObject decoder's `Symbol[name]` shape for
-   0-arity constants (line ~780 -- the decoder returns
+   0-arity constants (line ~780 - the decoder returns
    `Symbol[name]` rather than `Symbol[name][]` for arity 0, so the
    verifier sees consistent shapes on round-trip). *)
 tptpInternalize[expr_] :=
@@ -4671,8 +4671,8 @@ tptpDispatch[imported_Association, opts : OptionsPattern[TFindProof]] := If[
 (* Method -> "SMT" short-circuit: route ground equational inputs to the
    QF_UF congruence-closure decider (atpSmtEntail, Kernel/ATP/SMT.wl).
    Returns the SMT decision Association on a proved entailment and a
-   CounterexampleObject on a refuted one.  The guard form --
-   OptionValue[TFindProof, {opts}, Method] -- is the reliable WL idiom for
+   CounterexampleObject on a refuted one.  The guard form -
+   OptionValue[TFindProof, {opts}, Method] - is the reliable WL idiom for
    option-keyed dispatch: a bare OptionValue inside `/;` does not always see
    the supplied opts. *)
 TFindProof[conjecture_, axioms_List, opts : OptionsPattern[]] /; ("SMT" === OptionValue[TFindProof, {opts}, Method]) :=
@@ -4694,13 +4694,13 @@ atpSmtProject[r_, _] := r;
 
 (* A ground Boolean combination of (in)equality atoms (And / Or / Implies /
    ...) is not unit-equational, so the completion engine cannot consume it.
-   Route it to the lazy DPLL(T) decider automatically -- so the unified
+   Route it to the lazy DPLL(T) decider automatically - so the unified
    surface TFindProof[goal, hyps, "Counterexample"] works for Boolean goals
    without an explicit Method -> "SMT". *)
 atpBooleanGoalQ[goal_] :=
     MatchQ[Head[goal], And | Or | Not | Implies | Equivalent | Xor | Nand | Nor | Xnor] && FreeQ[goal, _Pattern | _Blank | _BlankSequence | _BlankNullSequence | ForAll | Exists];
 (* SMT (DPLL(T)+CongruenceClosure) is a GROUND decision procedure: it
-   applies only when the whole problem is quantifier-free -- a Boolean
+   applies only when the whole problem is quantifier-free - a Boolean
    goal AND ground axioms.  With universally-quantified axioms (e.g. the
    Knights-and-Knaves puzzle, whose goal is a ground `And` but whose
    axioms are ForAll-quantified) the FindEquationalProof-faithful route
@@ -4713,12 +4713,12 @@ TFindProof[goal_, axioms_List, returnSpec_ ? atpReturnSpecQ, opts : OptionsPatte
     atpSmtProject[atpSmtEntail[goal, atpFlattenAxioms[axioms]], returnSpec];
 
 (* A first-order / predicate-logic problem (predicate atoms, logical
-   connectives, or quantifiers -- e.g. the Socrates syllogism, or
+   connectives, or quantifiers - e.g. the Socrates syllogism, or
    {ForAll[x, p[x] => p[f[x]]], p[a]} |- p[f[f[a]]]) is NOT unit-
    equational, so the completion engine cannot consume it directly.
-   Equationalize it exactly as FindEquationalProof does -- encode each
+   Equationalize it exactly as FindEquationalProof does - encode each
    proposition as `<boolean-form> == or[a, not[a]]` over the boolean-
-   algebra base axioms -- then prove the resulting equational problem
+   algebra base axioms - then prove the resulting equational problem
    with the same engine.  Purely GROUND Boolean problems
    (atpGroundBooleanProblemQ) still go to the SMT decider above; only
    genuinely quantified / predicate input lands here.  See
@@ -4823,10 +4823,10 @@ TFindProof[conjecture_, axioms_List, opts : OptionsPattern[]] /;
         atpWaldmeisterProcessQ[{opts}] && ! atpPredicateProblemQ[conjecture, axioms] :=
     atpWaldmeisterEquationalProof[conjecture, axioms, opts];
 
-(* Pass Inactive[Equal] / Inactive[Unequal] THROUGH unchanged --
+(* Pass Inactive[Equal] / Inactive[Unequal] THROUGH unchanged -
    stripping them here with `Inactive[Equal][a_, b_] :> a == b`
    evaluates `Equal[a, b]` at match time on the rule RHS, which
-   collapses a reflexive form (`Inactive[Equal]["a", "a"]` --
+   collapses a reflexive form (`Inactive[Equal]["a", "a"]` -
    a user's escape hatch around WL's parser short-circuiting
    `"a" == "a"` to True) into True before encodeEquation can see
    it.  Let `forAllToPattern` strip the wrapper later under
@@ -4837,13 +4837,13 @@ atpStripInactive[expr_] := expr;
 (* Flatten one level of nesting in the axiom list.  Users
    concatenating axiom subsets via `{theory_axioms, extra_lemmas}`
    without an explicit Flatten get a List-of-Lists that the encoder
-   silently rejects -- this auto-flattens that case.
+   silently rejects - this auto-flattens that case.
    `Flatten[ax, 1]` is a no-op if ax is already a flat list of
    Equal / ForAll / Inactive[Equal] heads. *)
 atpFlattenAxioms[ax_List] := Flatten[ax, 1];
 
 (* If the expression contains a String-headed compound (the shape
-   TPTPImport produces -- e.g. "f"[X_] for the TPTP atom f(X)),
+   TPTPImport produces - e.g. "f"[X_] for the TPTP atom f(X)),
    internalize it to Symbol-headed.  No-op if nothing matches.
    Lets users pipe TPTPImport["..."] output directly into
    TFindProof[conj, ax] without the manual tptpInternalize step. *)
@@ -4861,7 +4861,7 @@ atpMaybeInternalizeTPTP[expr_] := If[
 
    HoldFirst + `Inactivate[c, Equal]`: a user who needs the WL parser
    to NOT collapse a reflexive `a == a` (or `"a" == "a"`) conjecture
-   can wrap with `Unevaluated[...]` at the call site --
+   can wrap with `Unevaluated[...]` at the call site -
    `TFindProof[Unevaluated[a == a], {}]`.  The chain that protects it:
    TFindProof's HoldFirst (below) holds the conjecture in its scope;
    TFindProof's body passes `Unevaluated[conjecture]` to
@@ -4870,7 +4870,7 @@ atpMaybeInternalizeTPTP[expr_] := If[
    Inactivate (its own HoldFirst) sees the still-held `Equal[a, a]`,
    replaces the head with `Inactive[Equal]`.  Downstream
    forAllToPattern strips the `Inactive[Equal]` under HoldComplete
-   protection.  No Unevaluated needed inside the Inactivate call --
+   protection.  No Unevaluated needed inside the Inactivate call -
    c is already held by atpNormalizeConj's attribute. *)
 SetAttributes[atpNormalizeConj, HoldFirst];
 atpNormalizeConj[c_] :=
@@ -4882,10 +4882,10 @@ atpNormalizeAxioms[ax_List] :=
         atpStripInactive[
             atpFlattenAxioms[Inactivate[ax, Equal]]]];
 (* A single Equal / Inactive[Equal] / ForAll axiom (no enclosing
-   List) is a common shape -- the user pastes one ax directly.
+   List) is a common shape - the user pastes one ax directly.
    Wrap in a 1-element List and re-dispatch.  A pre-oriented Rule
    axiom's lhs is a TERM (a symbol or compound), never one of
-   TFindProof's option keys -- exclude those (plus String-keyed
+   TFindProof's option keys - exclude those (plus String-keyed
    options) so an options-only call like `TFindProof[axioms,
    TimeConstraint -> 10]` (the completion form) does not match here
    with the option read as a Rule axiom. *)
@@ -4897,7 +4897,7 @@ TFindProof[conjecture_, axiom : (_Equal | _Unequal | _ForAll | _TwoWayRule | Ina
 (* Block-localize the common short variable names a caller's outer
    scope might have bound (e.g. `Do[..., {c, ...}]`).  The C engine's
    term decoder reconstructs symbols via bare `Symbol[name]` from the
-   encoder's idToName label table -- if Global`c is set to a list when
+   encoder's idToName label table - if Global`c is set to a list when
    the decode runs, the decoded `c` collapses into that list and the
    verifier sees the wrong shape.  CanonicalizePatterns escapes the
    axiom-side NAMES upstream (atpFreshGlobalSymbol -> name$Atp1) but
@@ -4913,8 +4913,8 @@ TFindProof[conjecture_, axiom : (_Equal | _Unequal | _ForAll | _TwoWayRule | Ina
    proves all of them off ONE saturation (goals_joined_mask latches
    per-conjunct joins; PROVED only when every bit is set).  The result
    is ONE ProofObject whose Proof dataset carries a {Hypothesis, g} /
-   {Conclusion, g} row pair per conjunct -- FindEquationalProof's
-   multi-goal shape -- or $Failed unless EVERY conjunct is proved.
+   {Conclusion, g} row pair per conjunct - FindEquationalProof's
+   multi-goal shape - or $Failed unless EVERY conjunct is proved.
    "Status" likewise returns a single tag for the whole conjunction. *)
 TFindProof[conjecture_, axioms_List, OptionsPattern[]] :=
     Quiet[Block[{
@@ -4929,7 +4929,7 @@ TFindProof[conjecture_, axioms_List, OptionsPattern[]] :=
             Global`y1, Global`y2, Global`y3,
             Global`z1, Global`z2, Global`z3,
             $atpEmitForm = OptionValue["ProofForm"]},
-        atpProjectReturn[
+        atpReleasingHeap[atpProjectReturn[
             atpProveBundle[
                 atpNormalizeConj[conjecture],
                 atpNormalizeAxioms[axioms],
@@ -4937,7 +4937,7 @@ TFindProof[conjecture_, axioms_List, OptionsPattern[]] :=
                 Method -> OptionValue[Method],
                 TimeConstraint -> OptionValue[TimeConstraint],
                 PortfolioFrontLoad -> OptionValue[PortfolioFrontLoad]],
-            "ProofObject"]], {General::shdw}];
+            "ProofObject"]]], {General::shdw}];
 TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPattern[]] :=
     Quiet[Block[{
             Global`a, Global`b, Global`c, Global`d, Global`e,
@@ -4951,7 +4951,7 @@ TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPatter
             Global`y1, Global`y2, Global`y3,
             Global`z1, Global`z2, Global`z3,
             $atpEmitForm = OptionValue["ProofForm"]},
-        atpProjectReturn[
+        atpReleasingHeap[atpProjectReturn[
             atpProveBundle[
                 atpNormalizeConj[conjecture],
                 atpNormalizeAxioms[axioms],
@@ -4959,7 +4959,7 @@ TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPatter
                 Method -> OptionValue[Method],
                 TimeConstraint -> OptionValue[TimeConstraint],
                 PortfolioFrontLoad -> OptionValue[PortfolioFrontLoad]],
-            returnSpec]], {General::shdw}];
+            returnSpec], returnSpec]], {General::shdw}];
 
 (* Run a goal-directed proof and return a bundle:
      <|"enc", "cRes", "ProofObject", "RelevantAxioms"|>
@@ -4974,7 +4974,7 @@ TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPatter
    decodes them by raw heap loc (decodeAtpTerm -> $heapReadFn) AFTER the C
    call returns, so a run cannot pop its own Terms.  Without this HEAP_NEXT
    climbs monotonically across proofs (~2M cells per DeMorgan) until a
-   heavy run trips the Cheney semi-space limit -- a GC then relocates ATP
+   heavy run trips the Cheney semi-space limit - a GC then relocates ATP
    cells out from under the raw locs a persistent KBO/LPO/FV index still
    holds -> SIGSEGV.  The $atpInRun dynamic guard makes only the OUTERMOST
    run recycle: a portfolio (recursive atpProveBundle) or multi-goal run
@@ -4983,6 +4983,16 @@ TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPatter
    every projected return-spec are fully decoded into loc-free WL
    expressions, so popping its heap is safe.  See thvm_wl_atp_heap_recycle. *)
 atpHeapRecycleOuter[] := If[ ! TrueQ[$atpInRun], $atpHeapRecycleFn[]];
+
+(* Evaluate expr, an outermost engine run with the decoding of its results, and give the run's
+   cells back.  Left for the next run to reclaim, a long proof's hundreds of megabytes of dead terms
+   are indexed cell by cell by the next TNf.  A "RawTrace" row names its terms by heap location, so
+   a run that returns one keeps its cells until the next run. *)
+SetAttributes[atpReleasingHeap, HoldFirst];
+atpReleasingHeap[expr_, returnSpec_ : None] := If[ TrueQ[$atpInRun] || ! FreeQ[returnSpec, All | "RawTrace"],
+    expr,
+    WithCleanup[expr, $atpHeapRecycleFn[]]
+];
 
 (* True iff the Method spec resolves to a preset with the WM loader
    intake ("IntakeOrder" -> True after subopt merge) that also takes
@@ -5024,21 +5034,21 @@ atpResolveMaxSteps[n_, _, ___] := n;
    = 2^28 cells = 2 GiB, 1 GiB per Cheney semi-space) exhausts
    mid-materialization on the WolframAxioms class.  The heap size is
    resolved ONCE per process from THVM_HEAP_CELLS at the first
-   heap-touching call (thvm_heap_cells, src/heap/collect.c) -- the
-   bridge has no run-scoped resize -- so seed the env var BEFORE this
+   heap-touching call (thvm_heap_cells, src/heap/collect.c) - the
+   bridge has no run-scoped resize - so seed the env var BEFORE this
    run triggers ensureInit[] (atpEncodeProblem), and only when
      (a) the Method is a Waldmeister preset (tensor-only THVMLink
          sessions keep the compile-time default),
      (b) the user has not set THVM_HEAP_CELLS (an explicit env wins),
      (c) no WL context has initialized the library yet (once a heap is
-         mapped the process value is fixed; a late seed would be dead --
+         mapped the process value is fixed; a late seed would be dead -
          such a run proceeds on the existing heap and relies on the
          heap-exhaust longjmp recovery in thvm_wl_atp_run_proof).
    536870912 cells = 4 GiB of mmap MAP_ANON, lazily zero-faulted: RSS
    grows only with cells actually touched.  Known constraint: a kernel
    that proves under a Waldmeister preset FIRST gives later tensor work
    in the same kernel the 4 GiB heap too (same lazy-fault economics,
-   but the Cheney semi-space -- the GC trigger horizon -- doubles). *)
+   but the Cheney semi-space - the GC trigger horizon - doubles). *)
 atpEnsureWmHeap[m_] := If[ atpWmPresetNameQ[m] &&
         ! AnyTrue[Values @ WolframInstitute`THVMLink`Private`$initializedContexts, TrueQ] &&
         MatchQ[Environment["THVM_HEAP_CELLS"], $Failed | None | ""],
@@ -5054,12 +5064,12 @@ atpEnsureWmHeap[m_] := If[ atpWmPresetNameQ[m] &&
    subterm -> fresh (the fresh constant keeps the uniform weight 1,
    below any compound's weight), so the deep goal reduces to shallow
    named pieces and the completion derives relations between the
-   SHALLOW definitions -- the technique that cracks deep-goal UEQ
+   SHALLOW definitions - the technique that cracks deep-goal UEQ
    problems (distributivity, the Sheffer entailments) plain completion
    stalls on.  SOUND: each fresh constant is a new symbol, so the
    extension is definitional (conservative); the goal holds in E iff it
    holds in E + definitions.  The returned ProofObject cites the
-   definitional axioms explicitly -- the proof is over the extended
+   definitional axioms explicitly - the proof is over the extended
    axiom list.  The C bridge opens a strictly-minimal precedence band
    for the fresh constants (inner subterms lowest, mutually distinct;
    see args[65] in thvmlink_atp.c), mirroring the CLI's band shift.
@@ -5140,15 +5150,15 @@ atpProveBundle[conjecture_, axioms_List, OptionsPattern[{TFindProof, "AcceptProo
     (* Portfolio: try each scheduled config under a per-config wall
        budget; stop at the first verified proof unless the shortener requests more. Each
        config is a concrete Method (one-element schedule), so the
-       recursive call takes the single-config path below -- no further
+       recursive call takes the single-config path below - no further
        nesting.  When nothing proves, the last bundle is returned so the
        introspectives ("Lemmas"/"RawTrace"/...) still reflect a real run. *)
     Module[{atpSub, atpR = $Failed, atpEnd, atpTrace = {}, accept = OptionValue["AcceptProof"]},
         (* TimeConstraint is a TOTAL budget across the schedule (like the
            built-in FindEquationalProof).  Each step divides the REMAINING
            time among the REMAINING configs by weight, w_i / Total[w_i ;; n],
-           so a late-but-winning strategy -- typically GoalDirected/MNF,
-           which closes goal-shaped theorems plain completion misses -- is
+           so a late-but-winning strategy - typically GoalDirected/MNF,
+           which closes goal-shaped theorems plain completion misses - is
            never starved by an earlier config that fails slowly.  The weight
            is 1, doubled for the first PortfolioFrontLoad entries and
            multiplied by an entry's own "ScheduleShare" (a class schedule's
@@ -5284,12 +5294,12 @@ atpProveBundle[conjecture_, axioms_List, OptionsPattern[{TFindProof, "AcceptProo
             ]
         ];
         (* Fallback: the EXT chain could not close (or could not be
-           expressed over the axioms) -- assemble the critical-pair
+           expressed over the axioms) - assemble the critical-pair
            lemma DAG from the completion trace.  Two-phase extraction:
              1. chain ON (TRACE_NORM_STEP entries become Substitution-
                 Lemmas directly).
              2. chain OFF (NORM_STEP transparent, emitNorm BFS bridges
-                the chain) -- recovers cases the chain-extracted
+                the chain) - recovers cases the chain-extracted
                 Statement misses the verifier on (the Boolean XOR
                 Orderless interaction on DeMorgan, etc).
            Each attempt is built into a ProofObject and run through
@@ -5331,7 +5341,7 @@ atpProveBundle[conjecture_, axioms_List, OptionsPattern[{TFindProof, "AcceptProo
                        cAtp2, WM SO_minimaleKonstante) go in "Constants":
                        the verifier patterns every symbol in Variables
                        union Constants, and its extension-variable
-                       resolution wraps a solved binding as a pattern --
+                       resolution wraps a solved binding as a pattern -
                        so a binding solved to cAtp1 only compares equal
                        to the recorded statement when cAtp1 is patterned
                        there too.  Sound: cAtp1 is fresh w.r.t. the
@@ -5428,7 +5438,7 @@ atpProveBundle[conjecture_, axioms_List, OptionsPattern[{TFindProof, "AcceptProo
    TFindProof[axioms] (no conjecture) runs a time-constrained
    completion of the axiom equations and returns the derived lemmas (the
    completed rule set).  Implementation: encode with a None conjecture,
-   so the packed array carries n_goals == 0 -- the C runner reads that
+   so the packed array carries n_goals == 0 - the C runner reads that
    as "no goal" and saturates until the CP queue
    empties (a finite complete system) or the step/wall budget is hit.
    The default return for completion mode is "ProofObject" with
@@ -5526,20 +5536,20 @@ TFindProof[axiom : (_Equal | _Unequal | _ForAll | Inactive[Equal][_, _] | Inacti
    "Lemmas"] for the saturated rule set. *)
 TFindProof[axioms_List, OptionsPattern[]] :=
     Block[{$atpEmitForm = OptionValue["ProofForm"]},
-        atpProjectReturn[
+        atpReleasingHeap[atpProjectReturn[
             atpCompletionBundle[atpNormalizeAxioms[axioms],
                 MaxSteps -> OptionValue[MaxSteps],
                 Method -> OptionValue[Method],
                 TimeConstraint -> OptionValue[TimeConstraint]],
-            "ProofObject"]];
+            "ProofObject"]]];
 TFindProof[axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPattern[]] :=
     Block[{$atpEmitForm = OptionValue["ProofForm"]},
-        atpProjectReturn[
+        atpReleasingHeap[atpProjectReturn[
             atpCompletionBundle[atpNormalizeAxioms[axioms],
                 MaxSteps -> OptionValue[MaxSteps],
                 Method -> OptionValue[Method],
                 TimeConstraint -> OptionValue[TimeConstraint]],
-            returnSpec]];
+            returnSpec], returnSpec]];
 
 (* Completion of a named theory: resolve its axioms the same way the
    theory-prove forms do (unquantify + canonicalize), then complete. *)
@@ -5554,17 +5564,17 @@ atpTheoryCompletion[theory_String, returnSpec_,
         ];
         axioms = CanonicalizePatterns /@ (unquantifyFormula /@ axRaw);
         Block[{$atpEmitForm = OptionValue["ProofForm"]},
-            atpProjectReturn[
+            atpReleasingHeap[atpProjectReturn[
                 atpCompletionBundle[axioms,
                     MaxSteps -> OptionValue[MaxSteps],
                     Method -> OptionValue[Method],
                     TimeConstraint -> OptionValue[TimeConstraint]],
-                returnSpec]]
+                returnSpec], returnSpec]]
     ],
     "TATPError"
 ];
 (* Single-argument named-theory completion.  (The 2-string completion
-   form -- theory + return spec -- lives with the other String forms
+   form - theory + return spec - lives with the other String forms
    above, guarded by atpReturnSpecQ to disambiguate from a
    (theorem, theory) prove.) *)
 TFindProof[theory_String, OptionsPattern[]] :=
@@ -5591,6 +5601,6 @@ End[];
 EndPackage[];
 
 (* Sub-modules live under Kernel/ATP/ and are picked up by the
-   recursive autoloader in Kernel/THVMLink.wl -- no explicit Get
+   recursive autoloader in Kernel/THVMLink.wl - no explicit Get
    here.  Files load alphabetically by full path, so Kernel/ATP/
    children load AFTER Kernel/ATP.wl. *)

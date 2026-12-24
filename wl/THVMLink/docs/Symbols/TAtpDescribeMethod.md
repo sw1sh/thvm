@@ -12,7 +12,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 ## Usage
 
-<code>[TAtpDescribeMethod]()[*method*]</code> gives an Association of the suboptions that the setting <code>[Method]() -> *method*</code> of [TFindProof]() resolves to.
+<code>[TAtpDescribeMethod]()[*method*]</code> gives an [Association]() of the suboptions that the setting <code>[Method]() -> *method*</code> of [TFindProof]() resolves to.
 
 ## Details & Options
 

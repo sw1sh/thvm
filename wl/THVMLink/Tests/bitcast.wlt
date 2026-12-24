@@ -1,4 +1,4 @@
-(* bitcast.wlt -- bit-level reinterpret BITCAST UOP.  Source and
+(* bitcast.wlt - bit-level reinterpret BITCAST UOP.  Source and
    destination must share itemsize.  Phase E. *)
 
 (* === 4-byte: f32 <-> i32 / u32 === *)

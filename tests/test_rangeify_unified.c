@@ -37,7 +37,7 @@ int main(void) {
 
   // (b) Single-consumer chain. A linear ADD chain: (a + b) * c.
   // The ADD is consumed by MUL once -> ADD inherits MUL's ranges, no
-  // partial-realize. MUL is the root -> realized_full.
+  // realize of its own.  MUL is the root and realizes.
   TEST_BEGIN("unified-rangeify/linear-chain-no-extra-realize");
   Term a = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor1(3));
   Term b = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor1(3));
@@ -68,8 +68,6 @@ int main(void) {
   // parent1 = shared * c, parent2 = shared * d, root = p1 + p2.  Both
   // parents index `shared` with the root's range, so the walk keeps it
   // fused and it inherits that range (tinygrad indexing.py: all_all_same).
-  // bufferize_classify still tags it MULTI, but the seed (809c2a66) does
-  // not realize on that tag.
   TEST_BEGIN("unified-rangeify/diamond-shared-producer-fuses");
   Term d = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor1(3));
   Term shared = uop_binary(UOP_ADD, a, b);
@@ -82,7 +80,6 @@ int main(void) {
   u32 root_idx   = bufferize_info_find(term_val(root));
   CHECK(shared_idx != 0xFFFFFFFFu);
   CHECK(root_idx != 0xFFFFFFFFu);
-  CHECK(bufferize_reasons(shared) & BUFFERIZE_REASON_MULTI);
   CHECK_EQ(rangeify_unified_is_realized(shared_idx), 0);
   CHECK_EQ(rangeify_unified_has_ranges_at(shared_idx), 1);
   CHECK_EQ(rangeify_unified_out_rng_at(shared_idx, 0),
@@ -132,11 +129,10 @@ int main(void) {
   CHECK(counter_after >= 2);
 
   // (f) For a realized boundary, RU_SUBST holds the bare UOP_BUFFERIZE
-  // Term (non-zero, non-passthrough).  ru_rewrite_subtree wraps each
-  // downstream consumer with uop_index_e(BUFFERIZE, consumer_in_addr)
-  // (see rangeify_unified.c:~1796); that wrapping happens per-consumer,
-  // not in RU_SUBST itself.  Mirror: tinygrad/schedule/indexing.py:78
-  // (`BUFFERIZE.index(*consumer_ranges)`).
+  // Term (non-zero, non-passthrough).  Each consumer reads it as
+  // INDEX(BUFFERIZE, its in_rngs) (ru_rewrite_child, tinygrad's
+  // schedule/indexing.py:93); that wrapping happens per consumer, not in
+  // RU_SUBST itself.
   TEST_BEGIN("unified-rangeify/substitute-is-bufferize");
   Term s = rangeify_unified_subst_at(bufferize_info_find(term_val(sum2)));
   CHECK(s != 0);
@@ -195,7 +191,6 @@ int main(void) {
   Term bz_value = uop_bufferize_value(bz);
   CHECK_EQ(term_tag(bz_value), TAG_UOP);
   CHECK_EQ(term_ext(bz_value), UOP_ADD);
-  // Full-realize -> GLOBAL addrspace.
   CHECK_EQ(uop_bufferize_addrspace(bz), UOP_SCOPE_GLOBAL);
   // 2D output -> 2 closed RANGE leaves.
   CHECK_EQ(uop_bufferize_n_ranges(bz), 2);
@@ -207,8 +202,8 @@ int main(void) {
   CHECK_EQ(term_ext(r1), UOP_RANGE);
   // The stats counter ticks: at least one BUFFERIZE emitted.
   CHECK(rangeify_unified_last_bufferizes_emitted() >= 1);
-  // The substitute IS the BUFFERIZE term (consumers wrap with INDEX_E
-  // per-use in ru_rewrite_subtree).
+  // The substitute IS the BUFFERIZE term (each consumer's INDEX wraps it in
+  // ru_rewrite_child).
   Term hsub = rangeify_unified_subst_at(hsum_idx);
   CHECK_EQ(term_tag(hsub), TAG_UOP);
   CHECK_EQ(term_ext(hsub), UOP_BUFFERIZE);
@@ -216,43 +211,10 @@ int main(void) {
 
   thvm_free();
 
-  // === compute_bufferize wiring on the always-on unified path ===
-  // Build a small ADD kernel, materialise and confirm the kernel's
-  // compute_bufferize field points at a UOP_BUFFERIZE Term whose
-  // value is the boundary's UOP root.
-  TEST_BEGIN("unified-rangeify/compute-bufferize-wired");
-  unsetenv("DEV");
-  thvm_init();
-  Shape sd = {0}; sd.ndim = 1; sd.dims[0] = 4;
-  f32 srcda[4] = {1.0f, 2.0f, 3.0f, 4.0f};
-  f32 srcdb[4] = {5.0f, 6.0f, 7.0f, 8.0f};
-  u32 tda = tensor_alloc(CURRENT_BACKEND, sd, DT_FP32);
-  u32 tdb = tensor_alloc(CURRENT_BACKEND, sd, DT_FP32);
-  CURRENT_BACKEND->buf_write(TENS[tda].buf_id, srcda, sizeof(srcda));
-  CURRENT_BACKEND->buf_write(TENS[tdb].buf_id, srcdb, sizeof(srcdb));
-  u32 ks_before = KERNELS_NEXT;
-  Term dadd = thvm_materialize(uop_binary(UOP_ADD,
-      term_new(0, TAG_TEN, DT_FP32, tda),
-      term_new(0, TAG_TEN, DT_FP32, tdb)));
-  CHECK(dadd != 0);
-  int saw_bz = 0;
-  for (u32 k = ks_before; k < KERNELS_NEXT; k++) {
-    if (KERNELS[k].compute_bufferize != 0) { saw_bz = 1; break; }
-  }
-  CHECK(saw_bz);
-  for (u32 k = ks_before; k < KERNELS_NEXT; k++) {
-    Term cb = KERNELS[k].compute_bufferize;
-    if (cb == 0) continue;
-    CHECK_EQ(term_tag(cb), TAG_UOP);
-    CHECK_EQ(term_ext(cb), UOP_BUFFERIZE);
-    Term val = uop_bufferize_value(cb);
-    CHECK(val != 0);
-  }
-  thvm_free();
-
   // (g) A softmax (max-reduce -> sub -> exp -> sum-reduce -> recip -> mul):
-  // both reduces realize, and the exp, read by the sum over axis 1 and by
-  // the output mul, realizes in full.
+  // each reduce has one reader and fuses into it.  The exp, read by the sum over
+  // axis 1 and by the output mul, realizes, and keeps its buffer because it
+  // holds the max (ru_keeps_buffer).
   TEST_BEGIN("unified-rangeify/softmax-realize-map");
   thvm_init();
   {
@@ -265,12 +227,13 @@ int main(void) {
     Term out = uop_binary(UOP_MUL, e, rc);
     bufferize_classify(out);
     run_rangeify_unified(out);
-    u32 e_idx = bufferize_info_find(term_val(e));
-    CHECK_EQ(rangeify_unified_is_realized(bufferize_info_find(term_val(mx))), 1);
-    CHECK_EQ(rangeify_unified_is_realized(bufferize_info_find(term_val(sm))), 1);
-    CHECK_EQ(rangeify_unified_realized_full_at(e_idx), 1);
-    CHECK_EQ(rangeify_unified_axes_mask_at(e_idx), 0x3);
-    CHECK_EQ(rangeify_unified_realized_full_at(bufferize_info_find(term_val(out))), 1);
+    Term node[4] = { mx, sm, out, e };
+    for (u32 i = 0; i < 4; i++) {
+      u32 n      = bufferize_info_find(term_val(node[i]));
+      int stored = node[i] == out || node[i] == e;
+      CHECK_EQ(rangeify_unified_is_realized(n), stored);
+      CHECK_EQ(rangeify_unified_bufferize_at(n) != 0, stored);
+    }
   }
   thvm_free();
 

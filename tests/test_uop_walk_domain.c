@@ -25,6 +25,7 @@
 // Unit kernels run through cpu_uop_walk.  The realized kernels run on the
 // default route, the CPU JIT, and then again through the walker.
 #include "../src/thvm.c"
+#include "tu_probes.h"
 #include "test.h"
 
 #define P53 ((u64)1 << 53)
@@ -321,7 +322,7 @@ static void unit_reduce(char const *name, u32 kind, i32 const *a, i32 const *b,
   Term i    = uop_range(0, KAX_LOOP, 2);
   Term j    = uop_range(1, KAX_REDUCE, 3);
   Term ij   = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, i, ic(DT_INT32, 3)), j);
-  Term red  = uop_reduce(kind, 1, body(uop_index_e(ins[0], ij), uop_index_e(ins[1], ij)));
+  Term red  = kernel_reduce(kind, 1, body(uop_index_e(ins[0], ij), uop_index_e(ins[1], ij)));
   Term root = uop_store(out, i, red);
   u8 res[8 * MAXN];
   memset(res, 0, sizeof res);

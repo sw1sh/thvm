@@ -1,6 +1,6 @@
 """Self-contained transformer-attention training + grad regression guard.
 
-Locks in two fixes (no tinygrad dependency -- runs anywhere, unlike the
+Locks in two fixes (no tinygrad dependency - runs anywhere, unlike the
 tinygrad-parity test_transformer_block_parity):
 
 - a02aad17 (arena lifetimes in fire order): a leaf consumed via multiple

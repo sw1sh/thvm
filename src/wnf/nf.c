@@ -95,6 +95,12 @@ fn Term nf(Term root) {
   }
   u32 seed_cap = (u32)seed_big;
   Term *seed = (Term *)malloc((size_t)seed_cap * sizeof(Term));
+  if (seed == NULL) {
+    if (step_used) {
+      redex_step_detach();
+    }
+    thvm_fatal("nf: out of memory");
+  }
   u32  seed_n = redex_enumerate(&root, 1, seed, seed_cap);
   _Bool clamped = seed_n > seed_cap;
   if (clamped) seed_n = seed_cap;

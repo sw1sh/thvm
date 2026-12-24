@@ -18,7 +18,7 @@ RelatedGuides: [THVMLink]
 ## Details & Options
 
 - The model is Whisper, a transformer that reads 30 seconds of audio at a time and writes its text one token after another.
-- *audio* is an [Audio]() object, the path of an audio file or [File]()[*path*], or a list of samples.
+- *audio* is an [Audio]() object, the path of an audio file or <code>[File]()[*path*]</code>, or a list of samples.
 - A WAV file is read directly. Another format goes through [Audio]() where the kernel supports it and through the system's converter otherwise.
 - Audio at another rate than 16 kHz is resampled, and several channels are averaged.
 - The weights are not part of the paclet. The first call with a model fetches its two files from its HuggingFace repository, `openai/whisper-` followed by the model's name, at a pinned revision, showing the file, the source and the megabytes received as it goes. A download is kept only when its size and SHA-256 are the expected ones.

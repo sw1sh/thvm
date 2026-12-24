@@ -12,7 +12,7 @@
        cache branch: time_conv never runs, the frame count stays 1, and only the
        spatial path runs -> nearest-exact 2x upsample + a channel-halving Conv2d.
      - QwenImageRMS_norm is an L2-normalize over the CHANNEL axis (per spatial
-       location) rescaled by sqrt(C)*gamma -- NOT the transformer RMSNorm.
+       location) rescaled by sqrt(C)*gamma - NOT the transformer RMSNorm.
 
    Pipeline (AutoencoderKLQwenImage decode, T=1, dim_mult {1,2,4,4}, base_dim 96):
      z {16, gH, gW}
@@ -33,7 +33,7 @@ BeginPackage["WolframInstitute`THVMLink`Examples`", {"WolframInstitute`THVMLink`
 
 (* Public so the validation test can drive the decoder on a tiny CPU config. *)
 krVaeDecode::usage = "krVaeDecode[z, W, wsub, cfg] decodes a packed Krea 2 image latent z {z_dim, gH, gW} into an RGB image {3, H, W} in [0,1]; W is a name->TTerm VAE-decoder loader, wsub[prefix] slices a sub-Association, cfg has eps/latentsMean/latentsStd.";
-krVaeEncode::usage = "krVaeEncode[img, W, wsub, cfg] encodes an RGB image {3, H, W} in [0,1] into the normalized Krea 2 image latent {z_dim, H/8, W/8} (the distribution MODE: the mean channels of quant_conv, normalized by latentsMean/latentsStd -- the deterministic re-encode the staged low-to-high-resolution sampler needs); W is a name->TTerm VAE loader, wsub[prefix] slices a sub-Association, cfg has eps/zDim/dimMult/numResBlocks/latentsMean/latentsStd.";
+krVaeEncode::usage = "krVaeEncode[img, W, wsub, cfg] encodes an RGB image {3, H, W} in [0,1] into the normalized Krea 2 image latent {z_dim, H/8, W/8} (the distribution MODE: the mean channels of quant_conv, normalized by latentsMean/latentsStd - the deterministic re-encode the staged low-to-high-resolution sampler needs); W is a name->TTerm VAE loader, wsub[prefix] slices a sub-Association, cfg has eps/zDim/dimMult/numResBlocks/latentsMean/latentsStd.";
 
 Begin["`Private`"];
 
@@ -45,7 +45,7 @@ Begin["`Private`"];
    resolution). *)
 
 (* last-time-slice extractor: a {Co,Ci,kT,kh,kw} causal conv weight -> the 2-D
-   {Co,Ci,kh,kw} slice at time index kT (1-based) -- the only temporal slice that
+   {Co,Ci,kh,kw} slice at time index kT (1-based) - the only temporal slice that
    acts on a single frame.  A 1x1x1 conv collapses to {Co,Ci,1,1}. *)
 krVaeLastSlice[w_] := With[{d = Dimensions[w]},
     TUOpReshape[w[[All, All, d[[3]]]], {d[[1]], d[[2]], d[[4]], d[[5]]}]
@@ -182,7 +182,7 @@ krVaeDecode[z_, W_, wsub_, cfg_] := Module[{eps, dimMult, nRes, nUp, z2, h, i, u
    downsamplers (time_conv at flat blocks 5/8) never run on a single frame.
 
    Structure (WanEncoder3d flat down_blocks, dim_mult {1,2,4,4}, base 96,
-   num_res_blocks 2 -- ResBlock pairs at flat {0,1} {3,4} {6,7} {9,10} with
+   num_res_blocks 2 - ResBlock pairs at flat {0,1} {3,4} {6,7} {9,10} with
    channel-raising conv_shortcut blocks at 3 and 6, spatial downsamplers at
    {2,5,8}):
      img {3, H, W} in [0,1]
@@ -212,7 +212,7 @@ krVaeDownsample[x_, W_] := Module[{y, c, hh, ww},
     TUOpReshape[y[[All, All, 1, All, 1]], {c, (hh + 1)/2, (ww + 1)/2}]
 ]
 
-(* latent normalize: the INVERSE of krVaeDenorm -- z = (mean - latents_mean) /
+(* latent normalize: the INVERSE of krVaeDenorm - z = (mean - latents_mean) /
    latents_std per channel (the diffusers pipeline normalizes after encode). *)
 krVaeLatentNorm[z_, mean_List, std_List] := Module[{c, hh, ww, m, s},
     {c, hh, ww} = Dimensions[z];
@@ -227,7 +227,7 @@ krVaeEncode[img_, W_, wsub_, cfg_] := Module[{eps, dimMult, nRes, nStage, zDim, 
     dimMult = cfg["dimMult"];
     (* cfg values may arrive as reals (a JSON-derived config); the flat
        down_blocks indexing builds KEY STRINGS from bi + nRes, and
-       ToString[2.] = "2." silently misses every weight -- force integers. *)
+       ToString[2.] = "2." silently misses every weight - force integers. *)
     nRes = Round[cfg["numResBlocks"]];
     nStage = Length[dimMult];
     zDim = Round[cfg["zDim"]];

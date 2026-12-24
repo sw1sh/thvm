@@ -49,6 +49,25 @@ class TestJitAssignInput(unittest.TestCase):
             f(t, Tensor.full((4,), float(i)).contiguous())
             np.testing.assert_array_equal(t.numpy(), np.full(4, i), err_msg=f"call {i}")
 
+    def test_assign_steps_a_held_tensor(self):
+        # A Metal capture runs no kernel until it ends (THVM_JIT_TRACE_CAPTURE): the assign must wait
+        # for the kernels it reads, or the capture zeroes the weights.
+        w, m = (Tensor(np.full(4, v, np.float32)).realize() for v in (1.0, 0.0))
+
+        @TinyJit
+        def step():
+            m.assign(m * 0.5 + w)
+            w.assign(w - m * 0.25)
+            return Tensor.realize(m, w)
+
+        want_w, want_m = 1.0, 0.0
+        for i in range(1, 6):
+            step()
+            want_m = want_m * 0.5 + want_w
+            want_w = want_w - want_m * 0.25
+            np.testing.assert_array_equal(m.numpy(), np.full(4, want_m, np.float32), err_msg=f"call {i}")
+            np.testing.assert_array_equal(w.numpy(), np.full(4, want_w, np.float32), err_msg=f"call {i}")
+
 
 if __name__ == "__main__":
     unittest.main()

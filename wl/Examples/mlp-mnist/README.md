@@ -3,12 +3,12 @@
 Tiny 2-layer fully-connected MNIST classifier exercised through the
 thvm runtime.  Built up incrementally:
 
-  - `forward.wls`    -- forward pass + cross-entropy loss on a
+  - `forward.wls`    - forward pass + cross-entropy loss on a
     single sample.  Smoke test for the materialize chain.
-  - `grad-check.wls` -- per-weight `TGrad[loss, W]` materialization;
+  - `grad-check.wls` - per-weight `TGrad[loss, W]` materialization;
     asserts each gradient is finite and correctly-shaped.  Pure
     structural sanity, no parameter updates.
-  - `train.wls`      -- 10 manual SGD steps on a fixed sample;
+  - `train.wls`      - 10 manual SGD steps on a fixed sample;
     asserts the loss curve trends down.  End-to-end backprop
     convergence check.  Reproducible (SeedRandom[42] +
     Glorot init); both CPU and Metal monotonically reach

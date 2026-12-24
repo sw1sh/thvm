@@ -197,7 +197,10 @@ fn int kernel_custom_fire(u32 kid) {
   }
 #endif
   int rc = b->dispatch_kernel(ke, in_buf_ids, out_buf_id);
-  if (rc != 0) return -1;
+  if (rc != 0) {
+    kernel_failed_note(kid);
+    return -1;
+  }
   ke->dispatched = 1;
   cg_count_dispatch((u32)(ke - KERNELS));
 

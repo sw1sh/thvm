@@ -28,7 +28,7 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 | `THVM_JIT_REPLAY_PACK` | on | Pack replay dispatch records. `0` disables. |
 | `THVM_PRECISE_FIRE_MEMO` | on | Skip a kernel re-fire when none of its buffers was written since its last dispatch this pass. `0` disables. |
 | `THVM_DISPATCH_TRACE` | off | Trace dispatch memoization. |
-| `THVM_MAX_KERNEL_BUFFERS` | Metal 31, else no cap | tinygrad's `MAX_KERNEL_BUFFERS`: a positive value caps the distinct buffers (output included) one kernel may bind on every device, splitting wider elementwise fusions (`ru_limit_bufs_node`). `0` turns the cap off everywhere, Metal included. |
+| `THVM_MAX_KERNEL_BUFFERS` | Metal 31, else no cap | tinygrad's `MAX_KERNEL_BUFFERS`: a positive value caps the distinct buffers (output included) one kernel may bind on every device, splitting wider elementwise fusions (`ru_limit_bufs`). `0` turns the cap off everywhere, Metal included. |
 
 ## Codegen tuning
 
@@ -47,7 +47,6 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 | `THVM_HEAP_PERM_CELLS` | 0 (THVMLink sets 536870912) | Cells of the permanent tail past the semi-spaces: append-only atom-only nodes (the ATP proof trace past its search-visible bound) go there, and the collector never scans it. Read when the heap is first mapped. |
 | `THVM_MAX_BUF_BYTES` | (impl) | Max single-buffer allocation (KB). |
 | `THVM_MAX_LIVE_BYTES` | (impl) | Max live-buffer memory. |
-| `THVM_CUDA_REUSE_BUFS` | (impl) | CUDA-specific buffer reuse. |
 | `THVM_METAL_REUSE_BUFS` | (impl) | Metal-specific buffer reuse. |
 | `THVM_METAL_MMAP_WRAP` | off | `1` wraps a disk tensor's mapped pages as the Metal buffer in place of reading the file into a driver-owned buffer (docs/NN/metal.md, Weights from disk). Behavior-preserving. |
 
@@ -58,7 +57,7 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 | `THVM_THREADS` | (impl) | CPU worker-thread count. |
 | `THVM_CPU_JIT_WARMUP` | 0 | Any nonzero value runs every kernel the JIT would take in the UOp walker, however warm the caches are: the batched precompile at realize (`THVM_CPU_JIT_PARALLEL`) builds nothing, and the dispatch neither compiles nor loads a dylib cached under `/tmp`. Kernels that match a BLAS pattern still dispatch to cblas unless `THVM_CPU_BLAS_DISABLE=1`. Unset or 0, a kernel compiles on its first fire. Walker-mode test runs set `1000000000`. Read once per process. |
 | `THVM_CPU_JIT_PARALLEL` | on | Batched cold-start precompile: at realize, every kernel the JIT takes compiles into one combined dylib before the dispatch fires it (none under `THVM_CPU_JIT_WARMUP`). `0` leaves each kernel to compile at its own fire. |
-| `THVM_CPU_CC` | `$CC`, else clang / cc / gcc | C compiler for CPU JIT kernels (clang-only flags are added only for clang). |
+| `THVM_CPU_CC` | `$CC`, else clang / cc / gcc | C compiler for CPU JIT kernels and for ahead-of-time modules (clang-only flags are added only for clang). |
 | `THVM_CPU_JIT_VERBOSE` | off | Show the C compiler's diagnostics when a JIT compile fails (a failed kernel runs in the interpreter; thvm warns once). |
 | `THVM_CPU_UOP_WALK_TRACE` | off | Trace each UOp-walk entry (lift outcome + root op). |
 | `THVM_TRACE_RENDER_DECLINE` | off | Print why the C kernel renderer declined a kernel (overflow, untyped slot, or a body reading an unclaimed input slot), sending it to the CPU walker. |
@@ -71,7 +70,7 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 | --- | --- | --- |
 | `THVM_CUDA_FAST_MATH` | on | Enable PTX fast-math. |
 | `THVM_CUDA_SYNC` | off | Force a CUDA sync after each kernel. |
-| `THVM_CUDA_GPU_TIME` | off | Print GPU execution time. |
+| `THVM_CUDA_GPU_TIME` | off | Time each launch on the GPU, for the `THVM_KERNEL_PROFILE` table; replays then launch kernel by kernel instead of as a graph. |
 | `THVM_CUDA_JIT_GRAPH` | (impl) | Enable the CUDA JIT graph. |
 | `THVM_CUDA_JIT_GRAPH_TIME` | off | Print CUDA JIT-graph build/run time. |
 | `THVM_CUDA_JIT_GRAPH_TRACE` | off | Trace CUDA JIT-graph construction. |
@@ -95,7 +94,6 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 | `THVM_METAL_GRAPH_REPLAY` | (impl) | Metal graph replay. |
 | `THVM_METAL_GRAPH_MAX_DISPATCHES` | (impl) | Max dispatches per Metal graph. |
 | `THVM_METAL_GRAPH_TRACE` | off | Trace Metal graph construction. |
-| `THVM_METAL_FUSION_MAX_INPUTS` | (impl) | Max inputs to a fused Metal kernel. |
 | `THVM_METAL_BATCH` | (impl) | Metal dispatch batching. |
 | `THVM_METAL_DEFER_BYTES` | (impl) | Deferred-allocation byte threshold. |
 | `THVM_METAL_FREELIST_BYTES` | (impl) | Metal freelist byte cap. |

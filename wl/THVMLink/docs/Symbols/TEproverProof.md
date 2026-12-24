@@ -12,7 +12,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 ## Usage
 
-<code>[TEproverProof]()["*file*"]</code> runs the E prover on the TPTP problem in *file*, and gives an Association describing the result.
+<code>[TEproverProof]()["*file*"]</code> runs the E prover on the TPTP (Thousands of Problems for Theorem Provers) problem in *file*, and gives an [Association]() describing the result.
 
 <code>[TEproverProof]()["*theory*", "*theorem*"]</code> runs E on the problem file of a named theorem of an [AxiomaticTheory]() theory.
 
@@ -29,7 +29,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 | `"Strategy"` | `"eprover-auto-schedule"` |
 | `"Seconds"` | the time E took |
 | `"ProofLength"` | the number of steps of the proof |
-| `"Inferences"` | the steps of the proof, one Association for each |
+| `"Inferences"` | the steps of the proof, one [Association]() for each |
 | `"RawSZS"` | the output of E |
 
 - Each inference has the keys `"Head"`, `"Name"`, `"Role"`, `"Formula"`, `"Rule"`, `"Status"`, `"RawSource"` and `"Parents"`. E names its rules `"pm"` and `"spm"` (paramodulation), `"rw"` (rewriting), `"cn"` and others; a copy of a clause has the rule `"equation_copy"`, and an axiom or the goal has the rule `"file"`.

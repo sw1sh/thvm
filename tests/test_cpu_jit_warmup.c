@@ -112,8 +112,6 @@ static void wg_forget(u64 key) {
   char path[256];
   snprintf(path, sizeof path, "/tmp/thvm_jit_%016llx.c", (unsigned long long)key);
   unlink(path);
-  snprintf(path, sizeof path, "/tmp/thvm_jit_comb_src_%016llx.c", (unsigned long long)key);
-  unlink(path);
   cpu_jit_dylib_path(path, sizeof path, "", key);
   unlink(path);
   wg_combined_path(path, sizeof path, key);

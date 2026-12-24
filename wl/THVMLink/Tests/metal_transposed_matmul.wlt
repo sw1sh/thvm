@@ -1,4 +1,4 @@
-(* metal_transposed_matmul.wlt -- regression guard for the Metal tiled
+(* metal_transposed_matmul.wlt - regression guard for the Metal tiled
    tensor-core matmul reading a TRANSPOSED-VIEW B operand.
 
    y = A . Transpose[W] with a materialized W: B = Transpose[W] is a
@@ -7,7 +7,7 @@
    path (render_uop.c rmu_emit_matmul_tc_tiled) hardcoded a row-major B leading
    dimension and staged the wrong bytes.  Fixed by staging a transposed B from
    the weight's strides (b_trans path: B[k][n] = W[n][k], coalesced over W's
-   contiguous K).  This is the contiguous-weight FLUX path -- fxLinear loads
+   contiguous K).  This is the contiguous-weight FLUX path - fxLinear loads
    {out,in} weights and matmuls Transpose[w], holding the weight ONCE on the
    device instead of pre-transposing to a second {in,out} buffer.
 

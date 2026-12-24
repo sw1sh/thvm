@@ -14,7 +14,7 @@ transposes in backward, so the step is genuinely matmul-bound rather than
 dispatch-overhead-bound (which was Finding #6 about the 4-64-2 toy net).
 
 The step is captured ONCE with thvm's JIT (jit_begin/jit_end) after a warm
-build, then replayed for the timed loop -- mirroring bench_train.py's JitStep.
+build, then replayed for the timed loop, as in bench_train.py's JitStep.
 
 Env knobs (read at import-time by the C runtime; set in the shell):
   DEV=cpu|cuda|metal   backend (default cpu; KEEP cpu for this finding)
@@ -22,10 +22,11 @@ Env knobs (read at import-time by the C runtime; set in the shell):
   WARMUP               untimed warm steps (default 5)
   STEPS                timed steps (default 200)
 """
+from pathlib import Path
 import os, sys, time
 import numpy as np
 
-sys.path.insert(0, os.environ.get("THVM_PY", "py"))
+sys.path.insert(0, os.environ.get("THVM_PY", str(Path(__file__).resolve().parents[2] / "py")))
 from thvm import Tensor, nn
 from thvm.helpers import TRAINING
 from thvm.thvm import Thvm

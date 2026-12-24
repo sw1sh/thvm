@@ -1,4 +1,4 @@
-(* heap_snapshot.wlt -- TContextSnapshot / TInitialize / TContextStrip /
+(* heap_snapshot.wlt - TContextSnapshot / TInitialize / TContextStrip /
    TContextToTermTree from Heap.wl.
 
    Roundtrip strategy: build a term, snapshot, TReset, initialize,

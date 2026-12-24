@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* fib_nat.wls -- thvm port of bench/fib_nat from
+(* fib_nat.wls - thvm port of bench/fib_nat from
    https://github.com/HigherOrderCO/bench
 
    Source HVM4:
@@ -23,8 +23,8 @@
        @main = @u32(@fib(34n), 0)
 
    Constructor labels: ZER = 0, SUC = 1.  TDup label arbitrary (7).
-   The whole pipeline -- DUP-CTR commute, MAT chain dispatch,
-   TRef recursion, OP2 arithmetic -- must work end-to-end. *)
+   The whole pipeline - DUP-CTR commute, MAT chain dispatch,
+   TRef recursion, OP2 arithmetic - must work end-to-end. *)
 
 PacletDirectoryLoad["wl/THVMLink"];
 Get["WolframInstitute`THVMLink`"];

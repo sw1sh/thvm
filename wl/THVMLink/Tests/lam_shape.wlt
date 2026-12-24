@@ -1,4 +1,4 @@
-(* lam_shape.wlt -- shape annotations on TLam-bound variables.
+(* lam_shape.wlt - shape annotations on TLam-bound variables.
    `TLamShape[shape, x, body]` records `x`'s shape in a side table
    keyed by the LAM's heap loc.  `term_shape_in` consults this
    table when seeing a TVAR before APP-LAM beta has substituted a
@@ -54,7 +54,7 @@ VerificationTest[
         (* Drive the REF one layer to expose the dyn LAM. *)
         TWnf[TApp[TRef["shaped_id_test"], TEra[]]];
         (* After APP-LAM beta the bound var is substituted to ERA
-           -- but the LAM cell's annotation should still be in the
+           - but the LAM cell's annotation should still be in the
            side table at the dyn loc that alo_realize allocated.
            We can verify by registering a fresh shaped lambda
            after this, both should be present (count >= 2). *)
@@ -95,7 +95,7 @@ VerificationTest[
         lam = TLamShape[{99}, w, w];
         (* Apply the lambda to a 4-vector tensor.  After APP-LAM
            the TVAR resolves to the TEN whose actual shape is
-           {4}, NOT the {99} annotation -- post-beta the
+           {4}, NOT the {99} annotation - post-beta the
            annotation is shadowed by the SUB. *)
         app = TWnf[TApp[lam, ten]];
         post = TTermShape[app];
@@ -123,7 +123,7 @@ VerificationTest[
         WolframInstitute`THVMLink`Private`$lamShapeSetFn[lamLoc, {3}];
         varTerm = TVarFor[lamLoc];
         (* Body uses the TVAR; pre-substitution materialize
-           emits a kernel with KSRC_AS_INPUT(0) for the var. *)
+           emits a kernel whose input 0 is the var. *)
         matBody = TMaterialize[TUOpAdd[varTerm, varTerm]];
         THeapSet[lamLoc, matBody];
         lam = WolframInstitute`THVMLink`Private`packTerm[0, $TagLAM, 0, lamLoc];
@@ -138,7 +138,7 @@ VerificationTest[
 (* Plain TLam is JIT-aware: when the body is a UOP graph and the
    first TApp's argument has a shape, APP-LAM materializes the
    body before the standard beta.  No flag, no separate
-   constructor -- TLam itself does the right thing. *)
+   constructor - TLam itself does the right thing. *)
 
 VerificationTest[
     TInit[];
@@ -175,7 +175,7 @@ VerificationTest[
 ]
 
 (* Non-UOP body: a curried lambda's body is another TLam, not a
-   UOP graph -- the JIT step is skipped (materialize would be a
+   UOP graph - the JIT step is skipped (materialize would be a
    no-op).  Plain beta substitution proceeds. *)
 
 VerificationTest[
@@ -195,7 +195,7 @@ VerificationTest[
 ]
 
 (* Two distinct APPs to the same materialized lambda body should
-   share the kernel program -- the program cache hashes by
+   share the kernel program - the program cache hashes by
    structure, the TVAR slot is the structural placeholder. *)
 
 VerificationTest[
@@ -228,7 +228,7 @@ VerificationTest[
    Tensor.wl UpValues fire) and numericTermQ excludes it (so the Switch.wl
    numeric OP2 UpValues do not intercept).  APP-LAM then JIT-materializes
    the body and the forward realizes.  Pre-fix the body fell through to a
-   numeric TAG_OP2 that stranded at realize (Missing[NotATensor, OP2]) --
+   numeric TAG_OP2 that stranded at realize (Missing[NotATensor, OP2]) -
    the whole functional `TRealize @ TWnf @ TApp[lam, ten]` path was broken
    for any sugar-built tensor lambda. *)
 

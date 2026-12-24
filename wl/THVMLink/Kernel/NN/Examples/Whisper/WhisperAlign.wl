@@ -1,4 +1,4 @@
-(* WhisperAlign.wl -- where each word of a known transcript is spoken in audio, by Whisper: OpenAI
+(* WhisperAlign.wl - where each word of a known transcript is spoken in audio, by Whisper: OpenAI
    whisper's word timestamps (timing.py: find_alignment, median_filter, dtw_cpu, and the duration limits
    of add_word_timestamps).
 

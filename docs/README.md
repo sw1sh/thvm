@@ -1,20 +1,21 @@
 # thvm docs
 
 One self-contained page per piece. Pages link the source they describe, so the
-prose and the implementation move together. The two tracks, the tensor
-compiler (NN) and the theorem prover (ATP), share the core runtime.
+prose and the implementation move together. The two tracks, the neural network
+(NN) tensor compiler and the automated theorem proving (ATP) engine, share the
+core Interaction Calculus (IC) runtime.
 
 ## core/: the interaction-calculus runtime
 
 Read in this order if you are new:
 
 1. [core/term.md](core/term.md): how a 64-bit `Term` is packed.
-2. [core/heap.md](core/heap.md): the flat heap, the allocator, the GC and the
-   substitution model that makes interactions work.
+2. [core/heap.md](core/heap.md): the flat heap, the allocator, the garbage
+   collector (GC) and the substitution model that makes interactions work.
 3. [core/normal_form.md](core/normal_form.md): the reducers (`wnf`, `cnf`, the
    collapsers, the parallel `nf` pool) and tracing.
-4. [interact/_.md](interact/_.md): the active-pair rules, one page per rule,
-   paired with `src/interact/<name>.c`.
+4. [interact/_.md](interact/_.md): the 31 active-pair rules (7 with dedicated
+   pages under `interact/`, paired with `src/interact/<name>.c`).
 5. [core/wl.md](core/wl.md): the Wolfram LibraryLink bridge (THVMLink) and the
    IC constructors on top of it.
 6. [core/heap_graph.md](core/heap_graph.md) and
@@ -22,15 +23,17 @@ Read in this order if you are new:
    two heap visualizations.
 
 Also: [core/glossary.md](core/glossary.md) (vocabulary of both tracks),
-[core/aot.md](core/aot.md) and [core/aot_metal.md](core/aot_metal.md) (the
-ahead-of-time compiler for `TDef` bodies, C and Metal targets).
+[core/aot.md](core/aot.md), [core/aot_metal.md](core/aot_metal.md) and
+[core/aot_emitted_examples/README.md](core/aot_emitted_examples/README.md) (the
+ahead-of-time compiler for `TDef` bodies, C and Metal targets, and emitted C
+snapshots).
 
 ## NN/: tensors, compiler, backends
 
-- [NN/lowering_passes.md](NN/lowering_passes.md): UOp DAG to dispatched kernel,
-  pass by pass.
-- [NN/cpu.md](NN/cpu.md), [NN/metal.md](NN/metal.md): the CPU backend with the
-  shared codegen layer, and the Metal backend.
+- [NN/lowering_passes.md](NN/lowering_passes.md): micro-op (UOp) directed
+  acyclic graph (DAG) to dispatched kernel, pass by pass.
+- [NN/cpu.md](NN/cpu.md), [NN/metal.md](NN/metal.md): the central processing
+  unit (CPU) backend with the shared codegen layer, and the Metal backend.
 - [NN/tinygrad_late_passes.md](NN/tinygrad_late_passes.md): how UPCAST and
   UNROLL reach rendered source, against tinygrad's expander and devectorizer.
 - [NN/dtypes.md](NN/dtypes.md), [NN/symbolic_shapes.md](NN/symbolic_shapes.md),
@@ -170,10 +173,12 @@ Research and essays outside the two tracks:
   ([multicomputation.md](multicomputation/multicomputation.md)), the trace that
   records it ([multicomputation_trace.md](multicomputation/multicomputation_trace.md))
   and worked essays on superposition and the trace, run cell by cell
-  ([essays/](multicomputation/essays/)).
-- The primers on neuroscience for toy AI and on symbolic and neuro-symbolic AI
-  live with the ARC work, in the brain-arc repo's `docs/neuroscience/` and
-  `docs/symbolic/` (`external/brain/`).
+  ([boolean_superposition.md](multicomputation/essays/boolean_superposition.md),
+  [ic_to_multicomputation.md](multicomputation/essays/ic_to_multicomputation.md)).
+- The primers on neuroscience for toy artificial intelligence (AI) and on
+  symbolic and neuro-symbolic AI live with the Abstraction and Reasoning Corpus
+  (ARC) work, in the brain-arc repo's `docs/neuroscience/` and `docs/symbolic/`
+  (`external/brain/`).
 
 ## Elsewhere
 

@@ -11,7 +11,7 @@
    args.  Forcing the head via `TWnf` fires APP-REF + APP-LAM + MAT
    + OP2 just enough to expose ONE Cons cell whose tail is another
    unfired APP-APP-APP-REF redex.  Walking the tail forces the next
-   layer.  This is the canonical HVM lazy-stream encoding -- cf.
+   layer.  This is the canonical HVM lazy-stream encoding - cf.
    `@X = &L{#Z, #S{@X}}` in HVM4 test/collapse_9.hvm and
    the SGD recursion in Optim.wl.
 
@@ -225,7 +225,7 @@ supStream[branches_List] := Block[{label = TFreshLabel[]},
    Body, registered under a stable name.  TDef snapshots the body
    into the immutable book heap; subsequent dynamic-heap mutations
    (and TReset) don't disturb it.  TDef is idempotent on the same
-   name -- re-registering on every TLazyRange call is cheap and
+   name - re-registering on every TLazyRange call is cheap and
    keeps the def alive across hypothetical TFree/TInit cycles. *)
 
 $LazyRangeDefName = "$THVMLink__lazyRange"
@@ -316,8 +316,8 @@ TLazyTake[t_TTerm, n_Integer ? NonNegative] := (
        lazyConcat       : ConsList -> ConsList -> ConsList
        lazyPrependEach  : a -> ConsList (ConsList a) ->
                               ConsList (ConsList a)
-                          -- prepend `a` to every element of the
-                          -- outer list. *)
+                          - prepend `a` to every element of the
+                          - outer list. *)
 
 defConcat[] := Module[{xs, ys, h, t, ig},
     TDef["$THVMLink__lazyConcat",
@@ -697,7 +697,7 @@ TLazyMap[f_ /; ! MatchQ[f, _TTerm], s_TTerm] := Map[f, TLazyToList[s]]
    IMPORTANT: applying the same TLam predicate multiple times from
    WL would consume the LAM after the first APP-LAM (linear use in
    IC).  Register the predicate as a TDef once, then issue
-   APP[TRef[predName], h_i] -- alo_realize unfolds a fresh dyn copy
+   APP[TRef[predName], h_i] - alo_realize unfolds a fresh dyn copy
    per call, so each application sees an intact LAM body. *)
 
 (* Register a TLam as a uniquely-named TDef and return TRef[name] so
@@ -795,7 +795,7 @@ TLazyCases[s_TTerm, pat_] := Block[{raws = consListAsRawTerms[s], h, m, out = {}
    nested SUPs at a fresh label.  Empty list -> ERA; one element ->
    that element verbatim; multiple -> &L{x1, &L{x2, ..., &L{xN-1,xN}}}.
    The shared label means downstream DUP-SUP commutes annihilate
-   pairwise -- ideal for "pick one of these" choice points. *)
+   pairwise - ideal for "pick one of these" choice points. *)
 TLazyChoice[xs_List] := (
     ensureInit[];
     Module[{lab = TFreshLabel[], encoded},

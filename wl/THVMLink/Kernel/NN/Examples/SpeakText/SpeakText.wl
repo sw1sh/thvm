@@ -1,4 +1,4 @@
-(* SpeakText.wl -- SpeakText: a text read aloud by a thvm voice in a player that highlights each word as
+(* SpeakText.wl - SpeakText: a text read aloud by a thvm voice in a player that highlights each word as
    it is spoken.  This file makes the speech and its word times; SpeakTextWidget.wl is the player.
 
    The text is spoken by the chosen synthesizer chunk by chunk (its "Plan" and "Speak", SpeechSynthesize.wl),

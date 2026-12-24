@@ -1,4 +1,4 @@
-(* bn_grad.wlt -- TBatchNorm gradient verification via numerical
+(* bn_grad.wlt - TBatchNorm gradient verification via numerical
    finite-difference grad-check.
 
    M2 of the beautiful-mnist parity arc.  TBatchNorm is built from
@@ -10,7 +10,7 @@
    tolerance 0.01 is comfortably above that for the f32 path.
 
    Probes d/dx, d/dgamma, d/dbeta against an L2-loss against a
-   random target.  Skip d/dmean and d/dvar -- the inference-form
+   random target.  Skip d/dmean and d/dvar - the inference-form
    BN treats them as constants, so the trainer-side running stats
    (TAssign, host-side update) handle their evolution. *)
 
