@@ -2,6 +2,9 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunknown-pragmas"
 #pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wpedantic"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 #ifndef __clang__
 #pragma GCC push_options
 #pragma GCC optimize ("O3")
@@ -18,11 +21,6 @@ typedef float float4 __attribute__((vector_size(16),aligned(4)));
 #else
 #define THVM_MAC(a, b, c) ((c) + (a) * (b))
 #endif
-#endif
-#ifndef THVM_XEXP2F
-#define THVM_XEXP2F
-static inline float thvm_xexp2f(float d) { float x = (d == d && d != INFINITY && d != -INFINITY) ? d : 0.0f; int q = (int)(x + (x < 0.0f ? -0.5f : 0.5f)); float s = x - (float)q; float u = 0.1535920892e-3f, t; t = u * s; u = t + 0.1339262701e-2f; t = u * s; u = t + 0.9618384764e-2f; t = u * s; u = t + 0.5550347269e-1f; t = u * s; u = t + 0.2402264476e+0f; t = u * s; u = t + 0.6931471825e+0f; t = u * s; u = t + 1.0f; int h = q >> 1; unsigned b0 = (unsigned)(h + 127) << 23, b1 = (unsigned)(q - h + 127) << 23; float p0, p1; memcpy(&p0, &b0, sizeof p0); memcpy(&p1, &b1, sizeof p1); u = u * p0 * p1; u = d < 128.0f ? u : INFINITY; u = d < -150.0f ? 0.0f : u; return d == d ? u : NAN; }typedef unsigned long long thvm_u64;
-static inline thvm_u64 thvm_ipow(thvm_u64 b, thvm_u64 e, int neg, unsigned bits) { thvm_u64 m = bits >= 64 ? ~(thvm_u64)0 : ((thvm_u64)1 << bits) - 1, r = 1; b &= m; if (neg) { if (b == 1) return 1; return b == m ? ((e & 1) ? m : 1) : 0; } for (; e; e >>= 1) { if (e & 1) r = (r * b) & m; b = (b * b) & m; } return r; }static inline thvm_u64 thvm_threefry(thvm_u64 x, thvm_u64 key) { unsigned k0 = (unsigned)key, k1 = (unsigned)(key >> 32); unsigned ks[3] = { k1, k0 ^ k1 ^ 0x1BD11BDAu, k0 }; unsigned rot[8] = { 13, 15, 26, 6, 17, 29, 16, 24 }; unsigned x0 = (unsigned)x + k0, x1 = (unsigned)(x >> 32) + k1; for (unsigned i = 0; i < 5; i++) { for (unsigned j = 0; j < 4; j++) { unsigned r = rot[(i % 2) * 4 + j]; x0 += x1; x1 = x0 ^ ((x1 << r) | (x1 >> (32 - r))); } x0 += ks[i % 3]; x1 += ks[(i + 1) % 3] + i + 1; } return ((thvm_u64)x1 << 32) | x0; }
 #endif
 static void cnf_net_k0(void *out_v, const void *const *ins_v,
               unsigned n, const unsigned *in_numels,

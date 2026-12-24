@@ -7,10 +7,6 @@
 // A clause is scored once, when stored.  The inputs are scored again at the first
 // selection, when the goal's symbols and the numbers of the problem are complete.
 
-// The generated file brings thvm's kernel helpers under this guard; src/codegen has them here.
-#ifndef THVM_XEXP2F
-#define THVM_XEXP2F
-#endif
 #include "pri_net_forward.c"
 
 enum { CNF_PF_OWN = 21, CNF_PF_NFEAT = CNF_PF_OWN + 6, CNF_PF_TOKS = 2048, CNF_PF_FAR = 99, CNF_PF_ROUNDS = 12 };
