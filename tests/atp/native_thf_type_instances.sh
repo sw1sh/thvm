@@ -69,6 +69,8 @@ change unmarked 's/,\[type_instantiation\]//'
 change other-formula "s/file('input',id_rule)/file('input',twice_rule)/"
 change unknown-formula "s/file('input',id_rule)/file('input',id_law)/"
 change other-statement "/file('input',id_rule)/s/^\(thf([a-z0-9]*,axiom,( \).*\( ),file(\)/\1\$false\2/"
+# Two symbols of one type: the axiom about id stated about twice.
+change other-symbol "/file('input',id_rule)/s/th1_symbol_0_1/th1_symbol_1_0/g"
 # The same proof beside a problem whose axiom says less.
 mkdir "$stage/weaker"
 sed 's/^thf(id_rule, .*/thf(id_rule, axiom, ![A: $tType, X: A] : ((id @ A @ X) = (id @ A @ X)))./' "$stage/two/input" > "$stage/weaker/input"

@@ -72,6 +72,7 @@ static ThConst *th_mono_symbol(const ThTm *t, ThTy *const *args) {
   }
   ThConst *c = i10_alloc(sizeof(ThConst));
   c->name = th_fresh(i10_fmt("th1_symbol_%d_%d", scheme->id, scheme->instances.n));
+  c->id = g_th_consts.n;
   c->ty = th_type_subst(scheme->ty, types);
   c->minar = -1;
   i10_push(&g_th_consts, c);
