@@ -29,6 +29,7 @@ These have tinygrad's name and meaning, except the `AUTOTUNE*` ones and
 | --- | --- | --- |
 | `DEV` | `cpu` | The device: `cpu`, `metal` or `cuda`. |
 | `JIT` | on (`1`) | Python: `TinyJit` captures and replays. `0` runs every call eagerly. |
+| `UNSAFE_ALLOW_JIT_BUFFER` | off | Python: `1` lets a `TinyJit` capture read a tensor's value (`numpy`, `item`, `tolist`), which every replay then uses. Off, the read raises `JitError`. |
 | `NOOPT` | off | `1` turns the hand-coded kernel optimizations off. Read at every kernel. |
 | `HAND_CODED_OPTS` | on | `0` does the same. |
 | `NOLOCALS` | off | `1` applies no LOCAL split. |

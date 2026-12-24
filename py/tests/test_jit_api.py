@@ -8,11 +8,13 @@ through the view, and a later call's other view raises JitError.  A pruned op's 
 later intermediate may take its arena slot.  A jit returning one of its inputs returns, on a replay,
 that call's tensor, where it returned the capture call's stale one.  Only the inputs not in a buffer
 yet are realized.  Realizes of one captured call share what they compute, but not a value whose
-parameters one of them has written since.
+parameters one of them has written since.  Reading a value while capturing raises JitError, as every
+replay would use it, and a capture that raises frees its slot.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_jit_api.py -q
 """
 import itertools
+import os
 import unittest
 from unittest import mock
 
@@ -20,6 +22,7 @@ import numpy as np
 
 import helpers  # noqa: F401
 from thvm import Context, Tensor, TinyJit, dtypes, nn, tensor
+from thvm._misc import capturing
 from thvm.engine.jit import JitError
 
 
@@ -119,6 +122,43 @@ class TestJitApi(unittest.TestCase):
             base = Tensor(np.arange(20, dtype=np.float32).reshape(4, 5) * (i + 1)).realize()
             np.testing.assert_array_equal(inc(base[:, 1:3]).numpy(), base.numpy()[:, 1:3] + 1)
         self.assertEqual(ops(inc), 1)
+
+    def test_reading_a_value_while_capturing(self):
+        # A replay would scale by the captured call's sum (tinygrad tensor.py:276-280).
+        def scaled(a):
+            return (a * a.sum().item()).realize()
+
+        def args(i):
+            return Tensor(np.array([1.0, i], np.float32)).realize()
+
+        f = TinyJit(scaled)
+        np.testing.assert_array_equal(f(args(1)).numpy(), [2, 2])
+        for _ in range(2):
+            with self.assertRaisesRegex(JitError, "baked in"):
+                f(args(2))
+        with mock.patch.dict(os.environ, {"UNSAFE_ALLOW_JIT_BUFFER": "1"}):
+            np.testing.assert_array_equal(f(args(2)).numpy(), [3, 6])
+        np.testing.assert_array_equal(f(args(3)).numpy(), [3, 9])
+
+    def test_a_failed_capture_frees_its_slot(self):
+        # The second call captures; 63 captures can be live.
+        def fails_when_capturing(a):
+            b = (a + 1).realize()
+            if capturing:
+                raise ValueError("no")
+            return b
+
+        x = Tensor([1.0, 2.0]).realize()
+        for _ in range(70):
+            f = TinyJit(fails_when_capturing)
+            f(x)
+            with self.assertRaisesRegex(ValueError, "no"):
+                f(x)
+
+        g = TinyJit(lambda a: (a * 2).realize())
+        for i in range(3):
+            np.testing.assert_array_equal(g(Tensor([1.0, i]).realize()).numpy(), [2, 2 * i])
+        self.assertIsNotNone(g.captured)
 
     def test_realizes_only_lazy_inputs(self):
         # A pass over inputs already in buffers cost every replay of two or more 0.17 ms.

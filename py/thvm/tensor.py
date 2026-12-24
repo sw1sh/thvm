@@ -19,8 +19,8 @@ import numpy as np
 from .device import Device
 from .dtypes import (DType, dtypes, from_thvm_id, least_upper_dtype, sum_acc_dtype, to_dtype,
                      _from_np_dtype, _to_np_dtype)
-from ._misc import capturing
-from .helpers import CAPTURING, TRAINING, argfix, argsort, ceildiv, make_tuple
+from ._misc import JitError, capturing
+from .helpers import CAPTURING, TRAINING, argfix, argsort, ceildiv, getenv, make_tuple
 from .mixin import OpMixin, _align_left
 from .thvm import K, Term, Thvm
 from .uop_ops import UOp
@@ -512,7 +512,10 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         """The value in a buffer, for a read from the host.  Only a pending write or contiguous()
         realizes in place: any other self stays the expression it is, so backward() still reaches
         what it was computed from, as tinygrad realizes a contiguous() of it (tensor.py:276-285),
-        and a later read computes it again."""
+        and a later read computes it again.  A TinyJit capture refuses the read, as tinygrad's: every
+        replay would use the value of the captured call."""
+        if capturing and not getenv("UNSAFE_ALLOW_JIT_BUFFER"):
+            raise JitError("cannot access tensor data during JIT capture, the value will be baked in")
         t = self
         if not (_TH.ten_is_base(t.term) or _holds_buffer(t.term) or _is_stage(t.term)):
             t = Tensor._from_term(t.term, t._dtype, t._shape)

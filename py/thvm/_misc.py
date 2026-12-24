@@ -209,14 +209,19 @@ class _TinyJit:
             ret = None
             capturing.append(self)
             try:
-                ret = self.fxn(*args, **kwargs)
-                # A lazy result records nothing until realized (tinygrad engine/jit.py:140).
-                if ts := _ret_tensors(ret):
-                    _realize_now(*ts, share=True)
-            finally:
-                capturing.clear()
-                # Every result is a root, whose buffer the replay's packing never reuses.
-                _TH.jit_end([t.term for t in _ret_tensors(ret)])
+                try:
+                    ret = self.fxn(*args, **kwargs)
+                    # A lazy result records nothing until realized (tinygrad engine/jit.py:140).
+                    if ts := _ret_tensors(ret):
+                        _realize_now(*ts, share=True)
+                finally:
+                    capturing.clear()
+                    # Every result is a root, whose buffer the replay's packing never reuses.
+                    _TH.jit_end([t.term for t in _ret_tensors(ret)])
+            except BaseException:
+                # No CapturedJit owns the slot yet, and there are 63 of them.
+                _TH.jit_drop(slot)
+                raise
             captured = CapturedJit(ret, slot, names, info, inputs)
             _TH.jit_check()
             if _TH.jit_op_count(slot) == 0:
