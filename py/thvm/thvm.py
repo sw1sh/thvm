@@ -338,8 +338,11 @@ class Thvm:
         arr = (c_uint32 * max(ndim, 1))(*[c_uint32(int(d)) for d in dims])
         return Term(_ten_create(c_uint32(int(dtype)), c_uint32(ndim), arr))
 
-    def ten_write(self, t: Term, data: bytes) -> bool:
-        return bool(_ten_write(c_uint64(int(t)), data, c_uint64(len(data))))
+    def ten_write(self, t: Term, data) -> bool:
+        """The elements of `data`, bytes or a contiguous numpy array, into t's buffer."""
+        if isinstance(data, bytes):
+            return bool(_ten_write(c_uint64(int(t)), data, c_uint64(len(data))))
+        return bool(_ten_write(c_uint64(int(t)), c_void_p(data.ctypes.data), c_uint64(data.nbytes)))
 
     def dtype_from_f32(self, dst, dtype: int, src, n: int) -> None:
         """n f32 values of the numpy array src into dst in dtype's storage (bf16, fp8)."""

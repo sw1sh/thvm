@@ -152,10 +152,10 @@ def _native_indexing() -> bool:
     return Device.DEFAULT == "CPU"
 
 
-def _host_bytes(arr: np.ndarray, dt: DType) -> bytes:
-    """arr's elements in dt's storage; bf16 and fp8 go through the C f32 conversion."""
+def _host_data(arr: np.ndarray, dt: DType) -> "np.ndarray | bytes":
+    """arr's elements in dt's storage, contiguous; bf16 and fp8 go through the C f32 conversion."""
     if dt.np_dtype is not None:
-        return arr.astype(dt.np_dtype, copy=False).tobytes()
+        return np.ascontiguousarray(arr, dtype=dt.np_dtype)
     src = np.ascontiguousarray(arr, dtype=np.float32)
     out = (ctypes.c_uint8 * (src.size * dt.itemsize))()
     _TH.dtype_from_f32(out, dt.thvm_id, src, src.size)
@@ -310,7 +310,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             _TH.reclaim_if_due()
             self.term = _TH.ten_create(dt.thvm_id, list(self._shape))
             if arr.size > 0:
-                _TH.ten_write(self.term, _host_bytes(arr, dt))
+                _TH.ten_write(self.term, _host_data(arr, dt))
         # is_param only splits an optimizer's list into params and buffers (BatchNorm running
         # stats opt out); backward() fills .grad on every in-scope float leaf regardless.
         self.is_param: bool = True
