@@ -25,7 +25,7 @@ def compiled(prg, cc, *flags):
     src, lib = os.path.join(d, "net.c"), os.path.join(d, "net.so")
     with open(src, "w") as f:
         f.write(prg)
-    subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-Werror", "-shared", "-fPIC", *flags, src, "-o", lib, "-lm"],
+    subprocess.run([cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-shared", "-fPIC", *flags, src, "-o", lib, "-lm"],
                    check=True, capture_output=True, text=True)
     return ctypes.CDLL(lib), lib
 
@@ -65,7 +65,8 @@ class TestExportModel(unittest.TestCase):
         x = np.random.default_rng(0).standard_normal((1, 122)).astype(np.float32)
         prg, path, state = self.check(Net(), x, name="cnf_net")
         self.assertEqual(len(state), 6)
-        for word in ("malloc", "cblas", "thvm.h"):
+        # Nor does it name a helper of the kernels, which src/thvm.c defines too.
+        for word in ("malloc", "cblas", "thvm.h", "thvm_xexp2f", "thvm_ipow", "thvm_threefry"):
             self.assertNotIn(word, prg)
         # No writable data: the function has no state.
         syms = subprocess.run(["nm", path], capture_output=True, text=True).stdout.split("\n")

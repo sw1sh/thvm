@@ -42,6 +42,10 @@ gcc and clang compile the text (it uses statement expressions, `__auto_type`
 and vector types); it links with `-lm`.
 The file asks gcc for `O3`: at `-O2` gcc left the net above at 3.1 us a call,
 with the pragma it takes 1.2. clang takes 1.2 at `-O2`.
+It may also be included in another source: it restores gcc's options at its
+end, gives no warning under `-Wall -Wextra -Wpedantic`, and holds the helpers
+of the kernels (`thvm_xexp2f`, `thvm_ipow`, `thvm_threefry`, which `src/thvm.c`
+defines too) only where a kernel calls one.
 
 ## What it refuses
 

@@ -140,32 +140,45 @@ static int jit_export_arrays(JitExport const *x, JitExportKind kind) {
 
 // Prints each distinct kernel once and gives op i's in kernel_of[i].
 static char const *jit_export_kernels(JitExport const *x, u32 *kernel_of) {
+  static char const SIGNATURE[] = "\nvoid k(";
   JitCapture const *c   = x->c;
-  char            **src = calloc(c->n_ops, sizeof *src);
+  char            **src = calloc(c->n_ops ? c->n_ops : 1, sizeof *src);
   u32               n   = 0;
+  int               calls_helper = 0;
   char const       *why = NULL;
   for (u32 i = 0; i < c->n_ops && why == NULL; i++) {
     if (c->ops[i].replay_skip) continue;
     char *text = cpu_jit_render_canon(&KERNELS[c->ops[i].kid]);
-    char *fun  = text != NULL ? strstr(text, "\nvoid k(") : NULL;
+    char *fun  = text != NULL ? strstr(text, SIGNATURE) : NULL;
     if (fun == NULL) {
       why = "a kernel has no C text";
       free(text);
       break;
     }
+    calls_helper |= strstr(fun, "thvm_") != NULL;
     u32 k = 0;
     while (k < n && strcmp(src[k], text) != 0) k++;
     kernel_of[i] = k;
     if (k < n) {
       free(text);
-      continue;
+    } else {
+      src[n++] = text;
     }
-    src[n++] = text;
-    // The kernels share the head of the first.
-    if (k == 0) fwrite(text, 1, (size_t)(fun - text) + 1, x->fp);
-    fprintf(x->fp, "static void %s_k%u(%s", x->name, k, fun + strlen("\nvoid k("));
   }
-  for (u32 k = 0; k < n; k++) free(src[k]);
+  for (u32 k = 0; k < n; k++) {
+    char const *fun = strstr(src[k], SIGNATURE) + 1;
+    if (k == 0 && why == NULL) {
+      // The kernels share the head of the first.  Its helpers have the names of
+      // thvm's own, so a file that needs none compiles inside thvm too.
+      char const *helpers = strstr(src[k], "#ifndef THVM_XEXP2F\n"), *past = helpers;
+      if (helpers != NULL && !calls_helper) past = strstr(helpers, "\n#endif\n") + strlen("\n#endif\n");
+      if (helpers == NULL) helpers = past = fun;
+      fwrite(src[k], 1, (size_t)(helpers - src[k]), x->fp);
+      fwrite(past, 1, (size_t)(fun - past), x->fp);
+    }
+    if (why == NULL) fprintf(x->fp, "static void %s_k%u(%s", x->name, k, fun + strlen(SIGNATURE) - 1);
+    free(src[k]);
+  }
   free(src);
   return why;
 }
@@ -201,6 +214,9 @@ fn char const *jit_export(u32 slot, u32 const *outs, u32 n_outs, char const *nam
         "#pragma GCC diagnostic push\n"
         "#pragma GCC diagnostic ignored \"-Wunknown-pragmas\"\n"
         "#pragma GCC diagnostic ignored \"-Wunused-function\"\n"
+        "#pragma GCC diagnostic ignored \"-Wpedantic\"\n"
+        "#pragma GCC diagnostic ignored \"-Wsign-compare\"\n"
+        "#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n"
         // gcc vectorizes little at -O2: 3.1 us a call against 1.2 (docs/NN/export.md).
         "#ifndef __clang__\n"
         "#pragma GCC push_options\n"
