@@ -4,7 +4,7 @@
 # Its proof passes the strict checker, and an open problem is not refuted.  The model
 # search keeps 0.12 of the wall for its last slot: on SWW875+1 of TPTP (16 formulas,
 # countersatisfiable) that decides it at --wall=15.  The saturation decides a problem
-# with no finite model at once.
+# with no finite model at once.  Five more lanes under the priority follow the lane's long slot.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 solver=${1:-bin/tptp_inproc}
@@ -58,7 +58,8 @@ timeout -k 2 20 "$solver" --wall=5 "$stage/open" > "$stage/out" 2> "$stage/log"
 if grep -Eq '^% SZS status (Unsatisfiable|Theorem) ' "$stage/out"; then exit 1; fi
 
 timeout -k 2 20 "$solver" --wall=5 "$root/tests/atp/data/fof/SWW875+1.p" > "$stage/out" 2> "$stage/log"
-grep -q '^tptp lane vamp-x-tgt-net ' "$stage/log"
+after=$(awk '/^tptp lane [^ ]+ +[0-9.]+\.\./ {if (n == 2 && k++ < 5) print $3; if ($3 == "vamp-x-tgt-net") n++}' "$stage/log" | tr '\n' ' ')
+[ "$after" = 'vamp-pre0 vamp-lpo-n10 vs-ott+1002_10 vt-ott+1011_4:1 vc-dis+1011_93 ' ]
 grep -E '^tptp lane fmb-resume +[0-9]' "$stage/log" |
   awk '{if ($5 - $4 >= 0.5 || $NF == "r=1") ok = 1} END {exit !ok}'
 printf '%s\n' 'fof(step,axiom,! [X] : ( p(X) => p(f(X)) )).' 'fof(one,axiom,! [X,Y] : ( f(X) = f(Y) => X = Y )).' \

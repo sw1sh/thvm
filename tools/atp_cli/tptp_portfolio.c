@@ -2267,6 +2267,13 @@ typedef struct {
 
 #define TPTP_SLOTS(a) ((TptpSlots){(a), sizeof(a) / sizeof((a)[0])})
 
+// Five more lanes under the learned clause priority, after vamp-x-tgt-net's slot on every FOF
+// input outside EPR (docs/ATP/clause_net.md).
+#define TPTP_UNDER_NET(lane) {lane ",net=1,awr=1:10,avsq=0,plsq=0,thsq=0,gusq=0,lrs=0", 0.60f}
+#define TPTP_MORE_NET_SLOTS \
+  TPTP_UNDER_NET("vamp-pre0"), TPTP_UNDER_NET("vamp-lpo-n10"), TPTP_UNDER_NET("vs-ott+1002_10"), \
+  TPTP_UNDER_NET("vt-ott+1011_4:1"), TPTP_UNDER_NET("vc-dis+1011_93")
+
 // All the clausal lanes of FOF inputs below 512 clauses.
 static const TptpSlot TPTP_SMALL_SLOTS[] = {
   {"vamp-x-urrs2a", 0.08f}, {"vs-lrs+10_16:1", 0.25f}, {"vs-lrs-1010_1c", 0.03f},
@@ -2279,6 +2286,7 @@ static const TptpSlot TPTP_SMALL_SLOTS[] = {
   {"vamp-sx-lrsrev", 0.05f}, {"vs-ott+1002_10", 2.00f}, {"vs-dis-1011_128", 0.03f},
   {"vs-dis+10_1b", 0.08f}, {"vs-lrs+1002_16:1", 0.03f}, {"vs-lrs+1011_8:1", 0.08f},
   {"vamp-sos", 0.05f}, {"vs-lrs+1011_3:1", 0.08f}, {"focus-wide", 0.03f}, {"vamp-x-tgt-net", 3.00f},
+  TPTP_MORE_NET_SLOTS,
   {"vs-lrs+1002_1c", 0.35f}, {"vs-dis+10_1d", 0.03f}, {"vamp-sx-thf", 0.12f},
   {"vamp-s-urr", 0.05f}, {"vs-dis+10_1c", 0.03f}, {"vs-lrs+4_1", 0.03f}, {"focus-near", 0.08f},
   {"vs-lrs+11_128", 0.08f}, {"vamp-sos-sac", 0.35f}, {"vs-lrs+10_1", 0.50f},
@@ -2294,7 +2302,7 @@ static const TptpSlot TPTP_SMALL_SLOTS[] = {
 static const TptpSlot TPTP_LARGE_SLOTS[] = {
   {"vc-dis-1010_1", 0.03f}, {"vs-lrs+10_1b", 0.05f}, {"vs-dis-1010_1", 0.08f},
   {"vs-lrs+10_3", 0.12f}, {"vamp-x-urrs2a", 0.25f}, {"vs-ott+10_1b", 0.03f},
-  {"vs-lrs-1010_1", 0.05f}, {"vamp-x-tgt-net", 2.00f}, {"sup-sine-rev", 0.12f},
+  {"vs-lrs-1010_1", 0.05f}, {"vamp-x-tgt-net", 2.00f}, TPTP_MORE_NET_SLOTS, {"sup-sine-rev", 0.12f},
   {"vs-lrs-1010_1b", 0.70f}, {"vs-lrs+10_1", 0.50f}, {"vamp-sx-thf", 0.25f}, {"vs-lrs-1011_1b", 0.03f},
   {"vs-dis+1010_6", 0.08f}, {"vs-ott+10_1", 0.50f}, {"vs-lrs+1002_16:1", 1.00f},
   {"vamp-sx-sos", 0.25f}, {"vs-lrs-1010_5:4", 0.18f}, {"vs-lrs+1002_1", 1.00f},
@@ -2319,7 +2327,7 @@ static const TptpSlot TPTP_TFA_LARGE_SLOTS[] = {
 // under the learned clause priority (docs/ATP/clause_net.md). That lane has a longer slot in
 // both FOF tables, and one after the model search where the input has no table.
 static const TptpSlot TPTP_OPEN_SLOTS[] = {{"vs-ott+10_1c", 0.05f}, {"vamp-x-tgt-net", 0.25f}};
-static const TptpSlot TPTP_NET_SLOTS[] = {{"vamp-x-tgt-net", 3.00f}};
+static const TptpSlot TPTP_NET_SLOTS[] = {{"vamp-x-tgt-net", 3.00f}, TPTP_MORE_NET_SLOTS};
 
 // All the clausal lanes of CNF inputs outside EPR: up to 64 clauses, up to 512, and above.
 static const TptpSlot TPTP_CNF_SMALL_SLOTS[] = {

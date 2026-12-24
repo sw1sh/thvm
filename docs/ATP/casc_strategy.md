@@ -824,7 +824,7 @@ axiom set, replays its proof and changes the conjecture to an open goal.
 First-order inputs of 12 to 511 clauses outside the effectively
 propositional fragment take their lanes and slots from one table,
 `TPTP_SMALL_SLOTS` (`tools/atp_cli/tptp_portfolio.c`), in seconds of a
-15 s wall. The slots add up to 14.7 s, so the last ones run only when
+15 s wall. The slots add up to 17.7 s, so the last ones run only when
 earlier ones end before their time; the model search keeps 1.8 s after them.
 
 Two slots open every first-order input of up to 2,000 clauses outside the
@@ -835,7 +835,9 @@ in 3 ms at the median. Clausal input takes this slot too. When a proof is
 asked for, the model search then gets up to a quarter of the wall to replace
 the saturation by a finite model, which can be checked.
 `vamp-x-tgt-net` (0.25 s) runs under a
-[learned clause priority](clause_net.md) and has a longer slot in both tables.
+[learned clause priority](clause_net.md) and has a longer slot in both tables,
+followed by five more lanes under the same priority, 0.6 s each. Those five were not
+part of the fit below.
 
 The table was fitted. 87 lanes of the portfolio and 74 of Vampire's casc
 strategies (`TPTP_VS_LANES`, the `vs-` lanes, which make their own
@@ -865,8 +867,8 @@ On held-out theorems the count is a draw; what the tables buy is time.
 
 On inputs of 512 clauses or more the same fit proves fewer problems than
 the clausal lists (219 against 233 of 267, held out), so those stay. About
-7 s of fitted lanes, `TPTP_LARGE_SLOTS`, run before them, and the lists
-share what is left. An earlier table, of 4 s, was measured on inputs outside
+7 s of fitted lanes and the 3 s of the five under the priority,
+`TPTP_LARGE_SLOTS`, run before them, and the lists share what is left. An earlier table, of 4 s, was measured on inputs outside
 its fit. On 653 large inputs these slots leave
 the number of proofs where it was (306 against 304); they are there for
 speed: the proofs found either way take 973 s instead of 1,309 s, and 45
