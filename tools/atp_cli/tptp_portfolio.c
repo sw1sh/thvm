@@ -5170,6 +5170,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (hol_auto) {
       wall -= hol_later_sec() * wall / 15.0;
     }
+    // The classic order is for the comprehension phase itself, so the short
+    // attempt in its encoding must not decide first.
+    const char *classic_env = getenv("THVM_TPTP_THF_CLASSIC");
+    u8 classic = classic_env != NULL && strcmp(classic_env, "1") == 0;
     // A proof found in the right encoding usually takes under 0.05 s, but
     // the later encodings start after seconds of search in the plain one.
     // Try a few lanes briefly in each encoding that applies, then go back.
@@ -5191,7 +5195,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       for (size_t j = 0u; j < sizeof opening / sizeof opening[0]; j++) {
         int comp = opening[j].comp;
         const char *early = NULL;
-        if ((comp != 0 && !open_ho) || (comp == 4 && !open_abs)) {
+        if ((comp != 0 && !open_ho) || (comp == 4 && !open_abs) || (comp == 1 && classic)) {
           continue;
         }
         if (comp != 0) {
@@ -5361,8 +5365,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         heap_base = HEAP_NEXT;
         embedded_free(pre);
         TptpSolveOptions phase_options = options;
-        const char *classic = getenv("THVM_TPTP_THF_CLASSIC");
-        phase_options.classic_order = classic != NULL && strcmp(classic, "1") == 0;
+        phase_options.classic_order = classic;
         if (phase_options.classic_order && g_tptp_trace) {
           fprintf(stderr, "tptp THF comprehension order: classic\n");
         }
