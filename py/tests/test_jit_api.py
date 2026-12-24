@@ -7,17 +7,19 @@ no input once.  A view of a realized buffer is an input as it stands: the captur
 through the view, and a later call's other view raises JitError.  A pruned op's output is read through a copy, as a
 later intermediate may take its arena slot.  A jit returning one of its inputs returns, on a replay,
 that call's tensor, where it returned the capture call's stale one.  Only the inputs not in a buffer
-yet are realized.
+yet are realized.  Realizes of one captured call share what they compute, but not a value whose
+parameters one of them has written since.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_jit_api.py -q
 """
+import itertools
 import unittest
 from unittest import mock
 
 import numpy as np
 
 import helpers  # noqa: F401
-from thvm import Context, Tensor, TinyJit, dtypes, tensor
+from thvm import Context, Tensor, TinyJit, dtypes, nn, tensor
 from thvm.engine.jit import JitError
 
 
@@ -139,6 +141,58 @@ class TestJitApi(unittest.TestCase):
         self.assertEqual(realize.call_count, 1)
         self.assertEqual(len(realize.call_args.args), 1)
         np.testing.assert_array_equal(got.numpy(), [24, 51])
+
+    def test_loss_realized_after_the_step(self):
+        # It reads the parameters the step wrote, as without a TinyJit and in tinygrad; realized
+        # before the step, the old ones.  The squared error shares x @ w with its gradient.
+        losses = {"squared": lambda w, x, y: ((x @ w - y) ** 2).mean(), "linear": lambda w, x, y: (x @ w * y).mean()}
+        rng = np.random.default_rng(3)
+        w0 = rng.standard_normal((6, 4)).astype(np.float32)
+        batches = [(rng.standard_normal((8, 6)).astype(np.float32), rng.standard_normal((8, 4)).astype(np.float32))
+                   for _ in range(5)]
+        for name, loss_of in losses.items():
+            for opt_name, jit, after in itertools.product(("SGD", "Adam"), (False, True), (False, True)):
+                with self.subTest(loss=name, opt=opt_name, jit=jit, after=after), Context(TRAINING=1):
+                    w = Tensor(w0.copy())
+                    opt = getattr(nn.optim, opt_name)([w], lr=0.1)
+
+                    def step(x, y):
+                        loss = loss_of(w, x, y)
+                        opt.zero_grad()
+                        loss.backward()
+                        if not after:
+                            loss.realize()
+                        opt.step()
+                        return loss.realize()
+                    f = TinyJit(step) if jit else step
+                    for x, y in batches:
+                        old = w.numpy().copy()
+                        got = f(Tensor(x).realize(), Tensor(y).realize()).numpy()
+                        want = loss_of(w.numpy() if after else old, x, y)
+                        np.testing.assert_allclose(got, want, rtol=1e-5, atol=1e-6)
+
+    def test_two_steps_in_one_call(self):
+        def train(f, w, xs):
+            return [f(Tensor(x).realize()).numpy() for x in xs], w.numpy()
+        xs = np.random.default_rng(4).standard_normal((5, 8, 3)).astype(np.float32)
+        got = []
+        for jit in (False, True):
+            with Context(TRAINING=1):
+                w = Tensor(np.ones((3, 2), np.float32))
+                opt = nn.optim.SGD([w], lr=0.05)
+
+                def step(x):
+                    out = []
+                    for _ in range(2):
+                        loss = ((x @ w).tanh() ** 2).sum()
+                        opt.zero_grad()
+                        loss.backward()
+                        out.append(loss.realize())
+                        opt.step()
+                    return out[0].stack(out[1]).realize()
+                got.append(train(TinyJit(step) if jit else step, w, xs))
+        np.testing.assert_allclose(got[1][0], got[0][0], rtol=1e-6)
+        np.testing.assert_allclose(got[1][1], got[0][1], rtol=1e-6)
 
     def test_jit_inside_jit(self):
         @TinyJit

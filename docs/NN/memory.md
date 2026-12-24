@@ -216,6 +216,16 @@ the capture ran, with two exceptions marked `ReplaySkip`:
 
 Retained buffers stay retained until `TJitDrop` or runtime reset.
 
+On the CPU and CUDA the realizes inside one captured call share what they
+compute: the map from graph nodes to the buffers holding their values
+(`MATERIALIZED_LOC_TABLE`, `schedule/materialize.c`), which otherwise lasts
+one realize, stays until the capture ends, so a loss and its gradient run
+one forward.  When a realize has written a buffer, the values computed from
+that buffer leave the map with it.  A loss realized after the optimizer's
+step therefore runs its forward again on the new parameters, as it does
+without a capture; realize it before the step, or together with it
+(`loss.realize(*opt.schedule_step())`), to share the gradient's.
+
 `TJitCaptureSummary` reports `ReplayLiveDispatches` and
 `ReplaySkipped` so benchmark output separates the captured IR size
 from the records actually replayed.  It also reports

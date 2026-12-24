@@ -140,6 +140,7 @@ static u32 boundary_index_for_bufferize(Term buf) {
 typedef struct {
   u64 loc;
   u32 tid;
+  u32 op;    // the opcode of the node at loc
 } MaterializedLocEntry;
 static MaterializedLocEntry MATERIALIZED_LOC_TABLE[MATERIALIZED_LOC_CAP];
 static u32                  MATERIALIZED_LOC_LEN = 0;
@@ -497,8 +498,25 @@ fn u32  materialized_loc_scope_depth(void) { return MATERIALIZE_SCOPE_DEPTH; }
 // materialized_loc_lookup misses on a dead buffer.  tinygrad realizes the step
 // at once (`loss.realize(*opt.schedule_step())`).  A maxpool gradient's tie
 // split (mixin/gradient.py:10-13) needs it: the pooled input, the forward MAX
-// and the backward mask must read one buffer.
+// and the backward mask must read one buffer.  A value computed from a buffer
+// that a realize of the span then writes leaves the cache with that realize, so
+// a loss realized after the optimizer's step reads the new parameters, as it
+// does outside a capture and in tinygrad.
 static u32 MATERIALIZE_JIT_SPAN_DEPTH = 0;
+
+// The buffers written since the last realize boundary of the span, as
+// span_buf_key's keys.
+static UOpMap SPAN_WRITES = {0};
+
+static Term span_buf_key(Backend const *b, u32 buf_id) {
+  return ((Term)(b->id + 1) << 32) | buf_id;
+}
+
+fn void materialized_loc_note_write(Backend const *b, u32 buf_id) {
+  if (MATERIALIZE_JIT_SPAN_DEPTH > 0 && b != NULL && buf_id != 0) {
+    (void)uop_map_put(&SPAN_WRITES, span_buf_key(b, buf_id), 0);
+  }
+}
 
 static int materialized_loc_span_holds(void) {
   // The span holds only on the backends kernel_gc_sweep covers (CPU, CUDA): it
@@ -535,6 +553,71 @@ static inline u32 materialized_loc_hash(u64 loc) {
   return (u32)loc & (MATERIALIZED_LOC_CAP - 1);
 }
 
+// 1 iff the graph under root reads a buffer in SPAN_WRITES.  `memo` holds the
+// answer of every node seen, across calls.
+static int span_reads_written(Term root, UOpMap *memo) {
+  UOpWalk w = {0};
+  Term    t, got = 0;
+  uop_walk_queue(&w, root);
+  while (w.sp > 0) {
+    t = w.stack[w.sp - 1];
+    if (uop_map_get(memo, t, &got)) {
+      w.sp--;
+      continue;
+    }
+    Term hit  = 0;
+    int  wait = 0;
+    for (u32 i = 0, n = uop_src_count(t); i < n; i++) {
+      Term s = term_resolve(uop_src_at(t, i));
+      if (term_tag(s) == TAG_TEN) {
+        TenDesc const *d = &TENS[term_val(s)];
+        hit |= d->backend != NULL && uop_map_get(&SPAN_WRITES, span_buf_key(d->backend, d->buf_id), &got);
+      } else if (term_tag(s) == TAG_UOP) {
+        if (uop_map_get(memo, s, &got)) {
+          hit |= got;
+        } else {
+          wait = 1;
+          uop_walk_queue(&w, s);
+        }
+      }
+    }
+    if (!wait) {
+      (void)uop_map_put(memo, t, hit);
+      w.sp--;
+    }
+  }
+  uop_walk_free(&w);
+  return uop_map_get(memo, root, &got) && got != 0;
+}
+
+static void materialized_loc_forget(u64 loc, u32 tid);
+
+// At a realize boundary of the span: drop the values the writes since the last
+// one made old.
+static void materialized_loc_drop_written(void) {
+  if (SPAN_WRITES.len == 0) {
+    return;
+  }
+  MaterializedLocEntry *old  = (MaterializedLocEntry *)malloc(sizeof *old * (MATERIALIZED_LOC_LEN + 1));
+  UOpMap                memo = {0};
+  u32                   n    = 0;
+  if (old == NULL) {
+    thvm_fatal("materialized_loc_drop_written: out of memory");
+  }
+  for (u32 i = 0; i < MATERIALIZED_LOC_CAP; i++) {
+    MaterializedLocEntry e = MATERIALIZED_LOC_TABLE[i];
+    if (e.loc != MATERIALIZED_LOC_EMPTY && span_reads_written(term_new(0, TAG_UOP, e.op, e.loc), &memo)) {
+      old[n++] = e;
+    }
+  }
+  for (u32 i = 0; i < n; i++) {
+    materialized_loc_forget(old[i].loc, old[i].tid);
+  }
+  free(old);
+  uop_map_free(&memo);
+  uop_map_free(&SPAN_WRITES);
+}
+
 fn void materialized_loc_clear(void) {
   // Undo this realize's heap rewrites before wiping, so the next realize sees
   // the original graph.  This runs inside a JIT span too: the next realize then
@@ -542,7 +625,11 @@ fn void materialized_loc_clear(void) {
   // dead-buffer guard re-validates each cached tid.
   subst_journal_restore();
   // Inside a JIT span keep the map; materialized_loc_jit_span_end wipes it.
-  if (materialized_loc_span_holds()) return;
+  if (materialized_loc_span_holds()) {
+    materialized_loc_drop_written();
+    return;
+  }
+  uop_map_free(&SPAN_WRITES);
   for (u32 i = 0; i < MATERIALIZED_LOC_CAP; i++) {
     MATERIALIZED_LOC_TABLE[i].loc = MATERIALIZED_LOC_EMPTY;
     MATERIALIZED_LOC_TABLE[i].tid = 0;
@@ -604,8 +691,9 @@ fn u32 materialized_loc_lookup(u64 loc) {
   return 0;
 }
 
-fn void materialized_loc_insert(u64 loc, u32 tid) {
-  if (loc == 0 || tid == 0) return;
+static void materialized_loc_insert(MaterializedLocEntry e) {
+  u64 loc = e.loc;
+  if (loc == 0 || e.tid == 0) return;
   // Past half full stop inserting, or lookups degrade to long miss probes.  A
   // missing entry only costs a re-emit.
   if (MATERIALIZED_LOC_LEN * 2 > MATERIALIZED_LOC_CAP) return;
@@ -613,14 +701,13 @@ fn void materialized_loc_insert(u64 loc, u32 tid) {
   for (u32 probe = 0; probe < MATERIALIZED_LOC_CAP; probe++) {
     u32 i = (h + probe) & (MATERIALIZED_LOC_CAP - 1);
     if (MATERIALIZED_LOC_TABLE[i].loc == MATERIALIZED_LOC_EMPTY) {
-      MATERIALIZED_LOC_TABLE[i].loc = loc;
-      MATERIALIZED_LOC_TABLE[i].tid = tid;
+      MATERIALIZED_LOC_TABLE[i] = e;
       MATERIALIZED_LOC_LEN++;
       return;
     }
     if (MATERIALIZED_LOC_TABLE[i].loc == loc) {
       // A re-emit in the same pass replaced the kernel: keep the newer tid.
-      MATERIALIZED_LOC_TABLE[i].tid = tid;
+      MATERIALIZED_LOC_TABLE[i] = e;
       return;
     }
   }
@@ -703,7 +790,7 @@ static void materialized_loc_purge_from(u32 tens0) {
   }
   MATERIALIZED_LOC_LEN = 0;
   for (u32 i = 0; i < n_kept; i++) {
-    materialized_loc_insert(kept[i].loc, kept[i].tid);
+    materialized_loc_insert(kept[i]);
   }
   free(kept);
 }
@@ -732,8 +819,8 @@ fn void materialized_loc_gc_after(void) {
     }
     u64 nl = gc_forward_loc(MATERIALIZED_LOC_TABLE[i].loc);
     if (keep != NULL && nl != ~0ull && n < MATERIALIZED_LOC_LEN) {
+      keep[n]     = MATERIALIZED_LOC_TABLE[i];
       keep[n].loc = nl;
-      keep[n].tid = MATERIALIZED_LOC_TABLE[i].tid;
       n++;
     }
     MATERIALIZED_LOC_TABLE[i].loc = MATERIALIZED_LOC_EMPTY;
@@ -741,7 +828,7 @@ fn void materialized_loc_gc_after(void) {
   }
   MATERIALIZED_LOC_LEN = 0;
   for (u32 i = 0; i < n; i++) {
-    materialized_loc_insert(keep[i].loc, keep[i].tid);
+    materialized_loc_insert(keep[i]);
   }
   free(keep);
   for (u32 i = 0; i < XPASS_SHARED_TID_LEN; i++) {
@@ -3041,7 +3128,7 @@ static Term emit_kernel_for_boundary(u32 bi) {
   }
 
   // Cache loc -> tid for later sub-passes (MATERIALIZED_LOC_TABLE).
-  materialized_loc_insert(boundary_loc, out_tid);
+  materialized_loc_insert((MaterializedLocEntry){boundary_loc, out_tid, op});
 
   return kernel_term;
 }
