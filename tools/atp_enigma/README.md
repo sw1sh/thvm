@@ -54,7 +54,6 @@ Three complementary sources feed the training corpus:
 | `rss_probe.wls` | peak-RSS probe of the minibatched big-model train (issue #8) |
 | `eval_heldout.wls` | held-out scoring of a trained scorer |
 | `edge_typed_eval.wls` | edge-typed GNN variant evaluation |
-| `train_tier1_logistic.py` | train the Tier-1 LINEAR CP scorer (numpy) from the C-exported feature TSVs; emits the run-time weights blob |
 
 `period 1e9` in the measure scripts effectively disables reranking (baseline).
 
@@ -71,7 +70,7 @@ wired as an opt-in selection lane, default OFF (byte-identical unset):
   inv_std[14], then LINEAR w[14],b or MLP W1/b1/w2/b2).  Unset keeps the
   baked-in `ATP_LEARNED_W` defaults.
 
-End-to-end training loop:
+Export and deployment (the paclet's `TAtpTrainScorer` trains such a model):
 
 ```
 # 1. Export labelled feature TSVs from proving runs (one per corpus).
@@ -79,14 +78,11 @@ for p in casc29/UEQ/*.p; do
   THVM_ATP_ENIGMA_EXPORT=train_c29.tsv \
     bin/FindProof "$p" --preset=waldmeister-lazy --wall=6
 done
-# 2. Train the LINEAR scorer (casc29+casc30 train, cascJ12 held out).
-python3 tools/atp_enigma/train_tier1_logistic.py \
-    train_c29.tsv,train_c30.tsv held_j12.tsv enigma_tier1_casc.weights 1 0.001
-# 3. Deploy.
+# 2. Deploy a trained blob.
 bin/FindProof problem.p --enigma --enigma-weights=enigma_tier1_casc.weights
 ```
 
-`enigma_tier1_casc.weights` is the model trained this way (casc29+casc30,
+`enigma_tier1_casc.weights` is a model trained on such exports (casc29+casc30,
 held-out cascJ12 AUC ~0.92), committed as a reference artifact.
 
 VERDICT (negative): the LINEAR Tier-1 scorer ranks proof-relevant CPs
@@ -117,7 +113,7 @@ it is loaded at run time from a `.safetensors` file and drives the
 critical-pair queue via a periodic re-rank hook. See
 [docs/ATP/ml_guidance.md](../../docs/ATP/ml_guidance.md) section 6.
 
-Pipeline (CPU-only; no WL, no GPU):
+Pipeline:
 
 ```
 # 1. Export labelled CP GRAPHS from proving runs (one JSONL line per
@@ -128,18 +124,9 @@ TPTP=~/.cache/thvm/casc bash tools/atp_enigma/gen_tier2_data.sh
 THVM_ATP_ENIGMA_GRAPH_EXPORT=train.jsonl \
   bin/FindProof problem.p --preset=waldmeister-lazy --wall=6
 
-# 2. Train the GCN (numpy, CPU).  casc29+casc30 train, cascJ12 held out.
-python3 tools/atp_enigma/train_tier2_gnn.py train \
-  ~/.cache/thvm/enigma_tier2/train_c29.jsonl,~/.cache/thvm/enigma_tier2/train_c30.jsonl \
-  ~/.cache/thvm/enigma_tier2/held_j12.jsonl \
-  gcn_round0.safetensors                       # [H R steps lr neg_cap seed]
+# 2. Train it with the paclet's TAtpTrainGnn (verify_fix.wls).
 
-# 3. Parity: the Python forward must match the C engine forward bit-close.
-make -f tools/casc/Makefile bin/gnn_score_dump
-python3 tools/atp_enigma/train_tier2_gnn.py parity \
-  train.jsonl bin/gnn_score_dump 64            # asserts max|diff| < 1e-3
-
-# 4. Deploy: load the trained GCN + arm the re-rank hook (coop with the
+# 3. Deploy: load the trained GCN + arm the re-rank hook (coop with the
 #    Waldmeister primary heap every 2nd pick).
 THVM_ATP_GNN_ASSET=gcn_round0.safetensors \
   THVM_ATP_GNN_RERANK_PERIOD=200 THVM_ATP_GNN_COOP_RATIO=2 \
@@ -148,9 +135,7 @@ THVM_ATP_GNN_ASSET=gcn_round0.safetensors \
 
 The GCN forward is R rounds of `relu(A.h.W1 + h.Ws + b)` (row-normalised
 adjacency with self-loops), masked-mean pool, two-class readout; the score
-is `logit_pos - logit_neg`. `train_tier2_gnn.py`'s numpy forward is
-op-for-op identical to the C forward (`parity` pins it to ~1e-9), so a
-model trained here scores identically in the engine.
+is `logit_pos - logit_neg`.
 
 Knobs: `THVM_ATP_GNN_ASSET=<path>` loads a GCN, `THVM_ATP_GNN_RERANK_PERIOD`
 sets the re-rank cadence (selections between re-ranks; 0 = off, the
@@ -301,53 +286,6 @@ topk cap), or a value/lookahead model rather than a pointwise CP ranker.
 `gcn_tier2_casc_round2.safetensors` / `round3` are committed as the DAgger
 artifacts; the lane stays opt-in and is NOT added to `SCHEDULE[]`.
 
-## Selection-time top-K re-ranker (neural selection phase 0d)
-
-At every weight pick the engine's K best queued CPs are scored by a small
-listwise head (rank, queue size, priority, the 14 push features, age) and
-the argmax is selected. Offline it beats the engine's pick on held-out
-problems; online it solves the same set as the twee lane (see
-[docs/ATP/atp_neural_selection.md](../../docs/ATP/atp_neural_selection.md)),
-so it stays opt-in and out of `SCHEDULE[]`. Pod-only pipeline over a
-history-export harvest (`np0_harvest.sh` with `THVM_ATP_HISTORY_CPFEAT=1`):
-
-```
-topk_net.py prep    harvest/npz pool.tsv prep precheck.txt 8   # queues, top K, inputs
-topk_net.py sanity  prep pool.tsv
-topk_net.py train   prep pool.tsv runs/R32h32 R32h32
-topk_net.py valgate runs/R32h32 prep pool.tsv validation/R32h32_val
-topk_net.py export  runs/R32h32 models/topk_rerank_R32h32.safetensors
-# engine: FindProof <twee lane flags> --rerank-topk=32 \
-#   --rerank-model=tools/atp_enigma/models/topk_rerank_R32h32.safetensors
-# THVM_ATP_RERANK_DUMP=<tsv> dumps the engine's candidates, inputs and scores:
-topk_net.py parity     runs/R32h32 models/topk_rerank_R32h32.safetensors dump.tsv out.txt
-topk_net.py featparity export.npz dump.tsv out.txt   # same run, history export at rate 1
-```
-
-Phase 0e (DAgger): the same harvest with the R32h32 head ARMED gives the
-states the re-ranker walks itself; one head is trained on both trajectories
-to convergence. `models/topk_rerank_D32h64_dagger1.safetensors` (K 32,
-hidden 64) was made by exactly these commands (the harvest on 8 vCPUs):
-
-```
-THVM_ATP_HISTORY_CPFEAT=1 CLOCK=cpu \
-FLAGS="<twee lane flags> --rerank-topk=32 --rerank-model=models/topk_rerank_R32h32.safetensors" \
-  np0_harvest.sh bin/FindProof <TPTP> pool.tsv twee-rerank rr_harvest 60 8 1 3500 100000 400000
-topk_net.py prep  harvest/npz pool.tsv prep_eng precheck_eng.txt 8 engine   # the phase-0c harvest
-topk_net.py prep  rr_harvest/npz pool.tsv prep_rr precheck_rr.txt 8 \
-  rerank:32:models/topk_rerank_R32h32.safetensors                            # + replay of the head
-topk_net.py rrcheck prep_rr rr_harvest/err rrcheck.txt                     # vs the engine's counters
-topk_net.py train2  d_runs/D32h64 D32h64 pool.tsv prep_eng prep_rr         # early stopping, patience 20
-topk_net.py valgate d_runs/D32h64 prep_rr  pool.tsv d_val/D32h64_rr        # re-ranker-visited states
-topk_net.py valgate d_runs/D32h64 prep_eng pool.tsv d_val/D32h64_eng       # engine-visited states
-topk_net.py export  d_runs/D32h64 models/topk_rerank_D32h64_dagger1.safetensors
-```
-
-It beats R32h32 on both state distributions (held-out top-1 proof-CP hit
-0.36 against R32h32's 0.24 on re-ranker-visited states) and shortens proofs
-further online, yet solves twee's set at 60 s and one more problem of the 37
-twee misses at 300 s; it stays opt-in as well.
-
 ## Lane matrix (docs/ATP/enigma_portfolio.md section 5)
 
 `matrix_tables.py` turns the harvested lane matrix
@@ -438,68 +376,6 @@ end or ASan report.  `ftdeep_pod.sh <main_tree> <branch_tree>
 test_atp with their peak RSS, the OA / DN pins on both builds, and
 paired main / branch lane runs (twee, wm, otter-lpo, tgt-sel) with
 instruction counts and CPU time.
-
-## ENIGMA selection layer: compiled-in heads (`weights_to_c.py`)
-
-The guided twins' layer (`src/atp/guide.c`, [docs/ATP/guide.md](../../docs/ATP/guide.md))
-reads its heads from `src/atp/guide_models.c`, which `weights_to_c.py`
-generates from safetensors heads (metadata `Layout`, `Phi`, `Lanes`,
-optional `LaneNames`, `Families`; a `topk_net.py export` file is a
-`topk18` head). Pod-only:
-
-```
-weights_to_c.py build example=ex.safetensors \
-  d32h64=models/topk_rerank_D32h64_dagger1.safetensors -o src/atp/guide_models.c
-# engine: FindProof <base lane flags> --guide=<family> [--guide-model=d32h64] [--guide-zero]
-# THVM_ATP_GUIDE_DUMP=<tsv> dumps every scored candidate's inputs and scores:
-weights_to_c.py parity models/topk_rerank_D32h64_dagger1.safetensors dump.tsv out.txt
-# the same run with THVM_ATP_HISTORY_EXPORT (RATE=1, CPFEAT=1), through np0_extract.py:
-weights_to_c.py featparity run.npz dump.tsv out.txt
-# a head's LaneNames against the binary's lanes:
-FindProof --list-lanes > listed.txt; weights_to_c.py lanes head.safetensors listed.txt
-# gates G2.2 / G2.4 / featparity over a spec of "family lane problem..." lines:
-HEAD=head.safetensors MODEL=id FEATPARITY=1 tests/atp/atp_guide_gates.sh bin/FindProof spec.txt
-```
-
-`weights_to_c.py example ex.safetensors` and `weights_to_c.py harvest
-hv.safetensors` write the two shipped heads (`example`, the default, and
-`harvest`, the loop-0 harvest head: every phi(p) column, zero correction,
-top-64); `build example=ex.safetensors harvest=hv.safetensors`
-reproduces `src/atp/guide_models.c` byte for byte.  A head that reads
-phi(p) gets FindProof's `--problem-features` row in each lane process
-(`tests/atp/atp_guide_phi.sh` checks the dumped columns against it); a
-problem without the row runs without the layer.
-
-## Guided harvest, label join and the M3 trainer
-
-The loop of plan section 3.2 (docs/ATP/guide.md, "Training"), pod-only:
-
-```
-# 1. the jobs: every TRAIN / TRAIN-X pair the families' lanes searched at 60 s
-guide_jobs.py matrix.tsv problems.tsv dev_t.tsv xmatrix.tsv xproblems.tsv \
-  tgt-sel,encompass,twee-deep,unfold-tgt-awr jobs/ 1000 2
-# 2. the harvest: zero twins of the harvest head with the sampled dump, one
-#    out directory per slot
-bash guide_harvest.sh jobs/slot_1.tsv out_1/ bin/FindProof root/ gated.txt np0_extract.py
-# 3. labels: proof keys of every label-harvest and harvest run, then groups
-label_join.py keys keys.tsv labels/index.tsv labels/npz labels_x/index.tsv labels_x/npz \
-  out_1/index.tsv out_1/npz out_2/index.tsv out_2/npz
-label_join.py join groups/ keys.tsv out_1/ out_2/   # groups_<lane>.npz, stats.tsv, summary.txt
-# 4. the head (py/thvm): 5 OOF folds + the full model, early stopping on VAL
-DEV=cpu guide_net.py train groups/ train/ --list-lanes lanes.txt --k 64 --hidden 64
-#    or one process per model on the same out directory, then the merge
-DEV=cpu guide_net.py train groups/ train/ --list-lanes lanes.txt --hidden 64 --models full
-DEV=cpu guide_net.py train groups/ train/ --list-lanes lanes.txt --hidden 64 --models 0
-guide_net.py readout train/                    # readouts, not gates
-guide_net.py choose train_h32/ train_h64/ train_h128/   # amendment A30's width rule
-# 5. compile it in
-weights_to_c.py build example=ex.safetensors harvest=hv.safetensors loop1=train/head.safetensors \
-  -o src/atp/guide_models.c
-label_join.py selftest; guide_net.py selftest  # synthetic files
-```
-
-The dump sampler (`THVM_ATP_GUIDE_DUMP_EVERY`, `_MAX`, `_ROWS`) and the
-dump's footer are described in docs/ATP/guide.md ("The dump").
 
 ## History export, version 2
 

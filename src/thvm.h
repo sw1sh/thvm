@@ -6041,12 +6041,6 @@ typedef struct {
   // This is "GNN as a coop queue with the WM preset": set gnn_coop=1 and
   // w2_modulo=ratio.  When 0, the re-rank overwrites cp_pri (GT-mode).
   u8   gnn_coop;                  // GNN re-rank targets cp_pri2 (coop) not cp_pri
-  // Selection-time top-K re-ranker state (src/atp/topk.c, an AtpTopk):
-  // NULL unless THVM_ATP_RERANK_TOPK / THVM_ATP_RERANK_MODEL arm it.
-  void *topk;
-  // ENIGMA selection layer state (src/atp/guide.c, an AtpGuide): NULL
-  // unless THVM_ATP_GUIDE or thvm_atp_guide_arm arms it.
-  void *guide;
 
   // Indexed unorientable-rewrite pass.  When set, the default tree mixed
   // normalizer replaces its O(n_rules) linear KBO-gated unorientable step
@@ -7478,12 +7472,6 @@ fn void      thvm_atp_history_symbol(AtpState *s, u32 label, u32 arity,
 fn void      thvm_atp_history_finish(AtpState *s, u32 status);
 fn void      thvm_atp_history_search_end(AtpState *s);
 
-// Selection-time top-K re-ranker (src/atp/topk.c): load its head from a
-// safetensors file (tools/atp_enigma/topk_net.py export).  Returns 1 on
-// success.  The engine arms itself from THVM_ATP_RERANK_TOPK and
-// THVM_ATP_RERANK_MODEL; this entry is for hosts and tests.
-fn int       thvm_atp_topk_load(const char *path);
-
 // Problem features phi(p) (docs/ATP/enigma_portfolio.md, section 3.1),
 // the per-problem input of the selection layer.  tp_problem_features
 // (tools/atp_cli/problem_features.c) fills it and FindProof
@@ -7555,41 +7543,6 @@ enum {
   ATP_PHI_N
 };
 typedef struct { float v[ATP_PHI_N]; } AtpPhi;
-
-// ENIGMA selection layer (src/atp/guide.c).  The problem features
-// phi(p) it reads (docs/ATP/enigma_portfolio.md 3.1), one row per
-// problem: set them in the process that runs the engine before its first
-// weight pick (the layer folds them in then, and again whenever they are
-// set anew); a head reading more than `n`, or a non-finite value, takes
-// its training mean there.
-#define ATP_GUIDE_PHI_MAX 64u
-typedef struct {
-  u32   n;
-  float v[ATP_GUIDE_PHI_MAX];
-} AtpGuidePhi;
-fn void      thvm_atp_guide_set_phi(const AtpGuidePhi *phi);
-// FindProof's phi(p) seam: how many phi(p) columns the head the
-// environment arms reads (0: the environment arms no layer, or its head
-// reads none).  A process that cannot give that head phi(p) calls
-// thvm_atp_guide_env_off, which keeps the layer unarmed there and prints
-// one "guide: <why>; selection layer off" line.
-fn u32       thvm_atp_guide_env_phi_cols(void);
-fn void      thvm_atp_guide_env_off(const char *why);
-// Arm s with the compiled-in head `model_id` (NULL: the default) and the
-// integration its family table gives `family`; zero = 1 forces a zero
-// correction; `lane` names the lane the engine runs, for the head's lane
-// one-hot (NULL or not in the head's lane table: the family entry's
-// index).  Call before the first push.  Returns 1 on success; 0 also
-// when the top-K re-ranker is armed (it would take every weight pick).
-// thvm_atp_init arms from THVM_ATP_GUIDE / _MODEL / _ZERO, the lane from
-// THVM_ATP_GUIDE_LANE or FINDPROOF_SLICE.
-fn int       thvm_atp_guide_arm(AtpState *s, const char *family,
-                                const char *model_id, u8 zero,
-                                const char *lane);
-// The layer's per-pick cost counters as one "% guide:" line, with the
-// layer's time as a fraction of the time since arming (frac_wall);
-// nothing when s is unarmed.
-fn void      thvm_atp_guide_print_stats(const AtpState *s, FILE *f);
 
 // Enable/disable recording of processed-CP feature rows.  OFF (0) by
 // default: select_cp records nothing and the engine is byte-identical.

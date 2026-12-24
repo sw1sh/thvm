@@ -183,8 +183,6 @@
 #define ATP_HX_PICK_GOAL   3u   // goal-interleave pick
 #define ATP_HX_PICK_RANDOM 4u   // random pick
 #define ATP_HX_PICK_KDH    5u   // KD-heap / WM itl age dimension
-#define ATP_HX_PICK_TOPK   6u   // top-K re-ranker's pick in the weight dimension
-#define ATP_HX_PICK_GUIDE  7u   // guided twin's pick in the weight dimension (src/atp/guide.c)
 
 // Rule content events ('Q' kind).
 #define ATP_HX_RULE_BORN    1u   // a selected CP oriented into R/E

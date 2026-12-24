@@ -372,8 +372,8 @@ picks keeping completeness.
 
 The current learned-selection program (lane-conditioned heads, the
 selection-budget metric and its pre-registered gates) is
-[enigma_portfolio.md](enigma_portfolio.md); its runtime layer is
-[guide.md](guide.md).
+[enigma_portfolio.md](enigma_portfolio.md); the net the prover ships is in
+[clause_net.md](clause_net.md).
 
 ## References
 

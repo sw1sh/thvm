@@ -1497,20 +1497,10 @@ int (*thvm_atp_abort_hook)(void) = NULL;
 // macOS / freebsd and good enough for a >=1 second deadline budget.
 // Every deadline and wall-limit test reads this clock: the competition
 // kills on wall.
-#ifdef THVM_ATP_TEST_CLOCK
-// Test builds set the wall and CPU clocks by hand (tests/atp/test_atp_guide.c
-// drives --lrs to a deterministic prune with it).
-static u64 g_atp_test_clock_us = 1u;
-#endif
-
 static u64 atp_now_us(void) {
-#ifdef THVM_ATP_TEST_CLOCK
-  return g_atp_test_clock_us;
-#else
   struct timespec ts;
   if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
   return (u64)ts.tv_sec * 1000000ull + (u64)(ts.tv_nsec / 1000);
-#endif
 }
 
 // Thread CPU microseconds (CLOCK_THREAD_CPUTIME_ID, falling back to
@@ -1519,7 +1509,6 @@ static u64 atp_now_us(void) {
 // calling thread's clock prevents background threads (such as WolframKernel
 // or BLAS pools) from inflating the prover's own CPU budget.
 static u64 atp_cpu_now_us(void) {
-#if !defined(THVM_ATP_TEST_CLOCK)
   struct timespec ts;
 #if defined(CLOCK_THREAD_CPUTIME_ID)
   if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
@@ -1530,7 +1519,6 @@ static u64 atp_cpu_now_us(void) {
   if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0) {
     return (u64)ts.tv_sec * 1000000ull + (u64)(ts.tv_nsec / 1000);
   }
-#endif
 #endif
   return atp_now_us();
 }
@@ -2134,18 +2122,9 @@ static AtpStatus thvm_atp_step_impl(AtpState *s) {
     s->wm_intake_done = 1u;
     atp_wm_intake_canonicalize(s);
     atp_hx_restamp_queue(s);
-    atp_topk_on_intake(s);
-    if (s->guide != NULL) {
-      atp_guide_on_intake(s);
-    }
   }
 
   AtpStatus goal = thvm_atp_goal_check(s);
-  // The goal check may move the goal's normal form: the selection layer
-  // scores later pushes against the new one.
-  if (s->guide != NULL) {
-    atp_guide_on_goal(s);
-  }
   if (goal != ATP_RUNNING) return goal;
 
   if (s->step >= s->step_cap) return ATP_TIMEOUT;
@@ -2237,8 +2216,6 @@ static AtpStatus thvm_atp_step_impl(AtpState *s) {
       long long rss = thvm_atp_live_rss_bytes();
       // Proof-only trace bytes are not the search's (atp_trace_node).
       if (rss > 0) rss -= (long long)s->trace_x_bytes;
-      // Nor are the selection layer's own allocations (src/atp/guide.c).
-      if (rss > 0 && s->guide != NULL) rss -= atp_guide_bytes(s);
       if (rss > 0 && s->rss_guard_baseline == 0) {
         s->rss_guard_baseline = rss;   // first successful poll: baseline
       } else if (rss > 0 && rss - s->rss_guard_baseline > rss_cap_bytes) {
@@ -3218,9 +3195,6 @@ static AtpStatus thvm_atp_step_impl(AtpState *s) {
   g_ft_region = 4u;
   goal = thvm_atp_goal_check(s);
   g_ft_region = 0u;
-  if (s->guide != NULL) {
-    atp_guide_on_goal(s);
-  }
   if (g_atp_phase_enabled) g_atp_phase_us_goal_check += atp_now_us() - _ph_gc_t0;
   if (goal != ATP_RUNNING) return goal;
 

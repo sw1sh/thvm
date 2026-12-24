@@ -249,8 +249,6 @@ analysis.
   recorded cases are [data/fep_w15_records.wl](data/fep_w15_records.wl).
 * [vampire_port.md](vampire_port.md): Vampire and Prover9 options against
   their thvm equivalents.
-* [guide.md](guide.md): the ENIGMA selection layer (`--guide`,
-  `src/atp/guide.c`): integrations, inputs, compiled-in heads.
 * [enigma_portfolio.md](enigma_portfolio.md): the pre-registered plan for
   learned selection against the CASC portfolio, with its frozen DEV-S
   list [enigma_devs.tsv](enigma_devs.tsv). Changes to it are dated
@@ -280,7 +278,7 @@ build order.
 | flatterms | `ft.h`, `ft.c`, `ft_alloc.c`, `ft_match.c`, `ft_unify.c`, `ft_order.c`, `ft_norm.c`, `ft_splice.c`, `ft_ri.c`, `ft_cp.c`, `ft_cpq.c`, `ft_ac_eq.c`, `ft_ac_match.c` |
 | Waldmeister fidelity | `wm_order.c` (CP emission order), `wm_intake.c` (axiom intake), `wm_drain.c` (interreduction order) |
 | AC, precedence, Otter-loop passive demodulation | `ac.c`, `precedence.c`, `otter.c` |
-| learned selection | `enigma_data.c`, `gnn.c`, `rerank.c`, `topk.c`, `guide.c`, `guide_models.c` (generated), `history.c` |
+| learned selection | `enigma_data.c`, `gnn.c`, `rerank.c`, `history.c` |
 | diagnostics, IC primitives | `diag.c`, `prim.c` |
 
 Outside `src/atp/`: the term-side orderings (`src/kbo/`, `src/lpo/`,

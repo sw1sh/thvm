@@ -19,11 +19,10 @@
 # pool.tsv: name, relpath, status, spc, split (np0_pool.py).
 # Environment: CLOCK (default instr; cpu for the historical CPU-clock
 # harvests); FLAGS="<flags>" runs an opt-in lane that is not in the
-# schedule (e.g. the top-K re-ranker) as FINDPROOF_SLICE=<lane> <flags>
+# schedule as FINDPROOF_SLICE=<lane> <flags>
 # instead of --lane=<lane>.
 # Writes <outdir>/harvest.tsv (name, split, SZS, seconds, raw bytes,
-# extract summary), err/<name>.topk (the re-ranker's counter lines when
-# the flags arm it) and <outdir>/harvest.done at the end.
+# extract summary) and <outdir>/harvest.done at the end.
 set -u
 BIN=$1; ROOT=$2; POOL=$3; LANE=$4; OUT=$5
 WALL=${6:-60}; PAR=${7:-16}; RATE=${8:-1}; RSS=${9:-3500}
@@ -60,7 +59,6 @@ run_one() {
   fi
   t1=$(date +%s.%N)
   tail -40 "$OUT/err/$nm.full" > "$OUT/err/$nm.err"
-  grep -h 'topk-rerank:' "$OUT/err/$nm.full" > "$OUT/err/$nm.topk"
   rm -f "$OUT/err/$nm.full"
   st=$(grep -m1 -o 'SZS status [A-Za-z]*' "$OUT/out/$nm.out" | awk '{print $3}')
   [ -z "$st" ] && st=NoOutput

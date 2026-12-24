@@ -8,8 +8,8 @@ them, and the reference results thvm is compared against.
 * **`wm_pr/`** -- Waldmeister `.pr` files, one per `<Theory>__<Theorem>`
   of the `AxiomaticTheory` notable theorems (and `__c<k>` for one conjunct
   of a multi-conjunct theorem). Read by the C tests
-  (`tests/atp/test_atp_session_reuse.c`, `tests/atp/atp_lane_cli.sh`,
-  `tests/atp/atp_guide_gates.sh`) and the Makefile's pin targets.
+  (`tests/atp/test_atp_session_reuse.c`, `tests/atp/atp_lane_cli.sh`)
+  and the Makefile's pin targets.
 * **`vampire_tptp/`**, **`vampire_raw/`** (gitignored, regenerable) --
   TPTP CNF files for the same problems and Vampire's raw output. Rebuild
   both with `run_vampire_baseline.sh`.

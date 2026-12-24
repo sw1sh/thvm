@@ -219,6 +219,9 @@ per-candidate cost was its named bottleneck.
 
 ## Phase 0d result (2026-09-29): the selection-time re-ranker beats the engine offline, ties it online
 
+The re-ranker of phases 0d and 0e (`src/atp/topk.c`, `topk_net.py`, its models) is no longer in
+the repository; THVMLink 0.2.12 is the last release with it.
+
 Pre-registered before any code or number
 (`~/.cache/thvm/casc/J13/neural_p2/gate_spec_0d.txt`). The deployable form
 of 0b: at every weight (non-FIFO) selection, take the engine's top K by its

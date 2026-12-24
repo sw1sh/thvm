@@ -164,14 +164,8 @@ fn char const *aot_host_defines(void) {
 #ifdef THVM_ATP_AC
     "-DTHVM_ATP_AC "
 #endif
-#ifdef THVM_ATP_GUIDE_CHECK
-    "-DTHVM_ATP_GUIDE_CHECK "
-#endif
 #ifdef THVM_ATP_LPO_ORIENT_CACHE
     "-DTHVM_ATP_LPO_ORIENT_CACHE "
-#endif
-#ifdef THVM_ATP_TEST_CLOCK
-    "-DTHVM_ATP_TEST_CLOCK "
 #endif
     "";
 }

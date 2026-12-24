@@ -109,10 +109,6 @@ static u8 atp_gc_collect_pending(AtpState *s, CriticalPair *pending, u32 count) 
 #endif
   // Critical-goal queue: two Terms per stored CG.
   n_roots += cgq_gc_count(s->cgq);
-  // Top-K re-ranker: the goal normal forms it scores CPs against.
-  n_roots += atp_topk_gc_count(s);
-  // Selection layer: likewise.
-  n_roots += atp_guide_gc_count(s);
   Term *roots = (Term *)malloc((size_t)n_roots * sizeof(Term));
   if (roots == NULL) return 0;
 
@@ -195,10 +191,6 @@ static u8 atp_gc_collect_pending(AtpState *s, CriticalPair *pending, u32 count) 
 #endif
   u32 cgq_node_root = w;
   cgq_gc_gather(s->cgq, roots, &w);
-  u32 topk_root = w;
-  atp_topk_gc_gather(s, roots, &w);
-  u32 guide_root = w;
-  atp_guide_gc_gather(s, roots, &w);
 
   if (HEAP_NEXT > s->alloc_mark) s->alloc_acc += HEAP_NEXT - s->alloc_mark;
   gc_collect(roots, w);
@@ -293,8 +285,6 @@ static u8 atp_gc_collect_pending(AtpState *s, CriticalPair *pending, u32 count) 
   gn_gc_writeback(s->gnarrow, roots, gn_node_root);
 #endif
   cgq_gc_writeback(s->cgq, roots, cgq_node_root);
-  atp_topk_gc_writeback(s, roots, topk_root);
-  atp_guide_gc_writeback(s, roots, guide_root);
 
   free(roots);
 
@@ -3184,12 +3174,7 @@ static u8 atp_set_goals_impl(AtpState *s, const Term *lhs, const Term *rhs,
 
 fn u8 thvm_atp_set_goals(AtpState *s, const Term *lhs, const Term *rhs,
                          u32 n) {
-  u8 ok = atp_set_goals_impl(s, lhs, rhs, n);
-  // The selection layer scores later pushes against the new goal.
-  if (s != NULL && s->guide != NULL) {
-    atp_guide_on_goal(s);
-  }
-  return ok;
+  return atp_set_goals_impl(s, lhs, rhs, n);
 }
 
 // 8.4d: attach a WaldSpec for sort-check gating.
