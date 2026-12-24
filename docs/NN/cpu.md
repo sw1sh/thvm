@@ -187,6 +187,13 @@ renderer.
   pieces (`rmu_row_split_quotient`), in each of which the quotient is
   fixed and the remainder counts up. Where a condition makes a SUM add
   0, the row skips those elements.
+  With BLAS that gradient is a matmul and a sum of its overlapping
+  windows, which reads the matmul's result a fixed distance apart. It
+  runs in the same pieces: no element divides or tests its index. The
+  loops that move the pieces' bounds unroll whole, up to 64 copies of
+  the row, which makes the bounds constants: 111 ms before, 22 now for
+  the first gradient of beautiful_mnist at batch size 128, whose step
+  went from 278 ms to 191.
   A select on data reads its loads first. For a ReLU's gradient,
   `0 < x ? g[i] : 0`, clang keeps the load of `g[i]` behind a jump, as
   it cannot know that the load may run when not taken, so each element

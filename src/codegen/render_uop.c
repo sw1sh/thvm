@@ -4333,6 +4333,7 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
 #define RMU_ROW_BLOCK 4u       // the most steps of a longer one that unroll in a row
 #define RMU_ROW_NEST 32u       // the fewest steps of an inner reduce; with fewer its array does not pay
 #define RMU_ROW_CUTS 16u
+#define RMU_ROW_COPIES 64u     // the most copies of a row's loop for constant cuts
 typedef struct {
   Term range;                  // the row's RANGE
   Term red;                    // the value's one REDUCE
@@ -4429,9 +4430,10 @@ static Term rmu_row_split_quotient(RmuRow *row, Term src, u32 aid) {
   return uop_substitute(src, from, to, n_from);
 }
 
-// 1 if clang can compute `t` as vectors along axis `aid`: it reads consecutive
-// elements there, or one, and no index condition of it changes along the axis.
-static int rmu_row_vectorizes(Term t, u32 aid) {
+// 1 if `t` can run along axis `aid` as a plain loop: no index condition of it
+// changes there, and it reads one element or consecutive ones, which clang
+// vectorizes, or with `strided` ones any fixed distance apart.
+static int rmu_row_runs(Term t, u32 aid, int strided) {
   UOpWalk w  = {0};
   int     ok = !rmu_term_has_call(t, 0), reads = 0;
   uop_walk_push(&w, t);
@@ -4439,8 +4441,8 @@ static int rmu_row_vectorizes(Term t, u32 aid) {
     u64 loc = term_val(t);
     if (term_ext(t) == UOP_INDEX_E) {
       i64 s;
-      ok = rmu_axis_affine_coeff(heap_read(loc + 1), aid, &s) && (s == 0 || s == 1);
-      reads |= ok && s == 1;
+      ok = rmu_axis_affine_coeff(heap_read(loc + 1), aid, &s) && (strided || s == 0 || s == 1);
+      reads |= ok && s != 0;
       continue;
     }
     ok = term_ext(t) != UOP_IWHERE || !rmu_index_is_pure(heap_read(loc + 0))
@@ -4581,7 +4583,9 @@ static int rmu_find_row(Term store, RmuRow *row) {
       || uop_range_extent(row->range) > RMU_ROW_MAX || !rmu_row_cut(row, fresh_aid)) {
     return 0;
   }
-  return rmu_row_vectorizes(row->inside, uop_range_axis_id(row->range));
+  // In pieces the row pays even where it reads across the buffer: no element
+  // then divides or tests its index.
+  return rmu_row_runs(row->inside, uop_range_axis_id(row->range), row->piece != 0 && row->inner == 0);
 }
 
 // hand_opts asks before a target is set, and an index's type depends on it.
@@ -4617,6 +4621,34 @@ static void rmu_emit_taps_open(RmuTaps taps, FILE *fp, u32 depth) {
   fprintf(fp, "for (uint _t = 0; _t < %u; _t++) {\n", taps.block);
   rmu_indent(fp, depth + 1);
   fprintf(fp, "uint a%u = _b%u + _t;\n", aid, aid);
+}
+
+static int rmu_row_cut_by(RmuRow const *row, u32 aid) {
+  for (u32 i = 0; i < row->n_cuts; i++) {
+    if (rmu_term_uses_axis(row->bound[i], aid)) return 1;
+  }
+  return 0;
+}
+
+// 1 if the loops that move the cuts of a row in pieces unroll whole, which makes
+// every _lo and _hi a constant.
+static int rmu_row_unrolls(RmuRow const *row) {
+  if (row->piece == 0 || row->inner != 0) return 0;
+  u64 copies = uop_range_extent(row->piece);
+  for (u32 i = 0; i < uop_reduce_n_axes(row->red); i++) {
+    u32 ext = uop_range_extent(uop_reduce_range(row->red, i));
+    if (!rmu_row_cut_by(row, uop_reduce_axis(row->red, i))) continue;
+    if (kvar_extent_is_var(ext) || (copies *= ext) > RMU_ROW_COPIES) return 0;
+  }
+  return copies <= RMU_ROW_COPIES;
+}
+
+static void rmu_emit_row_range_open(Term range, int unroll, FILE *fp, u32 depth) {
+  if (unroll) {
+    rmu_indent(fp, depth);
+    fputs("#pragma clang loop unroll(full)\n", fp);
+  }
+  rmu_emit_range_open(range, fp, depth, RMU_NO_OPT);
 }
 
 static void rmu_emit_row_loop(RmuRow const *row, Term red, char const *from, char const *to,
@@ -4677,15 +4709,15 @@ static u32 rmu_emit_row_reduce_open(RmuRow const *row, Term red, RmuTaps *taps, 
   u32  ext  = uop_range_extent(last), aid = uop_range_axis_id(last);
   while (kvar_extent_is_var(ext) ? block > 1 : ext % block != 0) block /= 2;
   // A block would test the cuts of every step in it.
-  for (u32 i = 0; i < row->n_cuts; i++) {
-    if (rmu_term_uses_axis(row->bound[i], aid)) block = 1;
-  }
+  if (rmu_row_cut_by(row, aid)) block = 1;
   if (taps != NULL && (ext <= RMU_ROW_TAPS || block > 1)) {
     *taps = (RmuTaps){ last, ext <= RMU_ROW_TAPS ? 0 : block };
     n--;
   }
+  int unrolls = rmu_row_unrolls(row);
   for (u32 i = 0; i < n; i++) {
-    rmu_emit_range_open(uop_reduce_range(red, i), fp, depth++, RMU_NO_OPT);
+    rmu_emit_row_range_open(uop_reduce_range(red, i), unrolls && rmu_row_cut_by(row, uop_reduce_axis(red, i)),
+                            fp, depth++);
   }
   if (taps != NULL && taps->block != 0) {
     rmu_indent(fp, depth++);
@@ -4740,7 +4772,7 @@ static int rmu_emit_store_row(Term store, FILE *fp, u32 depth) {
   }
   rmu_emit_row_init(&row, row.red, "0", end, fp, d);
   u32 in = rmu_emit_row_reduce_open(&row, row.red, whole ? NULL : &taps, fp, d);
-  if (row.piece != 0) rmu_emit_range_open(row.piece, fp, in++, RMU_NO_OPT);
+  if (row.piece != 0) rmu_emit_row_range_open(row.piece, rmu_row_unrolls(&row), fp, in++);
   if (row.n_cuts == 0) {
     lo = "0";
     hi = end;

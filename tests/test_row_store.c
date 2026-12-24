@@ -256,6 +256,35 @@ static void test_data_gradient(void) {
   check_kernel(&k, 0, "data gradient of few channels");
 }
 
+// Adds up overlapping windows: k taps at each of n positions, read a window apart.
+static RowKernel overlap_add(u32 n, u32 k, u32 p) {
+  u32  m   = n + 2 * p, big = m + 1, tall = 2;
+  Term g   = buffer(n * tall * OUT_CH * k, 1), out = buffer(tall * OUT_CH * n, 0);
+  Term r   = uop_range(4, KAX_LOOP, tall), c = uop_range(0, KAX_LOOP, OUT_CH), x = uop_range(1, KAX_LOOP, n);
+  Term win = uop_range(2, KAX_REDUCE, k + 1), at = iadd(x, imul(win, m));
+  Term in  = uop_int_binary(UOP_ILT, at, icst((i32)(k * big - p)));
+  Term y   = uop_iwhere(in, iadd(at, icst((i32)p)), uop_invalid());
+  Term tap = uop_int_binary(UOP_IDIV, y, icst((i32)big)), pos = uop_int_binary(UOP_IMOD, y, icst((i32)big));
+  Term ok  = uop_int_binary(UOP_IAND, in, uop_int_binary(UOP_ILT, pos, icst((i32)n)));
+  Term row = uop_int_binary(UOP_ILT, r, win);  // a condition beside the row
+  Term el  = uop_index_e(g, iadd(imul(iadd(imul(iadd(imul(uop_iwhere(ok, pos, uop_invalid()), tall), r), OUT_CH), c), k), tap));
+  Term sum = uop_reduce_ranges(REDUCE_SUM, 1, &win, uop_iwhere(uop_int_binary(UOP_IAND, ok, row), el, uop_invalid()));
+  return (RowKernel){ uop_store(out, iadd(imul(iadd(imul(r, OUT_CH), c), n), x), sum), out, { g }, 1,
+                      tall * OUT_CH * n, { n * tall * OUT_CH * k }, { X } };
+}
+
+static void test_overlap_add(void) {
+  static const u32 shapes[][3] = { { 24, 5, 0 }, { 32, 3, 1 }, { 17, 5, 2 }, { 8, 7, 3 }, { 64, 2, 1 } };
+  for (u32 i = 0; i < sizeof shapes / sizeof shapes[0]; i++) {
+    RowKernel k = overlap_add(shapes[i][0], shapes[i][1], shapes[i][2]);
+    check_kernel(&k, 1, "overlap add");
+    CHECK(strstr(SRC, "unroll(full)") != NULL);
+  }
+  RowKernel k = overlap_add(8, 39, 0);         // too many windows to unroll
+  check_kernel(&k, 1, "many windows");
+  CHECK(strstr(SRC, "unroll(full)") == NULL);
+}
+
 // A split axis is another form's decision.
 static void test_opt_keeps_its_form(void) {
   RowKernel k = conv(30, 3, 1);
@@ -281,6 +310,8 @@ int main(void) {
   test_sum_by_axis_number();
   TEST_BEGIN("row-store/data-gradient");
   test_data_gradient();
+  TEST_BEGIN("row-store/overlap-add");
+  test_overlap_add();
   TEST_BEGIN("row-store/opt-keeps-its-form");
   test_opt_keeps_its_form();
   thvm_free();
