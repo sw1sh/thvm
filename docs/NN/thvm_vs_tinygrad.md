@@ -35,8 +35,9 @@ the root of a realize and, on top of that:
 - **the contraction of a matmul or a convolution**
   (`bufferize_reduce_for_gemm`): BLAS and the GPU tile kernels run it several
   times faster than a loop fused with its bias. A convolution's data gradient
-  fuses into its overlap-add, as in tinygrad, except on the CPU, where BLAS
-  outweighs the buffer that holds every window's gradient.
+  fuses into its overlap-add, as in tinygrad: alone it would store every
+  window's gradient. On the CPU, BLAS computes its product one image at a time
+  ([cpu.md](cpu.md)).
 - **a maxpool's input and the mask of its maxima**: the forward maximum and the
   backward comparison must read one buffer.
 - **the operands a GATHER or SCATTER indexes, and a SCATTER itself**: both ops

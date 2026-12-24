@@ -35,6 +35,21 @@ class TestJitRandom(unittest.TestCase):
         results = {tuple(f(Tensor([0.0, 0.0, 0.0])).numpy().tolist()) for _ in range(5)}
         self.assertEqual(len(results), 5)
 
+    def test_two_draws_in_one_call(self):
+        # Two dropout layers of a training step: masks apart from each other and from every other call's,
+        # with the values of an eager run.
+        def f(x):
+            return Tensor.stack(x * Tensor.rand(6), x * Tensor.rand(6)).realize()
+
+        x = Tensor.ones(6).contiguous().realize()
+        Tensor.manual_seed(5)
+        want = [f(x).numpy() for _ in range(6)]
+        Tensor.manual_seed(5)
+        g = TinyJit(f)
+        got = [g(x).numpy().copy() for _ in range(6)]
+        np.testing.assert_array_equal(got, want)
+        self.assertEqual(len({tuple(row) for call in got for row in call.tolist()}), 12)
+
     def test_seed_repeats(self):
         Tensor.manual_seed(3)
         first = [Tensor.rand(8).numpy() for _ in range(3)]

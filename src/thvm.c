@@ -351,6 +351,8 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // Needs kernel_apply_opt (codegen/apply_opt.c) + the DAG axis
 // scanners (uop/dag_scan.c) above, so it lands here.
 #include "codegen/hand_opts.c"
+// Rewrites a kernel's DAG, so after the index layer.
+#include "backend/cpu/blas_slices.c"
 
 // === schedule/ ===
 // Materialize pipeline: schedule + kernelize + lift.  Produces the

@@ -1,6 +1,6 @@
 // backend/cpu/blas.c - recognise matmul-shaped kernels (gemm, batched gemm,
-// contraction, im2col) in the lifted UOp DAG (uop_dag_classify_*) and run them
-// in cblas: Apple Accelerate on macOS, OpenBLAS or BLIS on Linux.
+// contraction, im2col, a product inside a sum) in the lifted UOp DAG
+// (uop_dag_classify_*, blas_slices.c) and run them in cblas: Apple Accelerate on macOS, OpenBLAS or BLIS on Linux.
 
 // A cross build without Apple's SDK (zig cc -target aarch64-macos, for the
 // paclet's FindProof) has no vecLib and runs without BLAS.
@@ -311,6 +311,10 @@ static int blas_disabled(void) {
   return env_flag_on(&slot, "THVM_CPU_BLAS_DISABLE");
 }
 
+// blas_slices.c
+static int blas_slices_takes(KernelEntry const *ke);
+static int blas_try_slices  (KernelEntry *ke, u32 *in_buf_ids, u32 out_buf_id);
+
 // 1 iff cpu_blas_dispatch would take this kernel, judged before any buffer
 // exists: hand_opts leaves these bare, as an UPCAST would hide the pattern.
 fn int cpu_blas_takes(KernelEntry const *ke) {
@@ -321,7 +325,7 @@ fn int cpu_blas_takes(KernelEntry const *ke) {
   UopDagIm2colShape      im2col;
   u32                    ldC;
   return blas_gemm_shape(ke, &gemm, &ldC) || blas_batched_gemm_shape(ke, &batched)
-      || blas_contraction_shape(ke, &contr) || blas_im2col_shape(ke, &im2col);
+      || blas_contraction_shape(ke, &contr) || blas_im2col_shape(ke, &im2col) || blas_slices_takes(ke);
 }
 
 // KDISPATCH_BLAS_GEMM, for the profiler, when a route ran; 0 otherwise.
@@ -333,6 +337,8 @@ fn int cpu_blas_dispatch(KernelEntry *ke, u32 *in_buf_ids, u32 out_buf_id) {
   if (blas_try_contraction(ke, in_buf_ids, out_buf_id))
     return KDISPATCH_BLAS_GEMM;
   if (blas_try_im2col_contraction(ke, in_buf_ids, out_buf_id))
+    return KDISPATCH_BLAS_GEMM;
+  if (blas_try_slices(ke, in_buf_ids, out_buf_id))
     return KDISPATCH_BLAS_GEMM;
   return 0;
 }

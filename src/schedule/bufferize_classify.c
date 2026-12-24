@@ -266,50 +266,6 @@ static int bufferize_reduce_feeds_scatter_reduce(u64 reduce_loc, u32 hop_cap) {
   return 0;
 }
 
-// True iff the contraction REDUCE reads a realized activation through a
-// `_pool` unfold (an EXPAND, then a realized node, on the path).  Fused, that
-// read decodes the unfold window with ranges independent of the
-// contraction's kh, kw, a cross-product that hangs the reduce, so such a
-// contraction realizes instead.
-static int bufferize_reduce_reads_realized_pool(u64 reduce_loc, u32 hop_cap) {
-  Term mul = term_resolve(heap_read(reduce_loc + 0));
-  if (term_tag(mul) != TAG_UOP || term_ext(mul) != UOP_MUL) return 0;
-  // A DFS through elementwise and movement nodes: a relu MUL or a bias ADD
-  // may sit on the path.
-  Term stk[64];
-  u8   se[64];  // saw_expand flag per stack entry
-  u32  sp = 0;
-  stk[sp] = heap_read(term_val(mul) + 0); se[sp] = 0; sp++;
-  stk[sp] = heap_read(term_val(mul) + 1); se[sp] = 0; sp++;
-  u32 budget = hop_cap * 8;
-  while (sp > 0 && budget-- > 0) {
-    Term cur = term_resolve(stk[--sp]);
-    u8 saw_expand = se[sp];
-    if (term_tag(cur) != TAG_UOP) continue;
-    u8 op = term_ext(cur);
-    if (op == UOP_KERNEL) continue;
-    u32 cidx = bufferize_info_find(term_val(cur));
-    int is_movement = uop_is_movement(op);
-    // A seed, or a computed value with other readers (a layer's activation, which
-    // the forward pass reads too).
-    int stored = cidx != 0xFFFFFFFFu && (BUFFERIZE_NODES[cidx].reasons != 0
-        || (!is_movement && BUFFERIZE_NODES[cidx].consumer_count > 1));
-    if (stored && saw_expand) return 1;
-    if (op == UOP_EXPAND) saw_expand = 1;
-    // A buffer before any EXPAND is another kernel's output.
-    if (stored) continue;
-    int is_ew = uop_is_unary_elementwise(op)
-             || uop_is_binary_elementwise(op)
-             || uop_is_ternary_elementwise(op);
-    if (!is_movement && !is_ew) continue;
-    u8 ar = uop_arity(op);
-    for (u8 s = 0; s < ar && sp < 64; s++) {
-      stk[sp] = heap_read(term_val(cur) + s); se[sp] = saw_expand; sp++;
-    }
-  }
-  return 0;
-}
-
 // Follows `t` down through its views.  loops[a] is the set of loops (one REDUCE's
 // source axes, as bits) that axis a of `t` moves with, and is updated to the axes
 // of the value: an EXPANDed axis moves with none, an axis of a RESHAPE with all of
@@ -407,13 +363,10 @@ static int bufferize_reduce_contracts(u64 reduce_loc, Term *ab) {
 // the GEMM paths (BLAS, the Metal and CUDA tile kernels) run several times faster
 // than a loop that also adds a bias.  A conv-backward one fuses into its
 // scatter-reduce, as in tinygrad: alone it would store every window's gradient.
-// The CPU pays that when the contraction reads a buffer through the unfold
-// (bufferize_reduce_reads_realized_pool), BLAS being that much faster there.
+// The CPU gives BLAS its product one image at a time (backend/cpu/blas_slices.c).
 static int bufferize_reduce_for_gemm(u64 reduce_loc) {
   return bufferize_reduce_contracts(reduce_loc, NULL)
-      && (!bufferize_reduce_feeds_scatter_reduce(reduce_loc, 32)
-          || (CURRENT_BACKEND == &CPU_BACKEND
-              && bufferize_reduce_reads_realized_pool(reduce_loc, 12)));
+      && !bufferize_reduce_feeds_scatter_reduce(reduce_loc, 32);
 }
 
 // True iff such a contraction is a matmul, none of whose operands is a conv's

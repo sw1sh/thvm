@@ -164,6 +164,7 @@ TESTS := \
   $(BIN)/test_reduce_held_values \
   $(BIN)/test_nested_reduce_unroll \
   $(BIN)/test_row_store \
+  $(BIN)/test_blas_slices \
   $(BIN)/test_sum_parts \
   $(BIN)/test_full_unroll_repro \
   $(BIN)/test_render_c_slot_hole \

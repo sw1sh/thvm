@@ -444,17 +444,21 @@ static CpuJitFn cpu_jit_build(KernelEntry const *ke, u64 key, const char *src) {
 
 // The rendered source (caller frees) is the JIT key: unlike the lifted root,
 // a fresh heap cell every realize, it repeats for structurally equal kernels.
-static char *cpu_jit_render_canon(KernelEntry const *ke) {
-  if (ke->cached_lift.store_root == 0) return NULL;
+static char *cpu_jit_render_root(Term root) {
+  if (root == 0) return NULL;
   char  *raw = NULL;
   size_t n   = 0;
   FILE *fp = open_memstream(&raw, &n);
   if (fp == NULL) return NULL;
-  cg_render_uop_kernel_c_root(ke->cached_lift.store_root, "k", fp);
+  cg_render_uop_kernel_c_root(root, "k", fp);
   if (fclose(fp) != 0 || raw == NULL || n == 0) { free(raw); return NULL; }
   // Axis ids are dense per kernel (uop_dag_renumber_axes in materialize), so
   // equal kernels render byte-identical.
   return raw;
+}
+
+static char *cpu_jit_render_canon(KernelEntry const *ke) {
+  return cpu_jit_render_root(ke->cached_lift.store_root);
 }
 
 static u64 cpu_src_hash(const char *src) {
@@ -496,6 +500,8 @@ static int cpu_jit_eligible(KernelEntry const *ke) {
   }
   return 1;
 }
+
+static char *cpu_blas_slices_src(KernelEntry const *ke);   // blas_slices.c
 
 #ifndef _WIN32
 // One kernel of a cold-start batch: its source and its entry k_<hex>, unique so
@@ -590,7 +596,8 @@ fn void cpu_jit_precompile_range(u32 kid_lo, u32 kid_hi) {
     // kernels compile lazily.
     if (kernel_should_autotune(ke)) continue;
 
-    char *src = cpu_jit_render_canon(ke);
+    // Of a kernel BLAS takes, only what it leaves over runs as C.
+    char *src = cpu_blas_takes(ke) ? cpu_blas_slices_src(ke) : cpu_jit_render_canon(ke);
     if (src == NULL) continue;
     u64 key = cpu_src_hash(src);
 

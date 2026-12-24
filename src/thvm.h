@@ -1020,6 +1020,10 @@ typedef struct KernelEntry {
   // frees it.
   Term              est_root;
   struct CgEstForm *est_form;
+  // How the CPU runs the kernel with BLAS slice by slice (backend/cpu/blas_slices.c),
+  // built from blas_slices_root and owned as est_form is.
+  Term                  blas_slices_root;
+  struct CpuBlasSlices *blas_slices;
 
   // Snapshot of cached_lift.store_root at materialize time, before any
   // kernel_apply_opt DAG mutations.  axes_reset_to_default restores
