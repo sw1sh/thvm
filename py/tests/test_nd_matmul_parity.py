@@ -1,16 +1,6 @@
-"""N-D (batched) matmul + attention-block parity vs tinygrad (the spec).
-
-GAP (gap-discovery rank 11): thvm's Tensor.__matmul__ hard-raises
-NotImplementedError for ndim != 2 ("Phase 2A"), so batched matmuls
-(transformers, multi-head attention: Q@K^T, attn@V) cannot run. tinygrad
-supports N-D matmul via its dot() rule (mixin/__init__.py:322): broadcast the
-leading batch dims, reshape/expand, elementwise-mul, then sum the trailing
-contraction axis.
-
-These tests pin thvm's (future) N-D matmul + attention forward+backward against
-tinygrad. They are expected to FAIL at HEAD (NotImplementedError) and stay red
-for whoever ports the N-D dot rule. The 2-D path is unchanged, so the existing
-Linear/matmul stays byte-clean - only ndim>2 / broadcast cases are new.
+"""N-D (batched) matmul and attention, forward and backward, against tinygrad's
+dot rule (mixin/__init__.py:322): broadcast the leading batch dims, multiply,
+sum the contraction axis.
 
     make py && python -m pytest py/tests/test_nd_matmul_parity.py
 """

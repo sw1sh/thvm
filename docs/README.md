@@ -58,8 +58,8 @@ snapshots).
 - [NN/speak_text.md](NN/speak_text.md): SpeakText, the read-along player:
   the speech by chunks, the word times from Whisper's alignment, and the
   player's state.
-- [NN/thvm_vs_tinygrad.md](NN/thvm_vs_tinygrad.md): pipeline comparison, knob
-  reference and coverage gaps against tinygrad.
+- [NN/thvm_vs_tinygrad.md](NN/thvm_vs_tinygrad.md): how the pipeline follows
+  tinygrad's stage by stage, and where it differs.
 - [NN/env_knobs.md](NN/env_knobs.md): every `THVM_*` environment variable.
 
 ## ATP/: the equational theorem prover
