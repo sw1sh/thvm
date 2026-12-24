@@ -82,6 +82,14 @@ this net and 1,610 with the first.
 It also finds proofs earlier: 1,046 of the 1,980 within 0.25 s, against 964 with the
 first net and 918 without the lane.
 
+The five further lanes were measured apart, against the portfolio with `vamp-x-tgt-net` alone.
+On 1,485 other theorems from the Mizar library, 15 s on one core, it proves 893 instead of
+871: 28 gained, all by one of the five, and 6 lost at the end of the schedule. The strict
+checker accepts 891 and leaves two undecided. On 726 satisfiable problems it gives 544 answers
+instead of 546. The gains come after 3 s, so proofs are not found earlier. On 702 theorems
+that the portfolio misses the five prove 34 under the net and 7 at the same ratio with their
+own clause weights.
+
 Clausal (CNF) input does not use the lane: with the first net, 1,046 such problems gained
 5 proofs and lost 4.
 
