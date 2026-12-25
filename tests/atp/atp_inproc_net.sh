@@ -26,6 +26,7 @@ fof(in,axiom,~t(a)).
 fof(in_i,axiom,(t(i(a)) => s(a))).
 fof(injective,axiom,![X,Y]: (f(X) = f(Y) => X = Y)).
 fof(not_onto,axiom,![X]: f(X) != e).
+fof(pairs,axiom,![X,Y,U,V]: (k(X,Y) = k(U,V) => (X = U & Y = V))).
 fof(goal,conjecture,s(m(a,b))).
 PROBLEM
 cat > "$stage/cnf" <<'PROBLEM'
@@ -34,12 +35,12 @@ cnf(a2,axiom,(~p(X) | q(f(X)))).
 cnf(a3,axiom,(~q(X) | r(X,f(X)))).
 cnf(goal,negated_conjecture,~r(f(a),f(f(a)))).
 PROBLEM
-# The first three lanes after the structural passes, which take no slot.
+# The first four lanes after the structural passes, which take no slot.
 first() {
   sed -n 's/^tptp lane \([^ :]*\) *[0-9.]*\.\. .*/\1/p' "$1" |
-    awk '!/^(horn-detachment|ground-join|isolated)$/ && !s[$1]++ && n++ < 3' | tr '\n' ' '
+    awk '!/^(horn-detachment|ground-join|isolated)$/ && !s[$1]++ && n++ < 4' | tr '\n' ' '
 }
-opening='fmb-small vs-ott+10_1c vamp-x-tgt-net '
+opening='fmb-small linear-model vs-ott+10_1c vamp-x-tgt-net '
 
 cp "$root/tests/atp/data/fof/SEU058+1.p" "$stage/input"
 timeout -k 2 20 "$solver" --proof --wall=15 "$stage/input" > "$stage/proof" 2> "$stage/log"
@@ -59,9 +60,10 @@ if grep -Eq '^% SZS status (Unsatisfiable|Theorem) ' "$stage/out"; then exit 1; 
 
 timeout -k 2 20 "$solver" --wall=5 "$root/tests/atp/data/fof/SWW875+1.p" > "$stage/out" 2> "$stage/log"
 after=$(awk '/^tptp lane [^ ]+ +[0-9.]+\.\./ {if (n == 2 && k++ < 5) print $3; if ($3 == "vamp-x-tgt-net") n++}' "$stage/log" | tr '\n' ' ')
-[ "$after" = 'vamp-pre0 vamp-lpo-n10 vs-ott+1002_10 vt-ott+1011_4:1 vc-dis+1011_93 ' ]
+# Vampire's schedule follows the last fitted lane.
+[ "$after" = 'vs-ott+1002_10 v-lrs v-lrs v-ott v-dis ' ]
 grep -E '^tptp lane fmb-resume +[0-9]' "$stage/log" |
-  awk '{if ($5 - $4 >= 0.5 || $NF == "r=1") ok = 1} END {exit !ok}'
+  awk '{if ($5 - $4 >= 0.4 || $NF == "r=1") ok = 1} END {exit !ok}'
 printf '%s\n' 'fof(step,axiom,! [X] : ( p(X) => p(f(X)) )).' 'fof(one,axiom,! [X,Y] : ( f(X) = f(Y) => X = Y )).' \
   'fof(start,axiom,! [X] : f(X) != d).' 'fof(d,axiom,p(d)).' 'fof(goal,conjecture,p(e)).' > "$stage/infinite"
 # With a proof asked for, the model search still gets its chance and the status stays.

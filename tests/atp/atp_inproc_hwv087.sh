@@ -27,10 +27,14 @@ grep -Fq 'AVATAR final conflict checked: 869 clauses over 648 names (CDCL)' "$st
 grep -Fxq '% SZS status VerifiedGood for target.proof' "$stage/target.check"
 
 # Source-level ages change the search and the closing conflict.
-THVM_TPTP_LANE="$cfg,s2a_source=1" timeout 28 "$solver" --proof --wall=22 "$stage/input" > "$stage/source.out" 2> "$stage/source.trace"
+THVM_TPTP_LANE="$cfg,awr=1:2" timeout 28 "$solver" --wall=22 "$stage/input" > /dev/null 2> "$stage/plain.trace"
+THVM_TPTP_LANE="$cfg,awr=1:2,s2a_source=1" timeout 28 "$solver" --proof --wall=22 "$stage/input" > "$stage/source.out" 2> "$stage/source.trace"
+for name in plain source; do
+  grep '^\[TG\] active: ' "$stage/$name.trace" > "$stage/$name.search"
+done
+if cmp -s "$stage/plain.search" "$stage/source.search"; then
+  exit 1
+fi
 grep -q '^% SZS status Theorem ' "$stage/source.out"
 sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/source.out" > "$stage/source.proof"
 fresh source
-if cmp -s "$stage/fresh.proof" "$stage/source.proof"; then
-  exit 1
-fi

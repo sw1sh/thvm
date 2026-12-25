@@ -47,9 +47,9 @@ cmp "$stage/normal.search" "$stage/off.search"
 check normal VerifiedGood
 # A projected ground tag is printed as true. It must leave the entire
 # ground clause unchanged and must cite the clausified identity.
-grep -Fq 'inference(demodulation, [status(thm)], [p6_f0, c6])' "$stage/normal.proof"
-sed '/^tff(p6,/s/open(box(y)) = x/open(box(y)) = y/' "$stage/normal.proof" > "$stage/changed.proof"
-sed '/^tff(p6,/s/p6_f0, c6/p6_f0, f6/' "$stage/normal.proof" > "$stage/early.proof"
+grep -Eq '^tff\(p6, .*inference\(demodulation, \[status\(thm\)\], \[p6_f0, c[0-9]+\]\)' "$stage/normal.proof"
+sed '/^tff(p6,/s/open(box(\([xy]\))) = [xy]/open(box(\1)) = \1/' "$stage/normal.proof" > "$stage/changed.proof"
+sed '/^tff(p6,/s/p6_f0, c/p6_f0, f/' "$stage/normal.proof" > "$stage/early.proof"
 sed '/^tff(p6,/s/demodulation/superposition/' "$stage/normal.proof" > "$stage/instance.proof"
 for bad in changed early instance; do
   if cmp -s "$stage/$bad.proof" "$stage/normal.proof"; then exit 1; fi

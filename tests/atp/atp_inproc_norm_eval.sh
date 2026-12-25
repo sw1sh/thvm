@@ -23,7 +23,7 @@ solve() {
     > "$stage/$1.out" 2> "$stage/$1.trace"
   grep -q '^% SZS status Theorem ' "$stage/$1.out"
   sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/$1.out" > "$stage/$1.p"
-  grep -F 'inference(evaluation,' "$stage/$1.p" | grep -F '$less(0,$uminus(X0))' | grep -Fq '$sum($sum(X0,1),-3)'
+  grep -F 'inference(evaluation,' "$stage/$1.p" | grep -F '$less(0,$uminus(X0))' | grep -Fq '$sum($sum(X0,1),-300)'
   check "$1" VerifiedGood
   test "$(grep -c 'rule=evaluation verdict=VALID' "$stage/$1.check")" = 2
 }
@@ -44,16 +44,16 @@ grep -F 'active:' "$stage/folded.trace" | grep -F 'int_less(int_0,int_neg(X0))' 
 grep -F 'inference(evaluation,' "$stage/folded.p" | grep -Fq '[p1, theory(arithmetic)]'
 
 reject sign '/inference(evaluation,/s/\$uminus(X0)/X0/'
-reject constant '/inference(evaluation,/s/,-3)/,-2)/'
+reject constant '/inference(evaluation,/s/,-300)/,-299)/'
 reject predicate '/inference(evaluation,/s/p0(X0)/p2(X0)/'
 reject theory '/inference(evaluation,/s/theory(arithmetic)/theory(equality)/'
 reject wrong_zero '/inference(inequality_normalization,/s/\$sum(0,/\$sum(1,/' inequality_normalization
-sed 's/\$less(X,3)/$less(X,2)/' "$fixture" > "$stage/input"
+sed 's/\$less(X,300)/$less(X,299)/' "$fixture" > "$stage/input"
 check folded Unknown
 grep -Fq 'rule=file verdict=UNKNOWN' "$stage/folded.check"
-# At X=3 the second comparison is true. Keep every earlier step consistent.
-sed 's/p3(1)/p3(3)/' "$fixture" > "$stage/input"
-sed -E 's/(p[0-3])\(1\)/\1(3)/g;s/\$uminus\(1\)/$uminus(3)/g;s/\$sum\(1,1\)/$sum(3,1)/g' \
+# At X=300 the second comparison is true. Keep every earlier step consistent.
+sed 's/p3(1)/p3(300)/' "$fixture" > "$stage/input"
+sed -E 's/(p[0-3])\(1\)/\1(300)/g;s/\$uminus\(1\)/$uminus(300)/g;s/\$sum\(1,1\)/$sum(300,1)/g' \
   "$stage/folded.p" > "$stage/endpoint.p"
 check endpoint Unknown
 grep -Fq 'rule=evaluation verdict=UNKNOWN' "$stage/endpoint.check"

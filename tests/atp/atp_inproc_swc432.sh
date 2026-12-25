@@ -51,12 +51,19 @@ grep -Fq 'step=p170 rule=resolution verdict=VALID' "$stage/attempt.log"
 grep -Fq 'step=sct2 rule=avatar_contradiction_clause verdict=VALID' "$stage/attempt.log"
 grep -Fq 'step=sat_ref rule=avatar_sat_refutation verdict=VALID' "$stage/attempt.log"
 
-reject changed_superposition_variable p57 superposition 's/\$product(3,X0)/$product(3,X2)/'
-reject repeated_head p57 superposition 's/v1(X1,X2,X0)/v1(X1,X2,X2)/'
-reject changed_repeated_site p110 superposition 's/\$product(3,X0)/$product(3,X2)/'
+# Clause numbers vary with the search, so the steps are found by what they say.
+superposed() {
+  awk -F'[(,]' -v re="$1" '$0 ~ /inference\(superposition,/ && $0 ~ re { print $2; exit }' "$stage/attempt.proof"
+}
+head=$(superposed '= v1[(]X1,X2,X0[)]')
+site=$(superposed 'u1[(]X1,X2,X0[)] = ')
+guard=$(superposed 'u0[(]sk0,1[)] != [$]sum[(]1,')
+reject changed_superposition_variable "$head" superposition 's/\$product(3,X0)/$product(3,X2)/'
+reject repeated_head "$head" superposition 's/v1(X1,X2,X0)/v1(X1,X2,X2)/'
+reject changed_repeated_site "$site" superposition 's/\$product(3,X0)/$product(3,X2)/'
 reject changed_fold p157 polynomial_evaluation 's/\$product(9,/$product(8,/'
-# Clause numbers vary with the search. Require the unique guarded rewrite
-# and its evaluation before mutating either one.
+# Require the unique guarded rewrite and its evaluation before mutating
+# either one.
 demod=$(awk -F'[(,]' '/^tff\(p[0-9]+,.*spl6.*inference\(demodulation,/ { print $2 }' "$stage/attempt.proof")
 eval_step=$(awk -F'[(,]' '/^tff\(p[0-9]+,.*spl6.*inference\(evaluation,/ { print $2 }' "$stage/attempt.proof")
 [[ $demod =~ ^p[0-9]+$ && $eval_step =~ ^p[0-9]+$ ]]
@@ -67,10 +74,10 @@ reject changed_eval_guard "$eval_step" evaluation 's/spl6/spl3/'
 reject changed_input_guard f19 theory_normalization 's/\$less(0,X)/$less(1,X)/'
 reject changed_input_product f19 theory_normalization 's/\$product(2,v2(X))/$product(3,v2(X))/'
 reject changed_other_branch f19 theory_normalization 's/\$sum(\$product(2,v2(X)),2)/$sum($product(2,v2(X)),1)/'
-reject changed_ground_guard p80 superposition 's/\$less(0,sk0)/$less(1,sk0)/'
+reject changed_ground_guard "$guard" superposition 's/\$less(0,sk0)/$less(1,sk0)/'
 reject changed_demod_sign p47 demodulation 's/\$less(0,X0)/~ ($less(0,X0))/'
 reject lost_guard p104 superposition 's/ | ~ (spl5)//'
-reject changed_superposition_guard p110 superposition 's/~ (\$less(0,\$sum(X1,-1)))/$less(0,$sum(X1,-1))/'
+reject changed_superposition_guard "$site" superposition 's/~ (\$less(0,\$sum(X1,-1)))/$less(0,$sum(X1,-1))/'
 reject false_nonlinear_lemma p167 arithmetic_tautology 's/\$sum(1,\$sum(\$product(19,/$sum(2,$sum($product(19,/'
 reject missing_bound_citation p170 resolution 's/, c25\]/]/'
 reject missing_branch_guard sct2 avatar_contradiction_clause 's/~ (spl4) | //;s/ | ~ (spl4)//'

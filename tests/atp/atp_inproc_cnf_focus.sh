@@ -33,6 +33,6 @@ for lane in cnf-reverse cnf-target cnf-queue cnf-support cnf-unit \
 done
 timeout -k 2 10 "$solver" --proof --wall=3 "$stage/open" > "$stage/result" 2> "$stage/log"
 grep -q '^% SZS status Satisfiable ' "$stage/result"
-grep -q '^% SZS output start FiniteModel ' "$stage/result"
-grep -q '^% SZS output end FiniteModel ' "$stage/result"
+grep -Eq '^% SZS output start (Finite)?Model ' "$stage/result"
+grep -Eq '^% SZS output end (Finite)?Model ' "$stage/result"
 echo 'Clausal focus lanes, original replay and open goals passed'

@@ -49,7 +49,9 @@ sed '/^tff(f11,/s/v1(X)/$sum(v1(X),$product(0,$quotient_e(X,1)))/' "$stage/attem
 check unsupported_op Unknown 'step=f11 verdict=UNKNOWN reason=clause or type'
 reject changed_atom f5 theory_normalization 's/,v0)/,g0)/'
 reject cubic_sign f11 theory_normalization 's/\$uminus(\$product(X,\$product(X,X)))/$product(X,$product(X,X))/'
-reject wrong_witness p57 theory_instantiation 's/u0(2,/u0(3,/'
+# Clause numbers vary with the search.
+instance=$(awk -F'[(,]' '/inference\(theory_instantiation,/ && /u0\(2,/ { print $2; exit }' "$stage/attempt1.proof")
+reject wrong_witness "$instance" theory_instantiation 's/u0(2,/u0(3,/'
 reject wrong_orientation p52 demodulation 's/product(X0,X0)/product(X0,1)/'
 reject unchanged p37 demodulation 's/u0(2,h0)/u0(g0,h0)/'
 reject flip_only p37 demodulation 's/v0 = u0(2,h0)/u0(g0,h0) = v0/'

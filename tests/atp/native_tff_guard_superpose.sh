@@ -31,12 +31,16 @@ reject() {
 # Keep the checker bound to this copy of the input, even for nested SZS wrappers.
 for name in attempt0 attempt1; do
   sed -n '/^% SZS output start Proof for input$/,/^% SZS output end/p' "$fixture/$name.proof" >"$stage/$name.proof"
-  check "$name" VerifiedGood p41 VALID
 done
+# Clause numbers vary with the search: the rewrites of attempt1 in order.
+read -r one two <<<"$(awk -F'[(,]' '/inference\(superposition,/ { printf "%s ", $2 }' "$stage/attempt1.proof")"
+[[ $one == p* && $two == p* ]]
+check attempt0 VerifiedGood p41 VALID
+check attempt1 VerifiedGood "$one" VALID
 for id in p55 p58; do
   grep -Fq "step=$id rule=superposition verdict=VALID" "$stage/attempt0.log"
 done
-grep -Fq 'step=p46 rule=superposition verdict=VALID' "$stage/attempt1.log"
+grep -Fq "step=$two rule=superposition verdict=VALID" "$stage/attempt1.log"
 
 # One factor is rewritten. The untouched occurrence must still match.
 reject attempt0 context p41 's/u0(\$sum(X0,-1),X1)/u0($sum(X0,-1),X0)/'
@@ -56,11 +60,11 @@ reject attempt0 omitted_target p58 's/~ (\$less(0,X0)) | //'
 reject attempt0 missing_parent p58 's/\[p55, p31\]/[p31]/'
 
 # Both identical occurrences are rewritten with the same instantiation.
-reject attempt1 collapsed p41 's/u0(X1,X0)/u0(X0,X0)/'
-reject attempt1 mixed_factor p41 's/\$product(X0,X0)/$product(X0,X1)/'
-reject attempt1 wrong_sign p41 's/ = u0/ != u0/'
-reject attempt1 merged_guards p46 's/\$less(0,\$sum(X1,-1))/$less(0,X1)/'
-reject attempt1 opposite_guard p46 's/~ (\$less(0,\$sum(X1,-1)))/($less(0,$sum(X1,-1)))/'
-reject attempt1 inconsistent p46 's/\$product(X0,X0),\$product(X0,X0)/$product(X0,X0),$product(X1,X1)/'
-reject attempt1 wrong_source p46 's/\[p31, p42\]/[p31, c3]/'
+reject attempt1 collapsed "$one" 's/u0(X1,X0)/u0(X0,X0)/'
+reject attempt1 mixed_factor "$one" 's/\$product(X0,X0)/$product(X0,X1)/'
+reject attempt1 wrong_sign "$one" 's/ = u0/ != u0/'
+reject attempt1 merged_guards "$two" 's/\$less(0,\$sum(X1,-1))/$less(0,X1)/'
+reject attempt1 opposite_guard "$two" 's/~ (\$less(0,\$sum(X1,-1)))/($less(0,$sum(X1,-1)))/'
+reject attempt1 inconsistent "$two" 's/\$product(X0,X0),\$product(X0,X0)/$product(X0,X0),$product(X1,X1)/'
+reject attempt1 wrong_source "$two" 's/\[p31, p[0-9]*\]/[p31, c3]/'
 echo 'native typed guarded product superposition: ok'

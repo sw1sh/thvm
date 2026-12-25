@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # On typed arithmetic the fitted slots run first. Slots in a row that want the
-# same theory axioms take one load of the problem, and the lanes after the
-# table get the phase's own load back.
+# same theory axioms take one load of the problem, and a lane after the table
+# loads it at most once, for its own axioms.
 #
 # Usage: tests/atp/atp_inproc_tfa_slots.sh [bin/tptp_inproc]
 set -euo pipefail
@@ -29,13 +29,10 @@ one=$(line 'vt-dis[+]1010_1') two=$(line 'vt-dis[+]11_1') last=$(line 'vamp-lpo-
 [[ -n $one && -n $two && -n $last ]] || { echo "slots at ${one:-none}, ${two:-none}, ${last:-none}"; exit 1; }
 loads=$(awk -v a="$one" -v b="$two" 'NR > a && NR < b && /^tptp load/' "$d/log" | wc -l)
 [[ $loads -eq 0 ]] || { echo "$loads load(s) between two slots with the same axioms"; exit 1; }
-# axioms N: the theory axioms in place at line N of the log.
-axioms() {
-  awk -v n="$1" 'NR < n && /^tptp load tfa_axioms=/ { split($3, a, /[=,]/); v = a[2] } END { print v + 0 }' "$d/log"
-}
 next=$(awk -v n="$last" 'NR > n && /^tptp lane [a-z]/ && !/lost|undecided|clauses/ { print NR; exit }' "$d/log")
-[[ -n $next && $(axioms "$next") == $(axioms "$(line vamp-urr)") ]] ||
-  { echo "after the table: axioms $(axioms "${next:-0}")"; exit 1; }
+[[ -n $next ]] || { echo "no lane after the table"; exit 1; }
+loads=$(awk -v a="$last" -v b="$next" 'NR > a && NR < b && /^tptp load cnf=/' "$d/log" | wc -l)
+[[ $loads -le 1 ]] || { echo "$loads loads between the table and the lane after it"; exit 1; }
 
 timeout 14 "$solver" --wall=6 "$root/tests/atp/data/tfa/DAT329_1.p" 2> "$d/log" | grep -q 'SZS status Unsatisfiable'
 echo 'atp_inproc_tfa_slots: ok'
