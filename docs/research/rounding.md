@@ -208,9 +208,9 @@ below two ten-thousandths of the bound.
 
 ## Fused dot products
 
-A tensor core adds several products in one operation. Vortex's half
-precision unit, whose RTL [rtl.md](rtl.md) proves equal to a written
-contract, returns `r` for `x = c + a1 b1 + ... + an bn`, with n = 4 at its
+A tensor core adds several products in one operation. Vortex's unit, whose
+RTL [rtl.md](rtl.md) proves equal to a written contract, returns `r` for
+`x = c + a1 b1 + ... + an bn` with half precision factors, n = 4 at its
 default size: it cuts every term at one unit g of a window that starts at
 the largest exponent, adds what is left exactly, and rounds once to f32.
 
@@ -228,30 +228,52 @@ rounding of at most u A.
 | Theorem | Statement |
 | --- | --- |
 | `fdpCut`, `fdpSize`, `fdpStart` | n cut terms change the sum by at most n g; a sum is at most A; A is at least its first term |
-| `fdpError` | the bound above |
+| `fdpError` | the bound above, and `(e n + 1) u A` when the largest term is only known to be at least 2^24 g / e |
+| `fdpLanes`, `fdpLaneError` | `(e n + 1 + v) u A` when each term is itself a rounded value, off by at most v u of its magnitude: 8-bit factors, below |
 | `fdpMerge` | one operation on a computed accumulator: `(1 + u)` becomes `1 + (n + 1) u` in the invariant of [Accumulation](#accumulation) |
 | `fdpRunning` | k operations in a row: `|c - s| <= ((1 + (n + 1) u)^k - 1) A` |
 
 The theorems start from the cuts and the rounding as hypotheses. That the
 unit's contract meets them is the argument above, not a machine-checked
 step; `evaluate.py` checks the bound itself on the unit's netlist, on some
-10,000 inputs.
+15,000 inputs.
 
 The bound is tight. For `c = 1 + 2^-23` and four products that together
 subtract just under `5 * 2^-24`, every cut and the rounding go the same
 way, and the unit returns `c` itself, with an error of 4.9976 u A.
 
-So a dot product of 4 k terms is within about 5 k u A. A chain of f32
-multiply-adds that round once each is within about 4 k u A of the same sum
-(`accRunningSum` with e = 0). The unit rounds a quarter as often, but its
-cuts count as much as roundings do, so its worst case is 5/4 of the
-chain's.
+So a half precision dot product of 4 k terms is within about 5 k u A. A
+chain of f32 multiply-adds that round once each is within about 4 k u A of
+the same sum (`accRunningSum` with e = 0). The unit rounds a quarter as
+often, but its cuts count as much as roundings do, so its worst case is 5/4
+of the chain's.
 
 A subnormal factor breaks the hypothesis, because the unit takes a term's
 exponent from the fields and not from the leading digit. The sum can then
 lose far more, without any cancellation: with one product of two least
 FP16 subnormals, 2^-48, and `c = 0x257fffff`, just under 2^-52, the result
 is 5.9% off.
+
+### 8-bit factors
+
+With FP8 factors (E4M3 or E5M2) the unit adds twice as many products, in n
+lanes of two. A lane first adds its two products in 24 bits: it cuts the
+one with the smaller exponent 22 bits below the larger exponent k, drops
+the lowest bit of the sum, and records neither loss. This costs less than
+`2^(k-21)`, which is at most `8 u` of the product with exponent k. The
+lane's own exponent is k + 1, so the largest term is only known to be at
+least `2^24 g / 2`. With e = 2 and v = 8,
+
+```
+|r - x| <= (2 n + 9) u A
+```
+
+which is 17 u A at the default size, where A counts all eight products and
+c. The unit's netlist reaches 15.41 u A with E4M3 factors and 15.12 with
+E5M2, on inputs built to lose in every place at once. Eight products that
+are added exactly to an f32 one at a time are within about 8 u A, so here
+the fused operation has the larger worst case, about twice as large. Both
+are far below the error of rounding the factors to 8 bits.
 
 ## What is trusted
 

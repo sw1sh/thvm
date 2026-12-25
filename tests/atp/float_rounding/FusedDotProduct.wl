@@ -2,28 +2,32 @@
 
 (* FusedDotProduct.wl: the rounding error of a fused dot product that cuts its terms at a window, as Vortex's tensor
    core computes it (tests/atp/rtl/vortex/contract.sv, proved of its RTL), as TypeTheory theorems over the natural
-   numbers.  The unit adds n + 1 terms, the accumulator and n products (n = 4 at the default size).  It cuts every
-   term at g, one unit of the window, adds what is left exactly and rounds once.
+   numbers.  The unit adds n + 1 terms, the accumulator and n lanes (n = 4 at the default size).  It cuts every term at
+   g, one unit of the window, adds what is left exactly and rounds once.
 
-   Write w = 2^24 and A for the sum of the terms' magnitudes.  The term with the largest exponent is not cut, and when
-   it is a normal number, or a product of two, it is at least w g.  Then
+   Write w = 2^24 and A for the sum of the terms' magnitudes.  The term with the largest exponent is not cut.  Let its
+   magnitude be at least w g / e.  Then
 
-     w |r - x| <= (n + 1) A
+     w |r - x| <= (e n + 1) A
 
-   for the result r and the exact sum x: n cuts of at most g each, and one rounding.  A subnormal factor breaks the
-   premise w g <= |largest term|, and with it the bound.  As in Accumulation.wl a signed value is a difference of two
-   naturals, x = xa - xb, and each statement about |x| is a pair.
+   for the result r and the exact sum x: n cuts of at most g each, and one rounding.  With half precision factors a
+   lane is one product, e = 1 when they are normal numbers, and the bound is n + 1.  With 8-bit factors a lane is two
+   products, already rounded to within v / w of their magnitudes, and the bound for the exact products is e n + 1 + v,
+   with e = 2 and v = 8.  A subnormal factor breaks the premise about the largest term, and with it the bound.  As in
+   Accumulation.wl a signed value is a difference of two naturals, x = xa - xb, and each statement about |x| is a pair.
 
      "fdpCut"            n terms, each within g of its cut value, change the sum by at most n g
      "fdpSize"           a sum is at most the sum of the magnitudes
      "fdpStart"          and that is at least the first one
      "fdpError"          the bound above, the first term the one that is not cut
-     "fdpMerge"          one fused step with v = n + 1 after a computed accumulator: from p |c - s| <= (q - p) A to
+     "fdpLanes"          terms each within v / w of their magnitudes change the sum by at most v / w of A
+     "fdpLaneError"      the bound e n + 1 + v for lanes that are themselves rounded
+     "fdpMerge"          one fused step with v the bound's factor, n + 1 for half precision, after a computed accumulator: from p |c - s| <= (q - p) A to
                          w p and (w + v) q
      "fdpPowerMonotone"  w^k <= (w + v)^k
      "fdpRunning"        k steps, each adding n products to the accumulator: w^k |c - s| <= ((w + v)^k - w^k) A
 
-   So a dot product of k n terms is within (1 + (n + 1) u)^k - 1 of A, u = 2^-24, against (1 + u)^(k n) - 1 when an
+   So a half precision dot product of k n terms is within (1 + (n + 1) u)^k - 1 of A, u = 2^-24, against (1 + u)^(k n) - 1 when an
    f32 accumulator adds the same exact products one at a time ("accRunningSum").  docs/research/rounding.md.  Usage,
    with TypeTheory and Accumulation.wl loaded:
 
@@ -77,17 +81,17 @@ $declarations = ReleaseHold[Hold[{
 	(* the first term z, |z| <= z0, is not cut; x[j] is cut to q[j], |q[j]| <= a[j]; t is the magnitude of the cut sum
 	   and r its rounding *)
 	theorem["fdpError",
-		ForAll[{Typed[w, N0], Typed[g, N0], Typed[xa, N0 -> N0], Typed[xb, N0 -> N0], Typed[qa, N0 -> N0], Typed[qb, N0 -> N0], Typed[a, N0 -> N0],
+		ForAll[{Typed[w, N0], Typed[g, N0], Typed[e, N0], Typed[xa, N0 -> N0], Typed[xb, N0 -> N0], Typed[qa, N0 -> N0], Typed[qb, N0 -> N0], Typed[a, N0 -> N0],
 				Typed[za, N0], Typed[zb, N0], Typed[z0, N0], Typed[ra, N0], Typed[rb, N0], Typed[t, N0], Typed[n, N0]},
-			Implies[za <= zb + z0, Implies[zb <= za + z0, Implies[w g <= z0,
+			Implies[za <= zb + z0, Implies[zb <= za + z0, Implies[w g <= e z0,
 			Implies[below[j, n, qa[j] + xb[j] <= qb[j] + xa[j] + g], Implies[below[j, n, qb[j] + xa[j] <= qa[j] + xb[j] + g],
 			Implies[below[j, n, qa[j] <= qb[j] + a[j]], Implies[below[j, n, qb[j] <= qa[j] + a[j]],
 			Implies[Or["accSum"[qa, za, n] == "accSum"[qb, zb, n] + t, "accSum"[qb, zb, n] == "accSum"[qa, za, n] + t],
 			Implies[w ra + w "accSum"[qb, zb, n] <= w rb + w "accSum"[qa, za, n] + t,
 			Implies[w rb + w "accSum"[qa, za, n] <= w ra + w "accSum"[qb, zb, n] + t,
-				And[w ra + w "accSum"[xb, zb, n] <= w rb + w "accSum"[xa, za, n] + (n + 1) "accSum"[a, z0, n],
-					w rb + w "accSum"[xa, za, n] <= w ra + w "accSum"[xb, zb, n] + (n + 1) "accSum"[a, z0, n]]]]]]]]]]]]],
-		{"Introduce"[w, g, xa, xb, qa, qb, a, za, zb, z0, ra, rb, t, n, h1, h2, hg, hq1, hq2, hs1, hs2, ht, hr1, hr2],
+				And[w ra + w "accSum"[xb, zb, n] <= w rb + w "accSum"[xa, za, n] + (e n + 1) "accSum"[a, z0, n],
+					w rb + w "accSum"[xa, za, n] <= w ra + w "accSum"[xb, zb, n] + (e n + 1) "accSum"[a, z0, n]]]]]]]]]]]]],
+		{"Introduce"[w, g, e, xa, xb, qa, qb, a, za, zb, z0, ra, rb, t, n, h1, h2, hg, hq1, hq2, hs1, hs2, ht, hr1, hr2],
 			"Have"[c1, "accSum"[qa, za, n] + "accSum"[xb, zb, n] <= "accSum"[qb, zb, n] + "accSum"[xa, za, n] + n g],
 				"Exact"["fdpCut"[g, xa, xb, qa, qb, za, zb, n, hq1]],
 			"Have"[c2, "accSum"[qb, zb, n] + "accSum"[xa, za, n] <= "accSum"[qa, za, n] + "accSum"[xb, zb, n] + n g],
@@ -95,13 +99,54 @@ $declarations = ReleaseHold[Hold[{
 			"Have"[s1, "accSum"[qa, za, n] <= "accSum"[qb, zb, n] + "accSum"[a, z0, n]], "Exact"["fdpSize"[qa, qb, a, za, zb, z0, n, h1, hs1]],
 			"Have"[s2, "accSum"[qb, zb, n] <= "accSum"[qa, za, n] + "accSum"[a, z0, n]], "Exact"["fdpSize"[qb, qa, a, zb, za, z0, n, h2, hs2]],
 			"Have"[st, z0 <= "accSum"[a, z0, n]], "Exact"["fdpStart"[a, z0, n]],
-			"Have"[ta, t <= "accSum"[a, z0, n]], "Cases"[ht], "Introduce"[e], "LinearArithmetic", "Introduce"[e], "LinearArithmetic",
-			"Have"[wg, w g <= "accSum"[a, z0, n]], "LinearArithmetic",
-			"Have"[ng, (w g) n <= "accSum"[a, z0, n] n], "Exact"["accScaling"[w g, "accSum"[a, z0, n], n, wg]],
+			"Have"[ta, t <= "accSum"[a, z0, n]], "Cases"[ht], "Introduce"[eq], "LinearArithmetic", "Introduce"[eq], "LinearArithmetic",
+			"Have"[se, z0 e <= "accSum"[a, z0, n] e], "Exact"["accScaling"[z0, "accSum"[a, z0, n], e, st]],
+			"Have"[wg, w g <= "accSum"[a, z0, n] e], "LinearArithmetic",
+			"Have"[ng, (w g) n <= ("accSum"[a, z0, n] e) n], "Exact"["accScaling"[w g, "accSum"[a, z0, n] e, n, wg]],
 			"Have"[m1, ("accSum"[qa, za, n] + "accSum"[xb, zb, n]) w <= ("accSum"[qb, zb, n] + "accSum"[xa, za, n] + n g) w],
 				"Exact"["accScaling"["accSum"[qa, za, n] + "accSum"[xb, zb, n], "accSum"[qb, zb, n] + "accSum"[xa, za, n] + n g, w, c1]],
 			"Have"[m2, ("accSum"[qb, zb, n] + "accSum"[xa, za, n]) w <= ("accSum"[qa, za, n] + "accSum"[xb, zb, n] + n g) w],
 				"Exact"["accScaling"["accSum"[qb, zb, n] + "accSum"[xa, za, n], "accSum"[qa, za, n] + "accSum"[xb, zb, n] + n g, w, c2]],
+			"Constructor", "LinearArithmetic", "LinearArithmetic"}],
+	(* the terms' computed values y[j] in place of the exact x[j], the first u in place of z; the other half by swapping *)
+	theorem["fdpLanes",
+		ForAll[{Typed[w, N0], Typed[v, N0], Typed[xa, N0 -> N0], Typed[xb, N0 -> N0], Typed[ya, N0 -> N0], Typed[yb, N0 -> N0], Typed[a, N0 -> N0],
+				Typed[za, N0], Typed[zb, N0], Typed[ua, N0], Typed[ub, N0], Typed[z0, N0], Typed[n, N0]},
+			Implies[w ua + w zb <= w ub + w za + v z0, Implies[below[j, n, w ya[j] + w xb[j] <= w yb[j] + w xa[j] + v a[j]],
+				w "accSum"[ya, ua, n] + w "accSum"[xb, zb, n] <= w "accSum"[yb, ub, n] + w "accSum"[xa, za, n] + v "accSum"[a, z0, n]]]],
+		{"Introduce"[w, v, xa, xb, ya, yb, a, za, zb, ua, ub, z0, n], "Induction"[n],
+			"Introduce"[h0, h], "Change"[w ua + w zb <= w ub + w za + v z0], "Exact"[h0],
+			"Introduce"[m, ih, h0, h],
+			"Have"[hm, below[j, m, w ya[j] + w xb[j] <= w yb[j] + w xa[j] + v a[j]]], "Introduce"[j, hj], "Apply"[h], "LinearArithmetic",
+			"Have"[im, w "accSum"[ya, ua, m] + w "accSum"[xb, zb, m] <= w "accSum"[yb, ub, m] + w "accSum"[xa, za, m] + v "accSum"[a, z0, m]], "Exact"[ih[h0, hm]],
+			"Have"[t, w ya[m] + w xb[m] <= w yb[m] + w xa[m] + v a[m]], "Apply"[h], "LinearArithmetic",
+			"Change"[w ("accSum"[ya, ua, m] + ya[m]) + w ("accSum"[xb, zb, m] + xb[m]) <=
+				w ("accSum"[yb, ub, m] + yb[m]) + w ("accSum"[xa, za, m] + xa[m]) + v ("accSum"[a, z0, m] + a[m])],
+			"LinearArithmetic"}],
+	(* "fdpError" for the computed terms u and y[j], "fdpLanes" for what they stand for *)
+	theorem["fdpLaneError",
+		ForAll[{Typed[w, N0], Typed[g, N0], Typed[e, N0], Typed[v, N0], Typed[xa, N0 -> N0], Typed[xb, N0 -> N0], Typed[ya, N0 -> N0], Typed[yb, N0 -> N0],
+				Typed[qa, N0 -> N0], Typed[qb, N0 -> N0], Typed[a, N0 -> N0], Typed[za, N0], Typed[zb, N0], Typed[ua, N0], Typed[ub, N0], Typed[z0, N0],
+				Typed[ra, N0], Typed[rb, N0], Typed[t, N0], Typed[n, N0]},
+			Implies[w ua + w zb <= w ub + w za + v z0, Implies[w ub + w za <= w ua + w zb + v z0,
+			Implies[below[j, n, w ya[j] + w xb[j] <= w yb[j] + w xa[j] + v a[j]], Implies[below[j, n, w yb[j] + w xa[j] <= w ya[j] + w xb[j] + v a[j]],
+			Implies[ua <= ub + z0, Implies[ub <= ua + z0, Implies[w g <= e z0,
+			Implies[below[j, n, qa[j] + yb[j] <= qb[j] + ya[j] + g], Implies[below[j, n, qb[j] + ya[j] <= qa[j] + yb[j] + g],
+			Implies[below[j, n, qa[j] <= qb[j] + a[j]], Implies[below[j, n, qb[j] <= qa[j] + a[j]],
+			Implies[Or["accSum"[qa, ua, n] == "accSum"[qb, ub, n] + t, "accSum"[qb, ub, n] == "accSum"[qa, ua, n] + t],
+			Implies[w ra + w "accSum"[qb, ub, n] <= w rb + w "accSum"[qa, ua, n] + t,
+			Implies[w rb + w "accSum"[qa, ua, n] <= w ra + w "accSum"[qb, ub, n] + t,
+				And[w ra + w "accSum"[xb, zb, n] <= w rb + w "accSum"[xa, za, n] + (e n + 1 + v) "accSum"[a, z0, n],
+					w rb + w "accSum"[xa, za, n] <= w ra + w "accSum"[xb, zb, n] + (e n + 1 + v) "accSum"[a, z0, n]]]]]]]]]]]]]]]]],
+		{"Introduce"[w, g, e, v, xa, xb, ya, yb, qa, qb, a, za, zb, ua, ub, z0, ra, rb, t, n, l1, l2, m1, m2, h1, h2, hg, hq1, hq2, hs1, hs2, ht, hr1, hr2],
+			"Have"[d1, w "accSum"[ya, ua, n] + w "accSum"[xb, zb, n] <= w "accSum"[yb, ub, n] + w "accSum"[xa, za, n] + v "accSum"[a, z0, n]],
+				"Exact"["fdpLanes"[w, v, xa, xb, ya, yb, a, za, zb, ua, ub, z0, n, l1, m1]],
+			"Have"[d2, w "accSum"[yb, ub, n] + w "accSum"[xa, za, n] <= w "accSum"[ya, ua, n] + w "accSum"[xb, zb, n] + v "accSum"[a, z0, n]],
+				"Exact"["fdpLanes"[w, v, xb, xa, yb, ya, a, zb, za, ub, ua, z0, n, l2, m2]],
+			"Have"[both, And[w ra + w "accSum"[yb, ub, n] <= w rb + w "accSum"[ya, ua, n] + (e n + 1) "accSum"[a, z0, n],
+					w rb + w "accSum"[ya, ua, n] <= w ra + w "accSum"[yb, ub, n] + (e n + 1) "accSum"[a, z0, n]]],
+				"Exact"["fdpError"[w, g, e, ya, yb, qa, qb, a, ua, ub, z0, ra, rb, t, n, h1, h2, hg, hq1, hq2, hs1, hs2, ht, hr1, hr2]],
+			"Cases"[both], "Introduce"[b1, b2],
 			"Constructor", "LinearArithmetic", "LinearArithmetic"}],
 	(* one step: c = ca - cb, of magnitude c0, computed for the exact s, |s| <= a0; the step adds products x, |x| <= b in
 	   all, and returns r with w |r - (c + x)| <= v (c0 + b) by "fdpError"; the other half by swapping a and b *)
