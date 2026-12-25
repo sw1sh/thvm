@@ -23,6 +23,8 @@ left out.
 Kernels also accumulate. [Accumulation](#accumulation) proves the error of
 a sum or a dot product of any length, added in any order, from the same
 standard model, and checks thvm's SUM and matmul kernels against it.
+[Fused dot products](#fused-dot-products) proves the error of a hardware
+unit that adds several products at once, such as Vortex's.
 
 ## The formats
 
@@ -204,6 +206,53 @@ thvm splits a reduction of 32,768 terms or more in two, as tinygrad's
 `split_reduceop` does, which shortens the longest path again: their error is
 below two ten-thousandths of the bound.
 
+## Fused dot products
+
+A tensor core adds several products in one operation. Vortex's half
+precision unit, whose RTL [rtl.md](rtl.md) proves equal to a written
+contract, returns `r` for `x = c + a1 b1 + ... + an bn`, with n = 4 at its
+default size: it cuts every term at one unit g of a window that starts at
+the largest exponent, adds what is left exactly, and rounds once to f32.
+
+The term with the largest exponent is not cut, and when its factors are
+normal numbers it is at least 2^24 g. `FusedDotProduct.wl` proves from this
+that, with A the sum of the terms' magnitudes and u = 2^-24,
+
+```
+|r - x| <= (n + 1) u A
+```
+
+for a result in f32's normal range: n cuts of at most g each, and one
+rounding of at most u A.
+
+| Theorem | Statement |
+| --- | --- |
+| `fdpCut`, `fdpSize`, `fdpStart` | n cut terms change the sum by at most n g; a sum is at most A; A is at least its first term |
+| `fdpError` | the bound above |
+| `fdpMerge` | one operation on a computed accumulator: `(1 + u)` becomes `1 + (n + 1) u` in the invariant of [Accumulation](#accumulation) |
+| `fdpRunning` | k operations in a row: `|c - s| <= ((1 + (n + 1) u)^k - 1) A` |
+
+The theorems start from the cuts and the rounding as hypotheses. That the
+unit's contract meets them is the argument above, not a machine-checked
+step; `evaluate.py` checks the bound itself on the unit's netlist, on some
+10,000 inputs.
+
+The bound is tight. For `c = 1 + 2^-23` and four products that together
+subtract just under `5 * 2^-24`, every cut and the rounding go the same
+way, and the unit returns `c` itself, with an error of 4.9976 u A.
+
+So a dot product of 4 k terms is within about 5 k u A. A chain of f32
+multiply-adds that round once each is within about 4 k u A of the same sum
+(`accRunningSum` with e = 0). The unit rounds a quarter as often, but its
+cuts count as much as roundings do, so its worst case is 5/4 of the
+chain's.
+
+A subnormal factor breaks the hypothesis, because the unit takes a term's
+exponent from the fields and not from the leading digit. The sum can then
+lose far more, without any cancellation: with one product of two least
+FP16 subnormals, 2^-48, and `c = 0x257fffff`, just under 2^-52, the result
+is 5.9% off.
+
 ## What is trusted
 
 The TypeTheory kernel, which checks every proof; the probe's oracle (a
@@ -248,4 +297,5 @@ TYPETHEORY=/path/to/TypeTheory wolframscript -f run.wls
 ```
 
 Run the TypeTheory check memory-capped; it takes about a minute and checks
-every theorem of `SmallFloats.wl` and `Accumulation.wl`.
+every theorem of `SmallFloats.wl`, `Accumulation.wl` and
+`FusedDotProduct.wl`.
