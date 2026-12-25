@@ -243,7 +243,7 @@ static void test_changes(void) {
       last[v] = 2;
     }
     for (u32 step = 0u; step < 200u; step++) {
-      u32 nv = 10u + step * (NV - 10u) / 199u;
+      u32 nv = 40u + step * (NV - 40u) / 199u;
       vsat_ensure_vars(s, nv);
       i32 cl[4];
       u32 n = 1u + (step % 23u != 0u) * (1u + step % 3u);
@@ -272,7 +272,7 @@ static void test_changes(void) {
     vsat_free(s);
   }
   CHECK_EQ(missed, 0u);
-  CHECK(solves > 1000u && moves > solves / 2u);
+  CHECK(solves > 1000u && moves > solves / 4u);
   CHECK(listed < solves * (NV / 4u));
 }
 

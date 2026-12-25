@@ -189,21 +189,21 @@ static int vsat_u32_cmp(const void *a, const void *b) {
 
 // Without the minimizer a value is the model's own.
 static void vsat_model_changes(Vsat *s) {
-  if (!vsat_grow((void **)&s->seen, &s->cap_seen, s->model_n, sizeof(i8))) {
+  if (!vsat_grow((void **)&s->known, &s->cap_known, s->model_n, sizeof(i8))) {
     s->oom = 1u;
     return;
   }
   for (u32 v = 0u; v < s->model_n; v++) {
-    if (v + 8u <= s->n_seen && memcmp(s->model + v, s->seen + v, 8u) == 0) {
+    if (v + 8u <= s->n_known && memcmp(s->model + v, s->known + v, 8u) == 0) {
       v += 7u;
       continue;
     }
-    if (v >= s->n_seen || s->seen[v] != s->model[v]) {
-      s->seen[v] = s->model[v];
+    if (v >= s->n_known || s->known[v] != s->model[v]) {
+      s->known[v] = s->model[v];
       vsat_push(s, &s->touched, v + 1u);
     }
   }
-  s->n_seen = s->model_n > s->n_seen ? s->model_n : s->n_seen;
+  s->n_known = s->model_n > s->n_known ? s->model_n : s->n_known;
 }
 
 // The vars, in increasing order, that hold every one whose value changed

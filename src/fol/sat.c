@@ -4299,7 +4299,7 @@ static void cnf_vav_recompute(CnfState *s) {
       s->model[g] = now;
     }
     s->vsat->touched.n = 0u;
-    s->vsat->n_seen    = 0u;
+    s->vsat->n_known   = 0u;
     if (changed) {
       cnf_model_changed(s, 1u);
     }

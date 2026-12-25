@@ -36,6 +36,13 @@ typedef struct {
   u8    fresh, matched, eager;
 } CcLevel;
 
+// The matches of a literal with equal bindings of the shared variables: one
+// of them, and the query literal that those as they stand, and those
+// complemented, match (CT_NONE without one, CC_MANY with several).
+typedef struct {
+  u32 match, lit[2];
+} CcGroup;
+
 typedef struct FolCcS {
   FolCt     t;
   u32       stamp;
@@ -59,13 +66,6 @@ typedef struct FolCcS {
 
 #define CC_WIDE 64u
 #define CC_MANY (CT_NONE - 1u)
-
-// The matches of a literal with equal bindings of the shared variables: one
-// of them, and the query literal that those as they stand, and those
-// complemented, match (CT_NONE without one, CC_MANY with several).
-typedef struct {
-  u32 match, lit[2];
-} CcGroup;
 
 static u64 ctc_key(Term atom, u8 sign) {
   u64 key = fol_atom_is_eq(atom) ? ct_key(atom) - ((u64)term_ext(atom) << 16) : ct_key(atom);

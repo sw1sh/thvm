@@ -93,4 +93,25 @@ sed 's/h(X,X)/h(X,b)/' "$tmp/input" > "$tmp/changed/input"
 cp "$tmp/fde.proof" "$tmp/changed/proof"
 timeout 14 "$checker" --check --szs "$tmp/changed/proof" > "$tmp/changed/check" 2>&1
 grep -q '^% SZS status VerifiedBad ' "$tmp/changed/check"
+# A typed problem has a proxy for each sort with equations.
+cat > "$tmp/input" <<'P'
+tff(s, type, s: $tType).
+tff(t, type, t: $tType).
+tff(a, type, a: s).
+tff(b, type, b: s).
+tff(c, type, c: t).
+tff(d, type, d: t).
+tff(p, type, p: (s * t) > $o).
+tff(one, axiom, ! [X: s, Y: t] : (p(X,Y) => (X = b | Y = d))).
+tff(two, axiom, p(a,c)).
+tff(three, axiom, a != b).
+tff(goal, conjecture, d = c).
+P
+proxy typed "$cfg,ep=2" '~def0(X0,X1) | def0(X1,X0)'
+grep -Eq '^tff\(eqproxy_def, definition, .*: s.*def0\(X0, ?X1\) <=> ' "$tmp/typed.proof"
+grep -Eq '^tff\(eqproxy_def1, definition, .*: t.*def1\(X0, ?X1\) <=> ' "$tmp/typed.proof"
+if grep -q thvm_eq_ "$tmp/typed.proof"; then exit 1; fi
+sed 's/eqproxy_def1\])/eqproxy_def])/' "$tmp/typed.proof" > "$tmp/typed-bad.proof"
+timeout 14 "$checker" --check --szs "$tmp/typed-bad.proof" > "$tmp/typed-bad.check" 2>&1 || true
+if grep -q '^% SZS status VerifiedGood ' "$tmp/typed-bad.check"; then exit 1; fi
 echo 'inproc equality proxy: ok'
