@@ -263,6 +263,8 @@ the same settings as `cfg:...,gtg=3,gtgl=3`, and `vstrat.py` maps
 both settings from an explicit Vampire strategy.
 
 The symbol test counts each function symbol once per parsed formula.
+Vampire guesses before it writes `$difference` with `$sum` and `$uminus`, so
+the scan takes such a term for the difference it was (`fof_gtg_term`).
 A guessed formula contributes goal clauses to the set of support,
 non-goal weight, goal-symbol precedence and the Twee goal transformation.
 In axiom-based SInE, guessed formulas become seeds and TPTP assumptions
@@ -437,7 +439,13 @@ preprocessing on clauses runs:
 - **Goal affinity.** Ties of weight and age go to the clause nearer the
   goal (`Kernel/Inference.hpp`): conjecture, hypothesis, axiom of the problem
   file, included axiom. A conclusion has the highest level of its premises
-  (`cnf_vq_input_type`, `CNF_MAIN_AXIOM`).
+  (`cnf_vq_input_type`, `CNF_MAIN_AXIOM`). The marks of the included formulas
+  follow typed input into its translation (`te_carry_included`); a theory
+  axiom counts as one of the problem file.
+- **Weights.** A KBO weight scheme by arity or frequency takes its maximum
+  over the functions of the whole input. Predicates and numerals weigh 1
+  whatever the scheme (`fof_kbo_weights`, `Kernel/KBO.hpp`). See
+  `tests/atp/atp_inproc_typed_follow.sh`.
 
 The lanes of the schedules were chosen under level 1 and stay there. Level 2
 is what `follow` asks for. `atp_inproc_vampire_formulas.sh` compares the

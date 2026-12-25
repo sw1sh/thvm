@@ -372,6 +372,10 @@ fn u8 fol_arith_symbol(u32 lab) {
   return lab < g_fol_ar_cap && g_fol_ar_sym[lab].kind != FOL_AR_K_NONE;
 }
 
+fn u8 fol_arith_numeral(u32 lab) {
+  return lab < g_fol_ar_cap && g_fol_ar_sym[lab].kind == FOL_AR_K_NUM;
+}
+
 static const FolArNum *fol_ar_num_of(Term t) {
   const FolArSym *y = fol_ar_sym_of(t);
   return (y != NULL && y->kind == FOL_AR_K_NUM) ? &g_fol_ar_num[y->num] : NULL;

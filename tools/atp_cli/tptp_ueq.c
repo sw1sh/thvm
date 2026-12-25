@@ -464,8 +464,8 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
           q = qe;
           continue;
         }
-        if (((q[0] == 'f' && q[1] == 'o' && q[2] == 'f') ||
-             (q[0] == 'c' && q[1] == 'n' && q[2] == 'f')) && q[3] == '(' &&
+        if ((strncmp(q, "fof(", 4u) == 0 || strncmp(q, "cnf(", 4u) == 0 ||
+             strncmp(q, "tff(", 4u) == 0 || strncmp(q, "tcf(", 4u) == 0) &&
             (q == out.s || !(isalnum((unsigned char)q[-1]) || q[-1] == '_'))) {
           size_t off = (size_t)(q - out.s);
           while (inc_ix < n_inc && off >= inc_hi[inc_ix]) {

@@ -1823,6 +1823,40 @@ static void ta_put_distinct_facts(TpBuf *b, int s) {
   }
 }
 
+// The records written so far, each at the start of a line.
+static u32 te_records(const TpBuf *b) {
+  u32 n = 0u;
+  for (const char *p = b->s; p != NULL && *p != '\0'; p = strchr(p, '\n')) {
+    p += *p == '\n';
+    n += strncmp(p, "fof(", 4u) == 0;
+  }
+  return n;
+}
+
+// The marks of the included records follow the formulas into the text written,
+// whose formula records start at number first; every record the translation
+// adds belongs to the problem, as Vampire's theory axioms do.
+static void te_carry_included(u32 first) {
+  if (!g_tp_has_inc) {
+    return;
+  }
+  u32 n = te_records(&g_te_out), k = first;
+  u8 *marks = (u32)g_i10_seq == g_tp_nrec_main ? (u8 *)malloc((size_t)n + 1u) : NULL;
+  if (marks != NULL) {
+    memset(marks, 1, (size_t)n + 1u);
+    for (int i = 0; i < g_i10_inputs.n; i++) {
+      const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
+      if (in->conj || !i10_is_true(in->f) || g_ta_as_written) {
+        marks[k++] = in->seq == 0 ? 1u : g_tp_rec_in_main[in->seq - 1];
+      }
+    }
+  }
+  free(g_tp_rec_in_main);
+  g_tp_rec_in_main = marks;
+  g_tp_nrec_main = marks != NULL ? n : 0u;
+  g_tp_has_inc = marks != NULL;
+}
+
 // The caller drops true axioms before numbering the emitted records.
 static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
   tp_buf_put(b, "fof(", 4);
@@ -2912,7 +2946,7 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   }
   int iff = g_cli_tf1 || g_cli_thf ? 0 : relevance.tfa_iff;
   I10StrMap uses = iff == 2 ? te_iff_uses() : (I10StrMap){0};
-  u32 emitted = 0;
+  u32 emitted = 0, first = te_records(&g_te_out);
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
     if (!in->conj && i10_is_true(in->f) && !g_ta_as_written) {
@@ -2957,6 +2991,7 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   for (int i = 0; !w.sort_functions && i < g_te_bad.n; i++) {
     te_put_tag_axioms(&g_te_out, (const char *)g_te_bad.v[i], (const char *)g_te_tagfn.v[i]);
   }
+  te_carry_included(first);
 }
 
 // Both typed record kinds use the same reader and type erasure.

@@ -824,7 +824,6 @@ static int tptp_load_problem(const char *raw_pre, int is_thf, int is_tff,
       return 0;
     }
   } else if (is_tff) {
-    g_tp_has_inc = 0;
     pre = tff_erase_relevance(pre, relevance);
     if (g_cli_tfa_trivial_sat) {
       embedded_free(pre);
@@ -4015,7 +4014,6 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       return "Satisfiable";
     }
   } else if (is_tff) {
-    g_tp_has_inc = 0;
     pre = tff_erase_mode(pre, relevance, fmb.function ? &projections : NULL);
     if (only_lane && only_lane->tfa_fsine.tolerance && g_cli_tf1 && g_cli_tfa) {
       embedded_free(pre);

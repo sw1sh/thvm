@@ -3033,22 +3033,23 @@ enum {
 };
 
 // Assign admissible KBO symbol weights (all >= var_weight == 1) according to
-// Vampire's kbo_weight_generation_scheme (kws).
-static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *input, u8 apart,
+// Vampire's kbo_weight_generation_scheme (kws).  Under exact as it does over
+// its signature, which still holds the symbols preprocessing removed: the
+// predicates and the numerals weigh 1 whatever the scheme (Kernel/KBO.hpp:35,
+// KboSpecialWeights::tryGetWeight).
+static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *input, u8 apart, u8 exact,
                             u8 kws, const u32 *prec, u32 *weights, u32 n_labels) {
   if (kws == FOF_KWS_CONSTANT || n_labels == 0u) return;
   u8 by_rank = kws == FOF_KWS_PRECEDENCE || kws == FOF_KWS_INV_PRECEDENCE;
   FofCensus c;
-  if (!fof_census(&c, clauses, NULL, count, by_rank ? input : NULL, n_labels)) {
+  if (!fof_census(&c, clauses, NULL, count, by_rank || exact ? input : NULL, n_labels)) {
     return;
   }
   FofSymbolStats *stats = c.stats;
   if (by_rank) {
     // Compact rank over the symbols of the final and the input clauses, so
     // weights stay bounded and strictly monotonic with precedence (inv:
-    // antitonic). Vampire ranks its whole signature (Kernel/KBO.cpp:428-433),
-    // which still holds the symbols preprocessing removed.
-    // Functions and predicates are ranked apart (Kernel/KBO.cpp:699-701).
+    // antitonic). Functions and predicates are ranked apart.
     // Over a part of the problem they keep one joint rank: apart, the ranks
     // of the few symbols seen come out so low that a definition's constant
     // outweighs the term it names.
@@ -3063,7 +3064,9 @@ static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *inpu
       qsort(keys, k, sizeof(*keys), fof_u64_cmp);
       for (u32 r = 0u; r < k; r++) {
         u32 sym = (u32)(keys[r] & 0xFFFFFFFFu);
-        weights[sym] = kws == FOF_KWS_PRECEDENCE ? r + 1u : k - r;
+        if (!exact || (kind == 0u && !fol_arith_numeral(sym))) {
+          weights[sym] = kws == FOF_KWS_PRECEDENCE ? r + 1u : k - r;
+        }
       }
     }
     free(keys);
@@ -3073,7 +3076,10 @@ static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *inpu
   u32 max_arity = 0u;
   u32 max_freq = 0u;
   for (u32 i = fof_census_next(&c, 0u); i < n_labels; i = fof_census_next(&c, i + 1u)) {
-    if (stats[i].frequency > 0u && stats[i].arity > max_arity) {
+    if (exact && (stats[i].groups & FOF_SYMBOL_PRED)) {
+      continue;
+    }
+    if ((exact || stats[i].frequency > 0u) && stats[i].arity > max_arity) {
       max_arity = stats[i].arity;
     }
     if (stats[i].frequency > max_freq) {
@@ -3081,7 +3087,9 @@ static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *inpu
     }
   }
   for (u32 i = fof_census_next(&c, 0u); i < n_labels; i = fof_census_next(&c, i + 1u)) {
-    if (stats[i].frequency == 0u) continue;
+    if (exact ? (stats[i].groups & FOF_SYMBOL_PRED) || fol_arith_numeral(i) : stats[i].frequency == 0u) {
+      continue;
+    }
     u32 a = stats[i].arity;
     switch (kws) {
       case FOF_KWS_ARITY:             weights[i] = a + 1u; break;
@@ -3089,7 +3097,7 @@ static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *inpu
       case FOF_KWS_ARITY_SQUARED:     weights[i] = a * a + 1u; break;
       case FOF_KWS_INV_ARITY_SQUARED: weights[i] = (max_arity * max_arity - a * a) + 1u; break;
       case FOF_KWS_FREQUENCY_UNIT_TAGS:
-      case FOF_KWS_FREQUENCY:         weights[i] = stats[i].frequency; break;
+      case FOF_KWS_FREQUENCY:         weights[i] = stats[i].frequency + (stats[i].frequency == 0u); break;
       case FOF_KWS_INV_FREQUENCY:     weights[i] = (max_freq - stats[i].frequency) + 1u; break;
       default: break;
     }
@@ -4963,7 +4971,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       }
     }
     fol_arith_order(kbo_p, n_labels, cfg->vorder == FOF_VORDER_INPUT);
-    fof_kbo_weights(cls, ncl, input, whole, kws_mode, kbo_p, kbo_w, n_labels);
+    fof_kbo_weights(cls, ncl, input, whole, whole && cfg->vorder == FOF_VORDER_INPUT, kws_mode,
+                    kbo_p, kbo_w, n_labels);
     if (kws_mode == FOF_KWS_FREQUENCY_UNIT_TAGS && g_cli_tfa && !g_cli_tf1 && !g_cli_thf) {
       tff_unit_tag_weights(kbo_w, n_labels);
     }
@@ -7032,6 +7041,7 @@ fn u8 fof_gtg_limit(const FofPpCfg *cfg) {
 
 typedef struct {
   u32 *seen, *uses;
+  int  sum[3], neg[3], differ;   // of $int, $rat, $real, and the rows of the differences
   u32  stamp;
   u32  limit;   // guess_the_goal_limit
   u8   count;   // 1: count each symbol's formulas; 0: look for a symbol of at most limit formulas
@@ -7039,8 +7049,21 @@ typedef struct {
   u8   unary;
 } FofGtgScan;
 
+static void fof_gtg_see(FofGtgScan *g, int ix) {
+  if (g->seen[ix] == g->stamp) {
+    return;
+  }
+  g->seen[ix] = g->stamp;
+  if (g->count) {
+    g->uses[ix]++;
+  } else if (g->uses[ix] <= g->limit) {
+    g->found = 1u;
+  }
+}
+
 // The function symbols of t, an atom's argument (Vampire's TermFunIterator
-// past the predicate).
+// past the predicate).  Vampire guesses before it writes a - b as a + -b
+// (Shell/Preprocess.cpp), so such a term is a difference.
 static int fof_gtg_term(Term t, FofGtgScan *g, u32 depth) {
   if (term_tag(t) != TAG_CTR) {
     return 1;
@@ -7050,13 +7073,16 @@ static int fof_gtg_term(Term t, FofGtgScan *g, u32 depth) {
   }
   g->unary |= term_ctr_n(t) == 1u;
   int ix = pc_ix_of(term_ext(t));
-  if (ix >= 0 && g->seen[ix] != g->stamp) {
-    g->seen[ix] = g->stamp;
-    if (g->count) {
-      g->uses[ix]++;
-    } else if (g->uses[ix] <= g->limit) {
-      g->found = 1u;
+  for (int s = 0; ix >= 0 && s < 3; s++) {
+    Term b = ix == g->sum[s] ? term_ctr_at(t, 1u) : 0;
+    if (b != 0 && term_tag(b) == TAG_CTR && pc_ix_of(term_ext(b)) == g->neg[s]) {
+      fof_gtg_see(g, g->differ + s);
+      return fof_gtg_term(term_ctr_at(t, 0u), g, depth + 1u) &&
+             fof_gtg_term(term_ctr_at(b, 0u), g, depth + 1u);
     }
+  }
+  if (ix >= 0) {
+    fof_gtg_see(g, ix);
   }
   for (u32 i = 0; i < term_ctr_n(t); i++) {
     if (!fof_gtg_term(term_ctr_at(t, i), g, depth + 1u)) {
@@ -7112,8 +7138,17 @@ static u8 *fof_gtg_marks(u8 mode, u32 gtgl, u8 *unary) {
   if (!sym || gtgl == 0u) {
     return mark;
   }
-  u32 ns = (u32)pc_nsyms + 1u;
-  FofGtgScan g = {calloc(ns, sizeof(u32)), calloc(ns, sizeof(u32)), 0u, gtgl, 1u, 0u, 0u};
+  static const char *const sums[3] = {"int_sum", "rat_sum", "real_sum"};
+  static const char *const negs[3] = {"int_neg", "rat_neg", "real_neg"};
+  u32 ns = (u32)pc_nsyms + 4u;
+  FofGtgScan g = {.seen = calloc(ns, sizeof(u32)), .uses = calloc(ns, sizeof(u32)),
+                  .differ = pc_nsyms + 1, .limit = gtgl};
+  for (int s = 0; s < 3; s++) {
+    u32 sum = pc_lookup(sums[s]), neg = pc_lookup(negs[s]);
+    u8  both = g_cli_tfa && sum != PC_NOT_FOUND && neg != PC_NOT_FOUND;
+    g.sum[s] = both ? pc_ix_of(sum) : -1;
+    g.neg[s] = both ? pc_ix_of(neg) : -1;
+  }
   int ok = g.seen != NULL && g.uses != NULL;
   for (u8 pass = 0u; ok && pass < 2u; pass++) {
     g.count = (u8)(pass == 0u);

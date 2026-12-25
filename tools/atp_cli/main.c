@@ -2108,7 +2108,6 @@ int main(int argc, char **argv) {
         }
       } else if (tff_has_record(pre)) {
         g_fmb_typed = 1;
-        g_tp_has_inc = 0;
         pre = tff_erase_relevance(tff_arity_split(pre), relevance);
         if (g_cli_tfa_trivial_sat) {
           if (szs) {
