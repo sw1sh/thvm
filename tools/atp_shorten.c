@@ -47,6 +47,9 @@ typedef struct {
 typedef struct {
   int  rule;
   uint16_t site, after, pre, post;
+  // Subterms left after the first pre symbols, less one. An edit built
+  // by hand has zero for both, and its whole term is compared.
+  int16_t open;
   Term t;
   uint64_t fixed, leaf, odd, second;
   uint64_t tail, mask;
@@ -310,15 +313,11 @@ static void emit(void) {
 // Fixed symbols at the same tree position must agree. Skip existential
 // variables and positions deeper than the mask. Unification still checks
 // repeated variables and any symbol differences outside these bit planes.
-static const Byte *signature(Edit *e, const Byte *p, unsigned pos) {
-  if (pos >= 64) {
-    return p + span(p);
-  }
-  Byte v = *p++;
-  if (v >= FRESH) {
-    return p;
-  }
+static void signature_symbol(Edit *e, Byte v, unsigned pos) {
   uint64_t bit = UINT64_C(1) << pos;
+  if (v >= FRESH) {
+    return;
+  }
   e->fixed |= bit;
   if (v) {
     e->leaf |= bit;
@@ -328,6 +327,16 @@ static const Byte *signature(Edit *e, const Byte *p, unsigned pos) {
     if (v & 2) {
       e->second |= bit;
     }
+  }
+}
+
+static const Byte *signature(Edit *e, const Byte *p, unsigned pos) {
+  if (pos >= 64) {
+    return p + span(p);
+  }
+  Byte v = *p++;
+  signature_symbol(e, v, pos);
+  if (v) {
     return p;
   }
   p = signature(e, p, 2 * pos);
@@ -357,9 +366,61 @@ static void subtree_widths(const Term *t, uint16_t *width) {
   }
 }
 
-static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hidden, const uint16_t *width) {
+// Add the signature of a term and find the tree position of each symbol.
+// Positions the mask cannot hold become 64.
+static void signature_sites(Edit *e, const Term *t, const uint16_t *width, Byte *site) {
+  site[0] = 1;
+  for (int i = 0; i < t->n; i++) {
+    unsigned pos = site[i];
+    Byte v = t->s[i];
+    if (!v) {
+      site[i + 1] = pos < 32 ? 2 * pos : 64;
+      site[i + 1 + width[i + 1]] = pos < 32 ? 2 * pos + 1 : 64;
+    }
+    if (pos < 64) {
+      signature_symbol(e, v, pos);
+    }
+  }
+}
+
+// The signature positions of the subterm at pos.
+static uint64_t signature_below(unsigned pos) {
+  uint64_t mask = 0;
+  for (unsigned width = 1, row = pos; row < 64; row *= 2, width *= 2) {
+    mask |= ((UINT64_C(1) << width) - 1) << row;
+  }
+  return mask;
+}
+
+static int open_after(const Byte *s, int n) {
+  int open = 0;
+  for (int i = 0; i < n; i++) {
+    open += s[i] ? -1 : 1;
+  }
+  return open;
+}
+
+// A rewrite changes the signature only at and below its own position.
+static void signature_edit(Edit *e, const Edit *before, const Byte *p, unsigned pos) {
+  uint64_t keep = ~signature_below(pos);
+  e->fixed = before->fixed & keep;
+  e->leaf = before->leaf & keep;
+  e->odd = before->odd & keep;
+  e->second = before->second & keep;
+  if (pos < 64) {
+    signature(e, p, pos);
+  }
+}
+
+// Rewrite only at the marked sites when they are given.
+static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hidden,
+                    const uint16_t *width, const Byte *marked) {
   int bound = exact_cap ? term_limit : term_limit - 1;
   int n = 0;
+  Edit before;
+  Byte site[CAP + 1];
+  before.fixed = before.leaf = before.odd = before.second = 0;
+  const Byte *env[FRESH];
   uint64_t visible = ~hidden & (upto == MAX ? UINT64_MAX : (UINT64_C(1) << upto) - 1) & ~UINT64_C(1);
   for (; visible; visible &= visible - 1) {
     int r = __builtin_ctzll(visible);
@@ -367,9 +428,24 @@ static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hid
     for (int sign = -1; sign <= 1; sign += 2) {
       Term *p = c->t + (sign > 0 ? 0 : c->n);
       Term *q = c->t + (sign > 0 ? c->n : 0);
+      int lead = 0, vars = 0;
+      while (!p->s[lead]) {
+        lead++;
+      }
+      for (int i = 0; i < p->n + q->n; i++) {
+        Byte v = i < p->n ? p->s[i] : q->s[i - p->n];
+        vars = v > vars ? v : vars;
+      }
       for (int i = 0; i + p->n <= t->n && i + q->n <= bound; i++) {
-        if (width[i] < p->n || t->n - width[i] + q->n > bound) { continue; }
-        const Byte *env[FRESH] = {0};
+        if (width[i] < p->n || t->n - width[i] + q->n > bound || (marked && !marked[i])) { continue; }
+        int open = 1;
+        while (open < lead && !t->s[i + open]) {
+          open++;
+        }
+        if (open < lead) { continue; }
+        for (int v = 0; v <= vars; v++) {
+          env[v] = NULL;
+        }
         if (!match_at(p->s, t->s + i, env, t->s, width)) {
           continue;
         }
@@ -402,11 +478,14 @@ static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hid
         }
         memcpy(u->s + k, t->s + end, t->n - end);
         u->n = k + t->n - end;
-        out[n].fixed = out[n].leaf = out[n].odd = out[n].second = 0;
-        signature(out + n, u->s, 1);
+        if (!n) {
+          signature_sites(&before, t, width, site);
+        }
+        signature_edit(out + n, &before, u->s + i, site[i]);
         suffix(out + n, u);
         out[n].pre = first < 0 ? u->n : first;
         out[n].post = u->n - last;
+        out[n].open = open_after(u->s, out[n].pre);
         out[n].site = i;
         out[n].after = t->n - end;
         out[n++].rule = sign * r;
@@ -419,7 +498,7 @@ static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hid
 static int edits(const Term *t, int upto, int offset, Edit *out, uint64_t hidden) {
   uint16_t width[CAP];
   subtree_widths(t, width);
-  return edits_at(t, upto, offset, out, hidden, width);
+  return edits_at(t, upto, offset, out, hidden, width, NULL);
 }
 
 static const Byte *resolve(const Byte *x, const Byte **env) {
@@ -429,13 +508,38 @@ static const Byte *resolve(const Byte *x, const Byte **env) {
   return x;
 }
 
+// Walk the symbols of a term once and descend only into substitutions.
 static int occurs(Byte v, const Byte *s, const Byte **env) {
-  s = resolve(s, env);
-  return *s ? *s == v : occurs(v, s + 1, env) || occurs(v, s + 1 + span(s + 1), env);
+  for (int pending = 1; pending; s++) {
+    if (!*s) {
+      pending++;
+      continue;
+    }
+    pending--;
+    if (*s == v || (env[*s] && occurs(v, env[*s], env))) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
-static int unify(const Byte *a, const Byte *b, const Byte **env) {
-  int pending = 1;
+// One shared substitution. Few variables are bound per attempt, so undo
+// the last use instead of clearing a table. Do not nest its uses.
+static const Byte *binding[NVAR];
+static Byte binding_log[NVAR];
+static int  binding_count;
+
+static const Byte **bindings(void) {
+  while (binding_count) {
+    binding[binding_log[--binding_count]] = NULL;
+  }
+  return binding;
+}
+
+static int unify(const Byte *a, const Byte *b, const Byte **env);
+
+// Unify this many pairs of consecutive subterms.
+static int unify_rest(const Byte *a, const Byte *b, int pending, const Byte **env) {
   while (pending) {
     if (*a == *b) {
       pending += *a ? -1 : 1;
@@ -458,6 +562,9 @@ static int unify(const Byte *a, const Byte *b, const Byte **env) {
         return 0;
       }
       env[*x] = y;
+      if (env == binding) {
+        binding_log[binding_count++] = *x;
+      }
     }
     if (--pending) {
       a += span(a);
@@ -467,13 +574,25 @@ static int unify(const Byte *a, const Byte *b, const Byte **env) {
   return 1;
 }
 
+static int unify(const Byte *a, const Byte *b, const Byte **env) {
+  return unify_rest(a, b, 1, env);
+}
+
 static int instance(const Byte *s, const Byte **env, Term *u) {
-  if (u->n == term_limit) {
-    return 0;
+  for (int pending = 1; pending; s++) {
+    pending += *s ? -1 : 1;
+    if (*s && env[*s]) {
+      if (!instance(env[*s], env, u)) {
+        return 0;
+      }
+      continue;
+    }
+    if (u->n == term_limit) {
+      return 0;
+    }
+    u->s[u->n++] = *s >= FRESH ? 1 : *s;
   }
-  s = resolve(s, env);
-  u->s[u->n++] = *s >= FRESH ? 1 : *s;
-  return *s || (instance(s + 1, env, u) && instance(s + 1 + span(s + 1), env, u));
+  return 1;
 }
 
 #ifdef ATP_SHORTEN_DISCOVER
@@ -482,13 +601,22 @@ static int boolean_cost(const Term *t);
 static int boolean_peak(const Chain *r);
 #endif
 
+// Fresh variables cannot change the rigid prefix or suffix.
+static int fixed_overlap(const Edit *l, const Edit *r) {
+  int n = l->pre < r->pre ? l->pre : r->pre;
+  int k = l->post < r->post ? l->post : r->post;
+  return !memcmp(l->t.s, r->t.s, n) && !memcmp(l->t.s + l->t.n - k, r->t.s + r->t.n - k, k);
+}
+
 static int join_edits(const Edit *l, const Edit *r, Term *u) {
-  if (conflicts(l, r)) {
+  if (conflicts(l, r) || !fixed_overlap(l, r)) {
     return 0;
   }
-  const Byte *env[NVAR] = {0};
+  const Byte **env = bindings();
+  const Edit *rigid = l->pre < r->pre ? l : r;
+  int skip = rigid->pre;
   u->n = 0;
-  if (!unify(l->t.s, r->t.s, env) || !instance(l->t.s, env, u)) {
+  if (!unify_rest(l->t.s + skip, r->t.s + skip, rigid->open + 1, env) || !instance(l->t.s, env, u)) {
     return 0;
   }
 #ifdef ATP_SHORTEN_DISCOVER
@@ -888,19 +1016,26 @@ static int reroute(int score, int limit) {
 }
 
 static int generalize(const Byte *s, const Byte **env, Byte *names, int *n, Term *out) {
-  if (out->n >= term_limit) {
-    return 0;
-  }
-  s = resolve(s, env);
-  if (*s && !names[*s]) {
-    if (*n == 26) {
+  for (int pending = 1; pending; s++) {
+    pending += *s ? -1 : 1;
+    if (*s && env[*s]) {
+      if (!generalize(env[*s], env, names, n, out)) {
+        return 0;
+      }
+      continue;
+    }
+    if (out->n >= term_limit) {
       return 0;
     }
-    names[*s] = ++*n;
+    if (*s && !names[*s]) {
+      if (*n == 26) {
+        return 0;
+      }
+      names[*s] = ++*n;
+    }
+    out->s[out->n++] = names[*s];
   }
-  out->s[out->n++] = names[*s];
-  return *s || (generalize(s + 1, env, names, n, out) &&
-                generalize(s + 1 + span(s + 1), env, names, n, out));
+  return 1;
 }
 
 static Term fresh(Term t, int offset) {
@@ -936,8 +1071,12 @@ static void index_edit(IndexBlock *block, int bit, const Edit *e) {
   }
 }
 
+static uint64_t first_bits(int n) {
+  return n >= 64 ? UINT64_MAX : (UINT64_C(1) << n) - 1;
+}
+
 static uint64_t compatible_edits(const IndexBlock *block, int n, const Edit *e) {
-  uint64_t candidates = n >= 64 ? UINT64_MAX : (UINT64_C(1) << n) - 1;
+  uint64_t candidates = first_bits(n);
   for (uint64_t mask = e->fixed; mask && candidates; mask &= mask - 1) {
     int pos = __builtin_ctzll(mask);
     candidates &= ~block->reject[5 * pos + symbol_at(e, pos)];
@@ -950,9 +1089,9 @@ typedef struct {
   uint16_t key[64];
 } IndexQuery;
 
-static void prepare_query(IndexQuery *q, const Edit *e) {
+static void query_keys(IndexQuery *q, const Edit *e, uint64_t mask) {
   int n = 0;
-  for (uint64_t mask = e->fixed; mask; mask &= mask - 1) {
+  for (; mask; mask &= mask - 1) {
     int pos = __builtin_ctzll(mask);
     q->key[n++] = 5 * pos + symbol_at(e, pos);
   }
@@ -966,17 +1105,15 @@ static uint64_t query_mask(const IndexBlock *block, uint64_t candidates, const I
   return candidates;
 }
 
-static uint64_t query_edits(const IndexBlock *block, int n, const IndexQuery *q) {
-  uint64_t candidates = n >= 64 ? UINT64_MAX : (UINT64_C(1) << n) - 1;
-  return query_mask(block, candidates, q);
-}
-
 typedef struct {
   Edit *v;
   IndexBlock *index;
-  uint64_t *contexts;
+  // For each site of each source term: compatible edits, nonzero blocks.
+  uint64_t *contexts, *live;
   Edit target;
   uint16_t width[CAP];
+  // Signature position of each site, and whether any join can use it.
+  Byte place[CAP + 1], marked[CAP];
   uint64_t rules;
   int n, offset, row;
 } Neighbors;
@@ -1109,6 +1246,30 @@ static void index_contexts(const Term *a, const uint16_t *width, const Edit *v,
 
 // The old endpoint's neighborhood is independent of the trial lemma.
 // Cache these once, including fresh variables for unification at the join.
+// Mark the sites whose replacement alone can turn one term into another.
+static void mark_direct(Neighbors *src, const Term *a, const Term *b) {
+  int first = a->n - 1, last = -1;
+  context_mismatches(a, 0, src->width, b->s, &first, &last);
+  for (int i = 0; i <= first; i++) {
+    src->marked[i] |= i + src->width[i] > last;
+  }
+}
+
+// Record the nonzero context blocks of every site in one source term.
+static void mark_live(Neighbors *q, Neighbors *src, int n) {
+  int blocks = (q->n + 63) / 64, words = (blocks + 63) / 64;
+  for (int i = 0; i < n; i++) {
+    const uint64_t *context = q->contexts + (size_t)(src->offset + i) * blocks;
+    uint64_t *live = q->live + (size_t)(src->offset + i) * words;
+    for (int k = 0; k < blocks; k++) {
+      if (context[k]) {
+        live[k / 64] |= UINT64_C(1) << (k % 64);
+        src->marked[i] = 1;
+      }
+    }
+  }
+}
+
 static void neighbors(Neighbors cache[MAX][TERMS]) {
   if (exchange_cache) {
     exchange_keys(cache);
@@ -1121,20 +1282,26 @@ static void neighbors(Neighbors cache[MAX][TERMS]) {
       cache[h][s].offset = total;
       total += r->t[s].n;
       subtree_widths(r->t + s, cache[h][s].width);
+      memset(cache[h][s].marked, 0, sizeof(cache[h][s].marked));
     }
     for (int s = 0; s <= r->n; s++) {
       Neighbors *q = &cache[h][s];
       suffix(&q->target, r->t + s);
-      signature(&q->target, r->t[s].s, 1);
-      q->contexts = NULL;
-      q->n = edits_at(r->t + s, h, 52, right, 0, q->width);
+      signature_sites(&q->target, r->t + s, q->width, q->place);
+      q->contexts = q->live = NULL;
+      for (int e = 0; e <= r->n; e++) {
+        if (e != s) {
+          mark_direct(cache[h] + e, r->t + e, r->t + s);
+        }
+      }
+      q->n = edits_at(r->t + s, h, 52, right, 0, q->width, NULL);
       if (q->n) {
         size_t bytes = sizeof(Edit) * q->n;
         q->v = malloc(bytes);
         require(q->v != NULL);
         memcpy(q->v, right, bytes);
         int blocks = (q->n + 63) / 64;
-        size_t words = (size_t)total * blocks;
+        size_t words = (size_t)total * (blocks + (blocks + 63) / 64);
         // Limit the optional context masks to 8 MiB over the whole proof.
         if (words > remaining) {
           words = 0;
@@ -1144,10 +1311,19 @@ static void neighbors(Neighbors cache[MAX][TERMS]) {
         if (words) {
           remaining -= words;
           q->contexts = (uint64_t *)(q->index + blocks);
+          q->live = q->contexts + (size_t)total * blocks;
+          // A two-step path skips at least one term.
           for (int e = 0; e <= r->n; e++) {
-            if (e != s) {
+            if (abs(e - s) >= 2) {
               Neighbors *src = &cache[h][e];
               index_contexts(r->t + e, src->width, q->v, q->n, q->contexts + src->offset * blocks);
+              mark_live(q, src, r->t[e].n);
+            }
+          }
+        } else {
+          for (int e = 0; e <= r->n; e++) {
+            if (abs(e - s) >= 2) {
+              memset(cache[h][e].marked, 1, r->t[e].n);
             }
           }
         }
@@ -1187,6 +1363,7 @@ static void keep_step(Route *out, const Chain *r, int id, int i) {
 static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
   static Route edge[TERMS][TERMS];
   static IndexQuery query[2 * CAP];
+  static Byte ready[2 * CAP];
   ExchangeMiss *miss = exchange_miss(cache);
   uint64_t covered = miss ? miss->covered : 0u;
   uint64_t seen = 1u;
@@ -1233,10 +1410,8 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
       }
       continue;
     }
-    int n = edits_at(r->t + s, id + 1, 26, left, ~(UINT64_C(1) << id), cache[s].width);
-    for (int i = 0; i < n; i++) {
-      prepare_query(query + i, left + i);
-    }
+    int n = edits_at(r->t + s, id + 1, 26, left, ~(UINT64_C(1) << id), cache[s].width, cache[s].marked);
+    memset(ready, 0, n);
     for (int e = 0; e <= r->n && n; e++) {
       if (abs(e - s) < minimum || (covered && !(cache[e].rules & ~covered))) {
         continue;
@@ -1247,8 +1422,7 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
       }
       for (int i = 0; i < n; i++) {
         if (!covered && !conflicts(left + i, &cache[e].target)) {
-          const Byte *env[NVAR] = {0};
-          if (unify(left[i].t.s, r->t[e].s, env)) {
+          if (unify(left[i].t.s, r->t[e].s, bindings())) {
             path->first = s < e ? left[i].rule : -left[i].rule;
             path->second = 0;
             break;
@@ -1261,28 +1435,39 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
           continue;
         }
         const Neighbors *q = cache + e;
-        int blocks = (q->n + 63) / 64;
-        int start = (cache[s].offset + left[i].site) * blocks;
-        for (int base = 0; base < q->n; base += 64) {
-          int k = base / 64;
-          if (covered && !(q->index[k].support & ~covered)) {
-            continue;
-          }
-          uint64_t mask = q->contexts ? query_mask(q->index + k, q->contexts[start + k], query + i)
-                                      : query_edits(q->index + k, q->n - base, query + i);
-          for (; mask; mask &= mask - 1) {
-            int j = base + __builtin_ctzll(mask);
-            const Edit *other = cache[e].v + j;
-            Term t;
-            if ((path->first && other->t.n >= path->mid.n) || !fixed_overlap(left + i, other) ||
-                !join_edits(left + i, other, &t) || same(&t, r->t + s) || same(&t, r->t + e) ||
-                (path->first && path->mid.n <= t.n)) {
+        int blocks = (q->n + 63) / 64, words = (blocks + 63) / 64;
+        size_t site = cache[s].offset + left[i].site;
+        for (int w = 0; w < words; w++) {
+          uint64_t live = q->contexts ? q->live[site * words + w] : first_bits(blocks - 64 * w);
+          for (; live; live &= live - 1) {
+            int k = 64 * w + __builtin_ctzll(live);
+            if (covered && !(q->index[k].support & ~covered)) {
               continue;
             }
-            path->mid = t;
-            int old = shifted(other->rule, id);
-            path->first = s < e ? left[i].rule : old;
-            path->second = s < e ? -old : -left[i].rule;
+            uint64_t mask;
+            if (q->contexts) {
+              // The context already agrees outside the rewritten site.
+              if (!ready[i]) {
+                unsigned pos = cache[s].place[left[i].site];
+                query_keys(query + i, left + i, left[i].fixed & signature_below(pos));
+                ready[i] = 1;
+              }
+              mask = query_mask(q->index + k, q->contexts[site * blocks + k], query + i);
+            } else {
+              mask = compatible_edits(q->index + k, q->n - 64 * k, left + i);
+            }
+            for (; mask; mask &= mask - 1) {
+              const Edit *other = q->v + 64 * k + __builtin_ctzll(mask);
+              Term t;
+              if ((path->first && other->t.n >= path->mid.n) || !join_edits(left + i, other, &t) ||
+                  same(&t, r->t + s) || same(&t, r->t + e) || (path->first && path->mid.n <= t.n)) {
+                continue;
+              }
+              path->mid = t;
+              int old = shifted(other->rule, id);
+              path->first = s < e ? left[i].rule : old;
+              path->second = s < e ? -old : -left[i].rule;
+            }
           }
         }
       }
@@ -1593,7 +1778,7 @@ static int mine_ordered(int score, int shrink, int equal_first) {
           Term b = fresh(original[j].t[y > 0 ? 0 : original[j].n], 52);
           Term d = fresh(original[j].t[y > 0 ? original[j].n : 0], 52);
           for (int p = 0; p < middle.n; p++) {
-            const Byte *env[NVAR] = {0};
+            const Byte **env = bindings();
             if (!unify(middle.s + p, b.s, env)) {
               continue;
             }

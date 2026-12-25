@@ -131,13 +131,6 @@ static int row_rule(int r) {
   return r > 0 ? route_cache.pos[r] : -route_cache.pos[-r];
 }
 
-// Fresh variables cannot change the rigid prefix or suffix.
-static int fixed_overlap(const Edit *l, const Edit *r) {
-  int n = l->pre < r->pre ? l->pre : r->pre;
-  int k = l->post < r->post ? l->post : r->post;
-  return !memcmp(l->t.s, r->t.s, n) && !memcmp(l->t.s + l->t.n - k, r->t.s + r->t.n - k, k);
-}
-
 // Rename the right edit apart only after both fixed regions agree.
 static int row_join(const Edit *l, const Edit *r, Term *u) {
   if (!fixed_overlap(l, r)) {

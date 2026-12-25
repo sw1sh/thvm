@@ -1,6 +1,15 @@
 // Optional Sheffer search, included by atp_shorten.c. Keep the extra
 // equations until a whole alternative derivation can be priced.
 static int joint_search(int score);
+
+static void prepare_query(IndexQuery *q, const Edit *e) {
+  query_keys(q, e, e->fixed);
+}
+
+static uint64_t query_edits(const IndexBlock *block, int n, const IndexQuery *q) {
+  return query_mask(block, first_bits(n), q);
+}
+
 enum { LAWS = 4096 };
 typedef struct {
   Chain c;
@@ -449,12 +458,20 @@ typedef struct {
   int r;
 } Half;
 static int sym(const Byte *s, const Byte **env, Term *u) {
-  if (u->n == term_limit) {
-    return 0;
+  for (int pending = 1; pending; s++) {
+    pending += *s ? -1 : 1;
+    if (*s && env[*s]) {
+      if (!sym(env[*s], env, u)) {
+        return 0;
+      }
+      continue;
+    }
+    if (u->n == term_limit) {
+      return 0;
+    }
+    u->s[u->n++] = *s;
   }
-  s = resolve(s, env);
-  u->s[u->n++] = *s;
-  return *s || (sym(s + 1, env, u) && sym(s + 1 + span(s + 1), env, u));
+  return 1;
 }
 static int price(int r, int old) {
   return !r ? 0 : abs(r) < old ? 1 : laws[abs(r) - old].n;
@@ -506,6 +523,31 @@ static int doubles(Term *t, int offset, Edit *v, Half *a, int old, uint64_t used
   for (int i = 0; i < base; i++) {
     a[i].r = 0;
   }
+  static struct {
+    int  k, sign;
+    Term p, q;
+  } steps[2 * (MAX + MAXLAW)];
+  int nsteps = 0;
+  for (int k = 1; k < old + nlaws; k++) {
+    if (k < old ? !(usedrows >> k & 1)
+                : finish == JOIN_SIBLING ? laws[k - old].n > 3 : !lightrow(laws + k - old)) {
+      continue;
+    }
+    Chain *c = k < old ? proof + k : laws + k - old;
+    for (int sign = -1; sign <= 1; sign += 2) {
+      const Term *p = c->t + (sign > 0 ? 0 : c->n), *q = c->t + (sign > 0 ? c->n : 0);
+      if (finish == JOIN_SIBLING && (p->n < q->n || p->n < 3 || q->n < 3 || p->n > 15)) {
+        continue;
+      }
+      if (!finish && (p->n < q->n || p->n <= 1 || p->n > 21)) {
+        continue;
+      }
+      steps[nsteps].k = k;
+      steps[nsteps].sign = sign;
+      steps[nsteps].p = fresh(*p, offset + 26);
+      steps[nsteps++].q = fresh(*q, offset + 26);
+    }
+  }
   for (int i = 0; i < base; i++) {
     Term *u = &v[i].t;
     int rigid = 1;
@@ -527,89 +569,76 @@ static int doubles(Term *t, int offset, Edit *v, Half *a, int old, uint64_t used
     } else if (u->n > 23 || u->n < t->n || price(v[i].rule, old) > 5) {
       continue;
     }
-    for (int k = 1; k < old + nlaws; k++) {
-      if (k < old ? !(usedrows >> k & 1)
-                  : finish == JOIN_SIBLING ? laws[k - old].n > 3 : !lightrow(laws + k - old)) {
-        continue;
-      }
-      Chain *c = k < old ? proof + k : laws + k - old;
-      for (int sign = -1; sign <= 1; sign += 2) {
-        Term p = fresh(c->t[sign > 0 ? 0 : c->n], offset + 26),
-             q = fresh(c->t[sign > 0 ? c->n : 0], offset + 26);
-        if (finish == JOIN_SIBLING && (p.n < q.n || p.n < 3 || q.n < 3 || p.n > 15)) {
+    for (int g = 0; g < nsteps; g++) {
+      int k = steps[g].k, sign = steps[g].sign;
+      const Term *p = &steps[g].p, *q = &steps[g].q;
+      for (int pos = 0; pos < u->n; pos++) {
+        if (u->s[pos]) {
+          // A contraction can expose a rigid leaf shared by the old copies.
+          int exposed = u->s[pos] < FRESH && u->n < t->n && p->n == 1;
+          if (limit == SPACE || (!exposed && copies[u->s[pos]] < 2)) {
+            continue;
+          }
+        }
+        if (rigid && span(u->s + pos) < p->n) {
           continue;
         }
-        if (!finish && (p.n < q.n || p.n <= 1 || p.n > 21)) {
+        const Byte **env = bindings();
+        if (!unify(u->s + pos, p->s, env)) {
           continue;
         }
-        for (int pos = 0; pos < u->n; pos++) {
-          if (u->s[pos]) {
-            // A contraction can expose a rigid leaf shared by the old copies.
-            int exposed = u->s[pos] < FRESH && u->n < t->n && p.n == 1;
-            if (limit == SPACE || (!exposed && copies[u->s[pos]] < 2)) {
-              continue;
-            }
-          }
-          const Byte *env[NVAR] = {0};
-          if (rigid && span(u->s + pos) < p.n) {
-            continue;
-          }
-          if (!unify(u->s + pos, p.s, env)) {
-            continue;
-          }
-          int end = pos + span(u->s + pos);
-          Term z = *u;
-          z.n = pos + q.n + u->n - end;
-          if (z.n > CAP) {
-            continue;
-          }
-          memcpy(z.s + pos, q.s, q.n);
-          memcpy(z.s + pos + q.n, u->s + end, u->n - end);
-          Term d = {0}, mid = {0};
-          if (!sym(z.s, env, &d) ||
-              d.n > (finish ? 59
-                     : mode ? 45
-                            : 19) ||
-              !sym(u->s, env, &mid) || (!finish && d.n > mid.n && p.n != q.n) || same(&mid, &d) ||
-              same(t, &d)) {
-            continue;
-          }
-          if (!finish && mode && rigid) {
-            int freevar = 0;
-            for (int e = 0; e < d.n; e++) {
-              if (d.s[e] >= FRESH) {
-                freevar++;
-              }
-            }
-            if (freevar) {
-              continue;
-            }
-          }
-          unsigned h = 0;
-          for (int b = 0; b < d.n; b++) {
-            h = h * 131 + d.s[b];
-          }
-          h %= HASHES;
-          while (slots[h] && !same(&v[slots[h] - 1].t, &d)) {
-            h = (h + 1) % HASHES;
-          }
-          int index = slots[h] - 1;
-          if (index >= 0) {
-            if (price(v[index].rule, old) + price(a[index].r, old) <= price(v[i].rule, old) + price(k, old)) {
-              continue;
-            }
-          } else {
-            if (n >= limit) {
-              return n;
-            }
-            index = n++;
-            slots[h] = index + 1;
-          }
-          v[index] = (Edit){.rule = v[i].rule, .t = d};
-          a[index] = (Half){mid, k * sign};
-          signature(v + index, d.s, 1);
-          suffix(v + index, &d);
+        int end = pos + span(u->s + pos);
+        Term z = *u;
+        z.n = pos + q->n + u->n - end;
+        if (z.n > CAP) {
+          continue;
         }
+        memcpy(z.s + pos, q->s, q->n);
+        memcpy(z.s + pos + q->n, u->s + end, u->n - end);
+        Term d = {0}, mid = {0};
+        if (!sym(z.s, env, &d) ||
+            d.n > (finish ? 59
+                   : mode ? 45
+                          : 19) ||
+            !sym(u->s, env, &mid) || (!finish && d.n > mid.n && p->n != q->n) || same(&mid, &d) ||
+            same(t, &d)) {
+          continue;
+        }
+        if (!finish && mode && rigid) {
+          int freevar = 0;
+          for (int e = 0; e < d.n; e++) {
+            if (d.s[e] >= FRESH) {
+              freevar++;
+            }
+          }
+          if (freevar) {
+            continue;
+          }
+        }
+        unsigned h = 0;
+        for (int b = 0; b < d.n; b++) {
+          h = h * 131 + d.s[b];
+        }
+        h %= HASHES;
+        while (slots[h] && !same(&v[slots[h] - 1].t, &d)) {
+          h = (h + 1) % HASHES;
+        }
+        int index = slots[h] - 1;
+        if (index >= 0) {
+          if (price(v[index].rule, old) + price(a[index].r, old) <= price(v[i].rule, old) + price(k, old)) {
+            continue;
+          }
+        } else {
+          if (n >= limit) {
+            return n;
+          }
+          index = n++;
+          slots[h] = index + 1;
+        }
+        v[index] = (Edit){.rule = v[i].rule, .t = d};
+        a[index] = (Half){mid, k * sign};
+        signature(v + index, d.s, 1);
+        suffix(v + index, &d);
       }
     }
   }
@@ -1173,6 +1202,16 @@ static void assemble(int front, int old, uint64_t usedrows, int retain) {
   proof[count++] = goal;
   check_problem();
 }
+
+// The room left after an instance of s, or -1 if it does not fit.
+static int instance_room(const Byte *s, const Byte **env, int room) {
+  for (int pending = 1; pending && room >= 0; s++) {
+    pending += *s ? -1 : 1;
+    room = *s && env[*s] ? instance_room(env[*s], env, room) : room - 1;
+  }
+  return room;
+}
+
 // Extend and combine the rows up to FRONT. Return the rows they use and
 // keep the results with their derivations in LAWS.
 static uint64_t mine_laws(int deep, int prefix) {
@@ -1276,7 +1315,7 @@ static uint64_t mine_laws(int deep, int prefix) {
                   if (batch == 2 && (middle.s[p] || b.s[0])) {
                     continue;
                   }
-                  const Byte *env[NVAR] = {0};
+                  const Byte **env = bindings();
                   if (!unify(middle.s + p, b.s, env)) {
                     continue;
                   }
@@ -1288,6 +1327,11 @@ static uint64_t mine_laws(int deep, int prefix) {
                   }
                   memcpy(z.s + p, d.s, d.n);
                   memcpy(z.s + p + d.n, middle.s + end, middle.n - end);
+                  // Skip laws that fail the size checks below.
+                  int room = instance_room(a.s, env, batch == 2 ? 7 : batch ? 10 : zix < 0 || laws[zix].n == 1 ? 18 : 14);
+                  if (instance_room(z.s, env, room < 0 || batch != 2 ? room : room + 23) < 0) {
+                    continue;
+                  }
                   Chain c = {.n = 2, .rule = {0, i * x, j * y}};
                   int n = 0;
                   Byte names[NVAR] = {0};

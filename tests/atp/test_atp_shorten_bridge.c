@@ -96,6 +96,19 @@ static void check_widths(const Term *t, int upto) {
   }
 }
 
+// Edits built without a rigid prefix still compare their whole terms.
+static void check_plain_edits(void) {
+  Edit a = {.rule = 1}, b = {.rule = 2};
+  Term t;
+  parse("(ab)", &a.t);
+  parse("(ab)", &b.t);
+  require(join_edits(&a, &b, &t) && same(&t, &a.t));
+  b.t.s[2] = 1;
+  require(!join_edits(&a, &b, &t));
+  b.t.s[2] = FRESH + 26;
+  require(join_edits(&a, &b, &t) && same(&t, &a.t));
+}
+
 static void check_queries(void) {
   IndexBlock block = {0};
   for (int i = 0; i < 64; i++) {
@@ -108,9 +121,9 @@ static void check_queries(void) {
   Edit e = {.fixed = UINT64_MAX - 1, .leaf = UINT64_MAX - 1};
   IndexQuery query;
   for (;;) {
-    prepare_query(&query, &e);
+    query_keys(&query, &e, e.fixed);
     for (int n = 1; n <= 64; n++) {
-      require(query_edits(&block, n, &query) == compatible_edits(&block, n, &e));
+      require(query_mask(&block, first_bits(n), &query) == compatible_edits(&block, n, &e));
     }
     if (!e.fixed) {
       break;
@@ -266,6 +279,7 @@ int main(void) {
   check_dominance();
   check_bindings();
   check_suffix();
+  check_plain_edits();
   check_queries();
   char vars[26][16];
   int n = 0;
