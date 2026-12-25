@@ -1340,7 +1340,14 @@ AVATAR hands to an SMT solver, a decision procedure):
    Mode 1 selects all eligible literals, mode 2 excludes positive
    equations, mode 3 selects only disequations, and mode 4 selects
    literals sharing a variable with those eligible in mode 2. Mode 0
-   is the default.
+   is the default. The instance is made before anything the clause
+   generates, as in Vampire. With `thitd=1` (Vampire's `thitd=on`), a
+   clause whose selected literals are true in arithmetic by themselves,
+   such as `~(X < Y) | ~(0 < Z) | X*Z < Y*Z | p(X)`, leaves the active set
+   when its turn comes and generates nothing. The solver that checks
+   AVATAR's models decides this, with the variables read as constants, so
+   products of variables count here. Theory axioms and clauses derived
+   from them alone stay (`cnf_theory_only`, `src/fol/sat.c`).
 
    Beside these simplifications, the active ground units that compare or
    equate terms are refuted together by linear arithmetic (Fourier-Motzkin
@@ -2077,6 +2084,16 @@ needs its clauses too, so under `vorder=2` items 1 to 6 change:
   enters the unprocessed queue, before subsumption. All inputs are evaluated
   before the first one leaves that queue (`cnf_vg_evaluate_inputs`). A theory
   axiom is not evaluated. `ev=4` turns evaluation off.
+- `sos=4` is Vampire's `sos=theory`: the theory axioms start active and are
+  not combined with one another. Unlike `sos=2`, which does the same to all
+  axioms, it restricts nothing else, so two clauses of the problem need no
+  goal among them. `sos=5` also selects every literal of a theory axiom
+  (`sosts=on`).
+- `sstl=N` is `sos=theory` with a `sos_theory_limit`. The theory axioms wait
+  in passive like any clause, and a clause that they alone gave is dropped
+  when more than N inferences lie behind it (`cnf_consider_ready`). A lane
+  under either option claims no saturation. See
+  `tests/atp/atp_inproc_theory_support.sh`.
 - Ground literals that arithmetic refutes together are left to `smt=2`
   ([avatar.md](avatar.md#equality-and-arithmetic-together-smt2)). Vampire
   does not find such a refutation without Z3 either.

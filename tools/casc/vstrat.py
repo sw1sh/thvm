@@ -635,6 +635,24 @@ def h_thitd(v, c):
     return "approx", "arithmetic tautologies by the native solver, products of variables bounded"
 
 
+def h_thigen(v, c):
+    # TheoryInstAndSimp::instantiateGeneralised drops a variable's value when the
+    # solver's core does without it. The values are numerals, and a linear literal
+    # with a variable holds for all its values only as an unsolvable a X != b.
+    return ("noop", "every value is needed") if _onoff(v) else ("same", "")
+
+
+def h_uwa(v, c):
+    # Shell/Options.cpp:3723: auto is off without ALASCA; func_ext acts on arrows alone.
+    if v in ("auto", "off", "func_ext"):
+        return ("same", "") if v == "auto" else ("noop", "no abstraction in first-order input")
+    return "unsup", "unification with abstraction"
+
+
+def h_noop(note):
+    return lambda v, c: ("noop", note)
+
+
 def h_sas(v, c):
     if v == "z3":
         c["smt"] = 1
@@ -741,7 +759,11 @@ HANDLERS = {
     "s2a": h_s2a, "s2pl": h_s2pl, "s2at": h_s2at, "s2agt": h_s2agt,
     "lcm": h_lcm, "prc": h_prc, "nm": h_nm, "newcnf": h_newcnf, "fgj": h_fgj,
     "sup": h_bool("sup"), "fs": h_bool("fs_off", 0, 1), "cts": h_cts, "sims": h_sims, "flr": h_bool("flr"),
-    "nicw": h_bool("nicw"), "fmbss": h_fmbss, "thi": h_thi, "thitd": h_thitd, "sas": h_sas, "tha": h_tha, "ev": h_ev,
+    "nicw": h_bool("nicw"), "fmbss": h_fmbss, "thi": h_thi, "thitd": h_thitd, "thigen": h_thigen, "uwa": h_uwa,
+    # Kernel/Ordering.cpp:346: only a symbol the search makes changes its place.
+    "isp": h_noop("the search makes no symbol"),
+    "tac": h_noop("TPTP input has no term algebras"), "taea": h_noop("TPTP input has no term algebras"),
+    "tar": h_noop("TPTP input has no term algebras"), "sas": h_sas, "tha": h_tha, "ev": h_ev,
     "norm_ineq": h_norm_ineq, "pum": h_pum, "gve": h_gve, "thf": h_theory_flattening,
     "aac": h_vav("aac_none", lambda v: 1 if v == "none" else 0),
     "amm": h_vav("amm_off", lambda v: 0 if _onoff(v) else 1),
@@ -752,11 +774,10 @@ HANDLERS.update({key: h_sq(key) for key in SQ_KEYS})
 # Options the engine lacks, with a short note; unsup whenever the value differs from the default.
 UNSUP = {
     "er": "extensionality resolution",
-    "afp": "AVATAR flush period", "afq": "AVATAR flush quotient", "asg": "AVATAR split generality",
+    "afp": "AVATAR flush period", "afq": "AVATAR flush quotient", "asg": "arithmetic subterm generalization",
     "abs": "AVATAR buffered solver", "afr": "AVATAR fast restart",
     "uhcvi": "use hashing variant index",
     "rp": "random polarities", "si": "shuffle input",
-    "uwa": "unification with abstraction",
     "rtra": "?", "ile": "?", "erml": "?",
     "gsaa": "global subsumption avatar assumptions", "gsem": "global subsumption explicit minimization",
     "ind": "induction",

@@ -354,6 +354,18 @@ in the order of `Shell/Preprocess.cpp`:
    clauses stand in the opposite order of their numbers
    (`fol_vampire_order`, `fol_nnf_mirror`, `fof_vpp_formula_numbers`).
 
+`cnf=5` follows NewCNF (`Shell/NewCNF.cpp`), which expands a formula and its
+names in one list of clauses and applies the Skolem terms at the end. The
+lane still makes the clauses by step 4, whose parts the proof shows, and
+`fol_name_newcnf_opts` replays the expansion beside it. Read in the
+formula's own variables, with a Skolem term as the variable it stands for,
+the clauses of the two are the same (`fof_newcnf_order`). So the lane takes
+from the replay the order of the clauses and of their literals, the numbers
+of the variables, and the order in which names, Skolem terms and literals
+are first built. A formula where some clause has no partner, such as one
+past the replay's limit, keeps the order of step 4;
+`THVM_TPTP_TRACE=1` names it.
+
 Only the chosen formulas are clausified, and nothing is parsed again. The
 phase's clauses are untouched: `g_oe_form` maps the lane's clauses to the
 formulas while it runs, and the lane's proof records replace the phase's
@@ -379,7 +391,10 @@ preprocessing on clauses runs:
 - **Sides of an equation.** `Literal::create` puts first the side whose
   term was built first, a term before a variable. The terms are numbered as
   the parser, rectification and Skolemization build them (`fof_terms_walk`),
-  and as each preprocessing step adds more (`Vpp.ids`). The search takes the
+  and as each preprocessing step adds more (`Vpp.ids`). A step builds the
+  terms of its result side by side, so the sides are put in order before the
+  first step, and a clause that equality resolution or a definition rebuilds
+  gets its numbers and its sides at once (`vpp_number_built`). The search takes the
   table over (`cnf_vgen_take_ids`): an input clause keeps its sides, a
   conclusion gets them from the same numbers.
 - **Literal numbers.** Vampire breaks ties between literals by the order in
