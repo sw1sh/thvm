@@ -2142,6 +2142,9 @@ needs its clauses too, so under `vorder=2` items 1 to 6 change:
   and then decides the literal where Vampire does (`fol_arith_decide`): two
   equal sides, or a comparison of two numerals. The other lanes decide more,
   such as X < X + 2.
+  It takes the conclusions of an activation last first, as they enter the
+  queue (`cnf_vg_evaluate`), so the last one gives its new terms the lower
+  ages.
 - Cautious evaluation (`ev=2`, `ev=3`) waits until the clause is selected
   (`cnf_ev_cautious`), so ~ 3 < 5 can be an active clause. A sum whose order
   alone would change stays as it is. The evaluated clause keeps the age of the

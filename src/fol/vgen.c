@@ -2284,26 +2284,43 @@ static u32 cnf_vg_pack_clause(CnfVgen *vg, const FolClause *c) {
   return at;
 }
 
-// Immediate simplification that needs no proof step. 1 when Vampire builds
-// a new clause for r on its way into the queue (doImmediateSimplification), 2
-// when that is the empty clause.
+// The kinds of CnfVgNew.imm: Vampire builds a new clause on the way into the
+// queue (doImmediateSimplification), an empty one, or evaluation has to tell.
+enum { CNF_VG_NEW = 1, CNF_VG_NEW_EMPTY, CNF_VG_EVALUATE };
+
+// Immediate simplification that needs no proof step.
 static u8 cnf_vg_immediate(const CnfState *s, FolClause *r, u32 as) {
   u32 n = r->n_lits;
   if (as != 0u && cnf_vgen_back_on(s) && fol_clause_has_dup(r)) {
-    return 1u;   // a stored step (cnf_early_simp), as the clause may come back
+    return CNF_VG_NEW;   // a stored step (cnf_early_simp), as the clause may come back
   }
   fol_clause_dedup(r);
   if (cnf_find_trivial_ineq(r) != FOL_MAX_LITS) {
-    return r->n_lits == 1u ? 2u : 1u;
+    return r->n_lits == 1u ? CNF_VG_NEW_EMPTY : CNF_VG_NEW;
   }
-  if (r->n_lits != n || !s->ev_exact || !fol_arith_on()) {
-    return r->n_lits != n;
+  if (r->n_lits != n) {
+    return CNF_VG_NEW;
   }
-  u8           taut;
+  return s->ev_exact && fol_arith_on() ? CNF_VG_EVALUATE : 0u;
+}
+
+// c evaluated as it enters the queue. Its new terms and monomials are
+// numbered here, which decides how later sums are written, so the clauses
+// come in the queue's order. The step itself is made in the clause's turn.
+static u8 cnf_vg_evaluate(CnfState *s, const FolClause *c) {
+  u8           taut, imm = 0u;
   FolInference rule;
-  FolClause   *d = cnf_arith_simp(s, r, 0u, &taut, &rule);
-  u8           imm = d == NULL ? 0u : fol_clause_is_empty(d) ? 2u : 1u;
-  fol_clause_free(d);
+  FolClause   *was = NULL, *d = cnf_arith_simp(s, c, 0u, &taut, &rule);
+  while (d != NULL) {
+    imm = fol_clause_is_empty(d) ? CNF_VG_NEW_EMPTY : CNF_VG_NEW;
+    cnf_settle_vars(s, d);
+    fol_clause_dedup(d);
+    cnf_vg_see_lits(s->vgen, d);
+    fol_clause_free(was);
+    was = d;
+    d   = imm == CNF_VG_NEW ? cnf_arith_simp(s, d, 0u, &taut, &rule) : NULL;
+  }
+  fol_clause_free(was);
   return imm;
 }
 
@@ -2727,10 +2744,25 @@ static void cnf_vg_queue_order(CnfState *s, CnfVgen *vg, u32 from) {
     e[n - 1u - i] = t;
   }
   for (u32 i = 0u; i < n; i++) {
+    FolClause *c = e[i].imm == CNF_VG_EVALUATE ? cnf_vav_copy(e[i].c) : NULL;
+    if (c != NULL) {
+      CnfVgMark m = cnf_vg_mark(s);
+      u32       at = e[i].at;
+      if (s->discount) {
+        cnf_vg_share_begin(vg);
+      }
+      for (u32 k = 0u; k < c->n_lits && at != CNF_VG_UNPACKED; k++) {
+        c->lits[k].atom = cnf_vg_unpack(vg, &at);
+      }
+      e[i].imm = cnf_vg_evaluate(s, c);
+      fol_clause_free(c);
+      cnf_vg_share_end(vg, 0u);
+      cnf_reclaim(m.mark, m.gc, m.kbo);
+    }
     if (e[i].imm) {
       e[i].raw   = e[i].num;
       e[i].num   = cnf_vg_built(vg);
-      e[i].empty = e[i].imm == 2u;
+      e[i].empty = e[i].imm == CNF_VG_NEW_EMPTY;
       e[i].imm   = 0u;
       cnf_vg_bear(s, e[i].as, e[i].num);
     }
@@ -4034,6 +4066,9 @@ static void cnf_vg_early_back(CnfState *s, CnfVgen *vg, u32 id) {
   }
   u32 as  = s->cassume[id];
   u8  imm = cnf_vg_immediate(s, d, as);
+  if (imm == CNF_VG_EVALUATE) {
+    imm = cnf_vg_evaluate(s, d);
+  }
   u32 at  = cnf_vg_pack_clause(vg, d);
   if (at == CNF_VG_UNPACKED || !cnf_vgen_shelve(s, id, 1u)) {
     fol_lost(FOL_LOST_ALLOC);
@@ -4043,7 +4078,7 @@ static void cnf_vg_early_back(CnfState *s, CnfVgen *vg, u32 id) {
   u64 num = cnf_vg_built(vg);
   vg->pend[vg->n_pend++] = (CnfVgNew){ .c = d, .rule = rule, .pa = id, .pb = FOL_NO_PARENT,
                                        .num = num, .at = at, .fd = CNF_VG_NO_FD, .simp = 1u, .as = as,
-                                       .empty = imm == 2u || fol_clause_is_empty(d) };
+                                       .empty = imm == CNF_VG_NEW_EMPTY || fol_clause_is_empty(d) };
   cnf_vg_bear(s, as, num);
 }
 

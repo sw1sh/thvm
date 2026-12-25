@@ -9,7 +9,9 @@
 # - a clause that a theory axiom rewrote is no theory axiom: evaluation can
 #   show it true, and then it generates nothing,
 # - nor does a premise whose evaluated form is smaller, though the form is
-#   rewritten in its turn.
+#   rewritten in its turn,
+# - forced evaluation takes the conclusions of one activation last first, and
+#   the first one decides how their sums are written.
 #
 # Usage: tests/atp/atp_inproc_typed_follow.sh [bin/tptp_inproc]
 set -euo pipefail
@@ -17,7 +19,7 @@ solver=${1:-bin/tptp_inproc}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail() {
-  cut -c1-300 "$tmp/trace" | head -60 >&2
+  head -60 "$tmp/trace" | cut -c1-300 >&2
   echo "typed follow: $1" >&2
   exit 1
 }
@@ -126,4 +128,29 @@ grep -a '^\[T[GN]\]' "$tmp/trace" | awk '
     else if (ev && !/\[demod /) { bad = 1 }
   }
   END { exit !seen || bad }' || fail 'a premise with a simpler form generated'
+
+cat > "$tmp/input.p" <<'P'
+tff(f_type, type, f: $i > $int).
+tff(g_type, type, g: $i > $i).
+tff(a_type, type, a: $i).
+tff(b_type, type, b: $i).
+tff(p_type, type, p: ($i * $i) > $o).
+tff(q_type, type, q: $int > $o).
+tff(r_type, type, r: $int > $o).
+tff(h1, axiom, ! [X: $i, Y: $i] : (~ p(g(g(X)), g(g(Y))) | q($sum(f(X), f(Y))))).
+tff(h2, axiom, ! [X: $i, Y: $i] : (~ p(g(g(Y)), g(g(X))) | r($sum(f(X), f(Y))))).
+tff(h3, axiom, p(g(g(g(g(g(g(g(g(a)))))))), g(g(b)))).
+tff(goal, conjecture, q(1)).
+P
+run ev=1
+made=$(grep -a '^\[TN\] new: .*\[resolve ' "$tmp/trace" | grep -aoE '(q|r)\(int_sum\(f\((b|g)' | head -2 | tr '\n' ' ')
+case "$made" in
+  'q(int_sum(f(g r(int_sum(f(b ') want='int_sum(f(b)' ;;
+  'r(int_sum(f(b q(int_sum(f(g ') want='int_sum(f(g(' ;;
+  *) fail "no activation with both conclusions: $made" ;;
+esac
+grep -a '^\[TG\] active: ' "$tmp/trace" > "$tmp/active"
+for p in q r; do
+  grep -aFq " $p($want" "$tmp/active" || fail "the sum under $p does not start with $want"
+done
 echo 'inproc typed follow: ok'
