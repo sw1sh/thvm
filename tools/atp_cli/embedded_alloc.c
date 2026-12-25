@@ -21,6 +21,9 @@ union EmbeddedAlloc {
   } link;
 };
 
+// What a solve may allocate beside its term heap.
+#define EMBEDDED_LIMIT ((size_t)1024 << 20)
+
 static EmbeddedAlloc *g_embedded_alloc;
 static size_t g_embedded_bytes;
 static int g_embedded_active;
@@ -30,8 +33,8 @@ static void *embedded_malloc(size_t size) {
   if (!g_embedded_active) {
     return malloc(size);
   }
-  const size_t limit = (size_t)1024 << 20;
-  if (size > limit - g_embedded_bytes || sizeof(EmbeddedAlloc) > limit - g_embedded_bytes - size) {
+  size_t room = EMBEDDED_LIMIT - g_embedded_bytes;
+  if (size > room || sizeof(EmbeddedAlloc) > room - size) {
     g_embedded_oom = 1;
     return NULL;
   }
@@ -94,12 +97,27 @@ static void *embedded_realloc(void *ptr, size_t size) {
   if (size <= a->link.size) {
     return ptr;
   }
-  void *out = embedded_malloc(size);
-  if (out != NULL) {
-    memcpy(out, ptr, a->link.size);
-    embedded_free(ptr);
+  // Grown in place where libc can: a copy would hold both blocks at once.
+  size_t more = size - a->link.size;
+  if (more > EMBEDDED_LIMIT - g_embedded_bytes) {
+    g_embedded_oom = 1;
+    return NULL;
   }
-  return out;
+  a = realloc(a, sizeof(*a) + size);
+  if (a == NULL) {
+    return NULL;
+  }
+  a->link.size = size;
+  if (a->link.prev != NULL) {
+    a->link.prev->link.next = a;
+  } else {
+    g_embedded_alloc = a;
+  }
+  if (a->link.next != NULL) {
+    a->link.next->link.prev = a;
+  }
+  g_embedded_bytes += more;
+  return a + 1;
 }
 
 static char *embedded_strndup(const char *s, size_t n) {
