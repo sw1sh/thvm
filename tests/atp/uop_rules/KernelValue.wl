@@ -261,7 +261,8 @@ valueTerm[node_, binders_] := Replace[node, {
 	_ :> untranslated[node]
 }]
 
-rangesIn[node_] := Union @ Cases[node, "UOP"["RANGE", "NUM"[a_Integer], _, "NUM"[e_Integer]] :> {a, e}, {0, Infinity}]
+(* an extent is a number, or KernelValueSizes.wl's symbol for a symbolic size *)
+rangesIn[node_] := Union @ Cases[node, "UOP"["RANGE", "NUM"[a_Integer], _, "NUM"[e_]] :> {a, e}, {0, Infinity}]
 reducesIn[node_] := Cases[node, r : "UOP"["REDUCE", __] :> r, {0, Infinity}]
 (* the axes a REDUCE folds, {axis, extent}: the RANGEs in its slots *)
 foldedAxes[r : "UOP"["REDUCE", _, _, _, slots__]] := If[AnyTrue[{slots}, FreeQ[#, "UOP"["RANGE", __]] &], untranslated[r], rangesIn[{slots}]]
@@ -340,7 +341,7 @@ expression[t_, m_] := Replace[t, {
 	"integerNegation"[x_] :> - expression[x, m],
 	"integerAddition"[x_, y_] :> expression[x, m] + expression[y, m],
 	"integerMultiplication"[x_, y_] :> expression[x, m] expression[y, m],
-	m[b_][k_] :> KernelValueRead[b, k],
+	m[b_][k_Integer] :> KernelValueRead[b, k],
 	_ :> atom[t]
 }]
 

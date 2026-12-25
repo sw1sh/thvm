@@ -20,8 +20,12 @@ output element TypeTheory proves the program's value for every content of the
 input buffers, and every access is in bounds. Seven programs with a kernel
 broken on purpose (an addition made a product, a load one element on, the
 store one element on, a sum dropped, two kernels in the wrong order, a
-comparison turned round, a loop one short) are refused. The run takes about
-two and a half minutes.
+comparison turned round, a loop one short) are refused.
+
+Seven more programs have an axis of symbolic size, which one kernel runs at
+any length ([symbolic_shapes.md](../NN/symbolic_shapes.md)). Each is proved
+once, for every size: see "Every size at once". The whole run takes about
+three minutes.
 
 ## The semantics
 
@@ -171,6 +175,55 @@ written out. Most sums are unrolled whole (REDUCE 1). The column sums and the
 48-element row sums keep a plain loop, and the UNROLL case proves a sum split
 into a loop and an unrolled part.
 
+## Every size at once
+
+A tensor axis marked with `TSymbolicAxis` becomes a RANGE whose extent is a
+variable's id. `KernelValueSizes.wl` reads the program as a function of that
+size: `"program"[n]` is a `"kstm"` with n in the place of the extent. Where
+the size is a loop, the theorem for column j of an output with rows of width w
+is
+
+    ForAll[{m, n, i}, i < n \[Implies]
+      "kstmRun"["program"[n]][m][zeros][output][i w + j] == spec]
+
+and where it is a sum, with `"sumBelow"[n, f]` in the spec,
+
+    ForAll[{m, n}, "kstmRun"["program"[n]][m][zeros][output][j] == spec]
+
+A loop of n turns does not compute, so the first form needs an induction,
+done once for all kernels in `"runBelowElement"`:
+
+- turn i leaves the value in the element, whatever memory it starts from, as
+  long as the buffers the kernel reads are unchanged;
+- no other turn writes that element: i w + j and v w + k with j and k below w
+  are the same only when i is v (`"rowApart"`);
+- no turn writes another buffer: `"kstmFrame"`, by induction on statements;
+- then the loop leaves the value there, by induction on n.
+
+A sum over n is compared term by term (`"sumBelowCongruence"`). Where a
+program has several kernels that loop over the size, each has its theorem for
+the value its own graph gives, and the last kernel's reads of an earlier
+output are replaced by what that kernel's theorem says is stored there.
+
+| Program | Inputs | Loops of each kernel | Theorems |
+| --- | --- | --- | --- |
+| `2 x + 1` | n x 4 | LOOP n, LOOP 1, UPCAST 4 | 4 |
+| `Total[x, {2}]` | n x 4 | LOOP n, REDUCE 1, UNROLL 4 | 1 |
+| `Dot[x, y]` | n x 4, 4 x 3 | LOOP n, LOOP 3, REDUCE 1, UNROLL 4 | 3 |
+| `TReLU[x]`, spec `Ramp` | n x 4 | LOOP n, LOOP 1, UPCAST 4 | 4 |
+| `TReLU[x . w1] . w2` | n x 2, 2 x 3, 3 x 2 | LOOP n, LOOP 3, REDUCE 1, UNROLL 2; LOOP n, LOOP 1, UPCAST 3; LOOP n, LOOP 2, REDUCE 1, UNROLL 3 | 2 |
+| `Total[x]` | n x 4 | LOOP 1, UPCAST 4, REDUCE n | 4 |
+| `Dot[x, y]` | 2 x n, n x 3 | LOOP 2, LOOP 3, REDUCE n | 6 |
+
+The program's value as a formula in the size is written by hand for each case.
+It is compared with the Wolfram Language's value of the program on symbolic
+arrays at sizes 1, 2 and 3 before anything is proved. Six programs with a
+kernel broken on purpose are refused, each at a false equation: an addition
+made a product, a load one element on (twice), a comparison turned round, the
+first kernel's product made a sum, and a sum that runs to the size's upper
+bound whatever the size, a mistake a backend makes when it does not pass the
+size to the kernel.
+
 ## What the proofs found
 
 - `TTermExpr` read a REDUCE as three cells, so its axes never showed, and
@@ -197,7 +250,8 @@ translation `KernelValueTerm` (OPT as its operand, INVALID as 0, the REDUCE
 rule above), the heap readback of `TTermExpr`, the mapping of kernel slots
 to the program's buffers, and the Wolfram Language's evaluation of the spec.
 That every access is inside its buffer is checked in the Wolfram Language,
-not proved. Each buffer is its own memory in the model: that the memory
+not proved; for a symbolic size at its upper bound, which the buffers are
+sized at. Each buffer is its own memory in the model: that the memory
 planner never puts two buffers in use at once in the same bytes is not part
 of the theorem. That the rendered C, Metal or CUDA code
 computes the DAG's value is not part of the theorem: the kernel's data is
@@ -212,9 +266,11 @@ rendered addresses ([machine_code.md](machine_code.md)).
 - The maximum's order matters to a proof: the terms are folded in the order
   the kernel reads them, and commutativity is not used, so a kernel that
   reordered them would be refused.
-- The proofs hold for one compilation's shapes, element by element. Symbolic
-  shapes need the statement over all elements at once and the spec as a
-  function of the element.
+- The proofs at fixed shapes hold for those shapes, element by element. A
+  program proved for every size has one symbolic axis: the outermost loop of
+  each of its kernels, or one sum of a single kernel. Two symbolic sizes, a
+  maximum over a size, a condition on the size's index (a pad, a causal mask)
+  and a sum over the rows an earlier kernel stored are refused.
 - A read of an intermediate buffer is expanded to the polynomial stored
   there, so a chain of kernels that each read an element many times grows
   as the product of those counts.
@@ -232,6 +288,6 @@ TYPETHEORY=/path/to/TypeTheory wolframscript -f run.wls kernels
 The run prints, for each program, its kernels, the elements proved, the
 bounds, the TypeTheory kernel's check and the data comparison, then the
 programs with a broken kernel and how many of their elements are still
-proved. It fails unless every program is proved and every broken one refused;
-a broken one that stops before its proofs does not count as refused. Run it
-memory-capped.
+proved, and after them the same for the programs of symbolic size. It fails
+unless every program is proved and every broken one refused; a broken one that
+stops before its proofs does not count as refused. Run it memory-capped.
