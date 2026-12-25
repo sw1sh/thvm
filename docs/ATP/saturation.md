@@ -283,6 +283,9 @@ conjecture-descended parent. `--fol-sos=2` also inserts background
 clauses directly into the active indexes during loading.
 `--fol-sos=3` also makes every literal in those initially active
 input clauses eligible, as in Vampire's `sos=all` mode.
+Under `vorder=2` the last two only make the axioms active, as Vampire does:
+a definition that the search introduces is no goal clause and still acts on
+them (`tests/atp/atp_inproc_follow_rules.sh`).
 When integer inequality normalization replaces a background input,
 the initially active replacement retains that eligibility even with
 zero lookahead delay. Later inferences use the lane's selector.

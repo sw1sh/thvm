@@ -4770,7 +4770,10 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   long sos_mode = fof_env_long("THVM_FOL_SOS", 0);
   if (cfg->sos != 0 && (g_embedded_active || getenv("THVM_FOL_SOS") == NULL)) {
     sos_mode = cfg->sos;
-    s->sos_on = sos_mode == FOF_SOS_ACTIVE_THEORY || sos_mode == FOF_SOS_ACTIVE_THEORY_ALL ? 2u : sos_mode > 0;
+    // Vampire only makes the axioms active. A definition it introduces is
+    // no goal clause and still acts on them.
+    int marks = cfg->vorder == 2u ? FOF_SOS_ACTIVE_AXIOMS : FOF_SOS_ACTIVE_THEORY;
+    s->sos_on = sos_mode >= marks ? 2u : sos_mode > 0;
   }
   long fsr = !g_embedded_active && getenv("THVM_FOL_FSR") != NULL
                ? fof_env_long("THVM_FOL_FSR", 0) : cfg->fsr;
