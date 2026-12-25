@@ -32,9 +32,9 @@ fi
 
 cat > "$tmp/input" <<'P'
 cnf(ax, axiom, p(g(X), a)).
-cnf(goal, negated_conjecture, ~ p(g(c), b)).
+cnf(goal, negated_conjecture, ~ p(g(c), b) | ~ q(g(c))).
 P
-run "$base,sup=1,sos=2,fdi=8"
+run "$base,sup=1,sos=2,fdi=1"
 grep -Eq '\] new: p\(sF[0-9]*,a\)' "$tmp/log" || {
   echo 'the definition did not act on the axiom' >&2
   exit 1
