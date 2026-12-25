@@ -6040,6 +6040,31 @@ static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i) {
   return 1u;
 }
 
+// The maximal ones of the first 64 literals. Vampire's comparison answers
+// both ways and Ordering::removeNonMaximal (Kernel/Ordering.cpp) compares a
+// literal that lost with no other one.
+static u64 cnf_max_lits(const CnfState *s, const FolClause *c) {
+  u64 m = 0ull;
+  if (!s->vq_lit || !cnf_has_ordering(s)) {
+    for (u32 i = 0; i < c->n_lits && i < 64u; i++) {
+      m |= (u64)cnf_lit_maximal(s, c, i) << i;
+    }
+    return m;
+  }
+  u8 less[FOL_MAX_LITS] = {0};
+  for (u32 i = 0; i < c->n_lits; i++) {
+    for (u32 j = i + 1u; j < c->n_lits && !less[i]; j++) {
+      if (!less[j]) {
+        KboCmp r = cnf_vlit_cmp(s, &c->lits[i], &c->lits[j]);
+        less[i] = r == KBO_LT;
+        less[j] = r == KBO_GT;
+      }
+    }
+    m |= i < 64u ? (u64)!less[i] << i : 0ull;
+  }
+  return m;
+}
+
 static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask);
 
 static u8 cnf_total_sos(const CnfState *s, u32 id) {
@@ -6062,12 +6087,9 @@ static void cnf_elig_ensure(CnfState *s, u32 id) {
     s->celig_valid[id] = 1u;
     return;
   }
-  u64 m = 0ull;
-  for (u32 i = 0; i < c->n_lits && i < 64u; i++) {
-    if (cnf_lit_maximal(s, c, i)) m |= 1ull << i;
-  }
+  u8  la = s->cnf_select == CNF_SELECT_LOOKAHEAD_11 || s->cnf_select == CNF_SELECT_LOOKAHEAD_1011;
+  u64 m = cnf_max_lits(s, c);
   s->cmaxlits[id] = m;
-  u8 la = s->cnf_select == CNF_SELECT_LOOKAHEAD_11 || s->cnf_select == CNF_SELECT_LOOKAHEAD_1011;
   if (la && (s->cindexed[id] & CNF_LA_START)) {
     s->csel[id] = cnf_vsel_best(s, c, m, CNF_SELECT_VAMP_1010, s->cnf_select == CNF_SELECT_LOOKAHEAD_11);
   } else {
@@ -6098,7 +6120,8 @@ static u8 cnf_elig(CnfState *s, u32 id, u32 i) {
   if (s->csel[id] == CNF_SEL_SET) {
     return cnf_sel_sign(s, s->clauses[id]->lits[i]);
   }
-  return !cnf_vsel_complete(s) || cnf_total_sos(s, id) || cnf_lit_maximal(s, s->clauses[id], i);
+  return !(cnf_vsel_complete(s) || s->vq_lit) || s->cnf_select == CNF_SELECT_VAMP_0 ||
+         cnf_total_sos(s, id) || cnf_lit_maximal(s, s->clauses[id], i);
 }
 
 // --- Vampire's lookahead selection -----------------------------------
@@ -6176,7 +6199,8 @@ static u32 cnf_la_lhs(const CnfState *s, FolLit l, Term *out) {
   return n;
 }
 
-static u32 cnf_la_count(CnfState *s, FolLit l) {
+// Without Vampire's generation order there are no indices to ask.
+static u32 cnf_la_scan(CnfState *s, FolLit l) {
   Term ls[2], lsub[CNF_LA_SUB_CAP], asub[CNF_LA_SUB_CAP], alhs[2];
   u32  nls  = cnf_la_lhs(s, l, ls);
   u32  nsub = cnf_la_subterms(s, l, lsub);
@@ -6227,6 +6251,8 @@ static u32 cnf_la_count(CnfState *s, FolLit l) {
   }
   return n;
 }
+
+static u32 cnf_vg_inferences(CnfState *s, FolLit l, u32 cap);
 
 // MatchingUtils::isVariant (Kernel/Matcher.cpp:51-77): the same header and
 // arguments equal up to a bijective renaming, an equality's also reversed.
@@ -6279,6 +6305,10 @@ static u8 cnf_la_variant(FolLit x, FolLit y) {
 // negative literals (and a lone positive maximal one), else selects the
 // maximal literals; 1011 among all literals.  Variants are dropped first,
 // as removeVariants does it.
+// pickTheBest advances all literals' iterators in step and stops at the
+// first that ends; here each literal counts up to a cap that grows until
+// one stays within it, so a literal with many partners costs no more than
+// the winner.
 static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask) {
   if (c->n_lits <= 1u) {
     return ~0u;
@@ -6316,14 +6346,23 @@ static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask) {
     return cand[0];
   }
   u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-  u32 best = ~0u, best_n = 0u;
-  for (u32 k = 0; k < n; k++) {
-    u32 cnt = cnf_la_count(s, c->lits[cand[k]]);
-    if (best == ~0u || cnt < best_n ||
-        (cnt == best_n && cnf_vsel_cmp_as(s, CNF_SELECT_VAMP_1003, c->lits[best], c->lits[cand[k]]) < 0)) {
-      best = cand[k];
-      best_n = cnt;
+  u32 best = ~0u, best_n = 0u, cap = s->vgen != NULL ? 8u : UINT32_MAX;
+  for (;;) {
+    for (u32 k = 0; k < n; k++) {
+      FolLit l = c->lits[cand[k]];
+      u32 cnt = s->vgen != NULL ? cnf_vg_inferences(s, l, best != ~0u && best_n < cap ? best_n : cap)
+                                : cnf_la_scan(s, l);
+      if (best == ~0u || cnt < best_n ||
+          (cnt == best_n && cnf_vsel_cmp_as(s, CNF_SELECT_VAMP_1003, c->lits[best], l) < 0)) {
+        best = cand[k];
+        best_n = cnt;
+      }
     }
+    if (best_n <= cap) {
+      break;
+    }
+    best = ~0u;
+    cap = cap > UINT32_MAX / 16u ? UINT32_MAX : cap * 16u;
   }
   cnf_reclaim(mark, gc_snap, kbo_snap);
   return best;

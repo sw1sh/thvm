@@ -1657,6 +1657,55 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
   }
 }
 
+typedef struct {
+  CnfState *s;
+  u32       n, cap;
+} CnfVgCount;
+
+static void cnf_vg_count(void *ctx, const VtEnt *e) {
+  CnfVgCount *k = (CnfVgCount *)ctx;
+  CnfState   *s = k->s;
+  if (s->clauses[e->id] != NULL && !s->cstale[e->id] && cnf_is_active(s, e->id) && ++k->n > k->cap) {
+    s->vgen->vt->stop = 1u;
+  }
+}
+
+// The generating inferences a clause would take part in with l selected, or
+// cap + 1 when there are more (GenIteratorIterator, Kernel/
+// LookaheadLiteralSelector.cpp:46-140). An inference that is off has no index.
+static u32 cnf_vg_inferences(CnfState *s, FolLit l, u32 cap) {
+  CnfVgen   *vg = s->vgen;
+  CnfVgCount k  = { s, 0u, cap };
+  if (term_tag(l.atom) != TAG_CTR) {
+    return 0u;
+  }
+  if (fol_atom_is_eq(l.atom) && l.sign) {
+    FolSubst sb = {{0}};
+    k.n = fol_unify(term_ctr_at(l.atom, 0u), term_ctr_at(l.atom, 1u), &sb);
+  }
+  VtTree *t = fol_atom_is_eq(l.atom) || s->no_br ? NULL :
+              cnf_vg_lit_tree(vg, CNF_VG_BR, l.atom, (u8)(l.sign ^ 1u), 0u);
+  if (t != NULL && k.n <= cap) {
+    fol_vt_unify_lit(vg->vt, t, l.atom, cnf_vg_count, &k);
+  }
+  if (!s->sup_on || !cnf_has_ordering(s)) {
+    return k.n;
+  }
+  KboCmp o = cnf_vg_sides(s, l.atom);
+  u32    side[2], ns = cnf_vg_lhs_of(l, side, o);
+  for (u32 i = 0u; i < ns && k.n <= cap; i++) {
+    Term lhs = term_ctr_at(l.atom, side[i]);
+    fol_vt_unify_sorted(vg->vt, &vg->sub, lhs, cnf_vg_sort(l.atom, lhs), cnf_vg_count, &k);
+  }
+  u32 base = vg->n_tbuf, m = k.n <= cap ? cnf_vg_subterms_of(vg, l.atom, o) : 0u;
+  for (u32 i = 0u; i < m && k.n <= cap; i++) {
+    Term t = vg->tbuf[base + i];
+    fol_vt_unify_sorted(vg->vt, &vg->lhs, t, cnf_vg_sort(l.atom, t), cnf_vg_count, &k);
+  }
+  vg->n_tbuf = base;
+  return k.n;
+}
+
 // cnf_activate_clause: the given's literal order, then the indices.
 static void cnf_vgen_activate(CnfState *s, u32 id) {
   CnfVgen *vg = s->vgen;

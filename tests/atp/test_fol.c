@@ -9043,6 +9043,103 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("fol/lookahead-index");
+  {
+    // The generating indices give the counts of a scan over the active
+    // clauses, up to one past the cap, and the same literal wins.
+    u32 seed = 12345u, differ = 0u, most = 0u, wrong = 0u, eqs = 0u;
+    for (u32 run = 0u; run < 24u; run++) {
+      CnfState *s[2];
+      for (u32 k = 0u; k < 2u; k++) {
+        s[k] = cnf_init(256);
+        cnf_set_kbo(s[k], &skbo);
+        cnf_set_sup(s[k], 1u);
+        if (k == 0u) {
+          cnf_set_vgen(s[k], 1u);
+        }
+        cnf_set_select(s[k], run & 1u ? CNF_SELECT_LOOKAHEAD_11 : CNF_SELECT_LOOKAHEAD_1011);
+      }
+      for (u32 i = 0u; i < 60u; i++) {
+        FolLit lit[3];
+        for (u32 j = 0u; j < 3u; j++) {
+          Term t[2];
+          for (u32 q = 0u; q < 2u; q++) {
+            u32 r = cnf_shuffle_pick(&seed, 5u);
+            t[q] = r == 0u ? v(0) : r == 1u ? v(1) : r == 2u ? k(L_a) :
+                   r == 3u ? pred1(L_f, k(L_b)) : pred1(L_f, v(q));
+          }
+          u32 r = cnf_shuffle_pick(&seed, 4u);
+          lit[j].atom = r == 0u ? pred2(FOL_LAB_EQ, t[0], t[1]) :
+                        pred1(r == 1u ? P_P : r == 2u ? P_Q : P_R, t[0]);
+          lit[j].sign = (u8)cnf_shuffle_pick(&seed, 2u);
+          eqs += r == 0u;
+        }
+        for (u32 j = 0u; j < 3u; j++) {
+          u32 all = cnf_la_scan(s[1], lit[j]);
+          most = all > most ? all : most;
+          differ += cnf_vg_inferences(s[0], lit[j], UINT32_MAX) != all;
+          differ += cnf_vg_inferences(s[0], lit[j], 3u) != (all > 3u ? 4u : all);
+        }
+        i32 id[2];
+        for (u32 k = 0u; k < 2u; k++) {
+          FolClause *c = fol_clause_new(3u);
+          memcpy(c->lits, lit, sizeof lit);
+          id[k] = cnf_add_clause(s[k], c);
+          if (id[k] >= 0) {
+            cnf_activate_clause(s[k], (u32)id[k]);
+          }
+        }
+        wrong += id[0] != id[1] || (id[0] >= 0 && s[0]->csel[id[0]] != s[1]->csel[id[1]]);
+      }
+      cnf_free(s[0]);
+      cnf_free(s[1]);
+    }
+    CHECK_EQ(differ, 0u);
+    CHECK_EQ(wrong, 0u);
+    CHECK(most > 128u && eqs > 100u);
+  }
+
+  TEST_BEGIN("fol/maximal-literals");
+  {
+    // cnf_max_lits compares fewer pairs than cnf_lit_maximal one literal at
+    // a time and finds the same maximal ones.
+    u32 seed = 99u, differ = 0u, part = 0u;
+    static const u32 prec[16] = {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 13u, 12u, 11u, 14u, 10u, 15u};
+    KboConfig total = skbo;
+    total.precedence = prec;
+    for (u32 lcm = 0u; lcm < 3u; lcm++) {
+      CnfState *s = cnf_init(16);
+      cnf_set_kbo(s, &total);
+      cnf_set_sup(s, 1u);
+      cnf_set_vq(s, 1u);
+      s->lcm = (u8)lcm;
+      for (u32 i = 0u; i < 400u; i++) {
+        u32 n = 2u + cnf_shuffle_pick(&seed, 6u);
+        FolClause *c = fol_clause_new(n);
+        for (u32 j = 0u; j < n; j++) {
+          Term t[2];
+          for (u32 q = 0u; q < 2u; q++) {
+            u32 r = cnf_shuffle_pick(&seed, 4u);
+            t[q] = r < 2u ? v(r) : r == 2u ? k(L_a) : pred1(L_f, v(q));
+          }
+          u32 r = cnf_shuffle_pick(&seed, 3u);
+          c->lits[j].atom = r == 0u ? pred2(FOL_LAB_EQ, t[0], t[1]) : pred1(r == 1u ? P_P : P_Q, t[0]);
+          c->lits[j].sign = (u8)cnf_shuffle_pick(&seed, 2u);
+        }
+        u64 one = 0ull;
+        for (u32 j = 0u; j < n; j++) {
+          one |= (u64)cnf_lit_maximal(s, c, j) << j;
+        }
+        differ += cnf_max_lits(s, c) != one;
+        part += one != (1ull << n) - 1ull;
+        fol_clause_free(c);
+      }
+      cnf_free(s);
+    }
+    CHECK_EQ(differ, 0u);
+    CHECK(part > 100u);
+  }
+
   TEST_BEGIN("fol/lookahead-delay");
   {
     for (u32 mode = 0u; mode < 4u; mode++) {
