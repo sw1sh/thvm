@@ -23,7 +23,6 @@ BeginPackage["WolframInstitute`THVMLink`Examples`", {"WolframInstitute`THVMLink`
 (* Public surface so a test can load the package by context and drive the spec
    loader / registry / orchestration directly on tiny CPU configs. *)
 tisModelSpec::usage = "tisModelSpec[modelDir$] reads a diffusers model_index.json and the per-component config.json files under modelDir$ into a spec Association: \"components\" (component role -> <|\"class\", \"library\", \"dir\", \"config\"|>) plus \"modelDir\".";
-tisComponents::usage = "tisComponents[] returns the component registry: a diffusers class name -> <|\"loader\", \"forward\"|> thvm implementation.  tisComponent[class$] looks one up.";
 tisPipeline::usage = "tisPipeline[spec$, prompt$, opts$] runs the generic flow-match image-synthesis flow (tokenize -> text-encode -> Euler denoise over the transformer -> VAE decode) over the components named by spec$, returning the requested part(s).";
 tisRegisterComponent::usage = "tisRegisterComponent[class$, impl$] registers a thvm component implementation impl$ (<|\"loader\", \"forward\"|>) under the diffusers class name class$ in the shared $tisComponents registry.  Public (not just Private) so a model file can register its components regardless of the Examples load order.";
 
@@ -98,8 +97,6 @@ tisRegisterComponent[class_String, impl_Association] := (
     $tisComponents[class] = impl)
 
 tisComponent[class_String] := Lookup[$tisComponents, class, Missing["NoComponent", class]]
-
-tisComponents[] := $tisComponents
 
 (* --- shared scheduler: FlowMatchEulerDiscreteScheduler.  Reuses the FLUX
    resolution-shifted sigma schedule (fxSigmas).  The Krea distilled-turbo path

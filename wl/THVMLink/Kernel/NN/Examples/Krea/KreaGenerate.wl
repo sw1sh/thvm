@@ -2,7 +2,7 @@
    thvm, on the generic diffusers-style pipeline (Pipeline.wl).
 
    Registers the Krea-specific components (the FP8 e4m3fn transformer loader +
-   the krTransformer velocity forward, and the AutoencoderKLQwenImage VAE loader
+   the krTransformerBlocks velocity forward, and the AutoencoderKLQwenImage VAE loader
    + krVaeDecode forward) into the shared $tisComponents registry, then routes
    KreaGenerate to tisPipeline driven by the Krea spec (read from the Krea2 config
    dir).  The shared scheduler / Qwen tokenizer are already registered in
@@ -27,7 +27,6 @@ KreaGenerate::nodir = "The Krea 2 model directory `1` has no model_index.json; s
    tiny transformer/VAE configs, and the registered components by context. *)
 krSpec::usage = "krSpec[modelDir$] returns the Krea 2 pipeline spec (tisModelSpec over the Krea2 config dir).";
 krLoadFp8::usage = "krLoadFp8[t, dev] dequantizes an FP8 e4m3fn weight tensor t (or returns a non-fp8 tensor unchanged) to f32 on dev; the thvm engine decodes float8_e4m3fn natively, so this is a cast.";
-krImageConfig::usage = "krImageConfig[] / krImageConfig[overrides$] returns the Krea 2 transformer/VAE architecture config used by the forward (overridable for the tiny CPU validation).";
 
 Begin["`Private`"];
 
@@ -68,9 +67,6 @@ $kreaVaeConfig = <|
     "latentsStd" -> {2.8184, 1.4541, 2.3275, 2.6558, 1.2196, 1.7708, 2.6052, 2.0743, 3.2687, 2.1526, 2.8652, 1.5579, 1.6382, 1.1253, 2.8251, 1.916}
 |>;
 
-krImageConfig[] := $kreaConfig
-krImageConfig[overrides_Association] := Join[$kreaConfig, overrides]
-
 (* === FP8 e4m3fn loader ============================================
    The transformer turbo weights are float8_e4m3fn weight-only on the 2-D
    matrices.  thvm's TSafeTensorLoad maps the safetensors F8_E4M3 dtype to the
@@ -80,8 +76,6 @@ krImageConfig[overrides_Association] := Join[$kreaConfig, overrides]
    (or bf16 on a GPU) - no host decode.  Non-fp8 weights (norms, biases,
    modulation, kept high-precision in the turbo file) pass through with a cast to
    the working dtype. *)
-
-krFp8Q[t_] := TTensorDType[t] === "fp8e4m3"
 
 (* Keep each weight RESIDENT ON-DEVICE in its stored fp8 (~12 GB total) with a LAZY
    dequant cast to the working dtype: bufferize_fp8_cast_feeds_matmul materializes

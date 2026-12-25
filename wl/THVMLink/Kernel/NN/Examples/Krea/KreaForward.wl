@@ -33,9 +33,7 @@
 
 BeginPackage["WolframInstitute`THVMLink`Examples`", {"WolframInstitute`THVMLink`"}];
 
-(* Public so the validation test can drive the transformer + sub-pieces directly
-   on a tiny CPU config (Get the Examples context, then call krTransformer). *)
-krTransformer::usage = "krTransformer[img, context, sigma, pos, mask, wf, cfg] runs the Krea 2 single-stream MMDiT velocity forward and returns the {Simg, ch*patch^2} velocity; wf is a name->TTerm weight loader (mmdit.py names) and cfg the architecture config.";
+(* Public so a test can drive the sub-pieces on a tiny CPU config. *)
 krRopeTable::usage = "krRopeTable[pos, axesDims, theta] builds the interleaved RoPE cos/sin {S,1,headDim} tables for the (t,h,w) position ids pos and per-axis dims axesDims.";
 krRMSNorm::usage = "krRMSNorm[x, scale, eps] is the Krea zero-centered RMSNorm: RMSNorm with effective weight (scale + 1).";
 
@@ -310,22 +308,6 @@ krTransformerBlocks[img_, ctx_, t_, tvec_, rope_, addMask_, stxt_, simg_, wf_, c
        capture-time bindings on replay - the lazy-return shape is broken by
        contract); one {Simg, ch*patch^2} realize is trivial for the eager path too. *)
     TRealize @ krLast[out, simg, t, wf, cfg]
-]
-
-(* core = precompute + blocks (the non-JIT path, e.g. the tiny CPU validation). *)
-krTransformerCore[img_, context_, t_, tvec_, pos_, mask_, wf_, cfg_] := Module[{stxt, simg, pre},
-    stxt = Dimensions[context][[1]];  simg = Dimensions[img][[1]];
-    pre = krTransformerPre[context, stxt, simg, pos, mask, wf, cfg];
-    krTransformerBlocks[img, pre["ctx"], t, tvec, pre["rope"], pre["addMask"], stxt, simg, wf, cfg]
-]
-
-(* sigma-driven wrapper (the CPU validation path): build the timestep embedding,
-   then run the core. *)
-krTransformer[img_, context_, sigma_, pos_, mask_, wf_, cfg_] := Module[{dev, te},
-    dev = TDevice[wf["first.weight"]];
-    If[dev === None, dev = "cpu"];
-    te = krTimeEmbed[sigma, wf, cfg, dev];
-    krTransformerCore[img, context, te["t"], te["tvec"], pos, mask, wf, cfg]
 ]
 
 (* additive key-padding mask {S,S} from a {S} 0/1 mask: 0 on valid keys,
