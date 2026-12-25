@@ -876,6 +876,15 @@ static int pc_tff_zero_polynomial(const PcTffClause *a, const PcTffClause *b) {
          pc_tff_ring_op(y->l) >= 0 && pc_tff_same_polynomial(x->l, y->l, PC_TFF_POLY_GROUND);
 }
 
+// Is the record the input formula without its quantifiers over short integer
+// ranges (tff_ranges.c)?
+static int pc_tff_ranged(PcTffCheck *check, const PcTffRecord *original, const PcTffRecord *record) {
+  I10Form *f = tr_ranges(original->formula);
+  return f != original->formula && record->formula != NULL &&
+         pc_tff_match_formula(pc_tff_normalized(check, f), pc_tff_normalized(check, record->formula),
+                              PC_TFF_INPUT);
+}
+
 static int pc_tff_step(PcTffCheck *check, const PcTffRecord *record, PcTffClause *out) {
   const PcGt *src = record->source;
   if (pc_tff_theory_axiom(src)) {
@@ -901,6 +910,12 @@ static int pc_tff_step(PcTffCheck *check, const PcTffRecord *record, PcTffClause
       if (*src->e != ')' || !pc_tff_scalar_file(src, original->name, 1)) {
         return 0;
       }
+      if (record->role == PC_ROLE_AXIOM) {
+        out->axiom = original->name;
+      }
+      return 1;
+    }
+    if (normalized && pc_tff_ranged(check, original, record)) {
       if (record->role == PC_ROLE_AXIOM) {
         out->axiom = original->name;
       }

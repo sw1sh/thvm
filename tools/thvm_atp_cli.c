@@ -123,6 +123,7 @@ static int embedded_abort_requested(void) {
 #include "atp_cli/tff_arith.c"
 #include "atp_cli/tff_erase.c"
 #include "atp_cli/tff_fool.c"
+#include "atp_cli/tff_ranges.c"
 #include "atp_cli/tff_tf1.c"
 #include "atp_cli/tff_poly.c"
 #include "atp_cli/tff_valid.c"

@@ -64,6 +64,7 @@ typedef struct {
 } EraseCase;
 
 #define SORTS_AB "tff(a_type, type, a: $tType). tff(b_type, type, b: $tType). "
+#define PQ_INT "tff(p_decl, type, p: $int > $o). tff(q_decl, type, q: $int > $o). "
 #define LIST "tff(list_type, type, list: $tType > $tType). "
 #define NIL "tff(nil_decl, type, nil: !>[A: $tType]: list(A)). "
 #define CONS "tff(cons_decl, type, cons: !>[A: $tType]: (A * list(A)) > list(A)). "
@@ -87,6 +88,30 @@ static const EraseCase k_erase[] = {
    {"tag(ty_rat,int_to_rat(X)) = int_to_rat(X)",
     "int_less_irreflexive, axiom, ! [X] : ((tag(ty_int,X) = X) => (~ int_less(X,X)))"},
    {"tag(ty_int,int_to_rat(X))"}},
+  {"a quantifier over a short integer range gives its values",
+   PQ_INT "tff(ax, axiom, ![X: $int]: ((~ $less(X,0) & $less(X,2)) => (p(X) => q(X))))."
+   "tff(goal, conjecture, ?[X: $int]: ($lesseq(1,X) & $greatereq(2,X) & q(X))).",
+   {"(p(int_0) => q(int_0))", "(p(int_1) => q(int_1))", "q(int_1) | q(int_2)"},
+   {"int_less", "[X", "q(int_3)"}},
+  {"the value of one variable bounds the next",
+   "tff(r_decl, type, r: ($int * $int) > $o)."
+   "tff(ax, axiom, ![X: $int, Y: $int]: (($less(0,X) & $less(X,3) & $lesseq(0,Y) & $less(Y,X)) => r(X,Y))).",
+   {"r(int_1,int_0)", "r(int_2,int_0)", "r(int_2,int_1)"},
+   {"int_less", "r(int_1,int_1)", "r(int_0"}},
+  {"every connective passes the bounds on",
+   PQ_INT "tff(a1, axiom, ![X: $int]: (($less(X,0) | $less(1,X)) <= p(X)))."
+   "tff(a2, axiom, ![X: $int]: (($lesseq(0,X) & $less(X,2)) ~& q(X)))."
+   "tff(goal, conjecture, ?[X: $int]: ($less(X,4) ~| ($less(5,X) | p(X)))).",
+   {"~ (p(int_0)) & ~ (p(int_1))", "~ (q(int_0))", "~ (q(int_1))", "~ (p(int_4)) | ~ (p(int_5))"},
+   {"int_less", "int_2", "int_3"}},
+  {"an integer constant keeps the quantifier",
+   PQ_INT "tff(c_decl, type, c: $int)."
+   "tff(ax, axiom, ![X: $int]: ((~ $less(X,0) & $less(X,2)) => p(X))). tff(goal, conjecture, p(c)).",
+   {"int_less(X,int_0)"}, {"p(int_0)", "p(int_1)"}},
+  {"a long or open range keeps the quantifier",
+   PQ_INT "tff(a1, axiom, ![X: $int]: ((~ $less(X,0) & $less(X,65)) => p(X)))."
+   "tff(a2, axiom, ![X: $int]: (~ $less(X,0) => q(X))).",
+   {"int_less(X,int_65)", "=> q(X)"}, {"p(int_0)", "q(int_0)"}},
   {"one sort is erased as it is",
    "tff(s_type, type, s: $tType). tff(c_decl, type, c: s)."
    "tff(ax, axiom, ![X: s]: X = c)."

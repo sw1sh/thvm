@@ -39,6 +39,7 @@ static int embedded_abort_requested(void) {
 #include "../../../tools/atp_cli/tff_arith.c"
 #include "../../../tools/atp_cli/tff_erase.c"
 #include "../../../tools/atp_cli/tff_fool.c"
+#include "../../../tools/atp_cli/tff_ranges.c"
 #include "../../../tools/atp_cli/tff_tf1.c"
 #include "../../../tools/atp_cli/tff_poly.c"
 #include "../../../tools/atp_cli/tff_valid.c"

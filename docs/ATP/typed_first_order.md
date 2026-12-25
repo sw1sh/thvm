@@ -638,6 +638,23 @@ AVATAR hands to an SMT solver, a decision procedure):
    reused, so its values are dropped with them (`fol_arith_truncate`).
    Otherwise an old value and a new one share a label and are equal
    (`tests/atp/atp_inproc_numeral_labels.sh`).
+   A quantifier over a short range of integers goes too, before anything
+   else, in a problem whose integers are only variables and numerals
+   (`tools/atp_cli/tff_ranges.c`). `! [B: $int] : F` is the conjunction of
+   `F` at the values that can falsify it, `? [B: $int] : F` the disjunction
+   at those that can satisfy it. When the comparisons of `B` with numerals
+   in `F` leave at most 64 values, they take the quantifier's place, the
+   outer quantifier first, since its values can bound an inner one. So
+   `(~ $less(B,0) & $less(B,3)) => (p(B) <=> q(B))` becomes three
+   equivalences and no comparison is left, only constants of a finite
+   domain. The hardware problems HWV039_6 to HWV046_6 state every step of a
+   bounded model this way. Where a function or a constant has an integer
+   value, the quantifier stays: `p(f(c))` needs one instance of it, but
+   after an expansion a case for every value of `f(c)`. A formula taken
+   apart grows by at most 4,096 literals, a problem to 40,000. The proof
+   cites the formula as `theory_normalization`, and the checker takes the
+   input formula apart itself and compares the two (`pc_tff_ranged`). See
+   `tests/atp/atp_inproc_int_ranges.sh`.
 3. **Normalization.** Every term of an arithmetic sort is put in a
    canonical form, as Vampire's theory normalization and polynomial
    evaluation do: a sum of monomials, each a numeral coefficient times a

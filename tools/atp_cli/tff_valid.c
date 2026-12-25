@@ -4907,9 +4907,12 @@ static const char *tv_decision_source(const char *deps) {
 // The conjecture in, normalized when norm: $true when it is valid, and its
 // citation; under --proof the decision's refutation is the proof.
 static void tv_record(I10Input *in, int norm) {
-  const char *src = i10_fmt("file('%s', %s)", g_cli_probpath, in->tag);
-  if (norm) {
-    src = i10_fmt("inference(theory_normalization, [status(thm)], [%s])", src);
+  const char *src = in->arithmetic_source;   // set where tr_apply changed it
+  if (src == NULL) {
+    src = i10_fmt("file('%s', %s)", g_cli_probpath, in->tag);
+    if (norm) {
+      src = i10_fmt("inference(theory_normalization, [status(thm)], [%s])", src);
+    }
   }
   if (tv_decide(in)) {
     if (g_cli_want_proof && g_cli_prepass_proof == NULL) {
@@ -4919,7 +4922,7 @@ static void tv_record(I10Input *in, int norm) {
     in->f = i10_ftrue();
     norm = 1;
   }
-  if (norm && !in->arithmetic_source && !prov_intro_at(in->tag, 0)) {
+  if (norm && !prov_intro_at(in->tag, 0)) {
     in->arithmetic_source = src;
   }
 }

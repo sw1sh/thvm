@@ -1838,6 +1838,7 @@ static const char *tc_num(const TaNum *x);                  // tff_cert.c
 static char *tc_witness_proof(const I10Form *conj, const I10Form *inst, const char *binds, const char *src);
 static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains);
 static u8 *tff_select_relevance(FofRelevance relevance);
+static void tr_apply(void);
 static void tn_record(I10Input *in);
 static int tn_normalize(I10Input *in);
 static void tv_reset(void);
@@ -2744,6 +2745,9 @@ static void te_prepare_monotyped(FofRelevance relevance) {
     }
     return;
   }
+  if (g_cli_tfa && !g_cli_tf1 && !g_cli_thf) {
+    tr_apply();
+  }
   if (g_cli_tfa && !g_cli_tf1 && !g_cli_thf && !g_cli_relevance_pruned && keep == NULL) {
     g_cli_tfa_trivial_sat = ta_find_countermodel();
   }
@@ -2754,7 +2758,9 @@ static void te_prepare_monotyped(FofRelevance relevance) {
     I10Input *in = (I10Input *)g_i10_inputs.v[i];
     in->f = ta_rw(in->f);
     if (g_cli_tfa && !simple && !in->conj) {
+      const char *by = in->arithmetic_source;
       tn_record(in);
+      in->arithmetic_source = in->arithmetic_source != NULL ? in->arithmetic_source : by;
     }
   }
   if (g_cli_tfa && !simple && !g_cli_tfa_trivial_sat) {
