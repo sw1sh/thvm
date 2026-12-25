@@ -11906,42 +11906,41 @@ int main(void) {
     // An equation can enter the index of rewrite rules during the turn of a
     // later clause.  When that clause is dropped, the terms made in its turn
     // are freed, but not those of the rule.
-    u32 wrong = 0u, rules = 0u;
-    for (u32 round = 0u; round < 400u; round++) {
-      CnfState *s = cnf_init(120);
-      cnf_set_kbo(s, &skbo);
-      cnf_set_sup(s, 1u);
-      cnf_set_vgen(s, 1u);
-      cnf_set_fsr(s, 1u);
-      s->otter_fd = 2u;
-      if (round % 2u) {
-        cnf_set_avatar(s, 1u);
-        cnf_set_vavatar(s, "1");
-        s->vav_queue = s->vav_fsr = (u8)(round / 2u % 2u);
-      }
-      for (u32 i = 0u; i < 8u; i++) {
-        cnf_add_clause(s, rnd_clause(1u + rnd(2u), 1u + rnd(3u)));
-      }
-      do {
-        cnf_step(s);
-        u64 mark = HEAP_NEXT;
-        for (u32 k = 0u; k < s->n_ueq; k++) {
-          const FolClause *c = s->clauses[s->ueq[k]];
-          if (c == NULL) {
-            continue;
-          }
-          Term l = thvm_rename_vars(term_ctr_at(c->lits[0].atom, 0u), FOL_RENAME_OFFSET);
-          Term r = thvm_rename_vars(term_ctr_at(c->lits[0].atom, 1u), FOL_RENAME_OFFSET);
-          wrong += !(kbo_eq(s->ueq_lhs[k], l) && kbo_eq(s->ueq_rhs[k], r)) &&
-                   !(kbo_eq(s->ueq_lhs[k], r) && kbo_eq(s->ueq_rhs[k], l));
-          rules++;
-        }
-        HEAP_NEXT = mark;
-      } while (s->status == ATP_RUNNING);
-      cnf_free(s);
-    }
-    CHECK_EQ(wrong, 0u);
-    CHECK(rules > 5000u);
+    CnfState *s = cnf_init(16u);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_sup(s, 1u);
+    cnf_set_discount(s, 0u);
+    cnf_set_flr(s, 1u);
+    s->otter_fd = 2u;
+    FolClause *eq = fol_clause_new(1u);
+    eq->lits[0] = (FolLit){pred2(FOL_LAB_EQ, pred1(L_f, pred1(L_f, v(0u))), k(L_a)), 0u};
+    CHECK(cnf_add_clause(s, eq) >= 0);
+    FolClause *two = fol_clause_new(2u);
+    two->lits[0] = (FolLit){pred1(P_P, pred1(L_f, v(0u))), 0u};
+    two->lits[1] = (FolLit){pred2(P_R, v(0u), v(0u)), 1u};
+    CHECK(cnf_add_clause(s, two) >= 0);
+    s->otter_next = 0u;
+    u64 mark = HEAP_NEXT, gc = gc_count(), kbo = cnf_kbo_call_count();
+    cnf_otter_sync(s);
+    CHECK_EQ(s->n_ueq, 1u);
+    u64 rule = HEAP_NEXT;
+    CHECK(rule > mark);
+    pred1(P_P, k(L_b));
+    cnf_reclaim_consider(s, s->n, mark, gc, kbo);
+    CHECK_EQ(HEAP_NEXT, rule);
+    mark = HEAP_NEXT;
+    cnf_flr_rule(s, 1u, 0u, 1u);
+    CHECK_EQ(s->n_flr, 1u);
+    rule = HEAP_NEXT;
+    CHECK(rule > mark);
+    pred1(P_P, k(L_b));
+    cnf_reclaim_consider(s, s->n, mark, gc, kbo);
+    CHECK_EQ(HEAP_NEXT, rule);
+    // Terms no rule holds are freed as before.
+    pred1(P_P, k(L_b));
+    cnf_reclaim_consider(s, s->n, rule, gc, kbo);
+    CHECK_EQ(HEAP_NEXT, rule);
+    cnf_free(s);
   }
 
   TEST_BEGIN("fol/a-step-ends-with-an-empty-queue");

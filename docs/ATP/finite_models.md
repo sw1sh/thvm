@@ -609,8 +609,8 @@ slot. On a second run the size test kept every KRS problem and dropped
 365 of the 465 theorems and unsatisfiable problems that qualified
 under the earlier test.
 
-The portfolio's late slot after the clausal lanes (`min(24, 0.20 * wall)`
-for input without a conjecture, at most 0.75 of the time left) is skipped
+The portfolio's late slot after the clausal lanes (0.12 of the wall and at
+most three quarters of the time left, whichever is longer) is skipped
 when the climb refuted every size up to 9 (`FMB_DEEP_N`) and past the
 input's constant count, on input that is not monotone, with no
 multi-sorted vector left (`fmb_deep`).
@@ -642,7 +642,8 @@ proof lanes. On the 337 TF0 problems of the library without a conjecture
 at 15 s, 0.20 of the wall solved 123, 0.45 solved 125 (HWV120_10 and
 HWV121_10, no refutation lost), and the builder first, at 0.45, solved
 124. The one-core CLI list for typed input (`SEQ_TFF`) already gives the
-`fmb` lane 48 s of 120.
+`fmb` lane 48 s of 120. A second search with a size for each declared sort
+(`as=group`) follows for 0.1 of the wall, 0.07 with a conjecture.
 
 Half of these models take under 0.06 s, which the proof lanes ahead of the
 builder used to turn into 3.6 s. The builder now opens with

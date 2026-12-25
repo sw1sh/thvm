@@ -9,11 +9,10 @@
 # rule the portfolio relied on an unsimplified int_sum(int_0, f(X)) that
 # the evaluation now folds away, and timed out.
 #
-# After FOF_SUP_VAMP the TFA branch runs TPTP_TFA_VCASC_LANES, two of
-# Vampire's casc strategies for TFA without their z3 (sas=z3).  SWW577_2 of
-# TPTP (Bellman-Ford's verification condition, 301 formulas) is proved by
-# vc-tfa-dis+1010_16 alone in about 0.45 s.  Any lane may prove it in the
-# portfolio: with an equality per sort vamp-pre does, before that lane runs.
+# SWW577_2 of TPTP (Bellman-Ford's verification condition, 301 formulas) is
+# proved by vc-tfa-dis+1010_16 alone in about 0.45 s, one of Vampire's casc
+# strategies for TFA without its z3 (sas=z3).  Any lane may prove it in the
+# portfolio.
 #
 # Usage: tests/atp/atp_inproc_tfa.sh [bin/tptp_inproc] [bin/FindProof]
 #   WALL (default 15) is the portfolio's --wall.  Build the binaries with
