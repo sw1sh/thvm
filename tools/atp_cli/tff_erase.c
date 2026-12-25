@@ -64,6 +64,8 @@ typedef struct TeWalk {
 
 static I10StrMap g_te_sym;      // symbol name -> 1 + index into g_te_syms
 static I10Vec    g_te_syms;     // TeSym *
+static I10StrMap g_te_first;    // symbol name -> 1 + its place in Vampire's numbering
+static int       g_te_nfirst;
 static I10StrSet g_te_sorts;    // declared sorts
 static I10StrSet g_te_names;    // every symbol, sort and record name
 static I10Vec    g_te_used;     // sorts the formulas use
@@ -2622,6 +2624,77 @@ static void ta_prove_existentials(void) {
   }
 }
 
+// Vampire numbers a symbol where its parser first builds it
+// (Parse/TPTP.cpp): a declared one at its declaration, a numeral or an
+// operation of the text at its first use, arguments first.
+static void te_first(const char *name) {
+  int *slot = i10_sm_slot(&g_te_first, name);
+  if (*slot == 0) {
+    *slot = ++g_te_nfirst;
+  }
+}
+
+// Gives t's sort.
+static const char *te_first_term(const I10Term *t) {
+  if (t->var != NULL) {
+    return te_var_sort(t->var);
+  }
+  const char *a0 = NULL;
+  for (int i = 0; i < t->nargs; i++) {
+    const char *a = te_first_term(t->args[i]);
+    a0 = i == 0 ? a : a0;
+  }
+  const char *name = t->fun->name->base;
+  if (name[0] == '\x01') {
+    TaNum x = ta_read_num(name + 1);
+    te_first(ta_num_name(&x));
+    return k_ta_sort[x.s];
+  }
+  if (name[0] != '\x03') {
+    te_first(name);
+    return te_sym_find(name)->res;
+  }
+  int op = ta_op_ix(name + 1), s = ta_sort_ix(a0);
+  if (op == TA_DISTINCT || s < 0) {
+    return "$o";
+  }
+  te_first(ta_op_name(s, op));
+  int r = ta_op_res(op, s);
+  return r < 0 ? "$o" : k_ta_sort[r];
+}
+
+static void te_first_form(const I10Form *f) {
+  if (f->kind == I10F_LIT) {
+    te_first_term(f->lit->a->l);
+    if (f->lit->a->eq) {
+      te_first_term(f->lit->a->r);
+    }
+    return;
+  }
+  for (int i = 0; i < f->n; i++) {
+    te_first_form(f->k[i]);
+  }
+}
+
+static void te_first_uses(void) {
+  int d = 0;
+  for (int i = 0; i <= g_i10_inputs.n; i++) {
+    const I10Input *in = i < g_i10_inputs.n ? (const I10Input *)g_i10_inputs.v[i] : NULL;
+    for (; d < g_i10_decls.n; d++) {
+      const I10Decl *decl = (const I10Decl *)g_i10_decls.v[d];
+      if (in != NULL && decl->seq > in->seq) {
+        break;
+      }
+      if (!decl->is_sort) {
+        te_first(decl->name);
+      }
+    }
+    if (in != NULL) {
+      te_first_form(in->f);
+    }
+  }
+}
+
 static void te_prepare_monotyped(FofRelevance relevance) {
   int count = g_i10_inputs.n;
   int *ends = NULL;
@@ -2661,6 +2734,9 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   // Keep abstract subterms available to demodulation with simple evaluation
   // (Vampire Shell/Options.cpp:1417-1425). Ground folding still runs.
   int simple = relevance.tfa_simple && !g_cli_tf1 && !g_cli_thf;
+  if (g_ta_as_written || !(g_cli_tfa || g_cli_tf1 || g_cli_thf)) {
+    te_first_uses();
+  }
   if (g_ta_as_written && g_cli_tfa) {
     for (int i = 0; i < g_i10_inputs.n; i++) {
       I10Input *in = (I10Input *)g_i10_inputs.v[i];
@@ -2697,17 +2773,58 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   }
 }
 
-// Vampire numbers a symbol at its declaration, a numeral or operation where
-// the parser first builds it (Parse/TPTP.cpp), as ta_scan_form meets them.
+// Where an operation that the text does not hold comes after the others:
+// Shell/InterpretedNormalizer.cpp names, before the theory axioms are added,
+// the ones it writes the text's operations with.
+static int te_late_place(const char *name) {
+  int code = i10_sm_get(&g_ta_code, name) - 1;
+  if (code < 0) {
+    return 0;
+  }
+  int s = code / TA_NOPS;
+  switch (code % TA_NOPS) {
+    case TA_SUM:
+      return 1 + 2 * s;
+    case TA_NEG:
+      return 2 + 2 * s;
+    case TA_QUOT:
+      return 10 + 3 * s;
+    case TA_TRUNC:
+      return 11 + 3 * s;
+    case TA_FLOOR:
+      return 12 + 3 * s;
+    default:
+      return 20 + s;
+  }
+}
+
+typedef struct {
+  int          place, scan;
+  const TeSym *sym;
+} TePlace;
+
+static int te_place_cmp(const void *a, const void *b) {
+  const TePlace *x = (const TePlace *)a, *y = (const TePlace *)b;
+  return x->place != y->place ? (x->place > y->place) - (x->place < y->place)
+                              : (x->scan > y->scan) - (x->scan < y->scan);
+}
+
 static void te_symbol_order(void) {
   // A larger signature keeps the text's order: the loader raises the label
   // limit only after these names are in.
   if (g_te_syms.n > PC_MAX_SYMS / 2) {
     return;
   }
+  TePlace *at = (TePlace *)i10_alloc(((size_t)g_te_syms.n + 1u) * sizeof *at);
+  for (int i = 0; i < g_te_syms.n; i++) {
+    const TeSym *sym = (const TeSym *)g_te_syms.v[i];
+    int          first = i10_sm_get(&g_te_first, sym->name);
+    at[i] = (TePlace){first != 0 ? first : g_te_nfirst + 1 + te_late_place(sym->name), i, sym};
+  }
+  qsort(at, (size_t)g_te_syms.n, sizeof *at, te_place_cmp);
   g_te_order = (TeDeclared *)calloc((size_t)g_te_syms.n + 1u, sizeof *g_te_order);
   for (int i = 0; g_te_order != NULL && i < g_te_syms.n; i++) {
-    const TeSym *sym = (const TeSym *)g_te_syms.v[i];
+    const TeSym *sym = at[i].sym;
     TpBuf b = {0};
     te_put_name(&b, sym->name, 0);
     char *name = strndup(b.s, b.n);
@@ -3198,6 +3315,8 @@ static char *tff_erase_mode(char *text, FofRelevance relevance, int *projection_
   prov_intro_reset();
   memset(&g_te_sym, 0, sizeof g_te_sym);
   memset(&g_te_syms, 0, sizeof g_te_syms);
+  memset(&g_te_first, 0, sizeof g_te_first);
+  g_te_nfirst = 0;
   memset(&g_te_sorts, 0, sizeof g_te_sorts);
   memset(&g_te_names, 0, sizeof g_te_names);
   memset(&g_te_used, 0, sizeof g_te_used);

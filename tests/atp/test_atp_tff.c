@@ -1781,6 +1781,37 @@ static void test_symbol_rollback(void) {
   pc_sym_reset();
 }
 
+// The order of the symbols that a lane under Vampire's input order reads.
+static void check_symbol_order(const char *text, const char *want) {
+  char got[400] = "", why[512];
+  int  mode = g_tfa_axiom_mode;
+  g_tfa_axiom_mode = TFA_AS_WRITTEN;
+  char *out = erase(text, why, sizeof why);
+  g_tfa_axiom_mode = mode;
+  for (int i = 0; out != NULL && i < g_te_norder; i++) {
+    strncat(got, i > 0 ? " " : "", sizeof got - strlen(got) - 1u);
+    strncat(got, g_te_order[i].name, sizeof got - strlen(got) - 1u);
+  }
+  free(out);
+  check(strcmp(got, want) == 0, "symbol order", got);
+}
+
+static void test_symbol_order(void) {
+  check_symbol_order("tff(a, type, a: $int). tff(p, type, p: $int > $o)."
+                     "tff(one, axiom, p($sum(a,3))). tff(b, type, b: $int)."
+                     "tff(two, axiom, $less(b,2)). tff(c, type, c: $int). tff(three, axiom, p(c)).",
+                     "a p int_3 int_sum b int_2 int_less c");
+  // $less, $sum and $uminus stand for $lesseq and $difference, which the
+  // text holds; the declaration that nothing uses keeps its place.
+  check_symbol_order("tff(a, type, a: $int). tff(p, type, p: $int > $o)."
+                     "tff(one, axiom, $lesseq(a,$difference(a,2))). tff(d, type, d: $int)."
+                     "tff(c, type, c: $int). tff(two, axiom, p(c)).",
+                     "a p int_2 d c int_sum int_neg int_less");
+  check_symbol_order("tff(s, type, s: $tType). tff(b, type, b: s). tff(q, type, q: s > $o)."
+                     "tff(one, axiom, (q(b) & r)). tff(a, type, a: s). tff(two, axiom, q(a)).",
+                     "b q r a");
+}
+
 static void test_intro_precedence(void) {
   pc_sym_reset();
   u32 user = pc_intern("sF0");
@@ -1960,6 +1991,7 @@ static void test_clausal_precedence(void) {
   thvm_init();
   enum { COMMON = 1u, RARE = 2u, UNIT = 3u, GOAL = 4u, LABELS = 5u };
   test_symbol_rollback();
+  test_symbol_order();
   test_intro_precedence();
   test_precedence_runs();
   Term common = term_new_ctr(COMMON, NULL, 0u);

@@ -450,6 +450,7 @@ typedef struct I10Input {
   int conj;
   const char *arithmetic_source;
   I10Form *f;
+  int seq;     // place in the text among records and declarations, 0 for an added one
 } I10Input;
 
 // A clause: a literal list with its name and printed role.
@@ -2843,6 +2844,7 @@ typedef struct I10Decl {
   int ntv;
   I10Term **targs;
   I10Term *tres;
+  int seq;
 } I10Decl;
 
 typedef struct I10LetSym {
@@ -2856,6 +2858,7 @@ static int g_i10_tff;
 static int g_i10_tf1;
 static I10Vec g_i10_decls;
 static I10StrMap g_i10_declmap;   // declared symbol -> 1 + index into g_i10_decls
+static int g_i10_seq;
 static int g_i10_nlet;
 
 typedef struct I10Sel {
@@ -3321,6 +3324,7 @@ static I10Decl *i10_p_typing(I10Parser *ps, const char *tag, I10Scope *outer) {
 
 static void i10_p_type_decl(I10Parser *ps, const char *tag) {
   I10Decl *d = i10_p_typing(ps, tag, NULL);
+  d->seq = ++g_i10_seq;
   i10_push(&g_i10_decls, d);
   int *slot = i10_sm_slot(&g_i10_declmap, d->name);
   if (!d->is_sort && *slot == 0) {
@@ -4254,6 +4258,7 @@ static void i10_parse_text(const char *text, const char *file, const I10Sel *sel
     in->role = role;
     in->conj = conj;
     in->f = f;
+    in->seq = ++g_i10_seq;
     i10_push(&g_i10_inputs, in);
   }
 }
@@ -4277,6 +4282,7 @@ static void i10_reset(void) {
   memset(&g_i10_h, 0, sizeof g_i10_h);
   memset(&g_i10_decls, 0, sizeof g_i10_decls);
   memset(&g_i10_declmap, 0, sizeof g_i10_declmap);
+  g_i10_seq = 0;
   g_i10_nlet = 0;
   g_i10_tf1 = 0;
   g_i10_msg[0] = '\0';

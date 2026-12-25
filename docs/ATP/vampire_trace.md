@@ -397,8 +397,13 @@ preprocessing on clauses runs:
 - **Split parts.** The literals of a part come in the order of Vampire's
   union-find (`fol_components`): the first one, and each later one right
   behind the one it was joined to.
-- **Symbols of typed input.** They are numbered as declared, used or not,
-  before the formulas are read (`te_symbol_order`, `vpp_number_start`). The
+- **Symbols of typed input.** They are numbered where Vampire's parser first
+  builds them (`te_first_uses`, `te_symbol_order`, `vpp_number_start`): a
+  declared symbol at its declaration, used or not, and a numeral or an
+  operation at its first use in the text. So `$less` comes before a constant
+  that is declared after the first formula with `$less`. An operation that
+  only the normal form holds, as `$less` for `$lesseq`, comes after all
+  symbols of the text (`Shell/InterpretedNormalizer.cpp`). The
   precedence breaks its ties by this order, and SInE visits the symbols of a
   formula in it. A problem without arithmetic has these labels in every
   lane, one with arithmetic under `vorder=2`. See
