@@ -3099,6 +3099,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(theory_flattening),
   TPTP_CFG_FIELD(ev_offset),
   TPTP_CFG_FIELD(norm_ineq),
+  TPTP_CFG_FIELD(pum),
   TPTP_CFG_FIELD(ev_keep),
   TPTP_CFG_FIELD(uwa_unit),
   TPTP_CFG_FIELD(uwa_sup),
@@ -3277,6 +3278,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "gve") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "ev_offset") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "norm_ineq") == 0 && (v < 0 || v > 2)) ||
+      (strcmp(key, "pum") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "ev_keep") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "uwa_unit") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "uwa_sup") == 0 && (v < 0 || v > 1)) ||

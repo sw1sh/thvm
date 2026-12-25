@@ -13636,6 +13636,37 @@ int main(void) {
     fol_clause_free(c);
   }
 
+  TEST_BEGIN("fol/arith-push-minus");
+  {
+    ar_setup();
+    Term x = v(0), a = k(L_a), fa = pred1(L_f, a);
+    Term nx = pred1(AR_NEG, x), na = pred1(AR_NEG, a);
+    Term pairs[][2] = {
+      {pred1(AR_NEG, ar_sum(x, a)), ar_sum(nx, na)},
+      {pred1(AR_NEG, nx), x},
+      {pred1(AR_NEG, ar_sum(nx, ar_sum(a, x))), ar_sum(x, ar_sum(na, nx))},
+      {pred1(L_f, pred1(AR_NEG, na)), fa},
+      {pred1(AR_NEG, pred1(L_f, pred1(AR_NEG, na))), pred1(AR_NEG, fa)},
+      {ar_sum(nx, ar_num(1)), 0},
+      {pred1(AR_NEG, ar_num(1)), 0},
+      {pred1(AR_NEG, ar_prod(x, a)), 0},
+    };
+    for (u32 i = 0u; i < sizeof pairs / sizeof pairs[0]; i++) {
+      // The other literal stays as it is, and a second pass changes nothing.
+      FolClause *c = ar_clause(2u, (Term[]){pred1(P_Q, a), pred2(AR_LESS, pairs[i][0], x)}, (u8[]){1u, 0u});
+      FolClause *d = fol_arith_push_minus(c);
+      CHECK_EQ(d != NULL, pairs[i][1] != 0);
+      if (d != NULL) {
+        CHECK(term_eq_struct(d->lits[1].atom, pred2(AR_LESS, pairs[i][1], x)));
+        CHECK(d->lits[0].atom == c->lits[0].atom && d->lits[0].sign == 1u && d->lits[1].sign == 0u);
+        CHECK(fol_arith_push_minus(d) == NULL);
+      }
+      fol_clause_free(d);
+      fol_clause_free(c);
+    }
+    fol_arith_reset();
+  }
+
   TEST_BEGIN("fol/arith-decide-literals");
   {
     ar_setup();

@@ -1028,6 +1028,57 @@ static u8 fol_ar_norm_lit(FolLit *lit) {
   return 1u;
 }
 
+static Term fol_ar_push_minus(Term t, u32 depth);
+
+// -x with its minus pushed in; whole is that term where it stands, 0 else.
+static Term fol_ar_push_neg(Term x, u8 sort, Term whole, u32 depth) {
+  const FolArSym *op = fol_ar_sym_of(x);
+  if (op != NULL && op->kind == FOL_AR_K_OP && op->s == sort) {
+    if (op->op == FOL_AR_NEG && term_ctr_n(x) == 1u) {
+      return term_ctr_at(x, 0u);
+    }
+    if (op->op == FOL_AR_SUM && term_ctr_n(x) == 2u && depth <= FOL_AR_DEPTH) {
+      Term a = fol_ar_push_neg(term_ctr_at(x, 0u), sort, 0, depth + 1u);
+      Term b = fol_ar_push_neg(term_ctr_at(x, 1u), sort, 0, depth + 1u);
+      Term r = a != 0 && b != 0 ? fol_ar_app(FOL_AR_SUM, sort, a, b) : 0;
+      return r != 0 ? r : whole;
+    }
+  }
+  Term y = fol_ar_push_minus(x, depth + 1u);
+  return y == x && whole != 0 ? whole : fol_ar_app(FOL_AR_NEG, sort, y, 0);
+}
+
+// Inferences/PushUnaryMinus.cpp, pushUMinus.
+static Term fol_ar_push_minus(Term t, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth > FOL_AR_DEPTH) {
+    return t;
+  }
+  u32 n = term_ctr_n(t);
+  const FolArSym *op = fol_ar_sym_of(t);
+  if (n == 1u && op != NULL && op->kind == FOL_AR_K_OP && op->op == FOL_AR_NEG) {
+    return fol_ar_push_neg(term_ctr_at(t, 0u), op->s, t, depth);
+  }
+  if (n == 0u) {
+    return t;
+  }
+  Term  stk[REWRITE_MAX_ARITY];
+  Term *kids = (n <= REWRITE_MAX_ARITY) ? stk : (Term *)malloc((size_t)n * sizeof(Term));
+  if (kids == NULL) {
+    return t;
+  }
+  u8 changed = 0u;
+  for (u32 i = 0u; i < n; i++) {
+    Term x  = term_ctr_at(t, i);
+    kids[i] = fol_ar_push_minus(x, depth + 1u);
+    changed |= (kids[i] != x);
+  }
+  Term r = changed ? term_new_ctr(term_ext(t), kids, n) : t;
+  if (kids != stk) {
+    free(kids);
+  }
+  return r;
+}
+
 // t with its interpreted subterms evaluated bottom up as TypedEvaluator
 // does (InterpretedLiteralEvaluator.cpp:415-640): operations on numerals,
 // the units 0, 1 and -1 of sum, product and division, and a double minus.
@@ -1176,6 +1227,28 @@ fn FolClause *fol_arith_norm_ineq(const FolClause *c) {
       memcpy(out->lits, c->lits, (size_t)c->n_lits * sizeof(FolLit));
     }
     out->lits[i] = lit;
+  }
+  return out;
+}
+
+fn FolClause *fol_arith_push_minus(const FolClause *c) {
+  if (c == NULL || !fol_arith_on()) {
+    return NULL;
+  }
+  FolClause *out = NULL;
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    Term atom = fol_ar_push_minus(c->lits[i].atom, 0u);
+    if (atom == c->lits[i].atom) {
+      continue;
+    }
+    if (out == NULL) {
+      out = fol_clause_new(c->n_lits);
+      if (out == NULL) {
+        return NULL;
+      }
+      memcpy(out->lits, c->lits, (size_t)c->n_lits * sizeof(FolLit));
+    }
+    out->lits[i].atom = atom;
   }
   return out;
 }

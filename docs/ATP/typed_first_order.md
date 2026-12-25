@@ -1793,6 +1793,11 @@ AVATAR hands to an SMT solver, a decision procedure):
    The new clause inherits the input age, goal status and background
    selection policy. This pass performs no Gaussian elimination.
 
+   `pum=1` (Vampire's `push_unary_minus=on`) rewrites `-(s + t)` to
+   `-s + -t` and `-(-t)` to `t` before evaluation, in every clause but
+   the theory axioms. It acts in lanes that follow Vampire's clause
+   order (`vorder=2`), and the proof records it as `evaluation`.
+
    In a following evaluation step, strict replay can remove an integer
    zero on either side of a sum under the same binder and fold a closed
    negation. To close a disjunction of ground integer comparisons by

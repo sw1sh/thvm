@@ -2907,6 +2907,9 @@ fn FolClause *fol_arith_simplify(const FolClause *c, u8 *taut);
 fn FolClause *fol_arith_gve(const FolClause *c);
 fn FolClause *fol_arith_polyeval(const FolClause *c);
 fn FolClause *fol_arith_norm_ineq(const FolClause *c);
+// -(s + t) as -s + -t and -(-t) as t, anywhere in the clause; NULL when
+// neither occurs.
+fn FolClause *fol_arith_push_minus(const FolClause *c);
 // Vampire's evaluation=simple in one step, after its inequality
 // normalization when norm is set; NULL and *taut as fol_arith_simplify.
 fn FolClause *fol_arith_evaluate(const FolClause *c, u8 norm, u8 *taut);
@@ -3690,6 +3693,7 @@ typedef struct {
   u8          ev_offset;
   u8          ev_keep;
   u8          norm_ineq;    // 1 normalize, 2 also fold normalized input comparisons
+  u8          pum;          // a minus moves into a sum, a double one goes
   u8          ev_exact;     // arithmetic simplifies as Vampire's options say and no further
   u8          keep_vars;    // a simplification leaves the variables' numbers alone (cnf_settle_vars)
   u8          uwa_unit;

@@ -1693,6 +1693,10 @@ static u8 cnf_inference_goal(const CnfState *s, u8 goal, u32 parent_a, u32 paren
   return goal;
 }
 
+// cindexed, next to its bits 1 (indexed) and 2 (activated).
+enum { CNF_LA_START = 4u, CNF_SOS_TOTAL = 8u, CNF_UEQ_INDEXED = 16u, CNF_VAV_NONSPLIT = 32u,
+       CNF_THEORY_CONFLICT = 64u, CNF_THEORY_DERIVED = 128u };
+
 // Clause::isPureTheoryDescendant: a theory axiom, or derived from such alone.
 // A split component is not (Splitter.cpp:1195).
 static u8 cnf_theory_only(const CnfState *s, u32 id) {
@@ -3003,10 +3007,6 @@ static void cnf_vav_add(CnfState *s, const char *event, u32 neg, const u32 *gp, 
 static u8 cnf_is_active(CnfState *s, u32 id) {
   return cnf_aset_active(s, s->cassume[id]);
 }
-
-// cindexed, next to its bits 1 (indexed) and 2 (activated).
-enum { CNF_LA_START = 4u, CNF_SOS_TOTAL = 8u, CNF_UEQ_INDEXED = 16u, CNF_VAV_NONSPLIT = 32u,
-       CNF_THEORY_CONFLICT = 64u, CNF_THEORY_DERIVED = 128u };
 
 // Park an inactive clause for later reactivation (a passive pop, or
 // an active clause hit as a skipped inference partner), or one that
@@ -8094,6 +8094,11 @@ static u8 cnf_ground_self_less(const FolClause *c) {
 static FolClause *cnf_arith_eval(const CnfState *s, const FolClause *c, u8 *taut,
                                 FolInference *rule) {
   *taut = 0u;
+  FolClause *pushed = s->pum ? fol_arith_push_minus(c) : NULL;
+  if (pushed != NULL) {
+    *rule = FOL_INF_EVAL;
+    return pushed;
+  }
   if (s->ev_mode == FOL_EV_OFF || (s->ev_exact && s->ev_mode == 0u)) {
     *rule = FOL_INF_EVAL;
     FolClause *e = s->ev_mode == FOL_EV_OFF ? NULL : fol_arith_evaluate(c, s->norm_ineq, taut);

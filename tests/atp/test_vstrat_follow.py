@@ -125,6 +125,8 @@ class Follow(unittest.TestCase):
         self.assertFalse([k for k in keys("sas=minisat") if k.startswith("smt=")])
         self.assertIn("ev=4", keys("ev=off"))
         self.assertIn("ev=1", keys("ev=force"))
+        self.assertIn("pum=1", keys("pum=on"))
+        self.assertFalse([k for k in keys("pum=off") if k.startswith("pum")])
         self.assertIn("sos=4", keys("sos=theory"))
         self.assertIn("sos=5", keys("sos=theory:sosts=on"))
         for options in ("sos=theory:sosts=on:sstl=2", "sstl=2:sos=theory"):

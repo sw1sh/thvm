@@ -3304,6 +3304,7 @@ typedef struct {
   u8     ev_offset;
   u8     ev_keep;
   u8     norm_ineq;
+  u8     pum;         // -(s + t) as -s + -t, with vorder = FOF_VORDER_INPUT
   u8     uwa_unit;
   u8     uwa_sup;
   u8     sel_untag;
@@ -4846,6 +4847,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   s->gve = cfg->gve;
   s->ev_exact = s->keep_vars = cfg->vorder == FOF_VORDER_INPUT;
   s->norm_ineq = cfg->norm_ineq;
+  s->pum = s->ev_exact && cfg->pum;
   s->ev_keep = cfg->ev_keep;
   s->uwa_unit = cfg->uwa_unit;
   s->uwa_sup = cfg->uwa_sup;

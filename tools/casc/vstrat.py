@@ -712,6 +712,13 @@ def h_norm_ineq(v, c):
     return "unsup", "inequality normalization " + v
 
 
+def h_pum(v, c):
+    c.pop("pum", None)
+    if _onoff(v):
+        c["pum"] = 1
+    return "ok", ""
+
+
 def h_fmbss(v, c):
     if not c.get("fmb") or not v.isascii() or not v.isdecimal():
         return "unsup", "start size requires the finite-model strategy and an integer from 1 to 64"
@@ -735,7 +742,7 @@ HANDLERS = {
     "lcm": h_lcm, "prc": h_prc, "nm": h_nm, "newcnf": h_newcnf, "fgj": h_fgj,
     "sup": h_bool("sup"), "fs": h_bool("fs_off", 0, 1), "cts": h_cts, "sims": h_sims, "flr": h_bool("flr"),
     "nicw": h_bool("nicw"), "fmbss": h_fmbss, "thi": h_thi, "thitd": h_thitd, "sas": h_sas, "tha": h_tha, "ev": h_ev,
-    "norm_ineq": h_norm_ineq, "gve": h_gve, "thf": h_theory_flattening,
+    "norm_ineq": h_norm_ineq, "pum": h_pum, "gve": h_gve, "thf": h_theory_flattening,
     "aac": h_vav("aac_none", lambda v: 1 if v == "none" else 0),
     "amm": h_vav("amm_off", lambda v: 0 if _onoff(v) else 1),
     "anc": h_vav("anc", lambda v: ANC.get(v, 0)),
@@ -1023,7 +1030,7 @@ def spec(c):
             "otter_fsr", "split_entry", "lcm", "drc", "prc", "doe", "bs_off",
             "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "cn", "aac_none", "amm_off", "anc", "acc", "add",
             "vpp.tgt", "vpp.gsp", "vpp.ins", "vpp.fde", "vpp.updr", "vpp.erd", "vpp.ss", "vpp.sd", "vpp.sgt",
-            "gtg", "gtgl", "nicw", "thi", "thitd", "sstl", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"]
+            "gtg", "gtgl", "nicw", "thi", "thitd", "sstl", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq", "pum"]
     sq = c.get("sq", {})
     parts = []
     for k in keys:
@@ -1330,7 +1337,7 @@ def cinit(name, c):
               "fd_mode", "bd_mode", "fgj", "ep", "etr", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
               "hyp_assume", "otter_fd", "otter_fsr", "split_entry",
               "lcm", "drc", "prc", "doe", "bs_off", "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "cn", "aac_none",
-              "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "thitd", "sstl", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
+              "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "thitd", "sstl", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq", "pum"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))
     if c.get("nwc10"):
