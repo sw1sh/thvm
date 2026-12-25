@@ -253,7 +253,10 @@ static void cnf_fdi_on_add(CnfState *s, u32 id, u8 own);
 static void cnf_fdi_passive(CnfState *s, u32 id);
 static void cnf_fdi_generate(CnfState *s);
 static void cnf_vgen_on_retire(CnfState *s, u32 id);
-static void cnf_vgen_on_park(CnfState *s, u32 id);
+static void cnf_vgen_on_park(CnfState *s, u32 id, u32 by);
+static void cnf_vgen_on_bind(CnfState *s, u32 g);
+static void cnf_vgen_unhold(CnfState *s, u32 id);
+static void cnf_vgen_parked_again(CnfState *s, u8 before);
 static void cnf_vgen_gone(CnfState *s, const FolClause *c);
 static FolClause *cnf_vgen_early(const CnfState *s, const FolClause *c, u8 *taut,
                                  FolInference *rule);
@@ -264,7 +267,7 @@ static u8   cnf_vgen_turning(const CnfState *s);
 static void cnf_vgen_activate(CnfState *s, u32 id);
 static void cnf_vgen_entry(CnfState *s);
 static u8   cnf_vgen_back_on(const CnfState *s);
-static void cnf_vgen_model(CnfState *s, const signed char *m, const u32 *add, u32 nadd,
+static void cnf_vgen_model(CnfState *s, const u32 *add, u32 nadd,
                            const u32 *rem, u32 nrem);
 static u8   cnf_vgen_reactivate(CnfState *s, u32 id);
 static void cnf_vgen_number_as(CnfState *s, u32 id);
@@ -2940,7 +2943,8 @@ static void cnf_vav_trace(const CnfState *s, const char *event, u32 set, const u
 static void cnf_vav_bind(CnfState *s, u32 g, u32 level) {
   s->vav_name[g]   = level;
   s->vav_lvl[level] = g;
-  if (s->vsat != NULL && s->vsat->amm) {
+  cnf_vgen_on_bind(s, g);
+  if (s->vsat != NULL) {
     vsat_push(s->vsat, &s->vsat->touched, 1u + level / 2u);
   }
 }
@@ -3006,7 +3010,7 @@ static u8 cnf_park_by(CnfState *s, u32 id, u32 by) {
     if (s->n_parked >= s->cap_parked) return 0u;
   }
   s->parked[s->n_parked++] = id;
-  cnf_vgen_on_park(s, id);
+  cnf_vgen_on_park(s, id, by);
   s->cstale[id]   = 1u;
   s->cpark_by[id] = by;
   if (by != ~0u && by != id && cnf_vav_tracing()) {
@@ -3137,6 +3141,11 @@ static void cnf_unpark_comp(CnfState *s, u32 id) {
   if (!s->cstale[id] || s->cpark_by[id] == ~0u || s->cpark_by[id] == id) {
     return;
   }
+  if (cnf_vgen_back_on(s)) {
+    cnf_vgen_unhold(s, id);
+    cnf_vgen_back(s, id);
+    return;
+  }
   u32 at = 0u;
   while (at < s->n_parked && s->parked[at] != id) {
     at++;
@@ -3144,9 +3153,7 @@ static void cnf_unpark_comp(CnfState *s, u32 id) {
   if (at == s->n_parked) {
     return;
   }
-  if (cnf_vgen_back_on(s)) {
-    cnf_vgen_back(s, id);
-  } else if (!cnf_unpark(s, id)) {
+  if (!cnf_unpark(s, id)) {
     return;
   }
   s->n_parked--;
@@ -3156,6 +3163,7 @@ static void cnf_unpark_comp(CnfState *s, u32 id) {
 static void cnf_model_changed(CnfState *s, u8 have_model) {
   s->model_epoch++;
   s->n_models++;
+  cnf_vgen_parked_again(s, 1u);
   u32 keep = 0u;
   for (u32 i = 0; i < s->n_parked; i++) {
     u32 id = s->parked[i];
@@ -3182,6 +3190,7 @@ static void cnf_model_changed(CnfState *s, u8 have_model) {
     }
   }
   s->n_parked = keep;
+  cnf_vgen_parked_again(s, 0u);
 }
 
 // Adopt a model (m[g] the solver's value of guard g; NULL: every guard
@@ -3368,9 +3377,7 @@ static void cnf_vav_cleave(CnfState *s, u32 id, const FolClause *comp, u8 down) 
     if (level != ~0u) {
       vsat_suggest(s->vsat, level);
       s->vav_sticky[level] = 1u;
-      if (s->vsat->amm) {
-        vsat_push(s->vsat, &s->vsat->touched, 1u + level / 2u);
-      }
+      vsat_push(s->vsat, &s->vsat->touched, 1u + level / 2u);
     }
   }
 }
@@ -4292,6 +4299,7 @@ static void cnf_vav_recompute(CnfState *s) {
       s->model[g] = now;
     }
     s->vsat->touched.n = 0u;
+    s->vsat->n_seen    = 0u;
     if (changed) {
       cnf_model_changed(s, 1u);
     }
@@ -4299,10 +4307,10 @@ static void cnf_vav_recompute(CnfState *s) {
   }
   const u32 *moved = NULL;
   u32 nadd = 0u, nrem = 0u;
-  u32 n_moved = s->vsat->amm ? vsat_changes(s->vsat, &moved) : s->vav_nvars;
-  u32 *add = (u32 *)malloc(((size_t)s->n_guards + 1u) * 2u * sizeof(u32));
+  u32 n_moved = vsat_changes(s->vsat, &moved);
+  u32 *add = (u32 *)malloc(((size_t)n_moved + 1u) * 4u * sizeof(u32)), *rem = add + 2u * ((size_t)n_moved + 1u);
   for (u32 i = 0u; i < n_moved; i++) {
-    u32 v = moved != NULL ? moved[i] : i + 1u;
+    u32 v = moved[i];
     int a = vsat_value(s->vsat, v);
     u32 lv[2] = { 2u * (v - 1u), 2u * (v - 1u) + 1u };
     for (u32 k = 0; k < 2u; k++) {
@@ -4311,7 +4319,7 @@ static void cnf_vav_recompute(CnfState *s) {
         if (now) {
           add[nadd++] = s->vav_lvl[lv[k]];
         } else {
-          add[s->n_guards + 1u + nrem++] = s->vav_lvl[lv[k]];
+          rem[nrem++] = s->vav_lvl[lv[k]];
         }
       }
       s->vav_sel[lv[k]] = now;
@@ -4319,9 +4327,10 @@ static void cnf_vav_recompute(CnfState *s) {
   }
   if (add != NULL) {
     cnf_vav_trace(s, "recomputeModel: +", 0u, add, nadd);
-    cnf_vav_trace(s, "recomputeModel: -", 0u, add + s->n_guards + 1u, nrem);
+    cnf_vav_trace(s, "recomputeModel: -", 0u, rem, nrem);
   }
-  if (back && add != NULL && (nadd | nrem) == 0u) {
+  if (back && add != NULL) {
+    cnf_vgen_model(s, add, nadd, rem, nrem);
     free(add);
     return;
   }
@@ -4332,11 +4341,7 @@ static void cnf_vav_recompute(CnfState *s) {
       m[g] = (signed char)((l != ~0u) ? s->vav_sel[l] : s->model[g]);
     }
   }
-  if (back && add != NULL && m != NULL) {
-    cnf_vgen_model(s, m, add, nadd, add + s->n_guards + 1u, nrem);
-  } else {
-    cnf_model_adopt(s, m);
-  }
+  cnf_model_adopt(s, m);
   free(add);
   free(m);
 }

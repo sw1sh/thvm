@@ -230,14 +230,15 @@ static void test_replays(int argc, char **argv) {
 
 // vsat_changes names every var whose value moved since it was last read,
 // whatever the clause did: a flipped var, one the minimizer now keeps or
-// drops, or one fixed at level 0.
+// drops, or one fixed at level 0; and without the minimizer.
 static void test_changes(void) {
   TEST_BEGIN("vsat/changes");
   enum { NV = 90 };
   u32 seed = 7u, missed = 0u, moves = 0u, listed = 0u, solves = 0u;
-  for (u32 round = 0u; round < 20u; round++) {
+  for (u32 round = 0u; round < 40u; round++) {
     Vsat *s = vsat_new();
     int   last[NV + 1];
+    s->amm = round < 20u;
     for (u32 v = 0u; v <= NV; v++) {
       last[v] = 2;
     }

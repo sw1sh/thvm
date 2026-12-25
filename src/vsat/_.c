@@ -88,6 +88,8 @@ typedef struct VsatS {
   u32         *mheap_pos;       // 0: not in the heap
   u32          mheap_n;
   VsatStack    touched;         // vars whose value may differ from the last vsat_changes
+  i8          *seen;            // without the minimizer: the model that vsat_changes last read
+  u32          n_seen, cap_seen;
   u32          fixed_seen;      // the level 0 trail that touched covers
 } Vsat;
 
@@ -271,6 +273,7 @@ static void vsat_free(Vsat *s) {
   free(s->mheap);
   free(s->mheap_pos);
   free(s->touched.a);
+  free(s->seen);
   free(s);
 }
 

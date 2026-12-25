@@ -149,6 +149,20 @@ typedef struct {
 #define CNF_VG_NO_ID 0xFFFFFFFFu
 #define CNF_VG_GONE  (1ull << 63)   // it deleted itself (cnf_vg_gone)
 
+// The clauses parked for want of one assumption or while a clause under it
+// holds them back, each with the number of its parking: a pair whose number
+// is no longer the clause's (CnfVgHeld) is out of date.
+typedef struct {
+  u32 *id_no;
+  u32  n, cap;
+} CnfVgPark;
+
+typedef struct {
+  u32 at;     // one-based place in CnfState.parked, 0 for none
+  u32 no;     // the number of its last parking
+  u32 rank;   // cnf_vgen_model: in the list of its first assumption
+} CnfVgHeld;
+
 typedef struct CnfVgenS {
   FolVt      *vt;
   CnfVgSlot  *br;    u32 br_cap, br_n;
@@ -211,6 +225,11 @@ typedef struct CnfVgenS {
   u8          lost;    // 1 + FolLostWhy: a walker stopped in this inference (cnf_vg_emit)
   CnfVgKids  *kids;    u32 cap_kids, kids_next;  // the clauses under each assumption (cnf_vg_kids)
   CnfVgBorn  *born;    u32 n_born, cap_born;
+  CnfVgPark  *park;    u32 cap_park, n_parks;    // by assumption (cnf_vg_hold)
+  CnfVgHeld  *held;                              // by clause
+  u32        *turned;  u32 cap_turned;           // cnf_vgen_model: when each assumption came and went
+  u32        *bound;   u32 n_bound, cap_bound;   // the assumptions named since the last model
+  u8          synced;                            // CnfState.model holds the selection but for those
   FolCt      *ct;      // forward demodulation's left sides (src/fol/ctree.c)
   u32        *uslot;   // a clause's first ueq slot in ct, CT_NONE when it has none
 } CnfVgen;
@@ -277,6 +296,12 @@ static u8 cnf_vg_grow(CnfVgen *vg, u32 need) {
     goto refused;
   }
   vg->uslot = nu;
+  CnfVgHeld *nh = (CnfVgHeld *)realloc(vg->held, (size_t)nc * sizeof(CnfVgHeld));
+  if (nh == NULL) {
+    goto refused;
+  }
+  vg->held = nh;
+  memset(nh + vg->cap, 0, (size_t)(nc - vg->cap) * sizeof(CnfVgHeld));
   for (u32 i = vg->cap; i < nc; i++) {
     vg->uslot[i] = CT_NONE;
     vg->num[i] = 0u;
@@ -393,6 +418,13 @@ static void cnf_vg_free(CnfVgen *vg) {
     free(vg->kids[i].num);
   }
   free(vg->kids);
+  for (u32 i = 0u; i < vg->cap_park; i++) {
+    free(vg->park[i].id_no);
+  }
+  free(vg->park);
+  free(vg->held);
+  free(vg->turned);
+  free(vg->bound);
   free(vg->born);
   free(vg->share);
   free(vg);
@@ -1771,11 +1803,101 @@ static void cnf_vg_deactivate(CnfState *s, CnfVgen *vg, u32 id) {
   cnf_vg_remove(s, vg, id);
 }
 
-// Clause id is parked.  Vampire takes it out of every index there and then
+fn u8 cnf_vg_holds(const CnfVgen *vg, u32 id, u32 no) {
+  return vg->held[id].at != 0u && vg->held[id].no == no;
+}
+
+// Clause id leaves the parked ones.
+static void cnf_vgen_unhold(CnfState *s, u32 id) {
+  CnfVgHeld *held = s->vgen->held;
+  if (id < s->vgen->cap && held[id].at != 0u) {
+    u32 last = s->parked[--s->n_parked];
+    s->parked[held[id].at - 1u] = last;
+    held[last].at = held[id].at;
+    held[id].at   = 0u;
+  }
+}
+
+static u8 cnf_vg_park_push(CnfVgen *vg, u32 g, u32 id) {
+  u32 cap = vg->cap_park;
+  if (!vt_grow((void **)&vg->park, &vg->cap_park, g + 1u, sizeof(CnfVgPark))) {
+    return 0u;
+  }
+  memset(vg->park + cap, 0, (size_t)(vg->cap_park - cap) * sizeof(CnfVgPark));
+  CnfVgPark *p = &vg->park[g];
+  if (2u * p->n + 2u > p->cap) {
+    u32 keep = 0u;
+    for (u32 i = 0u; i < p->n; i++) {
+      if (cnf_vg_holds(vg, p->id_no[2u * i], p->id_no[2u * i + 1u])) {
+        p->id_no[2u * keep]      = p->id_no[2u * i];
+        p->id_no[2u * keep++ + 1u] = p->id_no[2u * i + 1u];
+      }
+    }
+    p->n = keep;
+    if (4u * keep + 2u > p->cap && !vt_grow((void **)&p->id_no, &p->cap, 4u * keep + 2u, sizeof(u32))) {
+      return 0u;
+    }
+  }
+  p->id_no[2u * p->n]      = id;
+  p->id_no[2u * p->n++ + 1u] = vg->held[id].no;
+  return 1u;
+}
+
+// The clause parked at place at - 1 waits for its assumptions and for
+// clause by (~0u: none) to lose one.
+static void cnf_vg_hold(CnfState *s, CnfVgen *vg, u32 at, u32 by) {
+  u32 id = s->parked[at - 1u];
+  if (!cnf_vg_grow(vg, id + 1u)) {
+    cnf_vg_model_lost(s);
+    return;
+  }
+  vg->held[id].at = at;
+  vg->held[id].no = ++vg->n_parks;
+  for (u32 k = 0u; k < 2u; k++) {
+    u32        n   = 0u;
+    u32        set = k == 0u ? s->cassume[id] : by != ~0u && by != id ? s->cassume[by] : 0u;
+    const u32 *g   = cnf_aset_list(s, set, &n);
+    for (u32 i = 0u; i < n; i++) {
+      if (!cnf_vg_park_push(vg, g[i], id)) {
+        cnf_vg_model_lost(s);
+        return;
+      }
+    }
+  }
+}
+
+// cnf_model_changed is about to go over the parked clauses, or has.
+static void cnf_vgen_parked_again(CnfState *s, u8 before) {
+  if (!cnf_vgen_back_on(s)) {
+    return;
+  }
+  s->vgen->synced = 0u;
+  for (u32 i = 0u; i < s->n_parked; i++) {
+    s->vgen->held[s->parked[i]].at = before ? 0u : i + 1u;
+  }
+}
+
+static void cnf_vgen_on_bind(CnfState *s, u32 g) {
+  CnfVgen *vg = s->vgen;
+  if (vg == NULL || !vg->synced) {
+    return;
+  }
+  if (!vt_grow((void **)&vg->bound, &vg->cap_bound, vg->n_bound + 1u, sizeof(u32))) {
+    vg->synced = 0u;
+    return;
+  }
+  vg->bound[vg->n_bound++] = g;
+}
+
+// Clause id is parked, by clause `by` if that is one.  Vampire takes it out
+// of every index there and then
 // (SaturationAlgorithm::removeActiveOrPassiveClause), and the order of an
 // index depends on what left it.
-static void cnf_vgen_on_park(CnfState *s, u32 id) {
+static void cnf_vgen_on_park(CnfState *s, u32 id, u32 by) {
   CnfVgen *vg = s->vgen;
+  if (cnf_vgen_back_on(s)) {
+    cnf_vg_hold(s, vg, s->n_parked, by);
+  }
   if (!cnf_vgen_back_on(s) || id >= vg->cap) {
     cnf_vgen_simp_active(s, id, 0u);
     return;
@@ -1793,6 +1915,11 @@ static void cnf_vgen_on_retire(CnfState *s, u32 id) {
   CnfVgen *vg = s->vgen;
   if (vg == NULL || id >= vg->cap) {
     return;
+  }
+  if (vg->held[id].at != 0u) {
+    cnf_vgen_unhold(s, id);
+    s->cstale[id]   = 0u;
+    s->cpark_by[id] = ~0u;
   }
   for (u32 k = vg->uslot[id]; k != CT_NONE && k < s->n_ueq && s->ueq[k] == id; k++) {
     fol_ct_remove(vg->ct, k);
@@ -3449,6 +3576,9 @@ static void cnf_vg_split_inputs(CnfState *s) {
 static void cnf_vgen_entry(CnfState *s) {
   CnfVgen *vg = s->vgen;
   vg->entered = 1u;
+  for (u32 at = 1u; at <= s->n_parked && cnf_vgen_back_on(s); at++) {
+    cnf_vg_hold(s, vg, at, s->cpark_by[s->parked[at - 1u]]);
+  }
   // Vampire's generating inferences are its superposition calculus. Under
   // the engine's other calculi (no superposition, or no ordering) the
   // given clauses of a problem with equations generate as without VGEN:
@@ -3825,7 +3955,7 @@ static FolClause *cnf_vgen_early(const CnfState *s, const FolClause *c, u8 *taut
 
 typedef struct {
   u64 k1, k2;
-  u32 id;
+  u32 no, id;
 } CnfVgBack;
 
 static int cnf_vg_back_cmp(const void *a, const void *b) {
@@ -3833,7 +3963,10 @@ static int cnf_vg_back_cmp(const void *a, const void *b) {
   if (x->k1 != y->k1) {
     return (x->k1 > y->k1) ? 1 : -1;
   }
-  return (x->k2 > y->k2) - (x->k2 < y->k2);
+  if (x->k2 != y->k2) {
+    return (x->k2 > y->k2) ? 1 : -1;
+  }
+  return (x->no > y->no) - (x->no < y->no);
 }
 
 // Stored clause id left the search without another clause making it
@@ -3966,43 +4099,65 @@ static void cnf_vg_back_turn(CnfState *s, CnfVgen *vg, u32 id) {
 // stack), a clause with several at the first of them; then those that a
 // departed clause had simplified, the highest level first, a clause with
 // several at the lowest, and the first one simplified first.
-static void cnf_vgen_model(CnfState *s, const signed char *m, const u32 *add, u32 nadd,
+static void cnf_vgen_model(CnfState *s, const u32 *add, u32 nadd,
                            const u32 *rem, u32 nrem) {
   CnfVgen *vg = s->vgen;
   if ((nadd | nrem) == 0u || !cnf_vg_kids(s, vg)) {
     return;
   }
-  u32       *pos  = (u32 *)calloc((size_t)s->n_guards * 2u + 1u, sizeof(u32));
-  if (pos == NULL) {
+  // For each assumption 1 + its place in add, and 1 + its level if it left;
+  // all zero between calls.
+  u32 old = vg->cap_turned;
+  if (!vt_grow((void **)&vg->turned, &vg->cap_turned, 2u * s->n_guards, sizeof(u32))) {
     cnf_vg_model_lost(s);
     return;
   }
-  u32 *gone = pos + s->n_guards;
+  memset(vg->turned + old, 0, (size_t)(vg->cap_turned - old) * sizeof(u32));
+  u32 *turned = vg->turned;
   for (u32 i = 0u; i < nrem && s->status == ATP_RUNNING; i++) {
-    gone[rem[i]] = s->vav_name[rem[i]] + 1u;
+    turned[2u * rem[i] + 1u] = s->vav_name[rem[i]] + 1u;
     cnf_vg_leave(s, vg, rem[i]);
   }
-  for (u32 g = 0u; g < s->n_guards; g++) {
-    s->model[g] = m[g] != 0;
+  // An assumption named since the last model may hold another value than the
+  // selection without a change of the latter.
+  u32  n_new = vg->synced ? vg->n_bound : s->n_guards, n_turn = 0u;
+  u32 *turn  = (u32 *)malloc(((size_t)n_new + nadd + nrem + 1u) * sizeof(u32));
+  for (u32 i = 0u; i < n_new && turn != NULL; i++) {
+    u32 g = vg->synced ? vg->bound[i] : i, l = s->vav_name[g];
+    if (l != ~0u && s->model[g] != s->vav_sel[l]) {
+      s->model[g]    = s->vav_sel[l];
+      turn[n_turn++] = g;
+    }
+  }
+  vg->n_bound = 0u;
+  vg->synced  = 1u;
+  for (u32 i = 0u; i < nadd + nrem && turn != NULL; i++) {
+    u32 g = i < nadd ? add[i] : rem[i - nadd];
+    s->model[g]    = i < nadd;
+    turn[n_turn++] = g;
   }
   s->model_epoch++;
   s->n_models++;
   for (u32 i = 0u; i < nadd && s->status == ATP_RUNNING; i++) {
-    u32 g = add[i], old = s->guard_comp[g];
-    pos[g] = i + 1u;
-    if (old < s->n && s->clauses[old] == NULL) {
+    u32 g = add[i], comp = s->guard_comp[g];
+    turned[2u * g] = i + 1u;
+    if (comp < s->n && s->clauses[comp] == NULL) {
       cnf_vav_readd(s, g);
     }
   }
   // The components stored again are the first clauses of their assumptions.
-  u32        n_back = vg->n_pend, keep = 0u;
-  CnfVgBack *back = (CnfVgBack *)malloc(((size_t)s->n_parked + n_back + 1u) * sizeof(CnfVgBack));
-  u32       *rank = (u32 *)calloc((size_t)s->n + 1u, sizeof(u32));   // in the list of its first assumption
-  if (back == NULL || rank == NULL || s->status != ATP_RUNNING || !cnf_vg_kids(s, vg)) {
+  u32        n_back = vg->n_pend;
+  size_t     room   = (size_t)n_back + 1u;
+  CnfVgBack *back   = NULL;
+  if (turn != NULL && s->status == ATP_RUNNING && cnf_vg_kids(s, vg)) {
+    for (u32 i = 0u; i < n_turn; i++) {
+      room += turn[i] < vg->cap_park ? vg->park[turn[i]].n : 0u;
+    }
+    back = (CnfVgBack *)malloc(room * sizeof(CnfVgBack));
+  }
+  if (back == NULL) {
     cnf_vg_model_lost(s);
-    free(back);
-    free(rank);
-    free(pos);
+    free(turn);
     return;
   }
   for (u32 i = nadd; i-- > 0u;) {
@@ -4010,38 +4165,58 @@ static void cnf_vgen_model(CnfState *s, const signed char *m, const u32 *add, u3
     for (u32 j = 0u; j < k->n; j++) {
       u32 id = cnf_vg_born_at(vg, k->num[j] & ~CNF_VG_GONE)->id;
       if (id != CNF_VG_NO_ID) {
-        rank[id] = j;
+        vg->held[id].rank = j;
       }
     }
   }
   for (u32 i = 0u; i < n_back; i++) {
     u32 id = vg->pend[i].pa;
-    back[i] = (CnfVgBack){ pos[s->cguard[id] - 1u], rank[id], id };
+    back[i] = (CnfVgBack){ turned[2u * (s->cguard[id] - 1u)], vg->held[id].rank, i, id };
   }
   vg->n_pend = 0u;
-  for (u32 i = 0u; i < s->n_parked; i++) {
-    u32 id = s->parked[i], by = s->cpark_by[id], n;
-    if (s->clauses[id] == NULL) {
-      s->cstale[id]   = 0u;
-      s->cpark_by[id] = ~0u;
-      continue;
+  u32 first_no = n_back;
+  for (u32 t = 0u; t < n_turn; t++) {
+    CnfVgPark *p = turn[t] < vg->cap_park ? &vg->park[turn[t]] : NULL;
+    u32        keep = 0u;
+    for (u32 i = 0u; p != NULL && i < p->n; i++) {
+      u32 id = p->id_no[2u * i], no = p->id_no[2u * i + 1u], by = s->cpark_by[id], n;
+      if (!cnf_vg_holds(vg, id, no)) {
+        continue;
+      }
+      if (!cnf_is_active(s, id) || (by != ~0u && cnf_aset_active(s, s->cassume[by]))) {
+        p->id_no[2u * keep]      = id;
+        p->id_no[2u * keep++ + 1u] = no;
+        continue;
+      }
+      const u32 *g = cnf_aset_list(s, s->cassume[by != ~0u ? by : id], &n);
+      u32 first = ~0u;
+      for (u32 k = 0u; k < n; k++) {
+        u32 at = turned[2u * g[k] + (by != ~0u)];
+        first = (at != 0u && at < first) ? at : first;
+      }
+      back[n_back++] = (by != ~0u) ? (CnfVgBack){ (1ull << 32) + ~first, no, 0u, id }
+                                   : (CnfVgBack){ first, first != ~0u ? vg->held[id].rank : vg->num[id],
+                                                  first_no + no, id };
+      cnf_vgen_unhold(s, id);
     }
-    if (!cnf_is_active(s, id) || (by != ~0u && cnf_aset_active(s, s->cassume[by]))) {
-      s->parked[keep++] = id;
-      continue;
+    if (p != NULL) {
+      p->n = keep;
     }
-    const u32 *g = cnf_aset_list(s, s->cassume[by != ~0u ? by : id], &n);
-    const u32 *at = (by != ~0u) ? gone : pos;
-    u32 first = ~0u;
-    for (u32 k = 0u; k < n; k++) {
-      first = (at[g[k]] && at[g[k]] < first) ? at[g[k]] : first;
-    }
-    back[n_back++] = (by != ~0u) ? (CnfVgBack){ (1ull << 32) + ~first, i, id }
-                                 : (CnfVgBack){ first, first != ~0u ? rank[id] : vg->num[id], id };
   }
-  free(rank);
-  s->n_parked = keep;
-  free(pos);
+  free(turn);
+  for (u32 i = 0u; i < nadd; i++) {
+    const CnfVgKids *k = &vg->kids[add[i]];
+    turned[2u * add[i]] = 0u;
+    for (u32 j = 0u; j < k->n; j++) {
+      u32 id = cnf_vg_born_at(vg, k->num[j] & ~CNF_VG_GONE)->id;
+      if (id != CNF_VG_NO_ID) {
+        vg->held[id].rank = 0u;
+      }
+    }
+  }
+  for (u32 i = 0u; i < nrem; i++) {
+    turned[2u * rem[i] + 1u] = 0u;
+  }
   qsort(back, n_back, sizeof(CnfVgBack), cnf_vg_back_cmp);
   for (u32 i = 0u; i < n_back; i++) {
     cnf_vgen_back(s, back[i].id);

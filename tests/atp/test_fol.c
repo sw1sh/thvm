@@ -9843,6 +9843,7 @@ int main(void) {
   test_vg_term_ages();
   test_vg_given_ids();
   test_vg_normal_ages();
+  test_vlit_covers();
   test_vg_reuse();
   test_fdi();
   test_ctree();
@@ -11789,7 +11790,9 @@ int main(void) {
   {
     // The branch model may change between two steps, and only with nothing
     // in the queue.  A cut of the given can leave the empty clause there.
-    u32 left = 0u, models = 0u, closed = 0u;
+    // What is parked then still lacks an assumption, or a clause under the
+    // model holds it back.
+    u32 left = 0u, models = 0u, closed = 0u, waits = 0u, missed = 0u;
     for (u32 round = 0u; round < 400u; round++) {
       CnfState *s = cnf_init(300);
       cnf_set_kbo(s, &skbo);
@@ -11808,13 +11811,20 @@ int main(void) {
       }
       while (cnf_step(s) == ATP_RUNNING) {
         left += s->vgen->n_pend != 0u;
+        for (u32 i = 0u; i < s->n_parked; i++) {
+          u32 id = s->parked[i], by = s->cpark_by[id];
+          waits++;
+          missed += s->clauses[id] == NULL || s->vgen->held[id].at != i + 1u ||
+                    (cnf_is_active(s, id) && (by == ~0u || !cnf_is_active(s, by)));
+        }
       }
       models += s->n_models > 1u;
       closed += s->status == ATP_PROVED;
       cnf_free(s);
     }
     CHECK_EQ(left, 0u);
-    CHECK(models > 50u && closed > 50u);
+    CHECK_EQ(missed, 0u);
+    CHECK(models > 50u && closed > 50u && waits > 500u);
   }
 
   TEST_BEGIN("fol/reversed-polarity-keeps-the-verdict");
