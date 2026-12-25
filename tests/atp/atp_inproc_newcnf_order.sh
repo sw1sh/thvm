@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # NewCNF's clauses in the order Vampire 5.1.2 numbers them (newcnf=on): the
 # two halves of an equivalence hold the same atoms, a repeated literal is
-# written once and a tautology is left out.
+# written once and a tautology is left out.  updr=off keeps the pure q.
 #
 # Usage: tests/atp/atp_inproc_newcnf_order.sh [bin/tptp_inproc]
 set -euo pipefail
@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 check() {
   printf '%s\n' "$2" > "$tmp/input.p"
   THVM_TPTP_TRACE=1 THVM_FOL_TRACE_GIVEN=1 \
-  THVM_TPTP_LANE=cfg:select=28,sup=1,discount=0,vorder=2,cnf=5,nm=8,awr=1:1,sp=1,vq=1,split_entry=1 \
+  THVM_TPTP_LANE=cfg:select=28,sup=1,discount=0,vorder=2,cnf=5,nm=8,awr=1:1,sp=1,vq=1,split_entry=1,updr=off \
     timeout 10 "$solver" --wall=2 "$tmp/input.p" > "$tmp/out" 2> "$tmp/trace" || true
   sed -n 's/^\[TP\] final: [0-9]*\. \(.*\) {.*/\1/p' "$tmp/trace" > "$tmp/have"
   printf '%s\n' "$3" > "$tmp/want"

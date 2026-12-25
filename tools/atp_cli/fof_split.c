@@ -8870,7 +8870,7 @@ static u8 fof_pg_naming_definition(const FolClause *c, u32 start, u32 end) {
   return 0u;
 }
 
-static void fof_newcnf_part(FolClause **cls, u32 n);
+static u32 fof_newcnf_part(FolClause **cls, u32 n);
 static void fof_newcnf_arrange(FofSink *s, int first, const FofRead *q);
 
 // Clausify g0, a formula of record q, into the sink.  Nested equivalences
@@ -8943,7 +8943,7 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
       tp_giveup(why);
     }
     if (fof_newcnf_on()) {
-      fof_newcnf_part(recc, nc);
+      nc = fof_newcnf_part(recc, nc);
     }
     int crec = rec;
     if (rec >= 0 && k == 0u) {

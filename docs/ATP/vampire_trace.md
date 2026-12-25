@@ -362,9 +362,11 @@ formula's own variables, with a Skolem term as the variable it stands for,
 the clauses of the two are the same (`fof_newcnf_order`). So the lane takes
 from the replay the order of the clauses and of their literals, the numbers
 of the variables, and the order in which names, Skolem terms and literals
-are first built. A formula where some clause has no partner, such as one
-past the replay's limit, keeps the order of step 4;
-`THVM_TPTP_TRACE=1` names it.
+are first built. As in NewCNF, a clause holds a literal once and a clause
+with an atom and its negation is left out, so the halves of
+`(q(X) | r(X)) <=> (q(X) | s(X))` give two clauses, not four. A formula
+where some clause has no partner, such as one past the replay's limit, keeps
+the order of step 4; `THVM_TPTP_TRACE=1` names it.
 
 Only the chosen formulas are clausified, and nothing is parsed again. The
 phase's clauses are untouched: `g_oe_form` maps the lane's clauses to the

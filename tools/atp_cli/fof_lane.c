@@ -387,8 +387,14 @@ static u8 fof_newcnf_on(void) {
   return g_fof_terms != NULL && g_fof_terms->nc_on;
 }
 
+static u64 fof_newcnf_mix(u64 x) {
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+  return x ^ (x >> 31);
+}
+
 // The hash of t, with the Skolem terms from T->sk[sk0] on read as variables.
-static void fof_newcnf_hash(const FofTerms *T, u32 sk0, Term t, u64 h[2], u32 depth) {
+static u64 fof_newcnf_hash(const FofTerms *T, u32 sk0, Term t, u32 depth) {
   u32 lab = term_ext(t), leaf = term_tag(t) == TAG_FVR;
   u32 at = !leaf && sk0 < T->n_sk ? sk0 + (lab - term_ext(T->sk[sk0])) : T->n_sk;
   if (at >= sk0 && at < T->n_sk) {
@@ -396,20 +402,20 @@ static void fof_newcnf_hash(const FofTerms *T, u32 sk0, Term t, u64 h[2], u32 de
     leaf = 1u;
   }
   u32 n = leaf ? 0u : term_ctr_n(t);
-  h[0] = cnf_term_mix(0xABCDEFull + leaf, ((u64)lab << 8) ^ n);
-  h[1] = cnf_term_mix(0xFEDCBAull + leaf, ((u64)lab << 16) ^ (n * 7u));
+  u64 h = fof_newcnf_mix((((u64)lab << 32) | (n << 1) | leaf) + 1u);
   for (u32 i = 0u; i < n && depth < 512u; i++) {
-    u64 c[2];
-    fof_newcnf_hash(T, sk0, term_ctr_at(t, i), c, depth + 1u);
-    h[0] = cnf_term_mix(h[0], c[0]);
-    h[1] = cnf_term_mix(h[1] ^ (u64)i, c[1]);
+    h = fof_newcnf_mix(h ^ fof_newcnf_hash(T, sk0, term_ctr_at(t, i), depth + 1u));
   }
+  return h;
 }
 
+// A literal's hash, its sign in the lowest bit; an equation has no left side.
 static u64 fof_newcnf_literal(const FofTerms *T, u32 sk0, FolLit l) {
-  u64 h[2];
-  fof_newcnf_hash(T, sk0, l.atom, h, 0u);
-  return cnf_term_mix(h[0] ^ (u64)l.sign, h[1]);
+  u64 h = fol_atom_is_eq(l.atom)
+            ? fof_newcnf_mix(fof_newcnf_hash(T, sk0, term_ctr_at(l.atom, 0u), 0u) +
+                             fof_newcnf_hash(T, sk0, term_ctr_at(l.atom, 1u), 0u))
+            : fof_newcnf_hash(T, sk0, l.atom, 0u);
+  return (h & ~(u64)1u) | (l.sign != 0u);
 }
 
 // Whether two variables of c stand for one of the formula.  A clause takes one
@@ -432,7 +438,8 @@ static u8 fof_newcnf_merges(const FolClause *c, u32 *mark, u32 i) {
 
 // The clauses of one part, a name's or the formula's, as fof_clausify_one just
 // made them: put in the formula's variables, the hashes of their literals noted.
-static void fof_newcnf_part(FolClause **cls, u32 n) {
+// Repeated literals and tautologies go, as in GenClause::pushLiteral.  Their number.
+static u32 fof_newcnf_part(FolClause **cls, u32 n) {
   FofTerms *T = g_fof_terms;
   u32  top = 0u, sk0 = T->nc_sk;
   u8   same = 1u;
@@ -446,7 +453,7 @@ static void fof_newcnf_part(FolClause **cls, u32 n) {
   }
   free(mark);
   if (T->nc_lost) {
-    return;
+    return n;
   }
   for (u32 v = 0u; v < g_fol_read_n && !same; v++) {
     fol_run_map_fit(v);
@@ -456,28 +463,49 @@ static void fof_newcnf_part(FolClause **cls, u32 n) {
     T->sk[j] = same ? T->sk[j] : fol_var_subst_run(T->sk[j]);
     T->sk_var[j] = g_fol_read_from[T->sk_var[j]];
   }
+  u32 kept = 0u;
   for (u32 i = 0u; i < n; i++) {
     FolClause *c = cls[i];
     if (T->nc_nlit + c->n_lits > T->nc_lit_cap) {
       u32  cap = 2u * (T->nc_nlit + c->n_lits);
       u64 *a = (u64 *)realloc(T->nc_lit, sizeof(u64) * cap);
       if (a == NULL) {
-        T->nc_lost = 1u;
-        break;
+        tp_giveup("OOM in FOF front-end");
       }
       T->nc_lit = a;
       T->nc_lit_cap = cap;
     }
-    for (u32 j = 0u; j < c->n_lits; j++) {
-      c->lits[j].atom = same ? c->lits[j].atom : fol_var_subst_run(c->lits[j].atom);
-      T->nc_lit[T->nc_nlit++] = fof_newcnf_literal(T, sk0, c->lits[j]);
+    u64 *lit = T->nc_lit + T->nc_nlit;
+    u32  nl = 0u;
+    u8   valid = 1u;
+    for (u32 j = 0u; j < c->n_lits && valid; j++) {
+      FolLit l = c->lits[j];
+      l.atom = same ? l.atom : fol_var_subst_run(l.atom);
+      u64 h = fof_newcnf_literal(T, sk0, l);
+      u32 k = 0u;
+      while (k < nl && (lit[k] | 1u) != (h | 1u)) {
+        k++;
+      }
+      valid = k == nl || lit[k] == h;
+      if (k == nl) {
+        lit[nl] = h;
+        c->lits[nl++] = l;
+      }
+    }
+    if (valid) {
+      c->n_lits = nl;
+      T->nc_nlit += nl;
+      cls[kept++] = c;
+    } else {
+      fol_clause_free(c);
     }
   }
   for (u32 v = 0u; v < g_fol_read_n && !same; v++) {
     g_fol_run_map[v] = 0;
   }
-  T->nc_n += n;
+  T->nc_n += kept;
   T->nc_sk = T->n_sk;
+  return kept;
 }
 
 typedef struct { u64 key; u32 at, from; u8 used; } FofNewCnfKey;
@@ -490,7 +518,7 @@ static int fof_newcnf_key_cmp(const void *a, const void *b) {
 static u64 fof_newcnf_key(const u64 *lit, u32 n) {
   u64 key = n;
   for (u32 i = 0u; i < n; i++) {
-    key += cnf_term_mix(0x51ull, lit[i]);
+    key += fof_newcnf_mix(lit[i]);
   }
   return key;
 }
@@ -557,6 +585,7 @@ static u8 fof_newcnf_order(FofTerms *T, FofSink *s, int first) {
       while (q < c->n_lits && have[q] != h) {
         q++;
       }
+      ok = ok && q < c->n_lits;
       if (q < c->n_lits) {
         FolLit l = c->lits[q];
         c->lits[q] = c->lits[j];
