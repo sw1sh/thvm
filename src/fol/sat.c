@@ -14819,6 +14819,39 @@ static u8 cnf_select_complete(const CnfState *s) {
   }
 }
 
+// The theorem takes a selected negative literal, or else every literal that
+// is maximal when s != t is the multiset {s, s, t, t} and s = t is {s, t}.
+// Whether clause id's eligible literals hold such a choice.
+static u8 cnf_vlit_covers(const CnfState *s, u32 id) {
+  const FolClause *c = s->clauses[id];
+  if (!s->celig_valid[id] || c->n_lits > 64u) {
+    return 0u;
+  }
+  u64 may = s->csel[id] < c->n_lits ? 1ull << s->csel[id] : s->cmaxlits[id];
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    if ((may >> i & 1ull) && cnf_sel_sign(s, c->lits[i])) {
+      return 1u;
+    }
+  }
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    u8 max = !(may >> i & 1ull);
+    for (u32 j = 0u; j < c->n_lits && max; j++) {
+      const FolLit *a = &c->lits[j], *b = &c->lits[i];
+      if (fol_atom_is_eq(a->atom) && fol_atom_is_eq(b->atom)) {
+        Term x[4], y[4];
+        u32  nx = cnf_lit_mset(a, x), ny = cnf_lit_mset(b, y);
+        max = j == i || !cnf_mset_gt(s, x, nx, y, ny);
+      } else {
+        max = cnf_vlit_cmp(s, a, b) != KBO_GT;
+      }
+    }
+    if (max) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
 // An empty passive set certifies the clauses given to the state
 // satisfiable (Bachmair and Ganzinger's saturation theorem; with AVATAR,
 // Voronkov CAV 2014 Theorem 2) only when every inference the calculus
@@ -14827,10 +14860,10 @@ static u8 cnf_select_complete(const CnfState *s) {
 // none), no incomplete restriction (SOS, disabled binary resolution, LRS
 // drop, or lost clause), and the literal ordering and the polarity the
 // theorem is proved for.  Vampire's literal ordering (vq_lit) puts a
-// negative literal below its complement and compares equations blind to
-// their signs: while no clause holds an equality that changes no maximal
-// literal, since only a tautology holds both, unless lcm=reverse turns the
-// atoms round.  Reversed polarity selects and factors as if every predicate
+// negative literal below its complement, which changes no maximal literal,
+// since only a tautology holds both, unless lcm=reverse turns the atoms
+// round.  It also compares equations blind to their signs, so the final set
+// must be saturated under the sign as well (cnf_vlit_covers).  Reversed polarity selects and factors as if every predicate
 // but equality were its complement, and no other rule tells the two apart
 // (under vgen).  Under AVATAR, the final
 // guard model must additionally satisfy every recorded split and
@@ -14871,8 +14904,14 @@ static const char *cnf_saturation_gap(const CnfState *s) {
   if (s->lrs_dropped != 0u) {
     return "the limited resource strategy dropped a clause";
   }
-  if (s->vq_lit && (s->eq_seen || s->lcm == 2u)) {
+  if (s->vq_lit && s->lcm == 2u) {
     return "the literal ordering";
+  }
+  for (u32 i = 0u; s->vq_lit && s->eq_seen && i < s->n_active; i++) {
+    u32 id = s->active[i];
+    if (s->clauses[id] != NULL && !cnf_vlit_covers(s, id)) {
+      return "the literal ordering";
+    }
   }
   if (s->rev_pol && s->vgen == NULL) {
     return "reversed polarity";

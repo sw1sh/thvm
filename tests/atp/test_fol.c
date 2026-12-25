@@ -1156,14 +1156,14 @@ static void test_sorted_saturation(void) {
   const KboConfig  order       = {.weights = weights, .precedence = prec, .n_labels = 16, .var_weight = 1u};
   const u8 selections[] = {CNF_SELECT_NONE, CNF_SELECT_VAMP_10, CNF_SELECT_LOOKAHEAD_11, CNF_SELECT_VAMP_10_BEST};
   enum { INPUTS = 7u, FACTS = 4u };
-  u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi, wrong = 0u, sat = 0u, unsat = 0u, small = 0u;
+  u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi, wrong = 0u, sat = 0u, unsat = 0u, small = 0u, vlit = 0u;
   for (u32 round = 0u; round < 1200u; round++) {
     FolClause *c[INPUTS];
     for (u32 i = 0u; i < INPUTS; i++) {
       c[i] = rnd_sorted_clause(1u + rnd(3u));
     }
     AtpStatus r[2];
-    u32       form = rnd(1u << 10);
+    u32       form = rnd(1u << 11);
     for (u32 sorted = 0u; sorted < 2u; sorted++) {
       fol_set_tyeq_range(sorted ? SORT_EQ : 0u, sorted ? SORT_EQ + 2u : 0u);
       for (u32 l = L_a; sorted && l <= L_d; l++) {
@@ -1185,6 +1185,7 @@ static void test_sorted_saturation(void) {
           cnf_set_vavatar(s, "1");
           s->vav_queue = s->vav_fsr = (u8)(form & 1u);
         }
+        cnf_set_vq(s, form >> 10 & 1u);
       } else {
         Term fact[] = {pred1(SORT_GUARD, k(L_a)), pred1(SORT_GUARD, k(L_b)), pred1(SORT_GUARD + 1u, k(L_c)),
                        pred1(SORT_GUARD + 1u, pred1(L_d, v(0)))};
@@ -1204,6 +1205,7 @@ static void test_sorted_saturation(void) {
     wrong += (r[0] == ATP_PROVED && r[1] == ATP_QUEUE_EMPTY) || (r[0] == ATP_QUEUE_EMPTY && r[1] == ATP_PROVED);
     sat   += r[0] == ATP_QUEUE_EMPTY && r[1] == ATP_QUEUE_EMPTY;
     unsat += r[0] == ATP_PROVED && r[1] == ATP_PROVED;
+    vlit  += (form >> 10 & 1u) && r[1] == ATP_QUEUE_EMPTY;
     for (u32 i = 0u; i < INPUTS; i++) {
       const FolLit *l = c[i]->lits;
       small += r[1] == ATP_QUEUE_EMPTY && c[i]->n_lits == 1u && l->sign == 0u && term_ext(l->atom) == SORT_EQ &&
@@ -1212,7 +1214,7 @@ static void test_sorted_saturation(void) {
     }
   }
   CHECK_EQ(wrong, 0u);
-  CHECK(sat > 100u && unsat > 100u && small > 10u);
+  CHECK(sat > 100u && unsat > 100u && small > 10u && vlit > 50u);
   fol_set_tyeq_range(lo, hi);
 }
 
