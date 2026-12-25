@@ -14132,6 +14132,69 @@ int main(void) {
                                pred1(P_Q, v(0))}, (u8[]){1u, 0u});
     CHECK(fol_arith_gve(c) == NULL);
     fol_clause_free(c);
+    // X != f(Y) | R(X, Y) in an uninterpreted sort goes only as in Vampire.
+    FolInference by = FOL_INF_GVE;
+    u8 gone = 1u;
+    u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi;
+    g_fol_tyeq_lo = 900u;
+    g_fol_tyeq_hi = 901u;
+    c = ar_clause(2u, (Term[]){pred2(900u, v(0), pred1(L_f, v(1))),
+                               pred2(P_R, v(0), v(1))}, (u8[]){1u, 0u});
+    CHECK(fol_arith_gve(c) == NULL);
+    d = fol_arith_gve_step(c, &by, &gone);
+    CHECK(by == FOL_INF_REFLEX && gone == 0u);
+    CHECK(d != NULL && d->n_lits == 1u &&
+          term_eq_struct(d->lits[0].atom, pred2(P_R, pred1(L_f, v(1)), v(1))));
+    fol_clause_free(c);
+    fol_clause_free(d);
+    g_fol_tyeq_lo = lo;
+    g_fol_tyeq_hi = hi;
+    // X + 1 != Y | R(X, Y): the first side's variable comes first, X = Y - 1.
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, ar_sum(v(0), ar_num(1)), v(1)),
+                               pred2(P_R, v(0), v(1))}, (u8[]){1u, 0u});
+    d = fol_arith_gve_step(c, &by, NULL);
+    CHECK(by == FOL_INF_GVE && d != NULL && d->n_lits == 1u &&
+          term_tag(term_ctr_at(d->lits[0].atom, 1u)) == TAG_FVR);
+    fol_clause_free(c);
+    fol_clause_free(d);
+  }
+
+  TEST_BEGIN("fol/arith-gaussian-to-the-end");
+  {
+    // X != a | Y != b | R(X, Y): one cautious step takes both, and the
+    // selected clause stays beside R(a, b).
+    ar_setup();
+    CnfState *s = cnf_init(32);
+    s->gve = 2u;
+    s->ev_exact = 1u;
+    cnf_set_discount(s, 0u);
+    CHECK_EQ(cnf_add_clause(s, ar_clause(3u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)),
+                                                      pred2(FOL_LAB_EQ, v(1), k(L_b)),
+                                                      pred2(P_R, v(0), v(1))}, (u8[]){1u, 1u, 0u})), 0);
+    CHECK_EQ(cnf_gve_cautious(s, 0u), 0u);
+    CHECK_EQ(s->n, 3u);
+    if (s->n == 3u) {
+      CHECK(s->clauses[0] != NULL && s->clauses[1] == NULL && s->clauses[2] != NULL);
+      CHECK(s->clauses[2] != NULL && s->clauses[2]->n_lits == 1u &&
+            term_eq_struct(s->clauses[2]->lits[0].atom, pred2(P_R, k(L_a), k(L_b))));
+      CHECK_EQ(s->trace[1].parent_a, 0u);
+      CHECK_EQ(s->trace[2].parent_a, 1u);
+      CHECK_EQ(s->cage[2], s->cage[0]);
+    }
+    cnf_free(s);
+    // X != a | R(Y, Z): the variables that stay keep their numbers, and no
+    // literal changed, so the shorter clause replaces the selected one.
+    s = cnf_init(32);
+    s->gve = 2u;
+    s->ev_exact = s->keep_vars = 1u;
+    cnf_set_discount(s, 0u);
+    CHECK_EQ(cnf_add_clause(s, ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)),
+                                                      pred2(P_R, v(1), v(2))}, (u8[]){1u, 0u})), 0);
+    CHECK_EQ(cnf_gve_cautious(s, 0u), 1u);
+    CHECK(s->n == 2u && s->clauses[0] == NULL && s->clauses[1] != NULL &&
+          term_eq_struct(s->clauses[1]->lits[0].atom, pred2(P_R, v(1), v(2))));
+    cnf_free(s);
+    fol_arith_reset();
   }
 
   TEST_BEGIN("fol/arith-gaussian-modes");

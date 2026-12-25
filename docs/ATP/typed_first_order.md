@@ -864,7 +864,11 @@ AVATAR hands to an SMT solver, a decision procedure):
    - turns `X != t | C`, where `X - t` solves to `X = s` with `X` nowhere
      in `s` (over `$int` the coefficient of `X` must divide every other
      coefficient, so `2X + 3 != 53` solves to `X = 25`), into `C[X := s]`:
-     a `gaussian_variable_elimination` step.
+     a `gaussian_variable_elimination` step. A lane in Vampire's input order
+     (`vorder=2`) takes `X != t` with `X` of any sort, with `t` as it is
+     written (`Inferences/GaussianVariableElimination.cpp`; the proof calls
+     that `equality_resolution`), and under `gve=2` one step eliminates
+     until no variable is left to (`Inferences/LfpRule.hpp`).
 
    Vampire's strategy option `thf=on` enables theory flattening in
    monomorphic arithmetic lanes (`cfg:theory_flattening=1`). The default

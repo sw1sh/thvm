@@ -9599,7 +9599,7 @@ static u8 cnf_flattened(const CnfState *s, FolInference rule, u32 parent) {
   }
   while (parent != FOL_NO_PARENT &&
          (rule == FOL_INF_GVE || rule == FOL_INF_CANCEL || rule == FOL_INF_NORM_INEQ ||
-          cnf_folded_input(s, rule, parent))) {
+          (rule == FOL_INF_REFLEX && s->ev_exact) || cnf_folded_input(s, rule, parent))) {
     rule = s->trace[parent].rule;
     parent = s->trace[parent].parent_a;
   }
@@ -9619,7 +9619,7 @@ static FolClause *cnf_arith_simp(const CnfState *s, const FolClause *c, u8 flat,
       return d;
     }
   }
-  return fol_arith_gve(c);
+  return fol_arith_gve_step(c, s->ev_exact ? rule : NULL, NULL);
 }
 
 static void cnf_consider_ready(CnfState *s, FolClause *c, FolInference rule,
@@ -9754,7 +9754,7 @@ static void cnf_consider_ready(CnfState *s, FolClause *c, FolInference rule,
   } else if (vgen_raw) {
     age_of = parent_b != FOL_NO_PARENT ? parent_b : parent_a;
   } else if (!canonical) {
-    fol_clause_canon_vars(c);
+    cnf_settle_vars(s, c);
   }
   if (cnf_reject_vars(s, c)) goto discard;
   if (s->theory_age != 0u && parent_a != FOL_NO_PARENT && cnf_theory_only(s, parent_a) &&
@@ -14403,9 +14403,10 @@ static u8 cnf_gve_cautious(CnfState *s, u32 id) {
   if (s->gve != 2u || !fol_arith_on() || s->clauses[id] == NULL) {
     return 0u;
   }
-  u32 first = s->n;
+  u32 first = s->n, from = id;
   u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
   u8 redundant = 1u;
+  FolInference rule = FOL_INF_GVE;
   FolClause *d = NULL;
   if (cnf_flattened(s, s->trace[id].rule, s->trace[id].parent_a)) {
     d = fol_flatten_eliminate(s->clauses[id]);
@@ -14413,13 +14414,29 @@ static u8 cnf_gve_cautious(CnfState *s, u32 id) {
   if (d) {
     redundant = 0u;
   } else {
-    d = fol_arith_gve_step(s->clauses[id], &redundant);
+    d = fol_arith_gve_step(s->clauses[id], s->ev_exact ? &rule : NULL, &redundant);
+  }
+  // Vampire eliminates until no variable is left to (Inferences/LfpRule.hpp).
+  while (d != NULL && s->ev_exact) {
+    FolInference by;
+    cnf_settle_vars(s, d);
+    FolClause *next = fol_arith_gve_step(d, &by, &redundant);
+    i32 mid = next != NULL ? cnf_add_aged(s, d, rule, from, FOL_NO_PARENT, from) : -1;
+    if (mid < 0) {
+      fol_clause_free(next);
+      break;
+    }
+    s->cpicked[(u32)mid] = 1u;
+    cnf_retire(s, (u32)mid);
+    from = (u32)mid;
+    d    = next;
+    rule = by;
   }
   if (d != NULL) {
-    cnf_consider(s, d, FOL_INF_GVE, id, FOL_NO_PARENT);
+    cnf_consider(s, d, rule, from, FOL_NO_PARENT);
   }
   cnf_reclaim_consider(s, first, mark, gc_snap, kbo_snap);
-  return redundant ? cnf_cautious_retire(s, id, first, FOL_INF_GVE) : s->clauses[id] == NULL;
+  return redundant ? cnf_cautious_retire(s, id, from, first, rule) : s->clauses[id] == NULL;
 }
 
 // Vampire 5.0.1 Inferences/InferenceEngine.cpp:520-590. Each changed

@@ -1425,13 +1425,63 @@ static Term fol_ar_solve(const FolArPoly *p, u32 j) {
   return sol;
 }
 
-static FolClause *fol_arith_gve_step(const FolClause *c, u8 *redundant) {
+// c without the disequality number i, x replaced by sol in the rest.
+static FolClause *fol_gve_apply(const FolClause *c, u32 i, Term x, Term sol, u8 *redundant) {
+  FolSubst sub = {{0}};
+  sub.bindings[term_ext(x)] = sol;
+  FolClause *r = fol_clause_new(c->n_lits - 1u);
+  u32 k = 0u;
+  for (u32 l = 0; r != NULL && l < c->n_lits; l++) {
+    if (l == i) {
+      continue;
+    }
+    r->lits[k].atom = fol_subst_apply(c->lits[l].atom, &sub);
+    r->lits[k].sign = c->lits[l].sign;
+    // Vampire Inferences/GaussianVariableElimination.cpp:51-81.
+    // Substitution in a surviving literal can increase its weight.
+    if (redundant != NULL && !term_eq_struct(r->lits[k].atom, c->lits[l].atom)) {
+      *redundant = 0u;
+    }
+    k++;
+  }
+  return r;
+}
+
+// The side of the equation that is a variable of any sort not in the other
+// side, 2 when there is none or a number operation comes before it.
+static u32 fol_gve_side(Term atom) {
+  for (u32 k = 0u; k < 2u; k++) {
+    Term x = term_ctr_at(atom, k);
+    if (term_tag(x) == TAG_FVR && term_ext(x) < FOL_MAX_VAR &&
+        !fol_ar_occurs(term_ctr_at(atom, 1u - k), x, 0u)) {
+      return k;
+    }
+    const FolArSym *y = fol_ar_sym_of(x);
+    if (y != NULL && y->kind == FOL_AR_K_OP) {
+      return 2u;
+    }
+  }
+  return 2u;
+}
+
+// c without one disequality that a variable solves. Vampire takes a variable
+// of any sort (rule != NULL): X != t goes as equality resolution, with t as
+// it is written.
+static FolClause *fol_arith_gve_step(const FolClause *c, FolInference *rule, u8 *redundant) {
   if (c == NULL || !fol_arith_on()) {
     return NULL;
   }
   for (u32 i = 0; i < c->n_lits; i++) {
     Term atom = c->lits[i].atom;
-    if (c->lits[i].sign != 1u || term_tag(atom) != TAG_CTR || !fol_ar_eq(atom)) {
+    if (c->lits[i].sign != 1u || term_tag(atom) != TAG_CTR || !fol_atom_is_eq(atom)) {
+      continue;
+    }
+    u32 side = rule != NULL ? fol_gve_side(atom) : 2u;
+    if (side < 2u) {
+      *rule = FOL_INF_REFLEX;
+      return fol_gve_apply(c, i, term_ctr_at(atom, side), term_ctr_at(atom, 1u - side), redundant);
+    }
+    if (!fol_ar_eq(atom)) {
       continue;
     }
     FolArPoly p;
@@ -1447,34 +1497,17 @@ static FolClause *fol_arith_gve_step(const FolClause *c, u8 *redundant) {
       if (sol == 0) {
         continue;
       }
-      FolSubst sub = {{0}};
-      sub.bindings[term_ext(p.m[j].at[0])] = sol;
-      FolClause *r = fol_clause_new(c->n_lits - 1u);
-      if (r == NULL) {
-        return NULL;
+      if (rule != NULL) {
+        *rule = FOL_INF_GVE;
       }
-      u32 k = 0u;
-      for (u32 l = 0; l < c->n_lits; l++) {
-        if (l == i) {
-          continue;
-        }
-        r->lits[k].atom = fol_subst_apply(c->lits[l].atom, &sub);
-        r->lits[k].sign = c->lits[l].sign;
-        // Vampire Inferences/GaussianVariableElimination.cpp:51-81.
-        // Substitution in a surviving literal can increase its weight.
-        if (redundant && !term_eq_struct(r->lits[k].atom, c->lits[l].atom)) {
-          *redundant = 0u;
-        }
-        k++;
-      }
-      return r;
+      return fol_gve_apply(c, i, p.m[j].at[0], sol, redundant);
     }
   }
   return NULL;
 }
 
 fn FolClause *fol_arith_gve(const FolClause *c) {
-  return fol_arith_gve_step(c, NULL);
+  return fol_arith_gve_step(c, NULL, NULL);
 }
 
 #include "polynf.c"
