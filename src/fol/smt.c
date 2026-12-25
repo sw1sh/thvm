@@ -63,6 +63,7 @@ typedef struct {
 typedef struct {
   Term     t;
   u32      node, form, same, live;
+  u32      in;               // key + 1 of the last atom that took it in
   u32     *kid, nkid;
   u8       arith, read;
   int      s;
@@ -935,11 +936,11 @@ static u8 fol_smt_read(FolSmt *z, u32 i) {
 }
 
 static void fol_smt_collect(FolSmt *z, FolSmtAtom *a, u32 *cap, u32 i) {
-  for (u32 k = 0u; k < a->n; k++) {
-    if (a->sub[k] == i) {
-      return;
-    }
+  u32 in = (u32)(a - z->atom) + 1u;
+  if (z->term[i].in == in) {
+    return;
   }
+  z->term[i].in = in;
   FOL_SMT_GROW(z, a->sub, *cap, a->n + 1u);
   if (z->fail) {
     return;
