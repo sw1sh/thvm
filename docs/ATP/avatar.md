@@ -686,15 +686,19 @@ solver, which then looks for another model (`cnf_vav_smt` in
 - congruence closure (`src/fol/scc.c`) for equations and predicates;
 - a simplex tableau over exact rationals for comparisons and arithmetic
   equations (Dutertre and de Moura, CAV 2006), which rounds a bound on
-  integers and splits an integer of fractional value. A row whose form no
-  atom of the branch uses leaves the tableau;
+  integers and splits an integer of fractional value. Once most
+  rows belong to forms that the last call did not use, all rows leave the
+  tableau, and each returns with the next use of its form;
 - the terms they share. Equal terms of one class are equal in the tableau.
   When the tableau gives two terms one value and a congruence or a
   disequality needs to tell them apart, the search splits into `u < v`,
   `v < u` and `u = v`.
 
 A product of two unknowns is one unknown to the tableau. Lemmas on signs
-and bounds of its factors are added as the values call for them.
+and bounds of its factors are added as the values call for them. Of two
+products `u * y` and `v * y` in another order than `u` and `v`, with the
+sign of `y` known, the search splits on the order of `u` and `v` and adds
+the product of `u - v` and `y`.
 
 A refutation is a tree of ground clauses: each is an instance of one theory
 (`arithmetic_tautology` or a congruence) or a resolvent of two, and the

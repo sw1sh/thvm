@@ -20,6 +20,7 @@
 #define FOL_SMT_DEPTH  400u
 #define FOL_SMT_CASES  12u      // case splits on a factor of a product, one call
 #define FOL_SMT_ROUNDS 24u      // product lemmas at one search node
+#define FOL_SMT_PRODUCTS 64u    // products compared in pairs
 #define FOL_SMT_COEF   (((fol_ar_i128)1) << 90)
 
 enum { FOL_SMT_INPUT, FOL_SMT_CONG, FOL_SMT_SAME, FOL_SMT_LESS, FOL_SMT_EQUAL,
@@ -1157,6 +1158,39 @@ done:
   return z->fail ? -1 : s;
 }
 
+static void fol_smt_mono_of(const FolSmt *z, u32 v, FolArNum c, FolArMono *m) {
+  *m = (FolArMono){.c = c, .deg = z->var[v].deg};
+  memcpy(m->at, z->var[v].at, sizeof m->at);
+}
+
+// A monomial, or the sum that a form stands for.
+static Term fol_smt_var_term(const FolSmt *z, u32 v, int s) {
+  const FolSmtVar *x = &z->var[v];
+  FolArMono        m;
+  if (x->deg > 0u) {
+    fol_smt_mono_of(z, v, (FolArNum){s, 1, 1}, &m);
+    return fol_ar_mono_term(&m, s);
+  }
+  FolArPoly *p = (FolArPoly *)malloc(sizeof *p);
+  if (p == NULL) {
+    return 0;
+  }
+  p->s = s;
+  p->n = 0u;
+  for (u32 i = 0u; i < x->ndef; i++) {
+    fol_smt_mono_of(z, x->def[i].v, (FolArNum){s, x->def[i].a, 1}, &m);
+    fol_ar_add_mono(p, &m);
+  }
+  Term t = fol_ar_poly_term(p);
+  free(p);
+  return t;
+}
+
+static int fol_smt_var_sort(const FolSmt *z, u32 v) {
+  const FolSmtVar *x = &z->var[z->var[v].deg > 0u ? v : z->var[v].def[0].v];
+  return x->integral ? FOL_AR_INT : x->s;
+}
+
 // The literal of a fact, built on demand.
 static FolLit fol_smt_fact_lit(FolSmt *z, u32 f) {
   FolSmtFact *x = &z->fact[f];
@@ -1164,12 +1198,10 @@ static FolLit fol_smt_fact_lit(FolSmt *z, u32 f) {
     return x->lit;
   }
   if (x->kind == FOL_SMT_BELOW || x->kind == FOL_SMT_ABOVE) {
-    int       s = z->var[x->a].integral ? FOL_AR_INT : z->var[x->a].s;
-    FolArMono m = {.c = {s, 1, 1}, .deg = z->var[x->a].deg};
-    memcpy(m.at, z->var[x->a].at, sizeof m.at);
+    int      s = fol_smt_var_sort(z, x->a);
     FolArNum n = x->num;
     n.s = s;
-    Term t = fol_ar_mono_term(&m, s), k = fol_ar_num_term(&n);
+    Term t = fol_smt_var_term(z, x->a, s), k = fol_ar_num_term(&n);
     x->lit.atom = t == 0 || k == 0 ? 0
                 : x->kind == FOL_SMT_BELOW ? fol_ar_app(FOL_AR_LESS, s, t, k) : fol_ar_app(FOL_AR_LESS, s, k, t);
   } else {
@@ -1389,14 +1421,16 @@ static int fol_smt_try(FolSmt *z, u32 f, u32 depth) {
 // A product x * y is one unknown of the tableau.  Where the model gives it
 // another value than its factors do, a lemma the model breaks is added: the
 // product of a bound on x and one on y, or of x - a and x - b for a square;
-// with x fixed the product is linear.  Failing that an integer factor is
-// split at its value.
+// with x fixed the product is linear.  x may be a difference u - v, where
+// u * y and v * y stand in another order than their factors do.  Failing
+// that the search splits on the sign of a factor, on the order of u and v,
+// or on the value of an integer factor.
 
-static Term fol_smt_var_term(const FolSmt *z, u32 v, int s) {
-  FolArMono m = {.c = {s, 1, 1}, .deg = z->var[v].deg};
-  memcpy(m.at, z->var[v].at, sizeof m.at);
-  return fol_ar_mono_term(&m, s);
-}
+// (x0 - x1) * y = m0 - m1, with x1 = m1 = ~0 for one product.
+typedef struct {
+  u32 m[2], x[2], y;
+  u32 f;                 // the variable of x0 - x1
+} FolSmtProd;
 
 // The best bound of v on side: its own, or what its row gives; the facts
 // behind it in cf.
@@ -1489,55 +1523,40 @@ static int fol_smt_product_lemma(FolSmt *z, FolArPoly *p, u8 rel, const u32 *pre
   return r == 1 ? 2 : r;
 }
 
-static void fol_smt_mono_of(const FolSmt *z, u32 v, FolArNum c, FolArMono *m) {
-  *m = (FolArMono){.c = c, .deg = z->var[v].deg};
-  memcpy(m->at, z->var[v].at, sizeof m->at);
+static FolArNum fol_smt_neg(FolArNum a) {
+  a.n = -a.n;
+  return a;
 }
 
-// c0 * m + c1 * x + c2 * y + c3.
-static void fol_smt_plane(const FolSmt *z, FolArPoly *p, int s, const u32 *v, const FolArNum *c) {
+// c0 * (m0 - m1) + c1 * (x0 - x1) + c2 * y + c3.
+static void fol_smt_plane(const FolSmt *z, FolArPoly *p, int s, const FolSmtProd *q, const FolArNum *c) {
+  const u32      v[6] = {q->m[0], q->m[1], q->x[0], q->x[1], q->y, ~0u};
+  const FolArNum k[6] = {c[0], fol_smt_neg(c[0]), c[1], fol_smt_neg(c[1]), c[2], c[3]};
   p->s = s;
   p->n = 0u;
-  for (u32 i = 0u; i < 4u; i++) {
-    FolArMono m = {.c = c[i], .deg = 0u};
-    if (i < 3u) {
-      fol_smt_mono_of(z, v[i], c[i], &m);
+  for (u32 i = 0u; i < 6u; i++) {
+    FolArMono m = {.c = k[i], .deg = 0u};
+    if (v[i] != ~0u) {
+      fol_smt_mono_of(z, v[i], k[i], &m);
+    } else if (i < 5u) {
+      continue;
     }
     m.c.s = s;
     fol_ar_add_mono(p, &m);
   }
 }
 
-static FolArNum fol_smt_neg(FolArNum a) {
-  a.n = -a.n;
-  return a;
-}
-
-// One lemma for product m: 1 none is broken, 2 added, 0, -1; *cut is a
-// factor to split when only that is left, at zero if *rank is 2.
-static int fol_smt_product(FolSmt *z, FolArPoly *p, u32 m, u32 *cut, u32 *rank) {
-  int       s = z->var[m].integral ? FOL_AR_INT : z->var[m].s;
-  FolArMono one, rest;
-  fol_smt_mono_of(z, m, fol_smt_num(1), &one);
-  rest = one;
-  one.deg = 1u;
-  rest.deg--;
-  memmove(rest.at, rest.at + 1, (size_t)rest.deg * sizeof *rest.at);
-  u32 v[3] = {m, fol_smt_mono(z, &one, s), 0u};
-  v[2] = z->fail ? 0u : fol_smt_mono(z, &rest, s);
-  if (z->fail) {
-    return -1;
+// The lemma that the bounds b of the two factors of q give and the model
+// breaks: 1 none, 2 added, 0, -1.
+static int fol_smt_bound_lemma(FolSmt *z, FolArPoly *p, int s, const FolSmtProd *q, FolArNum b[2][2], u8 has[2][2]) {
+  const u32 v[2] = {q->f, q->y};
+  FolArNum  x = z->var[q->f].val.c, y = z->var[q->y].val.c, w = z->var[q->m[0]].val.c, t;
+  if (q->m[1] != ~0u) {
+    w = fol_smt_add(w, fol_smt_neg(z->var[q->m[1]].val.c));
   }
-  z->var[v[1]].live = z->var[v[2]].live = z->call;
-  FolArNum x = z->var[v[1]].val.c, y = z->var[v[2]].val.c, w = z->var[m].val.c;
-  if (fol_smt_num_cmp(w, fol_smt_mul(x, y)) == 0) {
-    return 1;
-  }
-  FolArNum b[2][2];
-  u8       has[2][2];
   for (u32 i = 0u; i < 2u; i++) {
     for (u32 side = 0u; side < 2u; side++) {
-      has[i][side] = fol_smt_implied(z, v[1u + i], side, &b[i][side]);
+      has[i][side] = fol_smt_implied(z, v[i], side, &b[i][side]);
     }
   }
   if (z->fail || g_fol_ar_fail) {
@@ -1549,15 +1568,15 @@ static int fol_smt_product(FolSmt *z, FolArPoly *p, u32 m, u32 *cut, u32 *rank) 
       c[2u - i] = fol_smt_neg(b[i][0]);
       u32 prem[2];
       for (u32 side = 0u; side < 2u; side++) {
-        fol_smt_implied(z, v[1u + i], side, &x);
-        prem[side] = fol_smt_bound_fact(z, v[1u + i], side, b[i][0], s);
+        fol_smt_implied(z, v[i], side, &t);
+        prem[side] = fol_smt_bound_fact(z, v[i], side, b[i][0], s);
       }
-      fol_smt_plane(z, p, s, v, c);
+      fol_smt_plane(z, p, s, q, c);
       return z->fail ? -1 : fol_smt_product_lemma(z, p, FOL_AR_REL_EQ, prem, 2u);
     }
   }
-  for (u32 q = 0u; q < 4u; q++) {
-    u32 i = q & 1u, j = q >> 1;
+  for (u32 g = 0u; g < 4u; g++) {
+    u32 i = g & 1u, j = g >> 1;
     if (!has[0][i] || !has[1][j]) {
       continue;
     }
@@ -1568,35 +1587,131 @@ static int fol_smt_product(FolSmt *z, FolArPoly *p, u32 m, u32 *cut, u32 *rank) 
     FolArNum at = fol_smt_add(fol_smt_add(fol_smt_mul(c[0], w), fol_smt_mul(c[1], x)),
                               fol_smt_add(fol_smt_mul(c[2], y), c[3]));
     if (at.n < 0) {
-      FolArNum t;
-      u32      prem[2];
-      fol_smt_implied(z, v[1], i, &t);
-      prem[0] = fol_smt_bound_fact(z, v[1], i, b[0][i], s);
-      fol_smt_implied(z, v[2], j, &t);
-      prem[1] = fol_smt_bound_fact(z, v[2], j, b[1][j], s);
-      fol_smt_plane(z, p, s, v, c);
+      u32 prem[2];
+      fol_smt_implied(z, v[0], i, &t);
+      prem[0] = fol_smt_bound_fact(z, v[0], i, b[0][i], s);
+      fol_smt_implied(z, v[1], j, &t);
+      prem[1] = fol_smt_bound_fact(z, v[1], j, b[1][j], s);
+      fol_smt_plane(z, p, s, q, c);
       return z->fail ? -1 : fol_smt_product_lemma(z, p, FOL_AR_REL_GE, prem, prem[0] == prem[1] ? 1u : 2u);
     }
   }
-  if (v[1] == v[2]) {
+  return 1;
+}
+
+// Whether bounds b leave the sign of a factor open.
+static u8 fol_smt_sign_open(const FolArNum *b, const u8 *has) {
+  return (!has[0] || b[0].n < 0) && (!has[1] || b[1].n > 0);
+}
+
+enum { FOL_SMT_CUT_VALUE = 1u, FOL_SMT_CUT_ORDER, FOL_SMT_CUT_SIGN };
+
+// One lemma for product m: 1 none is broken, 2 added, 0, -1; *cut is what
+// to split when only that is left, by *rank at its value or at zero.
+static int fol_smt_product(FolSmt *z, FolArPoly *p, u32 m, u32 *cut, u32 *rank) {
+  int       s = z->var[m].integral ? FOL_AR_INT : z->var[m].s;
+  FolArMono one, rest;
+  fol_smt_mono_of(z, m, fol_smt_num(1), &one);
+  rest = one;
+  one.deg = 1u;
+  rest.deg--;
+  memmove(rest.at, rest.at + 1, (size_t)rest.deg * sizeof *rest.at);
+  FolSmtProd q = {.m = {m, ~0u}, .x = {fol_smt_mono(z, &one, s), ~0u}};
+  q.f = q.x[0];
+  q.y = z->fail ? 0u : fol_smt_mono(z, &rest, s);
+  if (z->fail) {
+    return -1;
+  }
+  const u32 v[2] = {q.f, q.y};
+  z->var[v[0]].live = z->var[v[1]].live = z->call;
+  FolArNum x = z->var[v[0]].val.c, w = z->var[m].val.c;
+  if (fol_smt_num_cmp(w, fol_smt_mul(x, z->var[v[1]].val.c)) == 0) {
+    return 1;
+  }
+  FolArNum b[2][2];
+  u8       has[2][2];
+  int      r = fol_smt_bound_lemma(z, p, s, &q, b, has);
+  if (r != 1) {
+    return r;
+  }
+  if (v[0] == v[1]) {
     // (x - a) (x - a') >= 0 for a' = a, or the next integer.
     FolArNum a = s == FOL_AR_INT ? fol_smt_num(fol_thi_floor(&x)) : x;
     FolArNum o = s == FOL_AR_INT ? fol_smt_add(a, fol_smt_num(1)) : a;
     FolArNum c[4] = {fol_smt_num(1), fol_smt_neg(fol_smt_add(a, o)), fol_smt_num(0), fol_smt_mul(a, o)};
     FolArNum at = fol_smt_add(fol_smt_add(w, fol_smt_mul(c[1], x)), c[3]);
     if (at.n < 0) {
-      fol_smt_plane(z, p, s, v, c);
+      fol_smt_plane(z, p, s, &q, c);
       return fol_smt_product_lemma(z, p, FOL_AR_REL_GE, NULL, 0u);
     }
   }
   for (u32 i = 0u; i < 2u; i++) {
-    // The sign of a factor before its value.
-    if ((!has[i][0] || b[i][0].n < 0) && (!has[i][1] || b[i][1].n > 0) && *rank < 2u) {
-      *cut = v[1u + i];
-      *rank = 2u;
-    } else if (s == FOL_AR_INT && z->var[v[1u + i]].val.c.d == 1 && *rank < 1u) {
-      *cut = v[1u + i];
-      *rank = 1u;
+    if (fol_smt_sign_open(b[i], has[i]) && *rank < FOL_SMT_CUT_SIGN) {
+      *cut = v[i];
+      *rank = FOL_SMT_CUT_SIGN;
+    } else if (s == FOL_AR_INT && z->var[v[i]].val.c.d == 1 && *rank < FOL_SMT_CUT_VALUE) {
+      *cut = v[i];
+      *rank = FOL_SMT_CUT_VALUE;
+    }
+  }
+  return 1;
+}
+
+static int fol_smt_sign(FolArNum a) {
+  return (a.n > 0) - (a.n < 0);
+}
+
+// Products m0 = u * y and m1 = v * y, the sign of y known, that stand in
+// another order in the model than u and v: as fol_smt_product.
+static int fol_smt_order(FolSmt *z, FolArPoly *p, u32 m0, u32 m1, u32 *cut, u32 *rank) {
+  int       s = z->var[m0].integral ? FOL_AR_INT : z->var[m0].s;
+  FolArMono a, b;
+  fol_smt_mono_of(z, m0, fol_smt_num(1), &a);
+  fol_smt_mono_of(z, m1, fol_smt_num(1), &b);
+  for (u32 k = 0u; k < 4u; k++) {
+    u32 i = k & 1u, j = k >> 1;
+    if (!kbo_eq(a.at[i], b.at[j]) || kbo_eq(a.at[1u - i], b.at[1u - j])) {
+      continue;
+    }
+    FolArMono y = {.c = a.c, .deg = 1u, .at = {a.at[i]}};
+    FolArMono u = {.c = a.c, .deg = 1u, .at = {a.at[1u - i]}}, v = {.c = a.c, .deg = 1u, .at = {b.at[1u - j]}};
+    FolSmtProd q = {.m = {m0, m1}, .y = fol_smt_mono(z, &y, s)};
+    q.x[0] = z->fail ? 0u : fol_smt_mono(z, &u, s);
+    q.x[1] = z->fail ? 0u : fol_smt_mono(z, &v, s);
+    if (z->fail) {
+      return -1;
+    }
+    FolArNum d = fol_smt_add(z->var[q.x[0]].val.c, fol_smt_neg(z->var[q.x[1]].val.c));
+    FolArNum w = fol_smt_add(z->var[m0].val.c, fol_smt_neg(z->var[m1].val.c)), g;
+    int      side = fol_smt_sign(z->var[q.y].val.c);
+    if (side == 0 || fol_smt_sign(d) * side == fol_smt_sign(w) ||
+        !fol_smt_implied(z, q.y, side < 0, &g) || fol_smt_sign(g) * side < 0) {
+      continue;
+    }
+    p->s = s;
+    p->n = 0u;
+    u.c.s = v.c.s = s;
+    v.c.n = -1;
+    fol_ar_add_mono(p, &u);
+    fol_ar_add_mono(p, &v);
+    FolArNum c;
+    q.f = fol_smt_form(z, p, &g, &c);
+    if (z->fail || q.f == ~0u) {
+      return -1;
+    }
+    if (g.n < 0) {
+      q = (FolSmtProd){{m1, m0}, {q.x[1], q.x[0]}, q.y, q.f};
+    }
+    fol_smt_live(z, q.f);
+    FolArNum lim[2][2];
+    u8       has[2][2];
+    int      r = fol_smt_bound_lemma(z, p, s, &q, lim, has);
+    if (r != 1) {
+      return r;
+    }
+    if (fol_smt_sign_open(lim[0], has[0]) && *rank < FOL_SMT_CUT_ORDER) {
+      *cut = q.f;
+      *rank = FOL_SMT_CUT_ORDER;
     }
   }
   return 1;
@@ -1607,7 +1722,7 @@ static int fol_smt_split(FolSmt *z, const u32 *alt, u32 n, i32 given, u32 depth)
 // The products of this call: 1 nothing to do, 2 lemmas added, 3 the
 // search went on in a split and *res is its result, 0, -1.
 static int fol_smt_products(FolSmt *z, u32 depth, int *res) {
-  u32        cut = ~0u, rank = 0u;
+  u32        cut = ~0u, rank = 0u, two[FOL_SMT_PRODUCTS], n = 0u;
   int        r = 1;
   FolArPoly *p = NULL;
   for (u32 v = 0u; v < z->nvar && (r == 1 || r == 2); v++) {
@@ -1617,8 +1732,16 @@ static int fol_smt_products(FolSmt *z, u32 depth, int *res) {
     if (p == NULL && (p = (FolArPoly *)malloc(sizeof *p)) == NULL) {
       return -1;
     }
+    if (z->var[v].deg == 2u && n < FOL_SMT_PRODUCTS) {
+      two[n++] = v;
+    }
     int q = fol_smt_product(z, p, v, &cut, &rank);
     r = q == 1 ? r : q;
+  }
+  for (u32 i = 1u; i < n && r == 1; i++) {
+    for (u32 j = 0u; j < i && r == 1; j++) {
+      r = fol_smt_order(z, p, two[j], two[i], &cut, &rank);
+    }
   }
   free(p);
   if (r != 1 || cut == ~0u || z->cases >= FOL_SMT_CASES) {
@@ -1626,10 +1749,10 @@ static int fol_smt_products(FolSmt *z, u32 depth, int *res) {
   }
   z->cases++;
   z->splits[1]++;
-  FolArNum a = rank == 2u ? fol_smt_num(0) : z->var[cut].val.c, n = a;
-  int      s = z->var[cut].integral ? FOL_AR_INT : z->var[cut].s;
-  n.s = s;
-  Term k[2] = {fol_smt_var_term(z, cut, s), fol_ar_num_term(&n)};
+  FolArNum a = rank == FOL_SMT_CUT_VALUE ? z->var[cut].val.c : fol_smt_num(0), o = a;
+  int      s = fol_smt_var_sort(z, cut);
+  o.s = s;
+  Term k[2] = {fol_smt_var_term(z, cut, s), fol_ar_num_term(&o)};
   u32  alt[3];
   alt[0] = fol_smt_fact(z, (FolSmtFact){.kind = FOL_SMT_BELOW, .a = cut, .num = a});
   alt[1] = fol_smt_fact(z, (FolSmtFact){.kind = FOL_SMT_ABOVE, .a = cut, .num = a});

@@ -1615,6 +1615,37 @@ static u32 smt_bad_steps(FolSmt *z, const FolLit *lits, u32 n) {
   return bad;
 }
 
+// Products that share a factor stand in the order of the other factors, or
+// in the reverse one.  Each set is consistent without its last literal.
+static void test_smt_order(void) {
+  TEST_BEGIN("fol/smt-check-orders-products");
+  ar_setup();
+  Term   a = k(L_a), b = k(L_b), c = k(L_c), zero = ar_num(0);
+  Term   fa = pred1(L_f, a), fb = pred1(L_f, b), fc = pred1(L_f, c);
+  Term   ac = ar_prod(a, c), bc = ar_prod(b, c), ab = ar_prod(a, b), bb = ar_prod(b, b);
+  FolLit sets[4][7] = {
+    {{pred2(AR_LESS, b, a), 0u}, {pred2(AR_LESS, zero, c), 0u}, {pred2(AR_LESS, ac, bc), 0u}},
+    {{pred2(AR_LESS, b, a), 0u}, {pred2(AR_LESS, c, zero), 0u}, {pred2(AR_LESS, bc, ac), 0u}},
+    {{pred2(FOL_LAB_EQ, ac, bc), 0u}, {pred2(AR_LESS, zero, c), 0u}, {pred2(FOL_LAB_EQ, a, b), 1u}},
+    // a >= b > 0 through a + b = f(b) >= 2 f(c) >= 2 b, and b b = f(a) > c >= a b.
+    {{pred2(FOL_LAB_EQ, bb, fa), 0u}, {pred2(AR_LESS, c, fa), 0u}, {pred2(AR_LESS, c, ab), 1u},
+     {pred2(AR_LESS, zero, b), 0u}, {pred2(FOL_LAB_EQ, ar_sum(a, b), fb), 0u},
+     {pred2(AR_LESS, fb, ar_prod(ar_num(2), fc)), 1u}, {pred2(AR_LESS, fc, b), 1u}},
+  };
+  const u32 keys[7] = {1u, 2u, 3u, 4u, 5u, 6u, 7u};
+  for (u32 i = 0u; i < 4u; i++) {
+    u32     n = i == 3u ? 7u : 3u;
+    FolSmt *z = fol_smt_new();
+    CHECK_EQ(fol_smt_check(z, sets[i], keys, n), 0);
+    CHECK_EQ(smt_bad_steps(z, sets[i], n), 0u);
+    fol_smt_free(z);
+    z = fol_smt_new();
+    CHECK_EQ(fol_smt_check(z, sets[i], keys, n - 1u), 1);
+    fol_smt_free(z);
+  }
+  fol_arith_reset();
+}
+
 // The solver keeps its terms between calls.  A term first met after a call
 // that made it equal to another is still a term of its own.
 static void test_smt_persistent(void) {
@@ -9879,6 +9910,7 @@ int main(void) {
   test_component_variants();
   test_smt_check();
   test_smt_combination();
+  test_smt_order();
   test_smt_sweep();
   test_smt_persistent();
   test_unit_hand_over();
