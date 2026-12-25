@@ -71,5 +71,22 @@ class TestDeepChainDepth(unittest.TestCase):
                 want = (x.astype(np.float64) + 0.001 * depth).sum(axis=1)
                 np.testing.assert_allclose(got, want, atol=1e-4)
 
+    def test_half_sum_over_deep_chain(self):
+        # The CPU interprets a float16 kernel.  Its walker looked for the
+        # reduce's unrolled axis 256 levels deep and past that kept a single
+        # lane: 5.6 for 21.2.
+        from thvm.dtypes import dtypes
+        rng = np.random.default_rng(0)
+        w = np.array([[1/64], [1/32], [-1/64]], np.float32)
+        for depth, n in ((250, 4), (300, 4), (300, 8), (700, 8)):
+            with self.subTest(depth=depth, n=n):
+                x = np.round(rng.random((3, n)) * 16).astype(np.float32) / 16
+                t, u = Tensor(x).cast(dtypes.float16), Tensor(w).cast(dtypes.float16)
+                for _ in range(depth):
+                    t = t + u
+                got = t.sum(1).float().numpy()
+                np.testing.assert_allclose(got, (x + depth * w).sum(1), rtol=2e-2)
+
+
 if __name__ == "__main__":
     unittest.main()

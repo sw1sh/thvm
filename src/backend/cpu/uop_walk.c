@@ -1053,9 +1053,8 @@ static void uwalk_collect_reduces(Term t, Term *reduces, u32 *n_out) {
 }
 
 // Collect every REDUCE under `t`, nested reduce bodies included.
-static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out,
-                                      u32 depth) {
-  if (depth > 256 || term_tag(t) != TAG_UOP || *n_out >= UWALK_MAX_REDUCES) {
+static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out) {
+  if (term_tag(t) != TAG_UOP || *n_out >= UWALK_MAX_REDUCES) {
     return;
   }
   u32 op = term_ext(t);
@@ -1067,7 +1066,7 @@ static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out,
       }
     }
     reduces[(*n_out)++] = t;
-    uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out, depth + 1);
+    uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out);
     return;
   }
   switch (op) {
@@ -1076,19 +1075,19 @@ static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out,
     case UOP_ISHR: case UOP_ISHL:
     case UOP_ADD:  case UOP_MUL:  case UOP_CMPLT: case UOP_CMPEQ: case UOP_POW: case UOP_THREEFRY:
     case UOP_INDEX_E:
-      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out, depth + 1);
-      uwalk_collect_all_reduces(heap_read(loc + 1), reduces, n_out, depth + 1);
+      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out);
+      uwalk_collect_all_reduces(heap_read(loc + 1), reduces, n_out);
       return;
     case UOP_NEG:   case UOP_RECIP: case UOP_EXP2:
     case UOP_LOG2:  case UOP_SQRT:  case UOP_SIN:
     case UOP_CAST:  case UOP_BITCAST:
     case UOP_OPT:
-      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out, depth + 1);
+      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out);
       return;
     case UOP_IWHERE:
-      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out, depth + 1);
-      uwalk_collect_all_reduces(heap_read(loc + 1), reduces, n_out, depth + 1);
-      uwalk_collect_all_reduces(heap_read(loc + 2), reduces, n_out, depth + 1);
+      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out);
+      uwalk_collect_all_reduces(heap_read(loc + 1), reduces, n_out);
+      uwalk_collect_all_reduces(heap_read(loc + 2), reduces, n_out);
       return;
     default:
       return;
@@ -1097,9 +1096,8 @@ static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out,
 
 // The RANGEs under `t` that uop_dag_apply_split minted as a split's inner half
 // (OPT(UNROLL|UPCAST)-wrapped), nested reduce bodies included.
-static void uwalk_collect_split_ranges(Term t, Term *ranges, u32 *n_out,
-                                       u32 depth) {
-  if (depth > 256 || term_tag(t) != TAG_UOP || *n_out >= UWALK_MAX_RANGES) {
+static void uwalk_collect_split_ranges(Term t, Term *ranges, u32 *n_out) {
+  if (term_tag(t) != TAG_UOP || *n_out >= UWALK_MAX_RANGES) {
     return;
   }
   u32 op = term_ext(t);
@@ -1119,7 +1117,7 @@ static void uwalk_collect_split_ranges(Term t, Term *ranges, u32 *n_out,
         ranges[(*n_out)++] = tgt;
         return;
       }
-      uwalk_collect_split_ranges(tgt, ranges, n_out, depth + 1);
+      uwalk_collect_split_ranges(tgt, ranges, n_out);
       return;
     }
     case UOP_IADD: case UOP_ISUB: case UOP_IMUL: case UOP_IDIV:
@@ -1127,19 +1125,19 @@ static void uwalk_collect_split_ranges(Term t, Term *ranges, u32 *n_out,
     case UOP_ISHR: case UOP_ISHL:
     case UOP_ADD:  case UOP_MUL:  case UOP_CMPLT: case UOP_CMPEQ: case UOP_POW: case UOP_THREEFRY:
     case UOP_INDEX_E:
-      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out, depth + 1);
-      uwalk_collect_split_ranges(heap_read(loc + 1), ranges, n_out, depth + 1);
+      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out);
+      uwalk_collect_split_ranges(heap_read(loc + 1), ranges, n_out);
       return;
     case UOP_NEG:   case UOP_RECIP: case UOP_EXP2:
     case UOP_LOG2:  case UOP_SQRT:  case UOP_SIN:
     case UOP_CAST:  case UOP_BITCAST:
     case UOP_REDUCE:
-      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out, depth + 1);
+      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out);
       return;
     case UOP_IWHERE:
-      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out, depth + 1);
-      uwalk_collect_split_ranges(heap_read(loc + 1), ranges, n_out, depth + 1);
-      uwalk_collect_split_ranges(heap_read(loc + 2), ranges, n_out, depth + 1);
+      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out);
+      uwalk_collect_split_ranges(heap_read(loc + 1), ranges, n_out);
+      uwalk_collect_split_ranges(heap_read(loc + 2), ranges, n_out);
       return;
     default:
       return;
@@ -1152,14 +1150,14 @@ static void uwalk_split_axes_init(UWalkCtx *c, Term store_addr, Term value) {
   c->n_split = 0;
   Term reds[UWALK_MAX_REDUCES];
   u32  n_reds = 0;
-  uwalk_collect_all_reduces(value, reds, &n_reds, 0);
+  uwalk_collect_all_reduces(value, reds, &n_reds);
   if (n_reds == 0) {
     return;
   }
   Term split[UWALK_MAX_RANGES];
   u32  n_split = 0;
   for (u32 i = 0; i < n_reds; i++) {
-    uwalk_collect_split_ranges(uop_reduce_src(reds[i]), split, &n_split, 0);
+    uwalk_collect_split_ranges(uop_reduce_src(reds[i]), split, &n_split);
   }
   Term addr_ranges[UWALK_MAX_RANGES];
   u32  n_addr = 0;
