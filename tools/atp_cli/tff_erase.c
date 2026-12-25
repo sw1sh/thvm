@@ -3093,6 +3093,22 @@ static void tff_unit_tag_weights(u32 *weights, u32 count) {
   }
 }
 
+// The labels of the sort tags the problem's text holds; their number, 0
+// past cap.
+static u32 te_tag_labels(u32 *out, u32 cap) {
+  u32 n = 0u;
+  for (int i = 0; !g_te_guards && i < g_te_tagfn.n; i++) {
+    u32 label = pc_lookup(g_te_tagfn.v[i]);
+    if (label != PC_NOT_FOUND && n == cap) {
+      return 0u;
+    }
+    if (label != PC_NOT_FOUND) {
+      out[n++] = label;
+    }
+  }
+  return n;
+}
+
 static int te_tag_label(u32 lab) {
   int ix = g_te_guards ? -1 : pc_ix_of(lab);
   for (int i = 0; ix >= 0 && i < g_te_tagfn.n; i++) {

@@ -46,7 +46,7 @@ grep -q '^fmb constants size 2 prefix 3 canonical 2$' "$tmp/1.7.trace"
 grep -q '^fmb constants size 3 prefix 5 canonical 5$' "$tmp/1.7.trace"
 run mixed fmb:sr=1.3 "$here/data/fmb/five_distinct.p"
 grep -q '^% SZS status Satisfiable ' "$tmp/mixed.out"
-grep -q '^fmb ms 5 .*r=1' "$tmp/mixed.trace"
+grep -q '^fmb ms [0-9]*:.*=5 .*r=1' "$tmp/mixed.trace"
 grep -q '^fmb ms constants ratio10 13 ' "$tmp/mixed.trace"
 for bad in sr= sr=4.1 sr=0.0 sr=1.22 sr=1,sr=1 erd=off,erd=off updr=off,updr=off;do
   run invalid "fmb:$bad" "$tmp/erd.p"

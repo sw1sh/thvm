@@ -551,6 +551,18 @@ is refuted:
   than the domain; every other sort takes the largest size. The equations
   are read before splitting (`fmb_note_peq`), since splitting can move the
   defining literal into the other part.
+* **Typed input** (`fmb_untag`). Sort erasure wraps the variables of a sort
+  `s` that is not monotonic as `tag_s(X)`, with `tag_s(f(..)) = f(..)` for
+  every function into `s`. The finder reads each tag as the identity, so an
+  equation of two variables stays one instead of taking four, and gives
+  every declared sort a size of its own: the inferred sorts that are not
+  monotonic take the size of their declared sort, not of the largest sort
+  of all (Vampire's `fmbas=group`). In the spread model `tag_s` maps every
+  element past the sort to its last, which is how the smaller sorts read
+  already, so the claim's check needs nothing else. One size for all sorts
+  may never be a model here (a sort of two elements beside one of three),
+  so the single-sorted climb only follows a search of the size vectors
+  that ended. `tests/atp/atp_inproc_fmb_sorts.sh` covers it.
 * **Bounds.** A sort no function of arity one or more returns needs no more
   elements than its constants. When no positive equation of the sort exists
   at all, giving each constant an element of its own keeps a model, so such

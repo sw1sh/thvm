@@ -159,10 +159,12 @@ inapplicable:
   problem; a saturation is not reported, and the lane claims no model.
   The in-process decoder maps `ep=R`, `ep=RS`, `ep=RST` and `ep=RSTC` to
   `cfg:ep=1` to `4` for clausal lanes. Zero keeps the default off.
-  Sort-indexed equalities and proof lifting from typed inputs bypass this
-  transformation.
-  A proof prints the definition, an `equality_proxy_replacement` step per
-  replaced input and an `equality_proxy_axiom` step per axiom. When
+  Typed input has an equality per sort, and each gets a proxy of its own in
+  the order the clauses first use them, the axioms of a sort together
+  (Vampire's `Shell/EqualityProxy.cpp`). The congruence axioms know no
+  argument sorts, so `4` stays off when an equality is sort-indexed.
+  A proof prints each definition used, an `equality_proxy_replacement` step
+  per replaced input and proxy, and an `equality_proxy_axiom` step per axiom. When
   preprocessing rewrites an input, the proof first derives the rewritten
   clause from its sources. Missing provenance prevents proxy proof output.
   CheckProof confirms a replacement by mapping `sQ` back to `=`
