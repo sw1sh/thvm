@@ -3180,6 +3180,7 @@ typedef struct {
   u8     bs_unit;     // 1 only units subsume backward
   u8     fs_off;      // 1 no forward subsumption (Vampire fs=off, which needs fsr=0)
   u8     cts_off;     // 1 forward subsumption without Vampire's clause tree (Vampire cts=off)
+  u8     cn;          // 1 Vampire's AVATAR tries single literals of its components (Vampire cn=on)
   u8     er;          // 1 filtered extensionality resolution under VGEN
   u8     prc;         // 1 record redundant instances under the Vampire generation order
   u8     sims_off;    // 1 superposition leaves the side literals (Vampire sims=off; under vgen)
@@ -4772,6 +4773,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
              cfg->add == 2u ? "large" : cfg->add ? "on" : "off");
     cnf_set_vavatar(s, spec);
     s->vav_alpa = cfg->alpa;
+    s->vav_cleave = cfg->cn;
     s->vav_fsr = cfg->vav_fsr;
     s->vav_queue = cfg->vav_queue;
     s->vav_thaw_fs = cfg->vav_thaw_fs;

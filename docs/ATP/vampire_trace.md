@@ -1493,7 +1493,7 @@ split, name and choose branches as Vampire does with its defaults
 `aac=ground`, `anc=known`, `amm=on`, `acc=off`, `sas=minisat`. Other
 values are Vampire's options, `key=value` separated by `:`: `aac=none`,
 `anc=none|known|all_dependent|all`, `amm=off`, `acc=on`, `alpa=true|false|none`, `add=on|off`.
-A lane asks for them with `cfg:avatar=1,vavatar=1` and `aac_none`, `anc`, `amm_off`, `acc`, `alpa`, `add`
+A lane asks for them with `cfg:avatar=1,vavatar=1` and `aac_none`, `anc`, `amm_off`, `acc`, `alpa`, `cn`, `add`
 (`tools/casc/vstrat.py` maps Vampire's strings).
 
 - Names (`Saturation/Splitter.cpp`, `tryGetComponentNameOrAddNew` and
@@ -1513,6 +1513,15 @@ A lane asks for them with `cfg:avatar=1,vavatar=1` and `aac_none`, `anc`, `amm_o
   An automatically created complement gives no second advice. Propagation
   and subsequent phase saving can override the suggestion. Random advice
   remains unsupported. See `tests/atp/atp_inproc_alpa.sh`.
+- Single literals (`Splitter::conjectureSingleton`, `cn=on`, lane field
+  `cn`): each literal of a component of more than one literal is named as a
+  component of its own, before that component. A clause that does not split
+  gives its literals too. No SAT clause asks for them: the saved phase makes
+  the solver try them first, and the minimized model keeps such a component
+  selected while it does not care about its variable. A refutation from one
+  adds its negation, and the guess is gone. `p(X)` tried for `p(X) | r(X)`
+  subsumes everything made from that clause, so a search that would go on
+  for ever can end. See `tests/atp/atp_inproc_cn.sh`.
 - SAT clauses (`doSplitting`, `handleNonSplittable`, `handleEmptyClause`):
   the split clause is the negated dependencies and the names, added again
   each time the clause is derived; a branch refutation is the negated

@@ -3630,6 +3630,8 @@ typedef struct {
                              //   2 all_dependent, 3 all
   u8            vav_amm;     // 1: Vampire's model minimizer (amm=on)
   u8            vav_alpa;    // 0 none, 1 prefer the named component, 2 prefer its negation
+  u8            vav_cleave;  // 1: name the literals of a component alone too (cn=on)
+  u8           *vav_sticky;  // by level: selected while the model does not care
   u8            vav_acc;     // 1: congruence closure on the model's ground units (acc=on)
   u8            vav_delete;  // deactivated children: 1 delete (add=on), 2 the heavy ones (add=large)
   u8            vav_queue;   // a model change takes clauses out and queues what returns (cnf_vgen_model)

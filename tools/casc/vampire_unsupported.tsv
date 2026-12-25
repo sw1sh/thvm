@@ -22,7 +22,6 @@ count	option	long_name	value	status	owner	categories	note
 6	cond	condensation	fast	approx	core	FOF:5 MIX:1	cond=fast as on
 5	bsd	backward_subsumption_demodulation	on	approx	core	FOF:4 FNT:1	bounded untyped KBO/LPO rewriting with fully matched contexts, non-unit sides against active targets and Otter passive clauses
 5	thi	theory_instantiation	strong	approx	tfa	TFA:5	theory instantiation over linear literals
-4	cn	cleave_nonsplittables	on	unsup	models	FNT:3 TFN:1	cleave_nonsplittables
 4	fdi	function_definition_introduction	4	unsup	core	MIX:2 EPR:1 FOF:1	function_definition_introduction
 4	gve	gaussian_variable_elimination	force	approx	tfa	TFA:4	native polynomial pivots and given-clause scheduling
 4	spb	symbol_precedence_boost	non_intro	approx	core	MIX:3 FOF:1	limited to preprocessing symbols with tracked provenance

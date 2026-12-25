@@ -318,6 +318,22 @@ def avatar_polarity_advice(st, value, c):
     return "ok", "AVATAR component phase advice for MiniSat"
 
 
+def avatar_cleave(st, value, c):
+    if value not in ("on", "off"):
+        return "unsup", "invalid cleaving switch"
+    c.pop("cn", None)
+    if value == "off":
+        return "same", ""
+    if not _onoff(dict(st["options"]).get("av", "on")):
+        return "noop", "AVATAR disabled"
+    if st["sa"] not in ("dis", "ott", "lrs"):
+        return "unsup", "cleaving requires clausal AVATAR"
+    # Saturation/Splitter.cpp:745-780 tries the literals of a clause that does not split.
+    c["vavatar"] = 1
+    c["cn"] = 1
+    return "ok", "AVATAR tries single literals of its components"
+
+
 def avatar_delete(st, value, c):
     options = dict(st["options"])
     if value != options["add"]:
@@ -895,6 +911,8 @@ def to_cfg(st, opts):
             status, note = superposition_from_variables(st, v, c)
         elif k == "alpa":
             status, note = avatar_polarity_advice(st, v, c)
+        elif k == "cn":
+            status, note = avatar_cleave(st, v, c)
         elif k == "add":
             status, note = avatar_delete(st, v, c)
         elif k == "spb":
@@ -979,7 +997,7 @@ def spec(c):
             "rev_pol", "kws", "kmz", "age_depth", "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10",
             "input_eq_resolution", "sos", "unfold_defs", "updr_off", "tgt", "vq", "vorder", "hyp_assume", "otter_fd",
             "otter_fsr", "split_entry", "lcm", "drc", "prc", "doe", "bs_off",
-            "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "aac_none", "amm_off", "anc", "acc", "add",
+            "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "cn", "aac_none", "amm_off", "anc", "acc", "add",
             "vpp.tgt", "vpp.gsp", "vpp.ins", "vpp.fde", "vpp.updr", "vpp.erd", "vpp.ss", "vpp.sd", "vpp.sgt",
             "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"]
     sq = c.get("sq", {})
@@ -1079,6 +1097,10 @@ def check_avatar(c):
         raise ValueError("alpa must be 0, 1 or 2")
     if c.get("alpa") and (c.get("avatar") != 1 or c.get("vavatar") != 1):
         raise ValueError("alpa requires avatar=1 and vavatar=1")
+    if c.get("cn", 0) not in (0, 1):
+        raise ValueError("cn must be 0 or 1")
+    if c.get("cn") and (c.get("avatar") != 1 or c.get("vavatar") != 1):
+        raise ValueError("cn requires avatar=1 and vavatar=1")
 
 
 def check_bs(c):
@@ -1248,7 +1270,7 @@ def cinit(name, c):
               "rev_pol", "age_depth",
               "fd_mode", "bd_mode", "fgj", "ep", "etr", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
               "hyp_assume", "otter_fd", "otter_fsr", "split_entry",
-              "lcm", "drc", "prc", "doe", "bs_off", "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "aac_none",
+              "lcm", "drc", "prc", "doe", "bs_off", "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "cn", "aac_none",
               "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))

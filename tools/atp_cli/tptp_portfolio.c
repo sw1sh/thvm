@@ -3094,7 +3094,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(gs),
   TPTP_CFG_FIELD(irw),
   TPTP_CFG_FIELD(sfv_off),
-  TPTP_CFG_FIELD(bs_unit),  TPTP_CFG_FIELD(cts_off),
+  TPTP_CFG_FIELD(bs_unit),  TPTP_CFG_FIELD(cts_off), TPTP_CFG_FIELD(cn),
   TPTP_CFG_FIELD(alpa),     TPTP_CFG_FIELD(add),
   TPTP_CFG_FIELD(vpp.ss),   TPTP_CFG_FIELD(vpp.sd),
   TPTP_CFG_FIELD(vpp.sgt),  TPTP_CFG_FIELD(vpp.updr),    TPTP_CFG_FIELD(vpp.fde),
@@ -3251,7 +3251,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "gs") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "irw") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "sfv_off") == 0 && (v < 0 || v > 1)) ||
-      (strcmp(key, "cts_off") == 0 && (v < 0 || v > 1)) ||
+      ((strcmp(key, "cts_off") == 0 || strcmp(key, "cn") == 0) && (v < 0 || v > 1)) ||
       (strcmp(key, "alpa") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "vav_pick_fs") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "add") == 0 && (v < 0 || v > 2)) ||
@@ -3392,7 +3392,7 @@ static int tptp_cfg_edit(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
          !(c->bs_unit && (c->bs_off || c->fs_off)) &&
          !(c->sos_units && (!fof_vpp_sos_axioms(c) || vpp_active(&c->vpp))) &&
          !(c->vav_pick_fs && (c->avatar != 1u || c->vavatar != 1u || c->discount)) &&
-         !((c->alpa || c->add || c->vav_fsr || c->vav_thaw_fs || c->vav_queue) &&
+         !((c->alpa || c->cn || c->add || c->vav_fsr || c->vav_thaw_fs || c->vav_queue) &&
            (c->avatar != 1u || c->vavatar != 1u)) &&
          !(c->vav_queue && !c->vorder) && !(c->add == 2u && !c->vav_queue) &&
          !(c->updr_off && c->vpp.updr) && !(c->lrs_joint == 2u && c->lrs != 1u) &&

@@ -588,6 +588,7 @@ fn void cnf_free(CnfState *s) {
   free(s->vav_lvl);
   free(s->vav_sel);
   free(s->vav_atom);
+  free(s->vav_sticky);
   free(s->vav_seen);
   fol_scc_free(s->vav_cc);
   fol_smt_free(s->vav_z);
@@ -2887,7 +2888,11 @@ static u32 cnf_vav_new_var(CnfState *s) {
     if (p2 != NULL) {
       s->vav_atom = (Term *)p2;
     }
-    if (p0 == NULL || p1 == NULL || p2 == NULL) {
+    void *p3 = realloc(s->vav_sticky, (size_t)nc);
+    if (p3 != NULL) {
+      s->vav_sticky = (u8 *)p3;
+    }
+    if (p0 == NULL || p1 == NULL || p2 == NULL || p3 == NULL) {
       return 0u;
     }
     s->vav_lvl_cap = nc;
@@ -2897,6 +2902,8 @@ static u32 cnf_vav_new_var(CnfState *s) {
   s->vav_lvl[2u * v - 1u] = ~0u;
   s->vav_sel[2u * v - 2u] = 0u;
   s->vav_sel[2u * v - 1u] = 0u;
+  s->vav_sticky[2u * v - 2u] = 0u;
+  s->vav_sticky[2u * v - 1u] = 0u;
   s->vav_nvars = v;
   vsat_ensure_vars(s->vsat, v);
   return s->vsat->oom ? 0u : v;
@@ -3323,6 +3330,83 @@ static void cnf_vav_spare(CnfState *s, FolClause *c, FolInference rule, u32 pare
   }
 }
 
+// Splitter::conjectureSingleton (Saturation/Splitter.cpp:745-773), cn=on:
+// each literal of clause id's component comp is named as a component of its
+// own.  No SAT clause asks for it.  The solver tries it first, and the
+// minimized model keeps it until a refutation denies it.
+static void cnf_vav_cleave(CnfState *s, u32 id, const FolClause *comp, u8 down) {
+  for (u32 q = 0u; q < comp->n_lits; q++) {
+    FolClause *one = fol_clause_new(1u);
+    if (one == NULL) {
+      fol_lost(FOL_LOST_ALLOC);
+      return;
+    }
+    one->lits[0] = comp->lits[down ? comp->n_lits - 1u - q : q];
+    cnf_settle_vars(s, one);
+    u32 h = cnf_comp_hash(one), g = cnf_guard_find(s, one, h);
+    if (g != ~0u) {
+      fol_clause_free(one);
+    } else {
+      g = cnf_guard_alloc(s, 0u);
+      u32 set = g != ~0u ? cnf_aset_intern(s, &g, 1u) : ~0u, v = set != ~0u ? cnf_vav_new_var(s) : 0u;
+      i32 at = -1;
+      if (v != 0u) {
+        cnf_vav_bind(s, g, 2u * (v - 1u));
+        at = cnf_add_clause_traced(s, one, FOL_INF_SPLIT, id, FOL_NO_PARENT);
+      }
+      if (at < 0) {
+        fol_lost(FOL_LOST_ALLOC);
+        fol_clause_free(one);
+        return;
+      }
+      s->cassume[(u32)at] = set;
+      s->cguard[(u32)at]  = g + 1u;
+      cnf_guard_name(s, g, (u32)at, h);
+      s->vav_dirty = 1u;
+    }
+    u32 level = s->vav_name[g];
+    if (level != ~0u) {
+      vsat_suggest(s->vsat, level);
+      s->vav_sticky[level] = 1u;
+      if (s->vsat->amm) {
+        vsat_push(s->vsat, &s->vsat->touched, 1u + level / 2u);
+      }
+    }
+  }
+}
+
+// Splitter::handleNonSplittable (Splitter.cpp:773-780) for clause id.
+static void cnf_vav_cleave_whole(CnfState *s, u32 id) {
+  const FolClause *c = s->clauses[id];
+  if (s->vav_cleave && s->vav_on && s->avatar_on == 1u && c != NULL && c->n_lits > 1u &&
+      s->cguard[id] == 0u && fol_components(c, NULL, NULL) == 1u) {
+    cnf_vav_cleave(s, id, c, 0u);
+  }
+}
+
+// Vampire's names for a fresh component of a split and for its complement: a
+// ground unit takes its atom's var, new unless the opposite unit is named
+// (addGroundComponent, Splitter.cpp:1189-1229).
+static u8 cnf_vav_name_fresh(CnfState *s, const FolClause *comp, u8 gunit, u32 g, u32 opp, u32 compl) {
+  if (gunit && opp != ~0u && s->vav_name[opp] != ~0u && s->vav_lvl[s->vav_name[opp] ^ 1u] == ~0u) {
+    cnf_vav_name_component(s, g, s->vav_name[opp] ^ 1u);
+    return 1u;
+  }
+  u32 v = cnf_vav_new_var(s);
+  if (v == 0u) {
+    return 0u;
+  }
+  if (gunit) {
+    s->vav_atom[v - 1u] = comp->lits[0].atom;
+  }
+  u32 lvl = 2u * (v - 1u) + ((gunit && comp->lits[0].sign) ? 1u : 0u);
+  if (compl != ~0u) {
+    cnf_vav_bind(s, compl, lvl ^ 1u);
+  }
+  cnf_vav_name_component(s, g, lvl);
+  return 1u;
+}
+
 static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
                          u32 parent_a, u32 parent_b, u8 goal_force,
                          i32 existing_id, u8 single) {
@@ -3503,34 +3587,13 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
       }
     }
   }
-  if (s->vav_on) {
-    // Vampire names the components last literal first: getComponents
-    // pushes the roots in ascending order and its iterator pops the top
-    // (Splitter.cpp:895-955, Lib/Stack.hpp).  A fresh ground unit takes
-    // its atom's var, new unless the opposite unit is named
-    // (addGroundComponent, Splitter.cpp:1189-1229).
-    for (u32 kk = 0; kk < m; kk++) {
-      u32 k = m - 1u - kk;
-      if (!fresh[k]) {
-        continue;
-      }
-      if (gunit[k] && opp_guard[k] != ~0u && s->vav_name[opp_guard[k]] != ~0u &&
-          s->vav_lvl[s->vav_name[opp_guard[k]] ^ 1u] == ~0u) {
-        cnf_vav_name_component(s, comp_guard[k], s->vav_name[opp_guard[k]] ^ 1u);
-        continue;
-      }
-      u32 v = cnf_vav_new_var(s);
-      if (v == 0u) {
-        goto fail;
-      }
-      if (gunit[k]) {
-        s->vav_atom[v - 1u] = comp[k]->lits[0].atom;
-      }
-      u32 lvl = 2u * (v - 1u) + ((gunit[k] && comp[k]->lits[0].sign) ? 1u : 0u);
-      if (compl_guard[k] != ~0u) {
-        cnf_vav_bind(s, compl_guard[k], lvl ^ 1u);
-      }
-      cnf_vav_name_component(s, comp_guard[k], lvl);
+  u8 cleave = s->vav_on && s->vav_cleave;
+  // Vampire names the components last literal first: getComponents
+  // pushes the roots in ascending order and its iterator pops the top
+  // (Splitter.cpp:895-955, Lib/Stack.hpp).
+  for (u32 k = s->vav_on && !cleave ? m : 0u; k-- > 0u;) {
+    if (fresh[k] && !cnf_vav_name_fresh(s, comp[k], gunit[k], comp_guard[k], opp_guard[k], compl_guard[k])) {
+      goto fail;
     }
   }
   if (pos == ~0u) {
@@ -3556,6 +3619,14 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     // (Splitter.cpp:1219-1226), so equal keys tie as Vampire's numbers do.
     u32 k = s->vav_on ? m - 1u - kk : kk;
     compl_id[k] = -1;
+    if (cleave && comp[k]->n_lits > 1u && !single) {
+      cnf_vav_cleave(s, (u32)orig, comp[k], 1u);
+    }
+    if (cleave && fresh[k] &&
+        !cnf_vav_name_fresh(s, comp[k], gunit[k], comp_guard[k], opp_guard[k], compl_guard[k])) {
+      fol_lost(FOL_LOST_ALLOC);
+      s->status = ATP_ABORTED;
+    }
     if (!fresh[k]) {
       fol_clause_free(comp[k]);   // the guard's component clause stands
       continue;
@@ -4166,10 +4237,16 @@ static int cnf_vav_dp(CnfState *s) {
 
 // Vampire AVATAR mode: Splitter::onAllProcessed (Saturation/
 // Splitter.cpp:665-703) once a given clause's conclusions are stored.
+// Whether level is selected when the solver gives its var value.
+static u8 cnf_vav_chosen(const CnfState *s, u32 level, int value) {
+  return value == (int)(1u - (level & 1u)) || (value == 2 && s->vav_sticky[level]);
+}
+
 // Solve, read vars 1..n through the minimizer and update the selection
 // (SplittingBranchSelector::updateSelection, Splitter.cpp:385-444): a
 // true var selects its positive level and drops the negative one, a
-// false var the reverse, a don't care drops both.  The selection is the
+// false var the reverse, a don't care drops both but for a sticky one,
+// which it selects.  The selection is the
 // guards' model.  Vampire's theory is the engine's, so the engine's
 // CDCL instance confirms an unsatisfiable one and decides the close.
 static void cnf_vav_recompute(CnfState *s) {
@@ -4209,8 +4286,7 @@ static void cnf_vav_recompute(CnfState *s) {
       if (level == ~0u) {
         continue;
       }
-      int value = vsat_value(s->vsat, 1u + level / 2u);
-      u8 now = value == (int)(1u - (level & 1u));
+      u8 now = cnf_vav_chosen(s, level, vsat_value(s->vsat, 1u + level / 2u));
       s->vav_sel[level] = now;
       changed |= s->model[g] ^ now;
       s->model[g] = now;
@@ -4230,7 +4306,7 @@ static void cnf_vav_recompute(CnfState *s) {
     int a = vsat_value(s->vsat, v);
     u32 lv[2] = { 2u * (v - 1u), 2u * (v - 1u) + 1u };
     for (u32 k = 0; k < 2u; k++) {
-      u8 now = ((k == 0u ? a == 1 : a == 0) && s->vav_lvl[lv[k]] != ~0u) ? 1u : 0u;
+      u8 now = s->vav_lvl[lv[k]] != ~0u && cnf_vav_chosen(s, lv[k], a);
       if (now != s->vav_sel[lv[k]] && add != NULL) {
         if (now) {
           add[nadd++] = s->vav_lvl[lv[k]];
@@ -4313,6 +4389,9 @@ static i32 cnf_store_sig(CnfState *s, FolClause *c, FolInference rule, u32 paren
   // rewritten conclusions compute their own signatures when admitted.
   i32 id = cnf_add_clause_sig(s, c, rule, parent_a, parent_b, known);
   s->goal_next = goal_carried;
+  if (id >= 0 && !s->sac && !cnf_split_waits(s)) {
+    cnf_vav_cleave_whole(s, (u32)id);
+  }
   return id;
 }
 
@@ -14330,6 +14409,7 @@ static u8 cnf_given_split(CnfState *s, u32 given_id) {
                          FOL_NO_PARENT, FOL_NO_PARENT, s->cgoal[given_id],
                          (i32)given_id, 0u);
   if (sp == -2) {
+    cnf_vav_cleave_whole(s, given_id);
     sp = cnf_vav_nonsplit(s, s->clauses[given_id], s->trace[given_id].rule,
                           FOL_NO_PARENT, FOL_NO_PARENT, s->cgoal[given_id],
                           (i32)given_id);

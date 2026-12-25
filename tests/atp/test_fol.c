@@ -1156,13 +1156,13 @@ static void test_clause_tree(void) {
 
 // Under cts=off the substitution trees answer with a stored clause that
 // subsumes the query if there is one, else with one that cuts a literal.
-static void test_subsumption_trees(void) {
+static void test_subsumption_trees(const KboConfig *order) {
   TEST_BEGIN("fol/subsumption-trees-match-pairwise-subsumption");
   enum { STORED = 24 };
   u32 wrong = 0u, found = 0u, cuts = 0u, none = 0u;
   for (u32 round = 0u; round < 60u; round++) {
     CnfState *s = cnf_init(64);
-    cnf_set_kbo(s, &skbo);
+    cnf_set_kbo(s, order);
     cnf_set_avatar(s, 0u);
     cnf_set_vgen(s, 1u);
     s->cts_off = s->fsr = 1u;
@@ -1209,13 +1209,13 @@ static void test_subsumption_trees(void) {
 
 // The backward index finds every stored clause that a new one subsumes or
 // shortens, each once.
-static void test_backward_trees(void) {
+static void test_backward_trees(const KboConfig *order) {
   TEST_BEGIN("fol/backward-trees-match-pairwise-subsumption");
   enum { STORED = 24 };
   u32 wrong = 0u, found = 0u, cuts = 0u;
   for (u32 round = 0u; round < 400u; round++) {
     CnfState *s = cnf_init(64);
-    cnf_set_kbo(s, &skbo);
+    cnf_set_kbo(s, order);
     cnf_set_avatar(s, 0u);
     cnf_set_vgen(s, 1u);
     s->bsr = 1u + round % 2u;
@@ -9715,8 +9715,8 @@ int main(void) {
   test_fdi();
   test_ctree();
   test_clause_tree();
-  test_subsumption_trees();
-  test_backward_trees();
+  test_subsumption_trees(&skbo);
+  test_backward_trees(&skbo);
   test_wide_subsumption();
   test_component_order();
   test_component_variants();
@@ -11594,6 +11594,61 @@ int main(void) {
       }
       cnf_free(s);
     }
+  }
+
+  TEST_BEGIN("fol/vavatar-cleaves-what-does-not-split");
+  {
+    // p(X) | q(X) keeps its name to itself; p(X) and q(X) are tried alone,
+    // and a refuted one goes for good.
+    for (u32 amm = 0u; amm < 2u; amm++) {
+      CnfState *s = cnf_init(64);
+      cnf_set_avatar(s, 1u);
+      cnf_set_sac(s, 0u);
+      cnf_set_vavatar(s, amm ? "1:amm=on" : "1:amm=off");
+      s->vav_cleave = 1u;
+      Term both[] = {pred1(P_P, v(0)), pred1(P_Q, v(0))}, p = pred1(P_P, k(L_a));
+      CHECK(cnf_add_clause(s, ar_clause(2u, both, (u8[]){0u, 0u})) >= 0);
+      CHECK_EQ(s->vav_nvars, 2u);
+      cnf_vav_recompute(s);
+      CHECK(s->n_guards == 2u && s->model[0] && s->model[1]);
+      CHECK(cnf_add_clause(s, ar_clause(1u, &p, (u8[]){1u})) >= 0);
+      CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+      CHECK(!s->model[0] && s->model[1]);
+      cnf_free(s);
+    }
+    u32 differ = 0u, sat = 0u, unsat = 0u, tried = 0u;
+    for (u32 round = 0u; round < 400u; round++) {
+      FolClause *c[7];
+      for (u32 i = 0u; i < 7u; i++) {
+        c[i] = rnd_clause(1u + rnd(3u), rnd(3u));
+      }
+      AtpStatus r[2];
+      for (u32 on = 0u; on < 2u; on++) {
+        CnfState *s = cnf_init(400);
+        cnf_set_kbo(s, &skbo);
+        cnf_set_avatar(s, 1u);
+        cnf_set_sac(s, round % 2u);
+        cnf_set_vavatar(s, "1");
+        s->vav_cleave = on;
+        for (u32 i = 0u; i < 7u; i++) {
+          cnf_add_clause(s, cnf_clause_copy(c[i]));
+        }
+        r[on] = cnf_run(s);
+        r[on] = r[on] == ATP_QUEUE_EMPTY && !cnf_saturation_complete(s) ? ATP_ABORTED : r[on];
+        for (u32 l = 0u; l < 2u * s->vav_nvars; l++) {
+          tried += s->vav_sticky[l];
+        }
+        cnf_free(s);
+      }
+      differ += (r[0] == ATP_PROVED && r[1] == ATP_QUEUE_EMPTY) || (r[0] == ATP_QUEUE_EMPTY && r[1] == ATP_PROVED);
+      sat    += r[1] == ATP_QUEUE_EMPTY;
+      unsat  += r[1] == ATP_PROVED;
+      for (u32 i = 0u; i < 7u; i++) {
+        fol_clause_free(c[i]);
+      }
+    }
+    CHECK_EQ(differ, 0u);
+    CHECK(sat > 5u && unsat > 50u && tried > 100u);
   }
 
   TEST_BEGIN("fol/vavatar-smt-ground-units");
