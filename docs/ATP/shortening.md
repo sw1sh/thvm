@@ -1465,7 +1465,9 @@ cc -std=c11 -O3 -DATP_SHORTEN_DISCOVER tools/atp_shorten.c -o discover -lm
 The last line replays a proof, prints it and reports its rewrites,
 prefix symbols (`area`), peak and number of lemmas on standard error.
 Check the result of any other pass this way, using a build whose bounds
-admit it.
+admit it. The tests in `tests/atp/test_atp_shorten_*.c` cover the parts of
+the program on small examples. Build and run one with
+`make bin/test_atp_shorten_lift && bin/test_atp_shorten_lift`.
 
 | Compile-time setting | Effect |
 | --- | --- |

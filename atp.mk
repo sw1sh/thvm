@@ -205,6 +205,8 @@ WL_ATP_DEFINES  += -DTHVM_ATPFT_ALLOC -DTHVM_ATPFT_CONVERT \
 ATP_AUTO_PREC ?=
 ATP_DEFINES  += $(if $(filter-out 0,$(ATP_AUTO_PREC)),-DATP_AUTO_PREC,)
 
+ATP_SHORTEN_TESTS := $(addprefix $(BIN)/test_atp_shorten_,bridge lift pivot routes shuffle windows)
+
 ATP_TESTS := \
   $(BIN)/test_kbo \
   $(BIN)/test_rewrite \
@@ -223,6 +225,7 @@ ATP_TESTS := \
   $(BIN)/test_atp_problem_features \
   $(BIN)/test_atp_pool \
   $(BIN)/test_atp_ifeq10 \
+  $(ATP_SHORTEN_TESTS) \
   $(BIN)/test_atp_tff \
   $(BIN)/test_atp_thf \
   $(BIN)/test_atp_hol \
@@ -634,6 +637,11 @@ $(BIN)/test_atp_saturation: tests/atp/test_atp_saturation.c tools/thvm_atp_cli.c
 # TPTP's own -10 files; the source lives outside src/, so it is named here.
 $(BIN)/test_atp_ifeq10: tests/atp/test_atp_ifeq10.c tools/atp_cli/ifeq10.c | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $<
+
+# The proof shortener tools/atp_shorten.c with its main renamed. It does not
+# use the engine.
+$(ATP_SHORTEN_TESTS): $(BIN)/%: tests/atp/%.c $(wildcard tools/atp_shorten*.c) src/cdcl/_.c src/cdcl/solve.c | $(BIN)
+	$(CC) $(CFLAGS) -o $@ $< -lm
 
 # The wolfram bench with THVM_ATPFT_UNIFY=1 and AC -- the
 # CP-gen path routes through ft_cp.c / ft_unify.c (FT-native cp_visit
