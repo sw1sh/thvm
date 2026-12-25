@@ -34,7 +34,7 @@ How a high-level UOp DAG gets compiled into GPU/CPU dispatches.
       |     slot, numbered at its first read.
       v
    pass 4: render                                <- src/codegen/render_uop.c
-      |   cg_render_uop_kernel walks UOp DAG
+      |   cg_render_uop_kernel_root walks UOp DAG
       |   rooted at UOP_STORE / UOP_AFTER and
       |   emits MSL.  Pattern-matches:
       |     OPT(REDUCE(MUL(LOAD,LOAD), SUM, k), TC, _)
@@ -313,7 +313,8 @@ gradients and py surface are in [gather_scatter.md](gather_scatter.md).
 ## Pass 4: Render
 
 - File: [src/codegen/render_uop.c](../../src/codegen/render_uop.c)
-- Entry: `cg_render_uop_kernel(root, name, out_buf, in_bufs, n_inputs, fp)`
+- Entry: `cg_render_uop_kernel_root(root, name, fp)`; a BUFFER's
+  instance is its slot (0 the output, k input k - 1)
 
 Walks the UOp DAG rooted at a `UOP_STORE` (or `UOP_AFTER` chain for
 multi-store kernels) and emits MSL.  Coverage:
@@ -357,7 +358,7 @@ grad_edge/assign/flip/core/conv_im2col).
 
 The Metal backend maintains an MTLLibrary cache keyed on the
 `cg_emit_tile_metal` source string.  At first dispatch:
-`cg_emit_tile_metal` -> `cg_emit_via_uop` -> `cg_render_uop_kernel`
+`cg_emit_tile_metal` -> `cg_emit_via_uop` -> `cg_render_uop_kernel_root`
 -> MSL string ->
 `[MTLDevice newLibraryWithSource:]` -> `MTLComputePipelineState`.
 Subsequent dispatches reuse the PSO.

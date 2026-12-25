@@ -5,8 +5,8 @@ packed `int4` / `uint4` for modern quantization, which the scheduler
 turns into bytes (see ALU strategy).  Every dtype runs end to end on
 the CPU and through the WL bridge.  The CPU JIT compiles kernels of
 all of them, except that it declines a kernel with an f16, bf16 or fp8
-buffer, and its legacy C emit a kernel that reads a bool buffer; those
-run in the UOp walker instead.  BLAS and Metal cover narrower sets (see
+buffer or a CAST to one of those; such a kernel runs in the UOp walker
+instead.  BLAS and Metal cover narrower sets (see
 Backend coverage).
 
 Reference:
@@ -62,7 +62,7 @@ expression, so hoisting never converts a value.
 
 The CPU UOp walker
 ([src/backend/cpu/uop_walk.c](../../src/backend/cpu/uop_walk.c)) gives
-each subterm the C type the legacy C emit renders for it and computes
+each subterm the C type the C emit renders for it and computes
 in that type, so it agrees with the CPU JIT.  An f32 value is a
 `float`, as are f16, bf16 and fp8 values; an f64 value, a CONST of
 another float dtype (a double literal) and EXP2 / LOG2 / SQRT (math.h's
@@ -160,7 +160,7 @@ the accumulator like the reduce (reduce_ranges_to_acc,
 codegen/__init__.py:197-204).  The CPU UOp walker accumulates it in
 i64, reads each body value and wraps the sum in the dtype, and compares
 a u64 MAX unsigned; a bool SUM or MAX is an OR (uop/symbolic.py:163-166).
-The legacy C emit declares the accumulator and the hoisted loads of a
+The C emit declares the accumulator and the hoisted loads of a
 register-blocked reduce in the dtype's C type, and a hoisted
 lane-invariant value in its expression's own type (`__auto_type`); an
 int MAX starts at `INT<n>_MIN` or 0 and compares, as tinygrad lowers
@@ -244,7 +244,7 @@ value, rendered with tinygrad's `ll` / `ull` suffix
 (renderer/cstyle.py:36-37).  A narrower integer payload is the low 32
 bits of the value, so a signed narrow int is sign-extended, and an
 unsigned int payload zero-extends: a u32 0xFFFFFFFF reads as 4294967295
-in `const_to_tendesc`, in the legacy C emit (`4294967295u`, as tinygrad
+in `const_to_tendesc`, in the C emit (`4294967295u`, as tinygrad
 renders it, renderer/cstyle.py:29-30) and in the UOp walker.  A fold of
 two narrow integer CONSTs wraps to their dtype; an index fold
 (`uop_index_const`) is exact, int32 while the value fits and int64
@@ -295,7 +295,7 @@ a view-only no-op when contiguous-compatible).
 | Path        | Wired dtypes |
 |-------------|--------------|
 | CPU UOp walker (`uop_walk.c`) | all |
-| CPU JIT (`jit.c`, any C compiler) | all but f16 / bf16 / fp8 (`cpu_jit_narrow_float`); the legacy C emit, which renders every kernel the linearized C renderer does not take (all without an UPCAST or UNROLL), also declines one that reads a bool buffer, because its check for an untyped input slot (`cg_render_uop_kernel_c_root`) takes DT_BOOL, which is 0, for untyped |
+| CPU JIT (`jit.c`, any C compiler) | all but f16 / bf16 / fp8 buffers (`cpu_jit_narrow_float`) and casts to them (`cg_render_uop_kernel_c_root`) |
 | CPU BLAS (Accelerate, OpenBLAS / BLIS) | f32 and f64 matmuls, batched ones and convolutions; matvec and dot run in the JIT |
 | Metal generated MSL | the types `rmu_msl_type_name` maps: f32, f16 (`half`), bf16 (`bfloat`), fp8 (bytes decoded to float), i8 / u8 / i32 / i64 |
 | Metal shader library (DAG encoder) | f32 / i32 (`metal_kernel_supported`) |
@@ -373,7 +373,7 @@ encode in the boundary binades).  `tests/test_assign_dtypes.c` covers
 ASSIGN for every dtype, and `tests/test_cpu_jit_nonfinite.c` checks
 that f64 kernels with inf, NaN, negative and -0 constants compile on
 the CPU JIT and keep their values.  `tests/test_cpu_jit_f64_reduce.c`
-holds f64 sums and maxes to f64 precision in every legacy C emit
+holds f64 sums and maxes to f64 precision in every C emit
 reduce shape and on the realized CPU JIT route,
 `tests/test_uop_walk_cast.c` holds the walker's CAST to the C emit's,
 and `tests/test_uop_walk_c_types.c` holds its float arithmetic, float

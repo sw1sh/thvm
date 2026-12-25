@@ -8,7 +8,7 @@
 // string-grep tests in test_render_uop.c can miss.
 //
 // Each fixture renders a canonical kernel shape through
-// cg_render_uop_kernel, writes the output to a temp .metal file,
+// cg_render_uop_kernel_root, writes the output to a temp .metal file,
 // and shells out to `xcrun metal -c <file> -o /dev/null`.  A non-
 // zero exit code from the Metal compiler fails the test.
 //
@@ -58,9 +58,8 @@ int main(void) {
   u32 dimsIn0[1] = { 512 };
   u32 dimsIn1[1] = { 1024 };
   Term out = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsOut);
-  Term in0 = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsIn0);
-  Term in1 = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsIn1);
-  Term in_bufs[2] = { in0, in1 };
+  Term in0 = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsIn0, 1);
+  Term in1 = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsIn1, 2);
 
   TEST_BEGIN("render-uop-metal/const-fill-compiles");
   Term r1   = uop_range(0, 0, 32);
@@ -68,7 +67,7 @@ int main(void) {
   Term st1  = uop_store(out, r1, cone);
   char buf1[4096];
   FILE *mp1 = fmemopen(buf1, sizeof(buf1), "w");
-  cg_render_uop_kernel(st1, "k_fill", out, NULL, 0, mp1);
+  cg_render_uop_kernel_root(st1, "k_fill", mp1);
   fclose(mp1);
   CHECK_EQ(compile_through_metal(buf1), 0);
 
@@ -81,7 +80,7 @@ int main(void) {
   Term nst = uop_store(out, ni, kernel_reduce(REDUCE_SUM, 1, uop_binary(UOP_MUL, uop_index_e(in0, ni), nin)));
   char bufn[8192];
   FILE *mpn = fmemopen(bufn, sizeof(bufn), "w");
-  cg_render_uop_kernel(uop_dag_apply_kopt(nst, (KOpt){ KOP_UPCAST, 0, 4 }), "k_lanes", out, in_bufs, 2, mpn);
+  cg_render_uop_kernel_root(uop_dag_apply_kopt(nst, (KOpt){ KOP_UPCAST, 0, 4 }), "k_lanes", mpn);
   fclose(mpn);
   CHECK(strstr(bufn, "auto _sh") != NULL);
   CHECK(strstr(bufn, "_acc2_3") != NULL);
@@ -96,7 +95,7 @@ int main(void) {
   Term st_e = uop_store(out, r_e0, add);
   char bufe[4096];
   FILE *mpe = fmemopen(bufe, sizeof(bufe), "w");
-  cg_render_uop_kernel(st_e, "k_elw", out, in_bufs, 2, mpe);
+  cg_render_uop_kernel_root(st_e, "k_elw", mpe);
   fclose(mpe);
   CHECK_EQ(compile_through_metal(bufe), 0);
 
@@ -108,7 +107,7 @@ int main(void) {
   Term st_r = uop_store(out, r_o, red);
   char bufr[4096];
   FILE *mpr = fmemopen(bufr, sizeof(bufr), "w");
-  cg_render_uop_kernel(st_r, "k_red", out, in_bufs, 2, mpr);
+  cg_render_uop_kernel_root(st_r, "k_red", mpr);
   fclose(mpr);
   CHECK_EQ(compile_through_metal(bufr), 0);
 
@@ -118,17 +117,16 @@ int main(void) {
   // a bf16 buffer, convert through the helpers, with no cast of the compiler's.
   u32 bdO[1] = { 48 }, bdA[1] = { 768 }, bdB[1] = { 1536 };
   Term bOut = uop_buffer(UOP_SCOPE_GLOBAL, DT_BF16, 1, bdO);
-  Term bA   = uop_buffer(UOP_SCOPE_GLOBAL, DT_BF16, 1, bdA);
-  Term bB   = uop_buffer(UOP_SCOPE_GLOBAL, DT_BF16, 1, bdB);
+  Term bA   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_BF16, 1, bdA, 1);
+  Term bB   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_BF16, 1, bdB, 2);
   Term b_o  = uop_range(0, 0, 48);
   Term b_k  = uop_range(1, 1, 16);
   Term bprod = uop_binary(UOP_MUL, uop_index_e(bA, b_k), uop_index_e(bB, b_k));
   Term bred  = kernel_reduce(REDUCE_SUM, /*axis=*/1, uop_cast(bprod, DT_FP32));
   Term bst   = uop_store(bOut, b_o, uop_cast(bred, DT_BF16));
-  Term b_in[2] = { bA, bB };
   char bufb[8192];
   FILE *mpb = fmemopen(bufb, sizeof(bufb), "w");
-  cg_render_uop_kernel(bst, "k_bf", bOut, b_in, 2, mpb);
+  cg_render_uop_kernel_root(bst, "k_bf", mpb);
   fclose(mpb);
   CHECK(strstr(bufb, "static inline float thvm_bf2f(bfloat v)") != NULL);
   CHECK(strstr(bufb, "static inline bfloat thvm_f2bf(float f)") != NULL);
@@ -146,9 +144,8 @@ int main(void) {
   // collapse 16x32 and 32x16 to the same 512-element buffer).
   u32 dimsA[2] = {16, 32};
   u32 dimsB[2] = {32, 16};
-  Term mmA = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsA);
-  Term mmB = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsB);
-  Term mm_in_bufs[2] = { mmA, mmB };
+  Term mmA = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsA, 1);
+  Term mmB = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsB, 2);
   Term r_m = uop_range(0, 0, 16);
   Term r_n = uop_range(1, 0, 16);
   Term r_kk = uop_range(2, 1, 32);
@@ -168,7 +165,7 @@ int main(void) {
   Term st_m = uop_store(out, addrC, tcv);
   char bufm[8192];
   FILE *mpm = fmemopen(bufm, sizeof(bufm), "w");
-  cg_render_uop_kernel(st_m, "k_gemm", out, mm_in_bufs, 2, mpm);
+  cg_render_uop_kernel_root(st_m, "k_gemm", mpm);
   fclose(mpm);
   CHECK_EQ(compile_through_metal(bufm), 0);
 
@@ -183,7 +180,7 @@ int main(void) {
   // routed to rmu_emit_matmul_tc.
   char bufr2[8192];
   FILE *mpr2 = fmemopen(bufr2, sizeof(bufr2), "w");
-  cg_render_uop_kernel(st_rec, "k_gemm_rec", out, mm_in_bufs, 2, mpr2);
+  cg_render_uop_kernel_root(st_rec, "k_gemm_rec", mpr2);
   fclose(mpr2);
   CHECK(strstr(bufr2, "simdgroup_matrix<float, 8, 8>") != NULL);
   CHECK(strstr(bufr2, "simdgroup_multiply_accumulate") != NULL);
@@ -198,9 +195,8 @@ int main(void) {
   // MSL compiles through xcrun metal.
   u32 dimsA2[2] = {128, 16};
   u32 dimsB2[2] = {16, 64};
-  Term tA = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsA2);
-  Term tB = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsB2);
-  Term t_in[2] = { tA, tB };
+  Term tA = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsA2, 1);
+  Term tB = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsB2, 2);
   Term tm = uop_range(0, 5 /*GLOBAL*/, 128);
   Term tn = uop_range(1, 5 /*GLOBAL*/, 64);
   Term tk = uop_range(2, 1 /*REDUCE*/, 16);
@@ -215,7 +211,7 @@ int main(void) {
   Term st_t = uop_store(out, tCaddr, ttc);
   char buft[16384];
   FILE *mpt = fmemopen(buft, sizeof(buft), "w");
-  cg_render_uop_kernel(st_t, "k_gemm_tiled", out, t_in, 2, mpt);
+  cg_render_uop_kernel_root(st_t, "k_gemm_tiled", mpt);
   fclose(mpt);
   CHECK(strstr(buft, "TC tiled matmul") != NULL);
   CHECK(strstr(buft, "threadgroup float _Asm[") != NULL);
@@ -241,9 +237,8 @@ int main(void) {
   u32 qdimsA[2] = {128, 16};
   u32 qdimsW[2] = {64, 16};        // W {N,K} contiguous int8
   Term qOut = uop_buffer(UOP_SCOPE_GLOBAL, DT_BF16, 2, qdimsO);   // bf16 output
-  Term qA  = uop_buffer(UOP_SCOPE_GLOBAL, DT_BF16, 2, qdimsA);
-  Term qWi = uop_buffer(UOP_SCOPE_GLOBAL, DT_INT8, 2, qdimsW);
-  Term q_in[2] = { qA, qWi };
+  Term qA  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_BF16, 2, qdimsA, 1);
+  Term qWi = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_INT8, 2, qdimsW, 2);
   Term qm = uop_range(0, 5 /*GLOBAL*/, 128);
   Term qn = uop_range(1, 5 /*GLOBAL*/, 64);
   Term qk = uop_range(2, 1 /*REDUCE*/, 16);
@@ -264,7 +259,7 @@ int main(void) {
   CHECK(qst != uop_store(qOut, qCaddr, qred));   // recogniser must fire on int8 B
   char bufq[16384];
   FILE *mpq = fmemopen(bufq, sizeof(bufq), "w");
-  cg_render_uop_kernel(qst, "k_gemm_q8", qOut, q_in, 2, mpq);
+  cg_render_uop_kernel_root(qst, "k_gemm_q8", mpq);
   fclose(mpq);
   // Tiled TC path with bfloat staging (A bf16, B int8->bfloat).
   CHECK(strstr(bufq, "TC tiled matmul") != NULL);

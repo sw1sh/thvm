@@ -50,9 +50,9 @@ Compute paths:
 - [uop_walk.c](../../src/backend/cpu/uop_walk.c): UOp DAG walker.
   Reads the cached lift root (`ke->cached_lift.store_root`) and
   evaluates the DAG directly against the input/output buffers,
-  mirroring the traversal pattern of `cg_render_uop_kernel_c`
+  mirroring the traversal pattern of `cg_render_uop_kernel_c_root`
   without going through clang. Runs every kernel the JIT declines
-  or has not yet compiled. Each subterm has the C type the legacy C
+  or has not yet compiled. Each subterm has the C type the C
   emit gives it (`uwalk_term_dtype`, memoized per walk, since a
   term's type does not depend on loop state) and is evaluated in
   that type, as [dtypes.md](dtypes.md) describes: an f32 value is a

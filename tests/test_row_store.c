@@ -47,7 +47,7 @@ static Term buffer(u32 n, u32 slot) {
 static char SRC[1 << 16];
 static void render(RowKernel const *k) {
   FILE *fp = fmemopen(SRC, sizeof SRC, "w");
-  cg_render_uop_kernel_c(k->root, "k_row", k->out, k->in, k->n_in, fp);
+  cg_render_uop_kernel_c_root(k->root, "k_row", fp);
   fclose(fp);
 }
 

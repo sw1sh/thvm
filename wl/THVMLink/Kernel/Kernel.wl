@@ -65,7 +65,7 @@ Returns Missing[\"NotLowered\"] when no rangeify tile plan exists."];
 
 SetUsage[TKernelSource, "TKernelSource[kid$] returns the source kid$'s program renders to on the active backend (the DEV env var, \"C\" otherwise).
 TKernelSource[kid$, backend$] renders on the named backend \"C\" or \"Metal\".
-Returns an empty string when the backend cannot render the kernel (Metal takes at most 30 inputs); the kernel then runs in the per-op interpreter.
+Returns an empty string when the backend cannot render the kernel (Metal takes at most 30 inputs, C no cast to a 16- or 8-bit float); the kernel then runs in the per-op interpreter.
 Equivalent property surface: TKernel[kid$][\"Source\"] and TKernel[kid$][\"Source\", backend$]."];
 SetUsage[TKernelFlops, "TKernelFlops[kid$] gives the static flop estimate for one execution of kid$, equal to TKernel[kid$][\"Flops\"].
 Sums over the lifted UOp DAG (1 flop per elementwise op per element, 1 flop per reduce source element); 0 for movement and load."];

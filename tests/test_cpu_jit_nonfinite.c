@@ -1,7 +1,7 @@
 // test_cpu_jit_nonfinite.c - the CPU JIT compiles kernels whose f64
 // literals are infinite, NaN, negative or -0, and keeps their values.
 //
-// The legacy C emit (render_uop.c) spells a float CONST of any dtype but
+// The C emit (render_uop.c) spells a float CONST of any dtype but
 // f32 as a decimal literal.  It printed an infinity or NaN as `inf` /
 // `nan`, which are not C tokens, and a negative literal behind a NEG as
 // `(--2.5)`, so the JIT compile failed ("'inf' undeclared", "lvalue

@@ -1,5 +1,5 @@
 // test_uop_walk_c_types.c - the CPU UOp walker computes each value in the
-// C type the legacy C emit gives it.
+// C type the C emit gives it.
 //
 // The C emit types an f32 value `float` and an f64 one `double`, as it
 // renders their buffers (rmu_c_type_name).  RECIP renders `1.0f/x`, a float
@@ -14,9 +14,8 @@
 // CPU JIT: py's int32 1312 / 41, which is 1312 * (1.0f/41), is 31.999998
 // in float and truncates to 31, but 32 in doubles.
 //
-// Each kernel runs through the walker (cpu_uop_walk) and through the
-// legacy C emit's explicit-buffer entry, compiled as the CPU JIT compiles
-// it, and both must store the bytes C gives.  The expected values are
+// Each kernel runs through the walker (cpu_uop_walk) and through the C
+// emit, compiled as the CPU JIT compiles it, and both must store the bytes C gives.  The expected values are
 // computed here in C, one rounding per statement.  The guard kernels check
 // where a value rounds: an f32 sqrt rounds to float before the float ops that
 // read it, while a double CONST and an f64 quotient stay doubles.
@@ -679,7 +678,7 @@ static void check_walker(void) {
 
 // === Rendered C ===========================================================
 
-typedef void (*LegacyFn)(void *, const void *const *, unsigned,
+typedef void (*KernFn)(void *, const void *const *, unsigned,
                          const unsigned *, const unsigned *);
 
 // 1 iff the C emit of `k` hoists a lane-invariant local (`_sh<r>_<n>`).
@@ -687,7 +686,7 @@ static int renders_hoist(Kern const *k) {
   char  *src = NULL;
   size_t len = 0;
   FILE  *fp  = open_memstream(&src, &len);
-  cg_render_uop_kernel_c(k->root, "k_probe", k->out, k->ins, k->n_in, fp);
+  cg_render_uop_kernel_c_root(k->root, "k_probe", fp);
   fclose(fp);
   int hit = strstr(src, " _sh") != NULL;
   free(src);
@@ -702,8 +701,7 @@ static void check_rendered(void) {
   for (u32 q = 0; q < N_KERNS; q++) {
     char fn_name[32];
     snprintf(fn_name, sizeof fn_name, "k_ct_%u", q);
-    cg_render_uop_kernel_c(KERNS[q].root, fn_name, KERNS[q].out, KERNS[q].ins,
-                           KERNS[q].n_in, fp);
+    cg_render_uop_kernel_c_root(KERNS[q].root, fn_name, fp);
   }
   fclose(fp);
   char const *tmp = getenv("TMPDIR");
@@ -732,7 +730,7 @@ static void check_rendered(void) {
     TEST_BEGIN(name);
     char fn_name[32];
     snprintf(fn_name, sizeof fn_name, "k_ct_%u", q);
-    LegacyFn f   = NULL;
+    KernFn f   = NULL;
     void    *sym = (h != NULL) ? dlsym(h, fn_name) : NULL;
     memcpy(&f, &sym, sizeof f);
     CHECK(f != NULL);

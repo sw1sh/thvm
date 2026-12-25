@@ -2677,11 +2677,9 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_fire(WolframLibraryData libData,
   return LIBRARY_NO_ERROR;
 }
 
-// Render a kernel's program as C99 by lifting to the UOp DAG and
-// emitting via cg_render_uop_kernel_c (matches the path cpu_jit_build
-// itself takes after F6 step 15). Used by tests + diagnostics to
-// inspect what the JIT will compile.  Pass kid (KERNELS table index,
-// 1..KERNELS_NEXT-1).
+// Render a kernel as the C99 the CPU JIT compiles (cpu_jit_render_canon).
+// Pass kid (KERNELS table index, 1..KERNELS_NEXT-1).  "" for a kernel the
+// C renderer declines, which the interpreter runs.
 EXTERN_C DLLEXPORT int thvm_wl_kernel_source_c(WolframLibraryData libData,
                                                mint argc, MArgument *args,
                                                MArgument res) {
@@ -2691,39 +2689,11 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_source_c(WolframLibraryData libData,
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  KernelUopLift const *lift = &KERNELS[kid].cached_lift;
-  if (lift->store_root == 0) {
-    MArgument_setUTF8String(res, (char *)"");
-    return LIBRARY_NO_ERROR;
-  }
-  // Render into a temp file (portable across macOS/Linux/Windows) and
-  // read it back, rather than a fixed stack buffer - no length cap.
-  FILE *fp = tmpfile();
-  if (fp == NULL) {
-    MArgument_setUTF8String(res, (char *)"");
-    return LIBRARY_NO_ERROR;
-  }
-  cg_render_uop_kernel_c(lift->store_root, "k", lift->out_buf,
-                         lift->in_bufs, lift->n_inputs, fp);
-  long n = ftell(fp);
-  if (n <= 0) {
-    fclose(fp);
-    MArgument_setUTF8String(res, (char *)"");
-    return LIBRARY_NO_ERROR;
-  }
-  char *src = (char *)malloc((size_t)n + 1);
+  char *src = cpu_jit_render_canon(&KERNELS[kid]);
   if (src == NULL) {
-    fclose(fp);
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  rewind(fp);
-  size_t got = fread(src, 1, (size_t)n, fp);
-  fclose(fp);
-  src[got] = '\0';
-  // libData->UTF8String_disown is the matching free; WL retains the
-  // pointer until that's called.  Caller (WL side) holds it long
-  // enough to pull the string contents and then it gets reaped.
   MArgument_setUTF8String(res, src);
   return LIBRARY_NO_ERROR;
 }

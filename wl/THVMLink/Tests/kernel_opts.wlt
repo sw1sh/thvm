@@ -194,6 +194,17 @@ VerificationTest[
     TestID -> "kernel-opts/codegen-unroll-emits-pragma"
 ]
 
+(* The C source is the one the CPU backend compiles, so a kernel it interprets has none:
+   C holds a 16-bit float as a float, and a cast to one would not round. *)
+VerificationTest[
+    TInit[];
+    xT = TTensorCreate @ N @ Range[16];
+    sourceOf[expr_] := (TRealize[expr]; TKernelSource[TKernelCount[] - 1, "C"]);
+    {StringContainsQ[sourceOf[TUOpCast[xT, "i32"]], "void k("], sourceOf[TUOpCast[xT, "bf16"]]},
+    {True, ""},
+    TestID -> "kernel-opts/source-c-is-what-the-cpu-compiles"
+]
+
 (* === JIT cache key: distinct dylib hash post-opt === *)
 
 VerificationTest[

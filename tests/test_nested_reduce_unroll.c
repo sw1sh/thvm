@@ -73,15 +73,14 @@ static Term build_b(Term out, Term y, Term z) {
 
 // Render `root` to C, compile it with the JIT's C compiler and run it.  Returns 1 on a
 // completed run.
-static int run_rendered(Term root, Term out, Term const *ins, u32 n_in,
-                        const void *const *in_data, unsigned const *numels,
-                        f32 *res) {
+static int run_rendered(Term root, const void *const *in_data,
+                        unsigned const *numels, f32 *res) {
   static char src[32768];
   FILE *fp = fmemopen(src, sizeof src, "w");
   if (fp == NULL) {
     return 0;
   }
-  cg_render_uop_kernel_c(root, "k_nested", out, ins, n_in, fp);
+  cg_render_uop_kernel_c_root(root, "k_nested", fp);
   fclose(fp);
   char path[] = "/tmp/thvm_nested_unroll_XXXXXX.c";
   int fd = mkstemps(path, 2);
@@ -189,7 +188,7 @@ static void test_inner_reduce_owns_its_unroll(void) {
   const void *in_data[1] = { xv };
   f32 const  *in_f32 [1] = { xv };
   unsigned    numels [1] = { NI * NJ };
-  CHECK(run_rendered(root, out, &x, 1, in_data, numels, got));
+  CHECK(run_rendered(root, in_data, numels, got));
   check_close(got, want, "A rendered");
   CHECK(run_walker(root, out, &x, 1, in_f32, numels, got));
   check_close(got, want, "A walker");
@@ -234,7 +233,7 @@ static void test_outer_reduce_owns_unroll_read_by_inner(void) {
   const void *in_data[2] = { yv, zv };
   f32 const  *in_f32 [2] = { yv, zv };
   unsigned    numels [2] = { NI * NJ, NI * NJ * NK };
-  CHECK(run_rendered(root, out, ins, 2, in_data, numels, got));
+  CHECK(run_rendered(root, in_data, numels, got));
   check_close(got, want, "B rendered");
   CHECK(run_walker(root, out, ins, 2, in_f32, numels, got));
   check_close(got, want, "B walker");
@@ -244,7 +243,7 @@ static void check_plain(Term root, Term out, Term in, f32 const *data, u32 n, f3
   f32         got[NI];
   const void *in_data[1] = { data };
   unsigned    numels [1] = { n };
-  CHECK(run_rendered(root, out, &in, 1, in_data, numels, got));
+  CHECK(run_rendered(root, in_data, numels, got));
   check_close(got, want, what);
   CHECK(run_walker(root, out, &in, 1, &data, numels, got));
   check_close(got, want, what);
@@ -294,7 +293,7 @@ static void check_one_loop_unrolls(u32 n, char const *has, char const *lacks) {
   }
   static char src[32768];
   FILE *fp = fmemopen(src, sizeof src, "w");
-  cg_render_uop_kernel_c(root, "k_nested", out, (Term[]){ y, z }, 2, fp);
+  cg_render_uop_kernel_c_root(root, "k_nested", fp);
   fclose(fp);
   CHECK(strstr(src, "_3 = 0.0f;") != NULL);            // four accumulators
   CHECK(strstr(src, has) != NULL);

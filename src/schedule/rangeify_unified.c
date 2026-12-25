@@ -131,8 +131,8 @@ fn int ru_fuse_matmul_input_target_ok(void) {
 // The kernel buffer cap, 0 for none.  tinygrad's DEVICE_MAX_BUFS lists only
 // WEBGPU (rangeify.py:170): its Metal kernels take one argument-buffer struct
 // (renderer/cstyle.py:365, 393-396).  thvm's Metal ABI binds one [[buffer(n)]]
-// per buffer (the output at 0, input i at 1+i: cg_render_uop_kernel,
-// cg_render_uop_kernel_root, metal_tile_jit_encode_on in backend/metal/_.m),
+// per buffer (the output at 0, input i at 1+i: cg_render_uop_kernel_root,
+// metal_tile_jit_encode_on in backend/metal/_.m),
 // and metal_graph_build's ICB allows 31 bindings, so an index past 30 does not
 // compile: a correctness cap.  Known gap: metal_tile_jit_encode_on also binds
 // the conv-cfg bytes and each symbolic variable after the inputs, which

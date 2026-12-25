@@ -26,10 +26,10 @@ static Term build_reduce_root(Term out, Term in0) {
 }
 
 // Render a root to C and return a malloc'd string (caller frees).
-static char *render_c(Term root, const char *name, Term out, Term *ins, u32 ni) {
+static char *render_c(Term root, const char *name) {
   static char buf[8192];
   FILE *fp = fmemopen(buf, sizeof(buf), "w");
-  cg_render_uop_kernel_c(root, name, out, ins, ni, fp);
+  cg_render_uop_kernel_c_root(root, name, fp);
   fclose(fp);
   return buf;
 }
@@ -39,14 +39,13 @@ int main(void) {
   u32 odims[1] = { 32 };
   u32 idims[1] = { 32 * 16 };
   Term out = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, odims);
-  Term in0 = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, idims);
-  Term ins[1] = { in0 };
+  Term in0 = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, idims, 1);
 
   Term root = build_reduce_root(out, in0);
 
   // --- BEFORE: baseline reduce render (no opt) ---
   char before[8192];
-  snprintf(before, sizeof before, "%s", render_c(root, "k_base", out, ins, 1));
+  snprintf(before, sizeof before, "%s", render_c(root, "k_base"));
   fprintf(stderr, "=== BEFORE (no UNROLL) ===\n%s\n", before);
 
   // --- Apply FULL-extent UNROLL on the reduce axis (axis_id=1, k=16) ---
@@ -56,7 +55,7 @@ int main(void) {
   CHECK(unrolled != 0 && unrolled != root);
 
   char after[8192];
-  snprintf(after, sizeof after, "%s", render_c(unrolled, "k_unroll", out, ins, 1));
+  snprintf(after, sizeof after, "%s", render_c(unrolled, "k_unroll"));
   fprintf(stderr, "=== AFTER (full UNROLL k=16) ===\n%s\n", after);
 
   // STAGE 1/3: the full-extent unroll must render straight-line over the

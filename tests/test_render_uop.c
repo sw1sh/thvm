@@ -72,7 +72,7 @@ int main(void) {
   CHECK(fp != NULL);
   u32 dims[1] = { 32 };
   Term out = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims);
-  cg_render_uop_kernel(/*root=*/0, "k0", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(/*root=*/0, "k0", fp);
   fclose(fp);
   CHECK(contains(buf, "/* empty kernel */"));
   CHECK(contains(buf, "kernel void k0"));
@@ -84,7 +84,7 @@ int main(void) {
   Term st      = uop_store(out, r, one);
   char buf2[2048];
   fp = fmemopen(buf2, sizeof(buf2), "w");
-  cg_render_uop_kernel(st, "fill", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st, "fill", fp);
   fclose(fp);
   CHECK(contains(buf2, "#include <metal_stdlib>"));
   CHECK(contains(buf2, "kernel void fill"));
@@ -96,19 +96,16 @@ int main(void) {
   CHECK(contains(buf2, "[a0]"));            // RANGE addr
 
   TEST_BEGIN("render-uop/multi-input-signature");
-  // Output + 2 inputs.  Use distinct shapes so each hash-cons to a
-  // unique heap loc (otherwise output and in0 can collide on (scope,
-  // dtype, ndim, dims) and confuse the buffer-name map).
+  // Output + 2 inputs: a BUFFER's instance is its kernel slot.
   u32 dims_in0[1] = { 64 };
   u32 dims_in1[1] = { 128 };
-  Term in0 = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims_in0);
-  Term in1 = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP16, 1, dims_in1);
-  Term in_bufs[2] = { in0, in1 };
+  Term in0 = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dims_in0, 1);
+  Term in1 = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP16, 1, dims_in1, 2);
   Term load0 = uop_index_e(in0, r);
-  Term st_load = uop_store(out, r, load0);
+  Term st_load = uop_store(out, r, uop_binary(UOP_ADD, load0, uop_index_e(in1, r)));
   char buf3[2048];
   fp = fmemopen(buf3, sizeof(buf3), "w");
-  cg_render_uop_kernel(st_load, "copy", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_root(st_load, "copy", fp);
   fclose(fp);
   CHECK(contains(buf3, "device const float *in0"));
   CHECK(contains(buf3, "[[ buffer(1) ]]"));
@@ -126,7 +123,7 @@ int main(void) {
   Term st_idx = uop_store(out, addr, one);
   char buf4[2048];
   fp = fmemopen(buf4, sizeof(buf4), "w");
-  cg_render_uop_kernel(st_idx, "k_idx", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st_idx, "k_idx", fp);
   fclose(fp);
   // Integer arithmetic is emitted signed: each UOP_I* operand is cast
   // to `int` so a UOP_ISUB result is signed-correct (see the signed-
@@ -137,14 +134,14 @@ int main(void) {
   TEST_BEGIN("render-uop/after-chain-emits-barrier-on-local-store");
   // LOCAL store followed by GLOBAL store -> barrier between.
   u32 lc_dims[1] = { 32 };
-  Term lc      = uop_buffer(UOP_SCOPE_LOCAL,  DT_FP32, 1, lc_dims);
+  Term lc      = uop_buffer_inst(UOP_SCOPE_LOCAL,  DT_FP32, 1, lc_dims, 1);
   Term lc_st   = uop_store(lc, r, one);
   Term gl_load = uop_index_e(lc, r);
   Term gl_st   = uop_store(out, r, gl_load);
   Term ord     = uop_after(gl_st, lc_st);
   char buf5[2048];
   fp = fmemopen(buf5, sizeof(buf5), "w");
-  cg_render_uop_kernel(ord, "k_red", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(ord, "k_red", fp);
   fclose(fp);
   CHECK(contains(buf5, "threadgroup_barrier"));
   CHECK(contains(buf5, "mem_flags::mem_threadgroup"));
@@ -158,7 +155,7 @@ int main(void) {
   Term st_w = uop_store(out, r, sel);
   char buf6[2048];
   fp = fmemopen(buf6, sizeof(buf6), "w");
-  cg_render_uop_kernel(st_w, "k_w", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st_w, "k_w", fp);
   fclose(fp);
   CHECK(contains(buf6, " ? "));
   CHECK(contains(buf6, " : "));
@@ -185,7 +182,7 @@ int main(void) {
     Term st_s  = uop_store(out, r_s, selv);
     char bufs[2048];
     fp = fmemopen(bufs, sizeof(bufs), "w");
-    cg_render_uop_kernel(st_s, "k_isub", out, NULL, 0, fp);
+    cg_render_uop_kernel_root(st_s, "k_isub", fp);
     fclose(fp);
     CHECK(contains(bufs, "(long)(a0) - (long)(1)"));
     // The -1 literal compares signed, not promoted to UINT_MAX.
@@ -199,7 +196,7 @@ int main(void) {
   Term st16  = uop_store(out16, r, one);
   char buf7[2048];
   fp = fmemopen(buf7, sizeof(buf7), "w");
-  cg_render_uop_kernel(st16, "k_h", out16, NULL, 0, fp);
+  cg_render_uop_kernel_root(st16, "k_h", fp);
   fclose(fp);
   CHECK(contains(buf7, "device half *out"));
 
@@ -213,7 +210,7 @@ int main(void) {
   Term st_ew = uop_store(out, r, sum_v);
   char buf8[2048];
   fp = fmemopen(buf8, sizeof(buf8), "w");
-  cg_render_uop_kernel(st_ew, "k_ew", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_root(st_ew, "k_ew", fp);
   fclose(fp);
   CHECK(contains(buf8, " + ("));
   CHECK(contains(buf8, " * as_type<float>(0x40000000u)"));
@@ -228,7 +225,7 @@ int main(void) {
   Term st_un  = uop_store(out, r, sum2);
   char buf9[2048];
   fp = fmemopen(buf9, sizeof(buf9), "w");
-  cg_render_uop_kernel(st_un, "k_un", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_root(st_un, "k_un", fp);
   fclose(fp);
   CHECK(contains(buf9, "(-in0"));        // NEG
   CHECK(contains(buf9, "(1.0f/in0"));    // RECIP
@@ -241,7 +238,7 @@ int main(void) {
   Term st_el = uop_store(out, r, elw);
   char buf10[2048];
   fp = fmemopen(buf10, sizeof(buf10), "w");
-  cg_render_uop_kernel(st_el, "k_el", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_root(st_el, "k_el", fp);
   fclose(fp);
   CHECK(contains(buf10, "exp2(in0"));
   CHECK(contains(buf10, "log2(in0"));
@@ -254,7 +251,7 @@ int main(void) {
   Term st_1ax  = uop_store(out, r1ax, one);
   char bufrw1[2048];
   fp = fmemopen(bufrw1, sizeof(bufrw1), "w");
-  cg_render_uop_kernel(st_1ax, "k_1ax", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st_1ax, "k_1ax", fp);
   fclose(fp);
   CHECK(contains(bufrw1, "if (tid >= 32u) return;"));
   CHECK(contains(bufrw1, "uint a0 = tid;"));
@@ -272,7 +269,7 @@ int main(void) {
   Term st_2 = uop_store(out, add2, one);
   char bufrw2[2048];
   fp = fmemopen(bufrw2, sizeof(bufrw2), "w");
-  cg_render_uop_kernel(st_2, "k_2ax", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st_2, "k_2ax", fp);
   fclose(fp);
   CHECK(contains(bufrw2, "if (tid >= 32u) return;"));
   CHECK(contains(bufrw2, "uint a0 = (tid / 8u) % 4u;"));
@@ -288,7 +285,7 @@ int main(void) {
   Term st_un_loop = uop_store(out, r_op, one);
   char bufun[2048];
   fp = fmemopen(bufun, sizeof(bufun), "w");
-  cg_render_uop_kernel(st_un_loop, "k_unroll", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st_un_loop, "k_unroll", fp);
   fclose(fp);
   CHECK(contains(bufun, "#pragma unroll(4)"));
   CHECK(contains(bufun, "for (uint a0 = 0; a0 < 16"));
@@ -300,7 +297,7 @@ int main(void) {
   Term st_un2 = uop_store(out, r_op2, one);
   char bufun2[2048];
   fp = fmemopen(bufun2, sizeof(bufun2), "w");
-  cg_render_uop_kernel(st_un2, "k_unroll0", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st_un2, "k_unroll0", fp);
   fclose(fp);
   CHECK(contains(bufun2, "#pragma unroll\n"));
 
@@ -311,7 +308,7 @@ int main(void) {
   Term st_lc = uop_store(out, lc_op, one);
   char buflc[2048];
   fp = fmemopen(buflc, sizeof(buflc), "w");
-  cg_render_uop_kernel(st_lc, "k_local", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st_lc, "k_local", fp);
   fclose(fp);
   CHECK(contains(buflc, "uint a0 = tt"));
   // No for-loop wrapping the local-bound axis.
@@ -323,7 +320,7 @@ int main(void) {
   Term st_uc = uop_store(out, uc_op, one);
   char bufuc[2048];
   fp = fmemopen(bufuc, sizeof(bufuc), "w");
-  cg_render_uop_kernel(st_uc, "k_upcast", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st_uc, "k_upcast", fp);
   fclose(fp);
   CHECK(contains(bufuc, "#pragma unroll(4)"));
   CHECK(contains(bufuc, "for (uint a1 = 0; a1 < 4"));
@@ -339,7 +336,7 @@ int main(void) {
   Term st_red_sum = uop_store(out, r_out, red_sum);
   char bufrs[2048];
   fp = fmemopen(bufrs, sizeof(bufrs), "w");
-  cg_render_uop_kernel(st_red_sum, "k_sum", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_root(st_red_sum, "k_sum", fp);
   fclose(fp);
   // Output axis 0 is a parallel grid axis (`uint a0 = tid;`); the
   // reduce axis 1 stays a serial in-thread loop with the accumulator.
@@ -369,7 +366,7 @@ int main(void) {
   for (u32 i = 0; i < 2; i++) {
     char bufw[4096];
     fp = fmemopen(bufw, sizeof(bufw), "w");
-    cg_render_uop_kernel(uop_store(out, r_out, forms[i]), "k_win", out, in_bufs, 2, fp);
+    cg_render_uop_kernel_root(uop_store(out, r_out, forms[i]), "k_win", fp);
     fclose(fp);
     char *first = strstr(bufw, "#pragma unroll");
     CHECK(first != NULL && strncmp(first, "#pragma unroll(5)\n", 18) == 0);
@@ -396,9 +393,8 @@ int main(void) {
     u32 dA_uc[2] = { 32, 8  };
     u32 dB_uc[2] = { 8,  64 };
     Term C_uc = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dC_uc);
-    Term A_uc = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dA_uc);
-    Term B_uc = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dB_uc);
-    Term in_uc[2] = { A_uc, B_uc };
+    Term A_uc = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dA_uc, 1);
+    Term B_uc = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dB_uc, 2);
     Term rm  = uop_range(0, 0 /*LOOP*/,   32);
     Term rn  = uop_range(1, 0 /*LOOP*/,   64);
     Term rk  = uop_range(2, 1 /*REDUCE*/, 8);
@@ -418,7 +414,7 @@ int main(void) {
     CHECK(st_uc2 != 0 && st_uc2 != st_uc);
     char bufmu[4096];
     fp = fmemopen(bufmu, sizeof(bufmu), "w");
-    cg_render_uop_kernel(st_uc2, "k_mm_up", C_uc, in_uc, 2, fp);
+    cg_render_uop_kernel_root(st_uc2, "k_mm_up", fp);
     fclose(fp);
     // M + N_outer promoted to a flat tid decode (total = 32*16 = 512).
     CHECK(contains(bufmu, "if (tid >= 512u) return;"));
@@ -478,7 +474,6 @@ int main(void) {
     Term Y     = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 4, out_d, 0);
     Term X     = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 4, in_d , 1);
     Term W_buf = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 4, w_d,   2);
-    Term ins[2] = { X, W_buf };
     Term r_n  = uop_range(0, 0, N);
     Term r_co = uop_range(1, 0, COUT);
     Term r_h  = uop_range(2, 0, H);
@@ -526,7 +521,7 @@ int main(void) {
     CHECK(st_up != 0 && st_up != st_ma);
     char bufma[8192];
     fp = fmemopen(bufma, sizeof(bufma), "w");
-    cg_render_uop_kernel(st_up, "k_conv_up", Y, ins, 2, fp);
+    cg_render_uop_kernel_root(st_up, "k_conv_up", fp);
     fclose(fp);
     // Path #1 (docs/NN/tinygrad_late_passes.md): the UPCAST'd output axis
     // is fully unrolled at the renderer level into F parallel
@@ -576,7 +571,6 @@ int main(void) {
     Term Y = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 4, dY, 0);
     Term W = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dW, 1);
     Term X = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dX, 2);
-    Term ins[2] = { W, X };
     Term r_co = uop_range(0, 0, COUT);
     Term r_b  = uop_range(1, 0, M);
     Term r_h  = uop_range(2, 0, HW);
@@ -611,7 +605,7 @@ int main(void) {
     CHECK(st_pa2 != 0 && st_pa2 != st_pa);
     char bufpa[8192];
     fp = fmemopen(bufpa, sizeof(bufpa), "w");
-    cg_render_uop_kernel(st_pa2, "k_par_acc", Y, ins, 2, fp);
+    cg_render_uop_kernel_root(st_pa2, "k_par_acc", fp);
     fclose(fp);
     // F=4 parallel accumulator declarations BEFORE the reduce loop.
     CHECK(contains(bufpa, "float _acc5_0 = 0.0f"));
@@ -668,7 +662,6 @@ int main(void) {
     Term Y = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 4, dY, 0);
     Term W = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dW, 1);
     Term X = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dX, 2);
-    Term ins[2] = { W, X };
     Term r_co = uop_range(0, 0, COUT);
     Term r_b  = uop_range(1, 0, M);
     Term r_h  = uop_range(2, 0, HW);
@@ -701,7 +694,7 @@ int main(void) {
     CHECK(st_pa2 != 0 && st_pa2 != st_pa);
     char bufsh[8192];
     fp = fmemopen(bufsh, sizeof(bufsh), "w");
-    cg_render_uop_kernel(st_pa2, "k_par_acc_sh", Y, ins, 2, fp);
+    cg_render_uop_kernel_root(st_pa2, "k_par_acc_sh", fp);
     fclose(fp);
     // Locate the K-loop body: everything between "for (uint a5" and the
     // matching "}" (the only inner loop here, so the next "}" closes it).
@@ -760,7 +753,6 @@ int main(void) {
     Term Y = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 4, dY, 0);
     Term W = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dW, 1);
     Term X = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dX, 2);
-    Term ins[2] = { W, X };
     Term r_co = uop_range(0, 0, COUT);
     Term r_b  = uop_range(1, 0, M);
     Term r_h  = uop_range(2, 0, HW);
@@ -800,7 +792,7 @@ int main(void) {
     CHECK(st2 != 0 && st2 != st1);
     char bufmu2[8192];
     fp = fmemopen(bufmu2, sizeof(bufmu2), "w");
-    cg_render_uop_kernel(st2, "k_par_acc_2d", Y, ins, 2, fp);
+    cg_render_uop_kernel_root(st2, "k_par_acc_2d", fp);
     fclose(fp);
     // F=4*2=8 parallel accumulators on the (post-split) reduce axis 6.
     CHECK(contains(bufmu2, "float _acc6_0 = 0.0f"));
@@ -829,9 +821,8 @@ int main(void) {
   // K extent = 32 (divisible by 8) -> simdgroup template fires.
   u32 dimsA[1] = { 16*32 };
   u32 dimsB[1] = { 32*16 };
-  Term A = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsA);
-  Term B = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsB);
-  Term in_ab[2] = { A, B };
+  Term A = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsA, 1);
+  Term B = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsB, 2);
   // Output dims (M, N) and reduce dim K.
   Term r_m = uop_range(0, 0 /*LOOP*/, 16);
   Term r_n = uop_range(1, 0, 16);
@@ -856,7 +847,7 @@ int main(void) {
   Term st_tc = uop_store(out, addrC, tc_v);
   char buftc[2048];
   fp = fmemopen(buftc, sizeof(buftc), "w");
-  cg_render_uop_kernel(st_tc, "k_gemm", out, in_ab, 2, fp);
+  cg_render_uop_kernel_root(st_tc, "k_gemm", fp);
   fclose(fp);
   CHECK(contains(buftc, "/* TC simdgroup_matrix matmul"));
   CHECK(contains(buftc, "simdgroup_matrix<float, 8, 8> _a_mat"));
@@ -886,7 +877,7 @@ int main(void) {
   Term st_bad    = uop_store(out, addrC, tc_bad);
   char buftc2[2048];
   fp = fmemopen(buftc2, sizeof(buftc2), "w");
-  cg_render_uop_kernel(st_bad, "k_gemm_bad", out, in_ab, 2, fp);
+  cg_render_uop_kernel_root(st_bad, "k_gemm_bad", fp);
   fclose(fp);
   CHECK(contains(buftc2, "/* TC tile mismatch"));
   // K=7 (<= RMU_REDUCE_UNROLL_MAX) -> default reduce-loop unroll.
@@ -899,7 +890,7 @@ int main(void) {
   Term st_red_max = uop_store(out, r_out, red_max);
   char bufrm[2048];
   fp = fmemopen(bufrm, sizeof(bufrm), "w");
-  cg_render_uop_kernel(st_red_max, "k_max", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_root(st_red_max, "k_max", fp);
   fclose(fp);
   CHECK(contains(bufrm, "= -INFINITY"));
   CHECK(contains(bufrm, "fmax(_acc1, "));
@@ -923,7 +914,6 @@ int main(void) {
     Term out_n = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dN_i, 0);
     Term in_n  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dN_i, 1);
     Term m_n   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dN_m, 2);
-    Term in_n_bufs[2] = { in_n, m_n };
     Term ri_n = uop_range(0, 0 /*LOOP*/,   4);
     Term rj_n = uop_range(1, 1 /*REDUCE*/, 3);
     Term rk_n = uop_range(2, 1 /*REDUCE*/, 5);
@@ -937,7 +927,7 @@ int main(void) {
     Term st_n    = uop_store(out_n, ri_n, outer_n);
     char bufn[2048];
     fp = fmemopen(bufn, sizeof(bufn), "w");
-    cg_render_uop_kernel(st_n, "k_nested_red", out_n, in_n_bufs, 2, fp);
+    cg_render_uop_kernel_root(st_n, "k_nested_red", fp);
     fclose(fp);
     // The `a2` loop opens AFTER the `a1` loop opens (nesting), and the
     // inner reduce's `_acc2` declaration appears AFTER `for (uint a1`.
@@ -974,7 +964,6 @@ int main(void) {
     u32 dS_x[2] = { 5, 7 };
     Term out_s = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dS_i, 0);
     Term x_s   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dS_x, 1);
-    Term in_s_bufs[1] = { x_s };
     Term rr   = uop_range(0, 0 /*LOOP*/,   5);
     Term rk1  = uop_range(1, 1 /*REDUCE*/, 7);
     Term rk2  = uop_range(2, 1 /*REDUCE*/, 7);
@@ -987,7 +976,7 @@ int main(void) {
     Term st_s  = uop_store(out_s, rr, diff);
     char bufs2[2048];
     fp = fmemopen(bufs2, sizeof(bufs2), "w");
-    cg_render_uop_kernel(st_s, "k_sib", out_s, in_s_bufs, 1, fp);
+    cg_render_uop_kernel_root(st_s, "k_sib", fp);
     fclose(fp);
     // Both reduce loops are present and neither is nested inside the
     // other: the `_acc2` declaration comes after the `a1` loop's body
@@ -1019,9 +1008,8 @@ int main(void) {
     u32 dA_lu[2] = { 32, 8  };
     u32 dB_lu[2] = { 8,  64 };
     Term C_lu = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dC_lu);
-    Term A_lu = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dA_lu);
-    Term B_lu = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dB_lu);
-    Term in_lu[2] = { A_lu, B_lu };
+    Term A_lu = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dA_lu, 1);
+    Term B_lu = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dB_lu, 2);
     Term rm_lu = uop_range(0, 0 /*LOOP*/,   32);
     Term rn_lu = uop_range(1, 0 /*LOOP*/,   64);
     Term rk_lu = uop_range(2, 1 /*REDUCE*/, 8);
@@ -1046,7 +1034,7 @@ int main(void) {
     CHECK(st_lu2 != 0 && st_lu2 != st_lu1);
     char buflu[4096];
     fp = fmemopen(buflu, sizeof(buflu), "w");
-    cg_render_uop_kernel(st_lu2, "k", C_lu, in_lu, 2, fp);
+    cg_render_uop_kernel_root(st_lu2, "k", fp);
     fclose(fp);
     // GLOBAL grid = M(32) * N_outer(64/4/4 = 4) = 128 threadgroups,
     // decoded from `tg`.
@@ -1079,9 +1067,8 @@ int main(void) {
     u32 dA_2l[2] = { 32, 8  };
     u32 dB_2l[2] = { 8,  64 };
     Term C_2l = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dC_2l);
-    Term A_2l = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dA_2l);
-    Term B_2l = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, dB_2l);
-    Term in_2l[2] = { A_2l, B_2l };
+    Term A_2l = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dA_2l, 1);
+    Term B_2l = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dB_2l, 2);
     Term rm_2l = uop_range(0, 0 /*LOOP*/,   32);
     Term rn_2l = uop_range(1, 0 /*LOOP*/,   64);
     Term rk_2l = uop_range(2, 1 /*REDUCE*/, 8);
@@ -1110,7 +1097,7 @@ int main(void) {
     CHECK(s3 != 0 && s3 != s2);
     char buf2l[4096];
     fp = fmemopen(buf2l, sizeof(buf2l), "w");
-    cg_render_uop_kernel(s3, "k", C_2l, in_2l, 2, fp);
+    cg_render_uop_kernel_root(s3, "k", fp);
     fclose(fp);
     // GLOBAL grid = M_o(8) * N_oo(4) = 32 threadgroups, decoded from `tg`.
     CHECK(contains(buf2l, "if (tg >= 32u) return;"));
@@ -1138,7 +1125,7 @@ int main(void) {
   Term st_gl = uop_store(out, r_gl, one);
   char bufgl[2048];
   fp = fmemopen(bufgl, sizeof(bufgl), "w");
-  cg_render_uop_kernel(st_gl, "k_global", out, NULL, 0, fp);
+  cg_render_uop_kernel_root(st_gl, "k_global", fp);
   fclose(fp);
   CHECK(contains(bufgl, "if (tid >= 32u) return;"));
   CHECK(contains(bufgl, "uint a2 = tid; /* global ext=32 */"));
@@ -1151,7 +1138,7 @@ int main(void) {
   Term st_red  = uop_store(out, r_red, ld_red);
   char bufred[2048];
   fp = fmemopen(bufred, sizeof(bufred), "w");
-  cg_render_uop_kernel(st_red, "k_red2", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_root(st_red, "k_red2", fp);
   fclose(fp);
   CHECK(contains(bufred, "/*reduce*/"));
 
@@ -1162,23 +1149,23 @@ int main(void) {
   Term st_eq = uop_store(out, r, eq);
   char buf11[2048];
   fp = fmemopen(buf11, sizeof(buf11), "w");
-  cg_render_uop_kernel(st_lt, "k_lt", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_root(st_lt, "k_lt", fp);
   fclose(fp);
   // f32 UOP_CONST now renders as as_type<float>(0xBITS) bitcast for
   // bit-exactness; the literal 2.0f is 0x40000000.
   CHECK(contains(buf11, " < as_type<float>(0x40000000u)"));
   fp = fmemopen(buf11, sizeof(buf11), "w");
-  cg_render_uop_kernel(st_eq, "k_eq", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_root(st_eq, "k_eq", fp);
   fclose(fp);
   CHECK(contains(buf11, " == as_type<float>(0x40000000u)"));
 
-  // F6: cg_render_uop_kernel_c emits a C99 kernel for CPU JIT use.
+  // F6: cg_render_uop_kernel_c_root emits a C99 kernel for CPU JIT use.
   // Same UOp DAG, different prologue (no kernel/[[buffer]]/thread attrs).
   TEST_BEGIN("render-uop-c/empty-root-prints-empty");
   char bufc0[8192];
   fp = fmemopen(bufc0, sizeof(bufc0), "w");
   CHECK(fp != NULL);
-  cg_render_uop_kernel_c(/*root=*/0, "k0c", out, NULL, 0, fp);
+  cg_render_uop_kernel_c_root(/*root=*/0, "k0c", fp);
   fclose(fp);
   CHECK(contains(bufc0, "/* empty kernel */"));
   CHECK(contains(bufc0, "void k0c"));
@@ -1194,7 +1181,7 @@ int main(void) {
   Term st_c   = uop_store(out, r_c, sumC);
   char bufc1[4096];
   fp = fmemopen(bufc1, sizeof(bufc1), "w");
-  cg_render_uop_kernel_c(st_c, "kadd", out, in_bufs, 2, fp);
+  cg_render_uop_kernel_c_root(st_c, "kadd", fp);
   fclose(fp);
   // CPU-JIT contract: void k(out_v, ins_v, n, in_numels) (matches
   // the signature dlsym'd by cpu_jit_dispatch).
@@ -1245,7 +1232,7 @@ int main(void) {
   {
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
-    cg_render_uop_kernel_c(st_c, "k", out, in_bufs, 2, fp);
+    cg_render_uop_kernel_c_root(st_c, "k", fp);
     fclose(fp);
     const char *src_path = "/tmp/thvm_f6_step3.c";
     const char *dl_path  = "/tmp/thvm_f6_step3.dylib";
@@ -1289,7 +1276,6 @@ int main(void) {
     Term aM   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsM, 1);
     Term bM   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsM, 2);
     Term cM   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsM, 3);
-    Term ins[3] = { aM, bM, cM };
     Term rM   = uop_range(0, 0, 16);
     Term la   = uop_index_e(aM, rM);
     Term lb   = uop_index_e(bM, rM);
@@ -1299,7 +1285,7 @@ int main(void) {
     Term stM  = uop_store(outM, rM, sum);
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
-    cg_render_uop_kernel_c(stM, "k", outM, ins, 3, fp);
+    cg_render_uop_kernel_c_root(stM, "k", fp);
     fclose(fp);
     const char *src_path = "/tmp/thvm_f6_step5_a.c";
     const char *dl_path  = "/tmp/thvm_f6_step5_a.dylib";
@@ -1339,14 +1325,13 @@ int main(void) {
     u32 dimsU[1] = { 8 };
     Term outU = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsU, 0);
     Term aU   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsU, 1);
-    Term insU[1] = { aU };
     Term rU   = uop_range(0, 0, 8);
     Term lU   = uop_index_e(aU, rU);
     Term ng   = uop_unary(UOP_NEG, lU);
     Term stU  = uop_store(outU, rU, ng);
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
-    cg_render_uop_kernel_c(stU, "k", outU, insU, 1, fp);
+    cg_render_uop_kernel_c_root(stU, "k", fp);
     fclose(fp);
     const char *src_path = "/tmp/thvm_f6_step5_b.c";
     const char *dl_path  = "/tmp/thvm_f6_step5_b.dylib";
@@ -1381,7 +1366,6 @@ int main(void) {
     u32 dimsRin[1] = { 32 };  // flat 4*8
     Term outR = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsR, 0);
     Term aR   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsRin, 1);
-    Term insR[1] = { aR };
     Term r0   = uop_range(0, 0 /*LOOP*/, 4);
     Term r1   = uop_range(1, 1 /*REDUCE*/, 8);
     // Address: i*8 + j (linearised 2D access).
@@ -1393,7 +1377,7 @@ int main(void) {
     Term stR  = uop_store(outR, r0, red);
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
-    cg_render_uop_kernel_c(stR, "k", outR, insR, 1, fp);
+    cg_render_uop_kernel_c_root(stR, "k", fp);
     fclose(fp);
     const char *src_path = "/tmp/thvm_f6_step6.c";
     const char *dl_path  = "/tmp/thvm_f6_step6.dylib";
@@ -1439,7 +1423,6 @@ int main(void) {
     u32 dimsMin2[1] = { 32 };
     Term outM2 = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsM2,   0);
     Term aM2   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsMin2, 1);
-    Term insM2[1] = { aM2 };
     Term r0   = uop_range(0, 0, 4);
     Term r1   = uop_range(1, 1, 8);
     Term k8M2 = uop_const(DT_INT32, 8);
@@ -1450,7 +1433,7 @@ int main(void) {
     Term stM2  = uop_store(outM2, r0, redM2);
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
-    cg_render_uop_kernel_c(stM2, "k", outM2, insM2, 1, fp);
+    cg_render_uop_kernel_c_root(stM2, "k", fp);
     fclose(fp);
     const char *src_path = "/tmp/thvm_f6_step7.c";
     const char *dl_path  = "/tmp/thvm_f6_step7.dylib";
@@ -1500,14 +1483,13 @@ int main(void) {
     u32 dimsT[1] = { 4 };
     Term outT = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsT, 0);
     Term aT   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsT, 1);
-    Term insT[1] = { aT };
     Term r    = uop_range(0, 0, 4);
     Term la   = uop_index_e(aT, r);
     Term sq   = uop_unary(UOP_SQRT,  la);
     Term stT  = uop_store(outT, r, sq);
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
-    cg_render_uop_kernel_c(stT, "k", outT, insT, 1, fp);
+    cg_render_uop_kernel_c_root(stT, "k", fp);
     fclose(fp);
     const char *src_path = "/tmp/thvm_f6_step8.c";
     const char *dl_path  = "/tmp/thvm_f6_step8.dylib";
@@ -1549,14 +1531,13 @@ int main(void) {
     u32 dimsB[1] = { 4 };
     Term outB = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_INT32, 1, dimsB, 0);
     Term aB   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsB, 1);
-    Term insB[1] = { aB };
     Term r    = uop_range(0, 0, 4);
     Term la   = uop_index_e(aB, r);
     Term bc   = uop_bitcast(la, DT_INT32);
     Term stB  = uop_store(outB, r, bc);
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
-    cg_render_uop_kernel_c(stB, "k", outB, insB, 1, fp);
+    cg_render_uop_kernel_c_root(stB, "k", fp);
     fclose(fp);
     // Confirm THVM_BITCAST appears in the rendered C.
     CHECK(contains(src, "THVM_BITCAST(int,"));
@@ -1610,7 +1591,7 @@ int main(void) {
     Term one  = uop_cast(uop_const(DT_FP32, 0x3F800000u), DT_BF16);
     char src[4096];
     fp = fmemopen(src, sizeof(src), "w");
-    cg_render_uop_kernel_c(uop_store(outH, rH, one), "kh", outH, NULL, 0, fp);
+    cg_render_uop_kernel_c_root(uop_store(outH, rH, one), "kh", fp);
     fclose(fp);
     CHECK(contains(src, "out[a0] = 1.0;"));
   }
@@ -1623,9 +1604,8 @@ int main(void) {
     u32 cdimsA[2] = {128, 16};
     u32 cdimsB[2] = {16, 64};
     Term cOut = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, cdimsO);
-    Term cA   = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, cdimsA);
-    Term cB   = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 2, cdimsB);
-    Term c_in[2] = { cA, cB };
+    Term cA   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, cdimsA, 1);
+    Term cB   = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, cdimsB, 2);
     Term cm = uop_range(0, 5 /*GLOBAL*/, 128);
     Term cn = uop_range(1, 5 /*GLOBAL*/, 64);
     Term ck = uop_range(2, 1 /*REDUCE*/, 16);
@@ -1644,7 +1624,7 @@ int main(void) {
     Term hSt  = uop_store(cOut, cCaddr, hOpt);
     char hBuf[16384];
     FILE *hFp = fmemopen(hBuf, sizeof(hBuf), "w");
-    cg_render_uop_kernel(hSt, "k_tc_heur", cOut, c_in, 2, hFp);
+    cg_render_uop_kernel_root(hSt, "k_tc_heur", hFp);
     fclose(hFp);
     CHECK(contains(hBuf, "TC tiled matmul"));
     CHECK(contains(hBuf, "KB=8 */"));
@@ -1665,7 +1645,7 @@ int main(void) {
     Term sel     = uop_iwhere(gate, uop_index_e(inS[1], iS), uop_const(DT_FP32, 0));
     char srcS[8192];
     fp = fmemopen(srcS, sizeof(srcS), "w");
-    cg_render_uop_kernel_c(uop_store(outS, iS, sel), "k_select", outS, inS, 2, fp);
+    cg_render_uop_kernel_c_root(uop_store(outS, iS, sel), "k_select", fp);
     fclose(fp);
     CHECK(contains(srcS, "_ld0 = in1[") == (n_w == 8));
     CHECK(contains(srcS, "? in1[") == (n_w < 8));
@@ -1685,7 +1665,6 @@ int main(void) {
     Term xL      = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsX, 1);
     Term wL      = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsW, 2);
     Term yL      = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, dimsO, 3);
-    Term insL[3] = { xL, wL, yL };
     Term iL   = uop_range(0, KAX_LOOP, 8);
     Term jL   = uop_range(1, KAX_REDUCE, 6);
     Term xa   = uop_int_binary(UOP_IADD,
@@ -1698,7 +1677,7 @@ int main(void) {
     Term stL  = uop_dag_apply_kopt(uop_store(outL, iL, val), up);
     static char srcL[65536];
     fp = fmemopen(srcL, sizeof(srcL), "w");
-    cg_render_uop_kernel_c(stL, "k_lane_pad", outL, insL, 3, fp);
+    cg_render_uop_kernel_c_root(stL, "k_lane_pad", fp);
     fclose(fp);
     // The hoisted local's declaration: the line that reads `? in1[`.
     char const *sel = strstr(srcL, "? in1[");
@@ -1807,7 +1786,7 @@ int main(void) {
         CHECK(stM != 0);
       }
       fp = fmemopen(srcM[k], sizeof(srcM[k]), "w");
-      cg_render_uop_kernel_c(stM, "k_masks", outM, xM, 1, fp);
+      cg_render_uop_kernel_c_root(stM, "k_masks", fp);
       fclose(fp);
       CKernel kfn = c_kernel_of(srcM[k], "k_masks");
       CHECK(kfn != NULL);

@@ -39,10 +39,9 @@ static Term store_of(int body, u32 kind, int down, int scaled, Term out, Term in
 }
 
 // Renders `root`, compiles it with the C kernels' float rules and runs it.
-static int run(Term root, Term out, Term in0, f32 *res, char *src, u32 cap) {
-  Term  ins[1] = { in0 };
+static int run(Term root, f32 *res, char *src, u32 cap) {
   FILE *fp = fmemopen(src, cap, "w");
-  cg_render_uop_kernel_c(root, "k_held", out, ins, 1, fp);
+  cg_render_uop_kernel_c_root(root, "k_held", fp);
   fclose(fp);
   char path[] = "/tmp/thvm_held_XXXXXX.c";
   FILE *cf = fdopen(mkstemps(path, 2), "w");
@@ -116,7 +115,7 @@ int main(void) {
     u32  n = k->down ? COLS : ROWS, m = k->down ? ROWS : COLS;
     u32  odims[1] = { n }, idims[1] = { ROWS * COLS };
     Term out  = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, odims);
-    Term in0  = uop_buffer(UOP_SCOPE_GLOBAL, DT_FP32, 1, idims);
+    Term in0  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, idims, 1);
     Term root = store_of(k->body, k->kind, k->down, k->scaled, out, in0);
     // The reduce first: a split renumbers the axes after it.
     KOpt opts[2] = { { KOP_UNROLL, 1, k->run }, { KOP_UPCAST, 0, k->rows } };
@@ -129,7 +128,7 @@ int main(void) {
     }
     f32 res[COLS] = {0};
     static char src[16384];
-    CHECK(run(root, out, in0, res, src, sizeof src));
+    CHECK(run(root, res, src, sizeof src));
     char last[32];
     snprintf(last, sizeof last, "_%u[%u];", k->rows > 0 ? k->rows - 1 : 0, k->run);
     char const *arrays = strstr(src, "float _vals");

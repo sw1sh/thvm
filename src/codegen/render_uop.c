@@ -5941,8 +5941,7 @@ static void rmu_emit_after(Term after, FILE *fp, u32 depth) {
 }
 
 // Buffer slots of a kernel: bufs[0] is the output (instance 0), bufs[k] input
-// k - 1 (instance k).  This walk is the source of truth for the signature;
-// test-built kernels (instance 0 throughout) take cg_render_uop_kernel.
+// k - 1 (instance k).  This walk is the source of truth for the signature.
 typedef struct {
   Term *bufs;
   u32   cap;
@@ -6033,73 +6032,6 @@ static void rmu_slots_free(RmuSlots *slots) {
   free(slots->bufs);
   slots->bufs = NULL;
   slots->cap  = 0;
-}
-
-// Metal kernel for `root` (a STORE or an AFTER chain) with explicit buffers:
-// out_buf is "out" and in_bufs[i] "in<i>", for test-built kernels whose
-// BUFFERs carry no instance.
-fn void cg_render_uop_kernel(Term root, const char *kernel_name,
-                             Term out_buf, Term const *in_bufs,
-                             u32 n_inputs, FILE *fp) {
-  if (fp == NULL) fp = stderr;
-  if (kernel_name == NULL) kernel_name = "uop_kernel";
-  rmu_buf_names_reset();
-  rmu_buf_names_set(out_buf, "out");
-  for (u32 i = 0; i < n_inputs; i++) {
-    char name[16];
-    snprintf(name, sizeof(name), "in%u", i);
-    rmu_buf_names_set(in_bufs[i], name);
-  }
-  fputs("#include <metal_stdlib>\n", fp);
-  fputs(THVM_IPOW_U64(CG_TARGET_METAL), fp);
-  fputs(THVM_IPOW_SRC, fp);
-  fputs(THVM_THREEFRY_SRC, fp);
-  fputc('\n', fp);
-  fputs("using namespace metal;\n\n", fp);
-  // fp8 decode helpers if any input/output is fp8 (rmu_emit_fp8_helpers).
-  {
-    int has_fp8 = (rmu_slot_dtype(out_buf) == DT_FP8E4M3
-                   || rmu_slot_dtype(out_buf) == DT_FP8E5M2);
-    for (u32 i = 0; i < n_inputs && !has_fp8; i++) {
-      u32 dt = rmu_slot_dtype(in_bufs[i]);
-      if (dt == DT_FP8E4M3 || dt == DT_FP8E5M2) has_fp8 = 1;
-    }
-    if (has_fp8) rmu_emit_fp8_helpers(fp);
-  }
-  {
-    int has_bf16 = rmu_slot_dtype(out_buf) == DT_BF16 || rmu_term_casts(root, DT_BF16, DT_BF16, 0);
-    for (u32 i = 0; i < n_inputs && !has_bf16; i++) {
-      has_bf16 = rmu_slot_dtype(in_bufs[i]) == DT_BF16;
-    }
-    if (has_bf16) rmu_emit_bf16_helpers(fp);
-  }
-  fprintf(fp, "kernel void %s(\n", kernel_name);
-  // Output goes to buffer(0); each input goes to buffer(1+i).
-  u32 out_dtype = rmu_slot_dtype(out_buf);
-  fprintf(fp, "    device %s *out [[ buffer(0) ]]",
-          rmu_msl_type_name(out_dtype));
-  for (u32 i = 0; i < n_inputs; i++) {
-    u32 dt = rmu_slot_dtype(in_bufs[i]);
-    fprintf(fp, ",\n    device const %s *in%u [[ buffer(%u) ]]",
-            rmu_msl_type_name(dt), i, i + 1);
-  }
-  fputs(",\n    uint tid [[ thread_position_in_grid ]],\n", fp);
-  fputs("    uint tg [[ threadgroup_position_in_grid ]],\n", fp);
-  fputs("    uint tt [[ thread_position_in_threadgroup ]],\n", fp);
-  fputs("    uint sgi [[ simdgroup_index_in_threadgroup ]],\n", fp);
-  fputs("    uint thread_index_in_simdgroup "
-        "[[ thread_index_in_simdgroup ]]) {\n", fp);
-  if (root != 0 && term_tag(root) == TAG_UOP) {
-    u32 op = term_ext(root);
-    if (op == UOP_STORE)      rmu_emit_store(root, fp, 1);
-    else if (op == UOP_AFTER) rmu_emit_after(root, fp, 1);
-    else {
-      fputs("  /* unsupported root op */\n", fp);
-    }
-  } else {
-    fputs("  /* empty kernel */\n", fp);
-  }
-  fputs("}\n", fp);
 }
 
 // Metal kernel for a lifted `root`, its signature from the discover walk
@@ -6206,76 +6138,6 @@ static Term rmu_c_emit_root(Term root) {
   if (root == 0 || rmu_store_row(root, &row)) return root;
   UOpGraphRewriteRule rules[1] = { { "fast_idiv", uop_fast_idiv_rule } };
   return uop_graph_rewrite(root, rules, 1, NULL);
-}
-
-// C99 kernel for the CPU JIT with explicit buffers (test-built kernels), in
-// the signature cpu/jit.c dlsyms: `void k(void *out_v, const void *const
-// *ins_v, unsigned n, const unsigned *in_numels, const unsigned *kvar_vals)`.
-fn void cg_render_uop_kernel_c(Term root, const char *kernel_name,
-                               Term out_buf, Term const *in_bufs,
-                               u32 n_inputs, FILE *fp) {
-  if (fp == NULL) fp = stderr;
-  if (kernel_name == NULL) kernel_name = "uop_kernel";
-  rmu_buf_names_reset();
-  rmu_buf_names_set(out_buf, "out");
-  for (u32 i = 0; i < n_inputs; i++) {
-    char name[16];
-    snprintf(name, sizeof(name), "in%u", i);
-    rmu_buf_names_set(in_bufs[i], name);
-  }
-  fputs("#include <stdint.h>\n", fp);
-  fputs("#include <math.h>\n", fp);
-  fputs("#include <string.h>\n", fp);
-  fputs("typedef unsigned int uint;\n", fp);
-  // A statement expression (GCC/clang) keeps THVM_BITCAST an expression.
-  fputs("#define THVM_BITCAST(t, x) "
-        "({ t _t; __typeof__(x) _x = (x); "
-        "memcpy(&_t, &_x, sizeof(_t)); _t; })\n", fp);
-  // float4 for the lane-block stores; aligned(4) makes them unaligned vector
-  // stores, valid at any base offset.
-  fputs("typedef float float4 __attribute__((vector_size(16),"
-        "aligned(4)));\n", fp);
-  fputs(THVM_MAC_SRC, fp);
-  fputs(THVM_PARTS_LOOP_SRC, fp);
-  // Guarded: several kernels can share one source file.
-  fputs("#ifndef THVM_XEXP2F\n#define THVM_XEXP2F\n", fp);
-  fputs(THVM_XEXP2F_SRC, fp);
-  fputs(THVM_IPOW_U64(CG_TARGET_C), fp);
-  fputs(THVM_IPOW_SRC, fp);
-  fputs(THVM_THREEFRY_SRC, fp);
-  fputs("\n#endif\n", fp);
-  fprintf(fp, "void %s(void *out_v, const void *const *ins_v,\n", kernel_name);
-  fputs("              unsigned n, const unsigned *in_numels,\n", fp);
-  fputs("              const unsigned *kvar_vals) {\n", fp);
-  fputs("  (void)n; (void)in_numels;\n", fp);
-  u32 out_dtype = uop_buffer_dtype(out_buf);
-  fprintf(fp, "  %s *out = (%s *)out_v;\n",
-          rmu_c_type_name(out_dtype), rmu_c_type_name(out_dtype));
-  for (u32 i = 0; i < n_inputs; i++) {
-    u32 dt = uop_buffer_dtype(in_bufs[i]);
-    fprintf(fp, "  const %s *in%u = (const %s *)ins_v[%u];\n",
-            rmu_c_type_name(dt), i, rmu_c_type_name(dt), i);
-  }
-  cg_emit_cpu_kvar_decls(root, fp);
-  RMU_TARGET = CG_TARGET_C;
-  RMU_GIVEN_N = 0;   // an abort can leave a render half done
-  RMU_C_ROOT  = root;
-  RMU_C_LANES = rmu_dag_upcast_lanes(root);
-  Term emit_root = rmu_c_emit_root(root);
-  if (emit_root != 0 && term_tag(emit_root) == TAG_UOP) {
-    u32 op = term_ext(emit_root);
-    if (op == UOP_STORE)      rmu_emit_store(emit_root, fp, 1);
-    else if (op == UOP_AFTER) rmu_emit_after(emit_root, fp, 1);
-    else {
-      fputs("  /* unsupported root op */\n", fp);
-    }
-  } else {
-    fputs("  /* empty kernel */\n", fp);
-  }
-  RMU_TARGET = CG_TARGET_METAL;
-  RMU_C_ROOT  = 0;
-  RMU_C_LANES = 1;
-  fputs("}\n", fp);
 }
 
 static void rmu_c_decline(char const *why, u32 slot) {

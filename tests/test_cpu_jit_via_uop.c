@@ -6,7 +6,7 @@
 // stat-cached from a prior run, or a system without clang).
 //
 // Validates the F6 default-on flip (fc40c60a): the rendered C99 from
-// cg_render_uop_kernel_c, when compiled and loaded, yields output
+// cg_render_uop_kernel_c_root, when compiled and loaded, yields output
 // bit-equal to a pure CPU-interpreter reference.
 
 #include "../src/thvm.c"
