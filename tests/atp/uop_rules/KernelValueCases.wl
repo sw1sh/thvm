@@ -20,7 +20,7 @@ BeginPackage["KernelValueCases`", {"WolframInstitute`THVMLink`", "KernelValue`"}
 
 $KernelValueCases::usage = "$KernelValueCases is the list of tensor programs whose kernels KernelValueCases proves."
 KernelValueCases::usage = "KernelValueCases[env] proves the kernels of every case of $KernelValueCases and gives one row per case."
-KernelValueMutants::usage = "KernelValueMutants[env] breaks the kernels of six cases (an operation, a load's address, the store's address, a reduction, the order of two kernels, a loop's extent) and gives, for each, its row and whether KernelValueProve refuses it."
+KernelValueMutants::usage = "KernelValueMutants[env] breaks the kernels of seven cases (an operation, a load's address, the store's address, a reduction, the order of two kernels, a loop's extent, a comparison) and gives, for each, its row and whether KernelValueProve refuses it."
 
 Begin["`Private`"]
 
@@ -43,7 +43,14 @@ $KernelValueCases = {
 	<|"Name" -> "product of three matrices", "Program" -> (#1 . #2 . #3 &), "Shapes" -> {{2, 3}, {3, 2}, {2, 2}}, "Kernels" -> 2|>,
 	<|"Name" -> "rows less their mean, times 4", "Program" -> (4 # - Total[#] &), "Spec" -> Function[x, (4 # - Total[x]) & /@ x], "Shapes" -> {{4, 3}}, "Kernels" -> 2|>,
 	<|"Name" -> "Gram matrix of a product", "Program" -> (With[{h = TRealize[#1 . #2]}, Transpose[h] . h] &), "Spec" -> (Transpose[#1 . #2] . (#1 . #2) &),
-		"Shapes" -> {{2, 3}, {3, 2}}, "Kernels" -> 2|>
+		"Shapes" -> {{2, 3}, {3, 2}}, "Kernels" -> 2|>,
+	<|"Name" -> "relu", "Program" -> TReLU, "Spec" -> (Map[Ramp, #, {2}] &), "Shapes" -> {{2, 3}}|>,
+	<|"Name" -> "relu of a matrix product", "Program" -> (TReLU[#1 . #2] &), "Spec" -> (Map[Ramp, #1 . #2, {2}] &), "Shapes" -> {{2, 3}, {3, 2}}, "Kernels" -> 2|>,
+	<|"Name" -> "row maxima", "Program" -> (TUOpReduce[#, 1, "MAX"] &), "Spec" -> Map[Max], "Shapes" -> {{3, 8}}|>,
+	<|"Name" -> "column maxima", "Program" -> (TUOpReduce[#, 0, "MAX"] &), "Spec" -> (Map[Max, Transpose[#]] &), "Shapes" -> {{4, 8}}|>,
+	<|"Name" -> "long row maxima", "Program" -> (TUOpReduce[#, 1, "MAX"] &), "Spec" -> Map[Max], "Shapes" -> {{2, 40}}|>,
+	<|"Name" -> "max pool 2 x 2", "Program" -> (TMaxPool2d[#, 2] &), "Spec" -> (Map[Max, Partition[First[#], {2, 2}], {2}] &), "Shapes" -> {{1, 4, 4}}|>,
+	<|"Name" -> "two-layer network", "Program" -> (TReLU[#1 . #2] . #3 &), "Spec" -> (Map[Ramp, #1 . #2, {2}] . #3 &), "Shapes" -> {{2, 2}, {2, 3}, {3, 1}}, "Kernels" -> 2|>
 };
 
 tidOf[t_] := Replace[TTermExpr[t], "TEN"[tid_Integer] :> tid]
@@ -55,7 +62,7 @@ axesOf[kid_] := With[{plan = First[TKernelOpts[kid]]}, StringRiffle[MapThread[#1
 
 runCase[env_, case_, mutate_ : Identity] := Module[{numbers, args, argStorage, n, before, r, kids, outputs, data, slotBuffer, kernels, numels, spec, refused, res},
 	TInit[];
-	numbers = ArrayReshape[Range[Times @@ #], #] & /@ case["Shapes"];
+	numbers = ArrayReshape[Range[Times @@ #] - Quotient[Times @@ #, 2], #] & /@ case["Shapes"];
 	args = TTensorCreate[NumericArray[N[#], "Real32"]] & /@ numbers;
 	argStorage = First[storageOf[tidOf[#]]] & /@ args;
 	n = Length[args];
@@ -102,6 +109,7 @@ $mutants = {
 	{"column sums", "the store one element on", first[ReplacePart[#, 3 -> "UOP"["IADD", #[[3]], "UOP"["CONST", "NUM"[1]]]] &]},
 	{"column sums", "the sum dropped", first[ReplaceAll["UOP"["REDUCE", x_, __] :> x]]},
 	{"product of three matrices", "the second kernel first", Reverse},
+	{"relu", "the comparison turned round", first[ReplaceAll["UOP"["CMPLT", a_, b_] :> "UOP"["CMPLT", b, a]]]},
 	{"scale and shift", "the last loop one short", first[With[{r = Last @ Union @ Cases[#, "UOP"["RANGE", __], Infinity]}, # /. r -> MapAt[# - 1 &, r, {4, 1}]] &]}
 };
 

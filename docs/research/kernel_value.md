@@ -11,15 +11,17 @@ the Wolfram Language's: the same expression evaluated on arrays of symbols.
 The TypeTheory kernel (the WolframInstitute/TypeTheory paclet) checks every
 proof.
 
-Seventeen programs are proved, 20 kernels and 113 output elements: sums,
+Twenty-four programs are proved, 29 kernels and 142 output elements: sums,
 matrix products, a shifted sum, a row of a matrix, a flip, a pad, a broadcast
-sum, and three programs of two kernels (a product of three matrices, rows
-less their mean, the Gram matrix of a product). At every output element
-TypeTheory proves the program's value for every content of the input buffers,
-and every access is in bounds. Six programs with a kernel broken on purpose
-(an addition made a product, a load one element on, the store one element on,
-a sum dropped, two kernels in the wrong order, a loop one short) are refused.
-The run takes about two minutes.
+sum, relu, maxima along either axis, a 2 x 2 max pool, and five programs of
+two kernels (a product of three matrices, rows less their mean, the Gram
+matrix of a product, relu of a matrix product, a two-layer network). At every
+output element TypeTheory proves the program's value for every content of the
+input buffers, and every access is in bounds. Seven programs with a kernel
+broken on purpose (an addition made a product, a load one element on, the
+store one element on, a sum dropped, two kernels in the wrong order, a
+comparison turned round, a loop one short) are refused. The run takes about
+two and a half minutes.
 
 ## The semantics
 
@@ -34,10 +36,17 @@ expressions with `"kval"`, an inductive type of a kernel's values:
 | `kvalAdd[x, y]`, `kvalMultiply[x, y]` | x + y, x y |
 | `kvalWhere[c, x, y]` | x where the index condition c is not 0, else y |
 | `kvalReduce[r, n, x]` | the sum of x over the environments g with r set to 0, ..., n - 1 |
+| `kvalReduceMaximum[r, n, x]` | the maximum of x over the environments g with r set to 0, ..., n |
+| `kvalLess[x, y]` | 1 where x < y, else 0 |
+| `kvalSelect[c, x, y]` | x where the value c is not 0, else y |
 
 `"kvalValue"[m, e][g]` is that value, an integer, by recursion on e. m
 gives each buffer's elements by natural-number address. A sum is
-`"sumBelow"` (left to right from 0) over `"envUpdate"[g, r, v]`.
+`"sumBelow"` (left to right from 0) over `"envUpdate"[g, r, v]`. A maximum
+is `"maximumBelow"`, left to right from its first term: it has no value over
+an empty range, so its bound is the last index and not the extent.
+`"integerMaximum"` picks one of two integers by TypeTheory's Boolean test of
+x <= y.
 
 A second inductive type, `"kstm"`, is the kernels themselves:
 
@@ -67,17 +76,19 @@ into an address (a `"uop"` term) and a value (a `"kval"` term):
   replay; INDEX_E is a load from the buffer whose BUFFER node carries the
   slot.
 - ADD and MUL are `kvalAdd` and `kvalMultiply`, NEG a product with -1, an
-  integer-valued f32 CONST its integer, and IWHERE in a value `kvalWhere`.
+  integer-valued f32 CONST its integer, and CMPLT `kvalLess`. IWHERE in a
+  value is `kvalWhere` on an index condition (a pad) and `kvalSelect` on a
+  condition that reads a buffer (a relu).
 - OPT, a scheduling mark (UNROLL, UPCAST, a tensor core), is its operand.
   INVALID is 0, as the CPU walker evaluates it
   (`src/backend/cpu/uop_walk.c`): a padded load is an IWHERE whose
   condition guards both the address and the value.
-- A REDUCE (SUM) sums over the RANGEs in its slots, where the runtime keeps
-  the ranges a kernel's reduction loops (`uop_reduce_ranges` in
-  `src/uop/reduce.c`); a split axis has both halves there. A REDUCE without a
-  RANGE in every slot is refused.
+- A REDUCE sums (SUM) or takes the maximum (MAX) over the RANGEs in its
+  slots, where the runtime keeps the ranges a kernel's reduction loops
+  (`uop_reduce_ranges` in `src/uop/reduce.c`); a split axis has both halves
+  there. A REDUCE without a RANGE in every slot is refused.
 
-The kernel's loop variables are the RANGEs no REDUCE sums.
+The kernel's loop variables are the RANGEs no REDUCE folds.
 
 ## The theorem and its proof
 
@@ -105,6 +116,16 @@ is a polynomial with integer coefficients in the reads. Two such polynomials
 equal for every integer m are equal as polynomials, so the kernels compute
 the program's exact value over any commutative ring, the real numbers
 included.
+
+A maximum or a select is an atom to `Ring`. So the proof first rewrites the
+polynomials inside each to the spec's form (`Have`, by `Ring`, then
+`Rewrite`), the inner ones first. An unrolled MAX REDUCE computes a maximum
+of maxima, where the spec's is taken left to right:
+`"integerMaximumAssociativity"`, max(x, max(y, z)) = max(max(x, y), z), makes
+the two the same. It is proved for all integers from the transitivity of the
+order and of its negation. With a maximum or a select the spec is no
+polynomial, so those theorems hold for the integers and do not carry over to
+every commutative ring.
 
 ## The programs
 
@@ -136,6 +157,13 @@ intermediate's; the cases evaluate the scheduled term instead
 | `x . y . z` | 2 x 3, 3 x 2, 2 x 2 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, LOOP 2, REDUCE 1, UNROLL 2 | 4 |
 | `4 x - Total[x]`, spec `(4 # - Total[x]) & /@ x` | 4 x 3 | LOOP 3, REDUCE 1, UNROLL 4; LOOP 4, LOOP 3 | 12 |
 | `Transpose[h] . h`, h = `x . y` realized | 2 x 3, 3 x 2 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, LOOP 2, REDUCE 1, UNROLL 2 | 4 |
+| `TReLU[x]`, spec `Ramp` | 2 x 3 | LOOP 1, UPCAST 6 | 6 |
+| `TReLU[x . y]` | 2 x 3, 3 x 2 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 3; LOOP 1, UPCAST 4 | 4 |
+| `TUOpReduce[x, 1, "MAX"]`, spec `Max /@ x` | 3 x 8 | LOOP 3, REDUCE 1, UNROLL 8 | 3 |
+| `TUOpReduce[x, 0, "MAX"]`, spec `Max /@ Transpose[x]` | 4 x 8 | LOOP 8, REDUCE 4 | 8 |
+| `TUOpReduce[x, 1, "MAX"]` | 2 x 40 | LOOP 2, REDUCE 10, UNROLL 4 | 2 |
+| `TMaxPool2d[x, 2]`, spec the maxima of the 2 x 2 blocks | 1 x 4 x 4 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 2, REDUCE 1, UNROLL 2 | 4 |
+| `TReLU[x . w1] . w2` | 2 x 2, 2 x 3, 3 x 1 | LOOP 2, LOOP 3, REDUCE 1, UNROLL 2; LOOP 1, UPCAST 2, REDUCE 1, UNROLL 3 | 2 |
 
 The loops are thvm's plan for the kernel (`TKernelOpts`), LOOP over the output
 and REDUCE in a sum; UPCAST and UNROLL are the inner halves of a split,
@@ -178,9 +206,12 @@ rendered addresses ([machine_code.md](machine_code.md)).
 
 ## Limits
 
-- The values are exact integers with + and *. Division, `exp2`, maximum,
-  comparisons on values and casts have no `"kval"` constructor, and a MAX
-  REDUCE is not translated.
+- The values are exact integers with +, *, maximum and comparison. Division,
+  `exp2` and casts have no `"kval"` constructor, and a PROD REDUCE is not
+  translated.
+- The maximum's order matters to a proof: the terms are folded in the order
+  the kernel reads them, and commutativity is not used, so a kernel that
+  reordered them would be refused.
 - The proofs hold for one compilation's shapes, element by element. Symbolic
   shapes need the statement over all elements at once and the spec as a
   function of the element.
