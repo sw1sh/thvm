@@ -8406,6 +8406,17 @@ static void cnf_backward_demod(CnfState *s, u32 new_id) {
 // pushing the FolClause* to a deferred-free queue.  Concurrent
 // inference loops that captured a clause pointer at entry stay
 // safe; the actual `free` happens at end-of-step.
+// Clause i leaves, subsumed by new_id: for good, or while the assumptions
+// of new_id that it does not share hold.
+static void cnf_bsub_remove(CnfState *s, u32 new_id, u32 i) {
+  if (cnf_aset_subset(s, s->cassume[new_id], s->cassume[i])) {
+    cnf_retire(s, i);
+    cnf_retired_by(s, i, new_id, ~0u);
+  } else {
+    cnf_park_by(s, i, new_id);
+  }
+}
+
 // One backward-subsumption target test + removal, shared by the scan
 // and bucket paths.
 static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
@@ -8428,14 +8439,8 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
       return;
     }
   }
-  u8 sub = fol_subsumes_frozen_nv(new_c, old->lits, old->n_lits, s->cnvars[new_id]);
-  if (sub) {
-    if (is_sub) {
-      cnf_retire(s, i);
-      cnf_retired_by(s, i, new_id, ~0u);
-    } else {
-      cnf_park_by(s, i, new_id);
-    }
+  if (fol_subsumes_frozen_nv(new_c, old->lits, old->n_lits, s->cnvars[new_id])) {
+    cnf_bsub_remove(s, new_id, i);
   }
 }
 
@@ -8865,6 +8870,60 @@ static FolClause *cnf_clause_copy(const FolClause *c) {
   return d;
 }
 
+// Literal pivot of clause i goes, cut by new_id.  Returns 0 when that leaves
+// the empty clause.
+static u8 cnf_bsr_cut(CnfState *s, u32 new_id, u32 i, u32 pivot) {
+  u8  is_sub = cnf_aset_subset(s, s->cassume[new_id], s->cassume[i]);
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  if (!is_sub && cnf_aset_union(s, s->cassume[new_id], s->cassume[i]) == ~0u) {
+    return 1u;
+  }
+  FolClause *d = cnf_drop_lit_copy(s, s->clauses[i], pivot);
+  if (d == NULL) {
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    return 1u;
+  }
+  fol_clause_dedup(d);
+  if (is_sub) {
+    cnf_retire(s, i);
+  } else if (!cnf_park_by(s, i, new_id)) {
+    fol_clause_free(d);
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    return 1u;
+  }
+  if (cnf_vgen_requeue_empty(s, d, FOL_INF_RESOLVE, new_id, i, is_sub)) {
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    return 1u;
+  }
+  if (fol_clause_is_empty(d)) {
+    cnf_empty_derived(s, d, FOL_INF_RESOLVE, new_id, i);
+    return 0u;
+  }
+  if (cnf_tautology(s, d)) {
+    fol_clause_free(d);
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    if (is_sub) {
+      cnf_retired_by(s, i, new_id, ~0u);
+    }
+    return 1u;
+  }
+  if (cnf_vgen_requeue(s, d, FOL_INF_RESOLVE, new_id, i, is_sub)) {
+    cnf_trace_new(s, d, FOL_INF_RESOLVE, new_id, i, FOL_NO_PARENT);
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    return 1u;
+  }
+  u32 n_before = s->n;
+  g_cnf_age_of = i;
+  i32 rid = cnf_store_new(s, d, FOL_INF_RESOLVE, new_id, i, 0u);
+  if (rid < 0) {
+    fol_clause_free(d);
+  } else if (is_sub && s->clauses[rid] == d) {
+    cnf_retired_by(s, i, new_id, (u32)rid);
+  }
+  cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
+  return 1u;
+}
+
 // Backward subsumption resolution: shorten stored clauses (active only in
 // Discount mode) when new_id subsumes all but one complementary literal of
 // the target. Reuses the backward subsumption indexes and fol_subresolve_pivot.
@@ -8912,53 +8971,13 @@ static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
       }
       u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
       u32 pivot = fol_subresolve_pivot(new_c, old->lits, old->n_lits, s->cnvars[new_id]);
+      cnf_reclaim(mark, gc_snap, kbo_snap);
       if (pivot == FOL_MAX_LITS) {
-        cnf_reclaim(mark, gc_snap, kbo_snap);
         continue;
       }
-      FolClause *d = cnf_drop_lit_copy(s, old, pivot);
-      if (d == NULL) {
-        cnf_reclaim(mark, gc_snap, kbo_snap);
-        continue;
-      }
-      fol_clause_dedup(d);
-      if (is_sub) {
-        cnf_retire(s, i);
-      } else if (!cnf_park_by(s, i, new_id)) {
-        fol_clause_free(d);
-        cnf_reclaim(mark, gc_snap, kbo_snap);
-        continue;
-      }
-      if (cnf_vgen_requeue_empty(s, d, FOL_INF_RESOLVE, new_id, i, is_sub)) {
-        cnf_reclaim(mark, gc_snap, kbo_snap);
-        continue;
-      }
-      if (fol_clause_is_empty(d)) {
-        cnf_empty_derived(s, d, FOL_INF_RESOLVE, new_id, i);
+      if (!cnf_bsr_cut(s, new_id, i, pivot)) {
         return;
       }
-      if (cnf_tautology(s, d)) {
-        fol_clause_free(d);
-        cnf_reclaim(mark, gc_snap, kbo_snap);
-        if (is_sub) {
-          cnf_retired_by(s, i, new_id, ~0u);
-        }
-        continue;
-      }
-      if (cnf_vgen_requeue(s, d, FOL_INF_RESOLVE, new_id, i, is_sub)) {
-        cnf_trace_new(s, d, FOL_INF_RESOLVE, new_id, i, FOL_NO_PARENT);
-        cnf_reclaim(mark, gc_snap, kbo_snap);
-        continue;
-      }
-      u32 n_before = s->n;
-      g_cnf_age_of = i;
-      i32 rid = cnf_store_new(s, d, FOL_INF_RESOLVE, new_id, i, 0u);
-      if (rid < 0) {
-        fol_clause_free(d);
-      } else if (is_sub && s->clauses[rid] == d) {
-        cnf_retired_by(s, i, new_id, (u32)rid);
-      }
-      cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
       // Storing the shortened clause can rehash the index.
       b = cnf_idx_bucket(index, key, 0u);
       new_c = s->clauses[new_id];
@@ -8966,6 +8985,24 @@ static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
         return;
       }
     }
+  }
+}
+
+static u8   cnf_vg_bs_on(const CnfState *s);
+static void cnf_vg_backward(CnfState *s, u32 id);
+
+// Clause id against the stored ones it subsumes and, with cuts, those it
+// can shorten.
+static void cnf_backward_clauses(CnfState *s, u32 id, u8 cuts) {
+  if (cuts && cnf_vg_bs_on(s) && s->clauses[id] != NULL && s->clauses[id]->n_lits != 0u) {
+    cnf_vg_backward(s, id);
+    return;
+  }
+  if (!s->bs_off) {
+    cnf_backward_subsume(s, id);
+  }
+  if (cuts && s->status == ATP_RUNNING) {
+    cnf_backward_subresolve(s, id);
   }
 }
 
@@ -9946,10 +9983,10 @@ static void cnf_consider_ready(CnfState *s, FolClause *c, FolInference rule,
     if (s->discount) {
       continue;
     }
-    if (!s->bs_off) cnf_backward_subsume(s, id);
-    if (s->status != ATP_RUNNING) return;
-    if (s->bsr) cnf_backward_subresolve(s, id);
-    if (s->status != ATP_RUNNING) return;
+    cnf_backward_clauses(s, id, 1u);
+    if (s->status != ATP_RUNNING) {
+      return;
+    }
     if (s->bsd) {
       cnf_backward_subdemod(s, id);
       if (s->status != ATP_RUNNING) {
@@ -14511,11 +14548,9 @@ fn AtpStatus cnf_step(CnfState *s) {
     if (!split_late) {
       cnf_idx_sub_insert(s, given_id);
     }
-    if (!s->bs_off) cnf_backward_subsume(s, given_id);
-    if (s->status != ATP_RUNNING) return s->status;
-    if (s->bsr) {
-      cnf_backward_subresolve(s, given_id);
-      if (s->status != ATP_RUNNING) return s->status;
+    cnf_backward_clauses(s, given_id, 1u);
+    if (s->status != ATP_RUNNING) {
+      return s->status;
     }
   }
   // Otter inputs bypass cnf_consider. Also check the selected side

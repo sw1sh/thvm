@@ -733,6 +733,26 @@ the clauses of `LCL664+1.015`, which chain twelve and more literals
 `~r1(X,Y)`. The matchers of `src/fol/_.c` first rule out the literals
 without a candidate.
 
+### Backward subsumption by instances of one literal
+
+A lane that follows Vampire finds the stored clauses that a new clause
+subsumes, or cuts a literal of, with Vampire's
+`BackwardSubsumptionIndex`: one substitution tree of every literal of
+the clauses that simplify (`src/fol/bwd_subs.c`, after
+`Inferences/BackwardSubsumptionAndResolution.cpp:54-210`). The query is
+the literal of a unit, or the heaviest literal of a longer clause. Its
+instances give the candidates, then the instances of its complement give
+those that only a cut can shorten. A unit needs no further check, a
+longer clause is matched against each candidate once. The
+simplifications found last apply first, as Vampire lists them.
+
+Other lanes scan the literals that share the first literal's predicate
+and leading symbol. On clauses with many like literals nearly every
+stored clause is then a candidate, and matching them was most of the
+time on `LCL564+1`, `LCL534+1` and `SET817+4`. The test
+`fol/backward-trees-match-pairwise-subsumption` compares the index with
+a check of every pair.
+
 ### Forward subsumption when AVATAR restores clauses
 
 With `avatar=1,vavatar=1,discount=0,vav_thaw_fs=1`, a parked clause

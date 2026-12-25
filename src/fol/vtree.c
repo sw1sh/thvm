@@ -1442,6 +1442,16 @@ static void fol_vt_generals_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void 
   x->rigid = VT_FUN;
 }
 
+// The entries that are instances of the query.
+static void fol_vt_instances_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ctx) {
+  x->rigid = VT_VAR;
+  fol_vt_query_lit(x, t, atom, 0u, hit, ctx);
+  if (fol_atom_is_eq(atom)) {
+    fol_vt_query_lit(x, t, atom, 1u, hit, ctx);
+  }
+  x->rigid = VT_FUN;
+}
+
 static void fol_vt_unify_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *ctx) {
   if (x->mutation_failed) {
     return;

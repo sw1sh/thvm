@@ -161,6 +161,8 @@ typedef struct CnfVgenS {
   u32         simp_last;         // stored last: it enters them when the next clause is stored
   struct FolCcS *fs;             // forward subsumption's clauses (fwd_subs.c)
   u32        *fs_seen; u32 cap_seen, fs_turn;  // the clauses this query has tried
+  struct CnfBsHitS *bs_hit; u32 n_bs, cap_bs;  // what the new clause simplifies (bwd_subs.c)
+  u8          bs_lost;
   CnfTermIds  lit_ids;
   const FolClause *fs_for;       // nothing subsumes it; fs_side cuts its literal fs_cut
   Term        fs_first;
@@ -623,14 +625,21 @@ static void cnf_vg_bd_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c
 }
 
 static void cnf_vg_simp_enter(CnfState *s, CnfVgen *vg);
+// The literal trees: binary resolution's selected literals, for
+// unit-resulting resolution the active units and every literal of the
+// other active clauses, and forward and backward subsumption's (fwd_subs.c,
+// bwd_subs.c).
+enum { CNF_VG_BR = 0u, CNF_VG_UNIT = 1u, CNF_VG_NONUNIT = 2u, CNF_VG_FS_UNIT = 3u, CNF_VG_FS_LONG = 4u,
+       CNF_VG_BS = 5u };
 static VtTree *cnf_vg_lit_tree(CnfVgen *vg, u32 kind, Term atom, u8 neg, u8 create);
 #include "clause_tree.c"
 #include "fwd_subs.c"
+#include "bwd_subs.c"
 
 // The indexes of the clauses that simplify: backward demodulation's and
-// forward subsumption's.
+// forward and backward subsumption's.
 static u8 cnf_vg_simp_on(const CnfState *s) {
-  return cnf_vg_bd_on(s) || cnf_vg_fs_on(s);
+  return cnf_vg_bd_on(s) || cnf_vg_fs_on(s) || cnf_vg_bs_on(s);
 }
 
 static void cnf_vg_simp(CnfState *s, CnfVgen *vg, u32 id, u8 add) {
@@ -639,6 +648,9 @@ static void cnf_vg_simp(CnfState *s, CnfVgen *vg, u32 id, u8 add) {
   }
   if (cnf_vg_fs_on(s)) {
     cnf_vg_fs_index(s, vg, id, add);
+  }
+  if (cnf_vg_bs_on(s)) {
+    cnf_vg_bs_index(s, vg, id, add);
   }
   vg->in_simp[id] = add;
 }
@@ -1445,10 +1457,6 @@ static u32 cnf_vg_sup_lhs(const CnfState *s, FolLit l, u32 side[2]) {
   return cnf_vg_sup_lhs_of(s, l, side, cnf_vg_sides(s, l.atom));
 }
 
-// The literal trees: binary resolution's selected literals, for
-// unit-resulting resolution the active units and every literal of the
-// other active clauses, and forward subsumption's (fwd_subs.c).
-enum { CNF_VG_BR = 0u, CNF_VG_UNIT = 1u, CNF_VG_NONUNIT = 2u, CNF_VG_FS_UNIT = 3u, CNF_VG_FS_LONG = 4u };
 
 static VtTree *cnf_vg_lit_tree(CnfVgen *vg, u32 kind, Term atom, u8 neg, u8 create) {
   u32 key = (term_ext(atom) * 8u + kind) * 2u + (neg ? 1u : 0u);
@@ -3536,11 +3544,10 @@ static void cnf_vg_entry_turn(CnfState *s, CnfVgen *vg, u32 i) {
     }
     return;
   }
-  if (s->status == ATP_RUNNING && s->clauses[i] != NULL && !s->bs_off) {
-    cnf_backward_subsume(s, i);
+  if (s->status == ATP_RUNNING && s->clauses[i] != NULL) {
+    cnf_backward_clauses(s, i, s->split_entry);
   }
   if (s->split_entry && s->status == ATP_RUNNING && s->clauses[i] != NULL) {
-    cnf_backward_subresolve(s, i);
     cnf_backward_subdemod(s, i);
   }
   if (s->otter_fd == 2u && s->status == ATP_RUNNING && s->clauses[i] != NULL &&

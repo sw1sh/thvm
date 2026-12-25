@@ -5,10 +5,15 @@
 // substitution trees of vtree.c do, and the matchers of src/fol/_.c check
 // each clause, which many like literals do not slow down.
 
-static u8 cnf_vg_fs_on(const CnfState *s) {
+// A lane that simplifies in Vampire's order, by Vampire's indexes.
+static u8 cnf_vg_follows(const CnfState *s) {
   const CnfVgen *vg = s->vgen;
-  return vg != NULL && s->vq_on && (s->vav_queue || (s->ev_exact && !s->avatar_on)) && vg->entered && !vg->fs_lost && !s->fs_off &&
-         !s->proxy_only && (s->discount || s->otter_fd == 2u);
+  return vg != NULL && s->vq_on && (s->vav_queue || (s->ev_exact && !s->avatar_on)) &&
+         vg->entered && !s->proxy_only && (s->discount || s->otter_fd == 2u);
+}
+
+static u8 cnf_vg_fs_on(const CnfState *s) {
+  return !s->fs_off && cnf_vg_follows(s) && !s->vgen->fs_lost;
 }
 
 static u32 cnf_fs_weight(Term t, u32 depth) {
@@ -136,22 +141,30 @@ static void cnf_fs_seek_long(void *ctx, const VtEnt *e) {
   }
 }
 
-// ForwardSubsumptionAndResolution::perform (Inferences/
-// ForwardSubsumptionAndResolution.cpp:64-210): a unit that subsumes, a longer
-// clause that does or the first that cuts a literal, a unit that cuts, and
-// a longer clause found by the literal it cuts.
-static u32 cnf_fs_seek(CnfState *s, const FolClause *c, u32 ca, u8 ns, u32 *cut) {
-  CnfVgen  *vg  = s->vgen;
-  CnfFsSeek k   = { .s = s, .c = c, .ca = ca, .ns = ns, .by = FOL_NO_PARENT, .cut = FOL_MAX_LITS };
-  u32       old = vg->cap_seen;
+// A new round of clauses seen once.
+static u8 cnf_fs_turn(CnfState *s, CnfVgen *vg) {
+  u32 old = vg->cap_seen;
   if (!vt_grow((void **)&vg->fs_seen, &vg->cap_seen, s->n + 1u, sizeof(u32))) {
-    vg->fs_lost = 1u;
-    return FOL_NO_PARENT;
+    vg->fs_lost = vg->bs_lost = 1u;
+    return 0u;
   }
   memset(vg->fs_seen + old, 0, (size_t)(vg->cap_seen - old) * sizeof(u32));
   if (++vg->fs_turn == 0u) {
     memset(vg->fs_seen, 0, (size_t)vg->cap_seen * sizeof(u32));
     vg->fs_turn = 1u;
+  }
+  return 1u;
+}
+
+// ForwardSubsumptionAndResolution::perform (Inferences/
+// ForwardSubsumptionAndResolution.cpp:64-210): a unit that subsumes, a longer
+// clause that does or the first that cuts a literal, a unit that cuts, and
+// a longer clause found by the literal it cuts.
+static u32 cnf_fs_seek(CnfState *s, const FolClause *c, u32 ca, u8 ns, u32 *cut) {
+  CnfVgen  *vg = s->vgen;
+  CnfFsSeek k  = { .s = s, .c = c, .ca = ca, .ns = ns, .by = FOL_NO_PARENT, .cut = FOL_MAX_LITS };
+  if (!cnf_fs_turn(s, vg)) {
+    return FOL_NO_PARENT;
   }
   for (u32 step = 0u; step < (s->fsr ? 4u : 2u) && k.by == FOL_NO_PARENT; step++) {
     k.cuts = step >= 2u;
@@ -230,5 +243,6 @@ static u32 cnf_fs_cutter(CnfState *s, const FolClause *c, u32 ca, u8 ns, u32 *cu
 static void cnf_vg_fs_free(CnfVgen *vg) {
   fol_cc_free(vg->fs);
   free(vg->fs_seen);
+  free(vg->bs_hit);
   cnf_term_ids_free(&vg->lit_ids);
 }

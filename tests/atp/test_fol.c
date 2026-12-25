@@ -1207,6 +1207,62 @@ static void test_subsumption_trees(void) {
   CHECK(found > 100u && cuts > 100u && none > 50u);
 }
 
+// The backward index finds every stored clause that a new one subsumes or
+// shortens, each once.
+static void test_backward_trees(void) {
+  TEST_BEGIN("fol/backward-trees-match-pairwise-subsumption");
+  enum { STORED = 24 };
+  u32 wrong = 0u, found = 0u, cuts = 0u;
+  for (u32 round = 0u; round < 400u; round++) {
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_avatar(s, 0u);
+    cnf_set_vgen(s, 1u);
+    s->bsr = 1u + round % 2u;
+    for (u32 i = 0u; i < STORED; i++) {
+      cnf_add_clause(s, rnd_clause(1u + rnd(4u), rnd(2u) * 3u));
+    }
+    for (u32 i = 0u; i < s->n; i++) {
+      cnf_vg_bs_index(s, s->vgen, i, 1u);
+    }
+    for (u32 i = 0u; i < s->n; i += 5u) {
+      cnf_vg_bs_index(s, s->vgen, i, 0u);
+    }
+    u32 old = s->n;
+    if (cnf_add_clause(s, rnd_clause(1u + rnd(2u), 3u)) != (i32)old) {
+      cnf_free(s);
+      continue;
+    }
+    const FolClause *c = s->clauses[old];
+    cnf_bs_collect(s, old);
+    for (u32 i = 0u; i < old; i++) {
+      const FolClause *t = s->clauses[i];
+      u8  in = i % 5u != 0u, sub = in && fol_subsumes(c, t), seen = 0u;
+      u8  sr = in && !sub && (s->bsr == 1u || c->n_lits == 1u) &&
+               fol_subresolve_pivot(c, t->lits, t->n_lits, fol_clause_nvars(c)) != FOL_MAX_LITS;
+      for (u32 k = 0u; k < s->vgen->n_bs; k++) {
+        CnfBsHit h = s->vgen->bs_hit[k];
+        if (h.id != i) {
+          continue;
+        }
+        wrong += seen || (h.cut == FOL_MAX_LITS ? !sub : !sr);
+        if (h.cut != FOL_MAX_LITS) {
+          t->lits[h.cut].sign ^= 1u;
+          wrong += !fol_subsumes(c, t);
+          t->lits[h.cut].sign ^= 1u;
+        }
+        seen = 1u;
+      }
+      wrong += seen != (sub || sr);
+      found += sub;
+      cuts  += sr;
+    }
+    cnf_free(s);
+  }
+  CHECK_EQ(wrong, 0u);
+  CHECK(found > 100u && cuts > 100u);
+}
+
 // The search over sets of more than 64 literals agrees with the one over
 // words, on clauses both can read and with the rest of a wide clause added.
 static void test_wide_subsumption(void) {
@@ -9605,6 +9661,7 @@ int main(void) {
   test_ctree();
   test_clause_tree();
   test_subsumption_trees();
+  test_backward_trees();
   test_wide_subsumption();
   test_component_order();
   test_component_variants();
