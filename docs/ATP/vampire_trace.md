@@ -97,6 +97,17 @@ file named below and has the knob of the strategy option it mirrors;
 | general splitting | `gsp` | `--fol-gsp` | `Shell/GeneralSplitting.cpp` |
 | Twee goal transformation | `tgt=ground`, `tgt=full` | `--fol-vtgt=1`, `--fol-vtgt=2` | `Shell/TweeGoalTransformation.cpp` |
 | equality proxy | `ep=R`, `ep=RS`, `ep=RST`, `ep=RSTC` | `--fol-ep=1` to `4` or `cfg:ep=1` to `4` for clausal refutation, `RSTC` on untyped input only | `Shell/EqualityProxyMono.cpp` |
+| blocked clause elimination | `bce=on` | `cfg:bce=1`, `THVM_FOL_BCE` | `Shell/BlockedClauseElimination.cpp` |
+
+Blocked clause elimination comes last. A clause goes when one of its
+literals, not an equation nor an interpreted atom, resolves with every other
+clause to a tautology only; with equations in the input the arguments of the
+two literals are compared modulo the equations the resolvent would hold
+instead of being unified. A saturation without the dropped clauses still
+answers Satisfiable, since a model of the rest extends to them. Where these
+steps do not run, the engine's own pass (`cnf_bce_inputs`) does the same on
+fewer clauses. One order differs: with an equality proxy Vampire replaces the
+equations before this step and thvm after it.
 
 For a fresh, uninterpreted equality-proxy lane, the checked input
 contains only predicates after replacement. As in Vampire's

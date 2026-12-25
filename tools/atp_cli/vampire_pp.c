@@ -4,8 +4,8 @@
 // The steps run in the order of Shell/Preprocess.cpp:73-460 on a
 // clausified problem: SInE selection, unused predicate definition removal
 // (pure predicates), function definition elimination, inequality
-// splitting, equality resolution with deletion, general splitting and the Twee goal
-// transformation.  Each is a port of the Vampire file named at its
+// splitting, equality resolution with deletion, general splitting, the Twee goal
+// transformation and blocked clause elimination.  Each is a port of the Vampire file named at its
 // function and keeps Vampire's unit list order and clause numbers: a
 // clause the step creates takes the next number, as Clause::fromStack
 // does, so the engine can take the clauses in Vampire's number order.
@@ -33,6 +33,7 @@ typedef struct {
   u8    erd;    // equality_resolution_with_deletion
   u8    gsp;    // general_splitting
   u8    tgt;    // twee_goal_transformation: 0 off, 1 ground, 2 full
+  u8    bce;    // blocked_clause_elimination, set from the lane's own option
 } VppCfg;
 
 typedef struct {
@@ -95,7 +96,7 @@ typedef struct {
   CnfTermIds lits;      // and every literal
   u32       fresh_next; // Signature::_nextFreshSymbolNumber
   VppHooks  hooks;
-  u32       n_ins, n_erd, n_fde, n_pure, n_tgt, n_sine_out, n_entry, n_gsp;
+  u32       n_ins, n_erd, n_fde, n_pure, n_tgt, n_sine_out, n_entry, n_gsp, n_bce;
   VppIntro *intro;
   u32       nintro, intro_cap;
   i32      *ref;        // the units' premise lists, appended to
@@ -2418,6 +2419,440 @@ static u8 vpp_entry(Vpp *v, u8 sos) {
   return 1u;
 }
 
+// --- blocked clause elimination (Shell/BlockedClauseElimination.cpp) -------
+//
+// A clause is blocked on one of its literals when resolving that literal with
+// every other clause gives tautologies only; it goes, and the clauses that
+// waited for it are looked at again, until none is blocked (Kiesl, Suda,
+// Seidl, Tompits and Biere, "Blocked Clauses in First-Order Logic", LPAR
+// 2017).  Vampire takes the literals with the fewest partners first.  The
+// clauses left do not depend on that order.  With positive equations the
+// arguments of the two literals are taken as equal instead of unified.
+
+#define VPP_BCE_END (~0u)
+
+typedef struct {
+  u32 unit, lit;
+  u32 from;    // the partners before this one are done with
+  u32 next;    // the next literal that waits for the same clause
+} VppBlock;
+
+typedef struct {
+  u8        eq;      // the clauses hold a positive equation
+  u32       nvar;    // above every variable of the clauses
+  Term     *bind;    // 2 * nvar bindings, the partner's variables above
+  FolLit   *lit;     // the literals seen in one test
+  u32       cap;
+  Term     *key, *val;   // equal arguments: key[i] reads as val[i]
+  u32       nkey;
+  i32      *root;    // the arguments of both literals, as a union-find
+  u32       args;
+  i64       var;     // the greatest variable given out
+  u32      *name;    // the partner's variables under new names, + 1
+} VppBce;
+
+static u8 vpp_lit_opposite(FolLit a, FolLit b) {
+  b.sign ^= 1u;
+  return vpp_lit_same(a, b);
+}
+
+static u32 vpp_max_var(Term t) {
+  if (term_tag(t) == TAG_FVR) {
+    return term_ext(t) + 1u;
+  }
+  u32 m = 0u, n = term_tag(t) == TAG_CTR ? term_ctr_n(t) : 0u;
+  for (u32 i = 0u; i < n; i++) {
+    u32 k = vpp_max_var(term_ctr_at(t, i));
+    m = k > m ? k : m;
+  }
+  return m;
+}
+
+static i32 vpp_bce_root(const VppBce *b, i32 i) {
+  while (b->root[i] >= 0) {
+    i = b->root[i];
+  }
+  return i;
+}
+
+static void vpp_bce_join(VppBce *b, i32 i, i32 j) {
+  i = vpp_bce_root(b, i);
+  j = vpp_bce_root(b, j);
+  if (i != j) {
+    b->root[i > j ? i : j] = i > j ? j : i;
+  }
+}
+
+static void vpp_bce_key(VppBce *b, Term key, Term val) {
+  for (u32 i = 0u; i < b->nkey; i++) {
+    if (vpp_eq(b->key[i], key)) {
+      return;
+    }
+  }
+  b->key[b->nkey] = key;
+  b->val[b->nkey++] = val;
+}
+
+// The arguments of atom `at` and the ground ones of `other` read as the
+// first argument they equal; the classes of `at` start at place `off`.
+static void vpp_bce_keys(VppBce *b, Term first, Term at, u32 off, Term other, u32 n) {
+  b->nkey = 0u;
+  for (u32 i = 0u; i < n; i++) {
+    vpp_bce_key(b, term_ctr_at(at, i),
+                term_ctr_at(first, (u32)vpp_bce_root(b, (i32)(off + i))));
+  }
+  for (u32 i = 0u; i < n; i++) {
+    if (vpp_ground(term_ctr_at(other, i))) {
+      vpp_bce_key(b, term_ctr_at(other, i),
+                  term_ctr_at(first, (u32)vpp_bce_root(b, (i32)(n - off + i))));
+    }
+  }
+}
+
+// t with the keys replaced from the top.  A key that stands for itself is
+// walked into, as Kernel/TermTransformer.cpp does.  0 when out of memory.
+static Term vpp_bce_read(VppBce *b, Term t, u8 partner) {
+  u8 kept = 0u;
+  for (u32 i = 0u; i < b->nkey; i++) {
+    if (vpp_eq(b->key[i], t)) {
+      if (!vpp_eq(b->val[i], t)) {
+        return b->val[i];
+      }
+      kept = 1u;
+      break;
+    }
+  }
+  if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    if (kept) {
+      return t;
+    }
+    if (!partner) {
+      b->var = (i64)id > b->var ? (i64)id : b->var;
+      return t;
+    }
+    if (b->name[id] == 0u) {
+      b->name[id] = (u32)++b->var + 1u;
+    }
+    return term_new_fvr(b->name[id] - 1u);
+  }
+  u32 n = term_tag(t) == TAG_CTR ? term_ctr_n(t) : 0u;
+  if (n == 0u) {
+    return t;
+  }
+  Term  near[16];
+  Term *kids = n <= 16u ? near : (Term *)malloc(sizeof(Term) * n);
+  if (kids == NULL) {
+    return 0;
+  }
+  u8 changed = 0u, ok = 1u;
+  for (u32 i = 0u; i < n && ok; i++) {
+    Term a = term_ctr_at(t, i);
+    kids[i] = vpp_bce_read(b, a, partner);
+    ok = kids[i] != 0;
+    changed |= (u8)(kids[i] != a);
+  }
+  Term r = !ok ? 0 : changed ? term_new_ctr(term_ext(t), kids, n) : t;
+  if (kids != near) {
+    free(kids);
+  }
+  return r;
+}
+
+// resolvesToTautologyEq: literals of c and d that could resolve in the same
+// step as c's literal i and d's literal j are left out.
+static u8 vpp_bce_taut_eq(VppBce *b, const FolClause *c, u32 i, const FolClause *d, u32 j) {
+  Term a = c->lits[i].atom, p = d->lits[j].atom;
+  u32  n = term_ctr_n(a), m = 0u;
+  u8   taut = 0u;
+  for (u32 k = 0u; k < 2u * n; k++) {
+    b->root[k] = -1;
+  }
+  b->var = -1;
+  for (u32 k = 0u; k < n; k++) {
+    i64 top = (i64)vpp_max_var(term_ctr_at(a, k)) - 1;
+    b->var = top > b->var ? top : b->var;
+    for (u32 l = 0u; l < k; l++) {
+      if (vpp_eq(term_ctr_at(a, l), term_ctr_at(a, k))) {
+        vpp_bce_join(b, (i32)k, (i32)l);
+        break;
+      }
+    }
+  }
+  for (u32 k = 0u; k < n; k++) {
+    for (u32 l = 0u; l < k; l++) {
+      if (vpp_eq(term_ctr_at(p, l), term_ctr_at(p, k))) {
+        vpp_bce_join(b, (i32)(n + k), (i32)(n + l));
+        break;
+      }
+    }
+    vpp_bce_join(b, (i32)k, (i32)(n + k));
+  }
+  memset(b->name, 0, sizeof(u32) * b->nvar);
+  for (u32 side = 0u; side < 2u && !taut; side++) {
+    const FolClause *e = side ? d : c;
+    FolLit           cut = side ? d->lits[j] : c->lits[i];
+    vpp_bce_keys(b, a, side ? p : a, side ? n : 0u, side ? a : p, n);
+    for (u32 k = 0u; k < e->n_lits && !taut; k++) {
+      FolLit l = e->lits[k];
+      if (term_ext(l.atom) == term_ext(cut.atom) && l.sign == cut.sign) {
+        continue;
+      }
+      // Only the arguments are read: an atom is never a key.
+      l.atom = vpp_bce_read(b, l.atom, (u8)side);
+      if (l.atom == 0) {
+        return 0u;
+      }
+      taut = !l.sign && fol_atom_is_eq(l.atom) &&
+             vpp_eq(term_ctr_at(l.atom, 0u), term_ctr_at(l.atom, 1u));
+      for (u32 q = 0u; q < m && !taut; q++) {
+        taut = vpp_lit_opposite(b->lit[q], l);
+      }
+      b->lit[m++] = l;
+    }
+  }
+  return taut;
+}
+
+// Whether two literals of the pair, the resolved one of d aside, are of one
+// predicate and opposite signs: without it no instance is a tautology.
+static u8 vpp_bce_clash(const FolClause *c, const FolClause *d, u32 j) {
+  for (u32 k = 0u; k < d->n_lits; k++) {
+    u32 lab = term_ext(d->lits[k].atom);
+    for (u32 l = 0u; l < k; l++) {
+      if (term_ext(d->lits[l].atom) == lab && d->lits[l].sign != d->lits[k].sign) {
+        return 1u;
+      }
+    }
+    for (u32 l = 0u; l < c->n_lits && k != j; l++) {
+      if (term_ext(c->lits[l].atom) == lab && c->lits[l].sign != d->lits[k].sign) {
+        return 1u;
+      }
+    }
+  }
+  for (u32 k = 0u; k < c->n_lits; k++) {
+    for (u32 l = 0u; l < k; l++) {
+      if (term_ext(c->lits[l].atom) == term_ext(c->lits[k].atom) &&
+          c->lits[l].sign != c->lits[k].sign) {
+        return 1u;
+      }
+    }
+  }
+  return 0u;
+}
+
+// resolvesToTautologyUn: the unified pair.  An opposite pair across the two
+// clauses counts unless d's literal could resolve in the same step.
+static u8 vpp_bce_taut_unify(VppBce *b, const FolClause *c, u32 i, const FolClause *d, u32 j) {
+  u32 cap = 2u * b->nvar, m = c->n_lits;
+  memset(b->bind, 0, sizeof(Term) * cap);
+  if (!thvm_unify_n(c->lits[i].atom, fol_rename_term(d->lits[j].atom, b->nvar), b->bind, cap)) {
+    return 1u;
+  }
+  if (!vpp_bce_clash(c, d, j)) {
+    return 0u;
+  }
+  for (u32 k = 0u; k < m; k++) {
+    FolLit l = {thvm_unify_apply_n(c->lits[k].atom, b->bind, cap), c->lits[k].sign};
+    for (u32 q = 0u; q < k; q++) {
+      if (vpp_lit_opposite(b->lit[q], l)) {
+        return 1u;
+      }
+    }
+    b->lit[k] = l;
+  }
+  Term cut = b->lit[i].atom;
+  for (u32 k = 0u; k < d->n_lits; k++) {
+    Term   a = fol_rename_term(d->lits[k].atom, b->nvar);
+    FolLit l = {thvm_unify_apply_n(a, b->bind, cap), d->lits[k].sign};
+    for (u32 q = m; q < m + k; q++) {
+      if (vpp_lit_opposite(b->lit[q], l)) {
+        return 1u;
+      }
+    }
+    b->lit[m + k] = l;
+    if (vpp_lit_same(d->lits[k], d->lits[j])) {
+      continue;
+    }
+    for (u32 q = 0u; q < m; q++) {
+      if (!vpp_lit_opposite(b->lit[q], l)) {
+        continue;
+      }
+      if (term_ext(l.atom) != term_ext(cut)) {
+        return 1u;
+      }
+      Term *bind = (Term *)calloc(cap, sizeof(Term));
+      if (bind == NULL) {
+        return 0u;
+      }
+      u8 meets = thvm_unify_n(cut, l.atom, bind, cap);
+      free(bind);
+      if (!meets) {
+        return 1u;
+      }
+      break;
+    }
+  }
+  return 0u;
+}
+
+static u8 vpp_bce_taut(VppBce *b, const FolClause *c, u32 i, const FolClause *d, u32 j) {
+  u64 mark = HEAP_NEXT;
+  u8  taut = b->eq ? vpp_bce_taut_eq(b, c, i, d, j) : vpp_bce_taut_unify(b, c, i, d, j);
+  HEAP_NEXT = mark;
+  return taut;
+}
+
+static u8 vpp_bce_indexed(const Vpp *v, Term atom) {
+  if (term_tag(atom) != TAG_CTR || term_ext(atom) >= v->nlab || vpp_protected(v, term_ext(atom))) {
+    return 0u;
+  }
+  for (u32 k = 0u; k < v->nintro; k++) {
+    if (v->intro[k].kind == VPP_INTRO_INS && v->intro[k].sym == term_ext(atom)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static const u32 *g_vpp_bce_partners = NULL;
+
+static int vpp_bce_cmp(const void *x, const void *y) {
+  u32 a = *(const u32 *)x, b = *(const u32 *)y;
+  u32 p = g_vpp_bce_partners[a], q = g_vpp_bce_partners[b];
+  return p != q ? (p < q ? 1 : -1) : a < b ? 1 : a > b ? -1 : 0;
+}
+
+static u8 vpp_bce(Vpp *v) {
+  VppBce b = {0};
+  u32    total = 0u, widest = 0u;
+  for (u32 i = 0u; i < v->n; i++) {
+    const FolClause *c = v->u[i].c;
+    total += c->n_lits;
+    widest = c->n_lits > widest ? c->n_lits : widest;
+    for (u32 j = 0u; j < c->n_lits; j++) {
+      Term a = c->lits[j].atom;
+      if (term_tag(a) != TAG_CTR) {
+        return 1u;   // an atom the pass cannot read
+      }
+      u32 k = vpp_max_var(a), n = term_ctr_n(a);
+      b.nvar = k > b.nvar ? k : b.nvar;
+      b.args = n > b.args ? n : b.args;
+      b.eq |= (u8)(!c->lits[j].sign && fol_atom_is_eq(a));
+    }
+  }
+  if (total == 0u) {
+    return 1u;
+  }
+  b.nvar++;
+  // The literals of each predicate and sign, in the order of the clauses.
+  u32       nk = 2u * v->nlab, nc = 0u, todo = 0u, ticks = 0u;
+  u32      *start = (u32 *)calloc((size_t)nk + 2u, sizeof(u32));
+  u32      *of = (u32 *)malloc(sizeof(u32) * total);
+  u32      *work = (u32 *)malloc(sizeof(u32) * total);
+  u32      *partners = (u32 *)malloc(sizeof(u32) * total);
+  u32      *wait = (u32 *)malloc(sizeof(u32) * (v->n + 1u));
+  u8       *gone = (u8 *)calloc(v->n + 1u, 1u);
+  VppBlock *cand = (VppBlock *)malloc(sizeof(VppBlock) * total);
+  b.bind = (Term *)malloc(sizeof(Term) * 2u * b.nvar);
+  b.name = (u32 *)malloc(sizeof(u32) * b.nvar);
+  b.lit = (FolLit *)malloc(sizeof(FolLit) * 2u * (widest + 1u));
+  b.key = (Term *)malloc(sizeof(Term) * 2u * (b.args + 1u));
+  b.val = (Term *)malloc(sizeof(Term) * 2u * (b.args + 1u));
+  b.root = (i32 *)malloc(sizeof(i32) * 2u * (b.args + 1u));
+  u8 ok = start != NULL && of != NULL && work != NULL && partners != NULL && wait != NULL &&
+          gone != NULL && cand != NULL && b.bind != NULL && b.name != NULL && b.lit != NULL &&
+          b.key != NULL && b.val != NULL && b.root != NULL;
+  for (u32 i = 0u; ok && i < v->n; i++) {
+    const FolClause *c = v->u[i].c;
+    wait[i] = VPP_BCE_END;
+    for (u32 j = 0u; j < c->n_lits; j++) {
+      if (vpp_bce_indexed(v, c->lits[j].atom)) {
+        start[2u * term_ext(c->lits[j].atom) + c->lits[j].sign + 2u]++;
+        cand[nc++] = (VppBlock){i, j, 0u, VPP_BCE_END};
+      }
+    }
+  }
+  for (u32 k = 0u; ok && k < nk; k++) {
+    start[k + 2u] += start[k + 1u];
+  }
+  for (u32 k = 0u; ok && k < nc; k++) {
+    FolLit l = v->u[cand[k].unit].c->lits[cand[k].lit];
+    of[start[2u * term_ext(l.atom) + l.sign + 1u]++] = k;
+  }
+  for (u32 k = 0u; ok && k < nc; k++) {
+    FolLit l = v->u[cand[k].unit].c->lits[cand[k].lit];
+    u32    key = 2u * term_ext(l.atom) + (l.sign ^ 1u);
+    partners[k] = start[key + 1u] - start[key];
+    work[todo++] = k;
+  }
+  if (ok) {
+    g_vpp_bce_partners = partners;
+    qsort(work, todo, sizeof(u32), vpp_bce_cmp);
+  }
+  while (ok && todo > 0u) {
+    VppBlock *w = &cand[work[--todo]];
+    if (gone[w->unit]) {
+      continue;
+    }
+    const FolClause *c = v->u[w->unit].c;
+    FolLit           l = c->lits[w->lit];
+    u32              key = 2u * term_ext(l.atom) + (l.sign ^ 1u);
+    u32              n = start[key + 1u] - start[key];
+    u8               waits = 0u;
+    for (u32 e = w->from; e < n && !waits; e++) {
+      const VppBlock *p = &cand[of[start[key] + e]];
+      if (p->unit == w->unit || gone[p->unit]) {
+        continue;
+      }
+      if ((++ticks & 255u) == 0u && cnf_wall_fired()) {
+        todo = 0u;
+        waits = 1u;
+        break;
+      }
+      if (!vpp_bce_taut(&b, c, w->lit, v->u[p->unit].c, p->lit)) {
+        w->from = e + 1u;
+        w->next = wait[p->unit];
+        wait[p->unit] = (u32)(w - cand);
+        waits = 1u;
+      }
+    }
+    if (waits) {
+      continue;
+    }
+    gone[w->unit] = 1u;
+    v->n_bce++;
+    for (u32 k = wait[w->unit]; k != VPP_BCE_END; k = cand[k].next) {
+      work[todo++] = k;
+    }
+  }
+  if (ok && v->n_bce > 0u) {
+    u32 k = 0u;
+    for (u32 i = 0u; i < v->n; i++) {
+      if (gone[i]) {
+        fol_clause_free(v->u[i].c);
+      } else {
+        v->u[k++] = v->u[i];
+      }
+    }
+    v->n = k;
+  }
+  free(start);
+  free(of);
+  free(work);
+  free(partners);
+  free(wait);
+  free(gone);
+  free(cand);
+  free(b.bind);
+  free(b.name);
+  free(b.lit);
+  free(b.key);
+  free(b.val);
+  free(b.root);
+  return 1u;
+}
+
 // --- the pipeline -----------------------------------------------------------
 
 static void vpp_free(Vpp *v) {
@@ -2618,6 +3053,9 @@ static u8 vpp_run(Vpp *v, const VppCfg *cfg) {
   }
   if (ok && cfg->tgt != 0u) {
     ok = vpp_tgt(v, cfg->tgt == 1u);
+  }
+  if (ok && cfg->bce) {
+    ok = vpp_bce(v);
   }
   return ok;
 }

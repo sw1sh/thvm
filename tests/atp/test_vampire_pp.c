@@ -131,6 +131,51 @@ static void build(Vpp *vp, FolClause **cls, const u8 *role, const u8 *cand, int 
   }
 }
 
+// Whether clauses over p, q (unary), r (binary) and the constants a and b
+// have a model of one or two elements.
+static u32 model_value(Term t, const u32 *var, u32 consts) {
+  return vpp_is_var(t) ? var[term_ext(t)] : consts >> (term_ext(t) - L_A) & 1u;
+}
+
+static u8 model_lit(FolLit l, const u32 *var, u32 consts, u32 table) {
+  u32 lab = term_ext(l.atom), x = model_value(term_ctr_at(l.atom, 0u), var, consts);
+  u32 y = term_ctr_n(l.atom) > 1u ? model_value(term_ctr_at(l.atom, 1u), var, consts) : 0u;
+  u32 holds = lab == L_EQ ? x == y
+            : lab == P_R  ? table >> (4u + 2u * x + y) & 1u : table >> (2u * (lab - P_P) + x) & 1u;
+  return (u8)(holds != l.sign);
+}
+
+static u8 model_clause(const FolClause *c, u32 size, u32 consts, u32 table) {
+  for (u32 at = 0u; at < size * size * size; at++) {
+    u32 var[3] = {at % size, at / size % size, at / size / size % size};
+    u8  holds = 0u;
+    for (u32 j = 0u; j < c->n_lits && !holds; j++) {
+      holds = model_lit(c->lits[j], var, consts, table);
+    }
+    if (!holds) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 has_model(const Vpp *vp) {
+  for (u32 size = 1u; size <= 2u; size++) {
+    for (u32 consts = 0u; consts < (size == 1u ? 1u : 4u); consts++) {
+      for (u32 table = 0u; table < 256u; table++) {
+        u32 i = 0u;
+        while (i < vp->n && model_clause(vp->u[i].c, size, consts, table)) {
+          i++;
+        }
+        if (i == vp->n) {
+          return 1u;
+        }
+      }
+    }
+  }
+  return 0u;
+}
+
 int main(void) {
   thvm_init();
 
@@ -1002,6 +1047,104 @@ int main(void) {
       }
       vpp_free(&vp);
     }
+  }
+
+  TEST_BEGIN("vpp/blocked-clauses");
+  {
+    static const VppCfg BCE = {.bce = 1u};
+    u8  role[4] = {0u, 0u, 0u, 0u};
+    Vpp vp;
+    // p(X) | q(X) against ~p(X) | ~q(X): both go, r(a) after its own check.
+    FolClause *both[] = {cl2(pos(f1(P_P, v(0))), pos(f1(P_Q, v(0)))),
+                         cl2(neg(f1(P_P, v(0))), neg(f1(P_Q, v(0)))),
+                         cl1(pos(f1(P_R, k(L_A))))};
+    build(&vp, both, role, NULL, 3);
+    CHECK(vpp_run(&vp, &BCE));
+    CHECK_EQ(vp.n, 0u);
+    CHECK_EQ(vp.n_bce, 3u);
+    vpp_free(&vp);
+    // A refutable pair stays, whatever else goes, and keeps its numbers.
+    FolClause *core[] = {cl2(pos(f1(P_R, v(0))), pos(f1(P_Q, v(0)))), cl1(pos(f1(P_P, k(L_A)))),
+                         cl1(neg(f1(P_P, v(0))))};
+    build(&vp, core, role, NULL, 3);
+    CHECK(vpp_run(&vp, &BCE));
+    CHECK_EQ(vp.n, 2u);
+    CHECK_EQ(vp.u[0].num, 2u);
+    CHECK_EQ(vp.u[1].num, 3u);
+    vpp_free(&vp);
+    // Each clause waits for the next to go: w is pure, then r, then p.
+    FolClause *t3 = fol_clause_new(3);
+    t3->lits[0] = pos(f1(P_P, k(L_A)));
+    t3->lits[1] = pos(f1(P_Q, v(0)));
+    t3->lits[2] = neg(f1(P_Q, v(0)));
+    FolClause *chain[] = {t3, cl2(neg(f1(P_P, v(0))), pos(f1(P_R, v(0)))),
+                          cl2(neg(f1(P_R, v(0))), pos(f1(P_W, v(0))))};
+    build(&vp, chain, role, NULL, 3);
+    CHECK(vpp_run(&vp, &BCE));
+    CHECK_EQ(vp.n, 0u);
+    vpp_free(&vp);
+    // Without an equation p(a) and ~p(b) do not meet; with a = b they do.
+    FolClause *apart[] = {cl1(pos(f1(P_P, k(L_A)))), cl1(neg(f1(P_P, k(L_B))))};
+    build(&vp, apart, role, NULL, 2);
+    CHECK(vpp_run(&vp, &BCE));
+    CHECK_EQ(vp.n, 0u);
+    vpp_free(&vp);
+    FolClause *equal[] = {cl1(pos(f1(P_P, k(L_A)))), cl1(neg(f1(P_P, k(L_B)))),
+                          cl1(pos(f2(L_EQ, k(L_A), k(L_B))))};
+    build(&vp, equal, role, NULL, 3);
+    CHECK(vpp_run(&vp, &BCE));
+    CHECK_EQ(vp.n, 3u);
+    vpp_free(&vp);
+    // Under equality the arguments may be any terms.
+    FolClause *deep[] = {cl2(pos(f1(P_P, f1(L_F, v(0)))), pos(f1(P_Q, f1(L_F, v(0))))),
+                         cl2(neg(f1(P_P, v(3))), neg(f1(P_Q, v(3)))),
+                         cl1(pos(f2(L_EQ, k(L_A), k(L_B))))};
+    build(&vp, deep, role, NULL, 3);
+    CHECK(vpp_run(&vp, &BCE));
+    CHECK_EQ(vp.n, 1u);
+    CHECK_EQ(vp.u[0].num, 3u);
+    vpp_free(&vp);
+  }
+
+  TEST_BEGIN("vpp/blocked-clauses-keep-satisfiability");
+  {
+    // Random clauses over p, q, r, two constants and three variables, with
+    // and without equations.  Without functions a set has a model exactly
+    // when it has one with at most as many elements as constants.
+    u32 seed = 2017u, removed = 0u, open = 0u, closed = 0u;
+    for (u32 round = 0u; round < 6000u; round++) {
+      u32        n = 3u + cnf_shuffle_pick(&seed, 6u);
+      u8         eqs = round & 1u, role[8] = {0u};
+      FolClause *cls[8];
+      for (u32 i = 0u; i < n; i++) {
+        u32 m = 1u + cnf_shuffle_pick(&seed, 3u);
+        cls[i] = fol_clause_new(m);
+        for (u32 j = 0u; j < m; j++) {
+          Term t[2];
+          for (u32 q = 0u; q < 2u; q++) {
+            u32 pick = cnf_shuffle_pick(&seed, 5u);
+            t[q] = pick < 2u ? k(L_A + pick) : v(pick - 2u);
+          }
+          u32 lab = cnf_shuffle_pick(&seed, eqs ? 4u : 3u);
+          cls[i]->lits[j].atom = lab == 3u ? f2(L_EQ, t[0], t[1])
+                               : lab == 2u ? f2(P_R, t[0], t[1]) : f1(P_P + lab, t[0]);
+          cls[i]->lits[j].sign = (u8)cnf_shuffle_pick(&seed, 2u);
+        }
+      }
+      Vpp vp;
+      build(&vp, cls, role, NULL, (int)n);
+      u8 before = has_model(&vp);
+      CHECK(vpp_run(&vp, &(VppCfg){.bce = 1u}));
+      u8 after = has_model(&vp);
+      CHECK_EQ(before, after);
+      removed += vp.n_bce;
+      open += before && vp.n > 0u;
+      closed += !before;
+      vpp_free(&vp);
+    }
+    CHECK(removed > 3000u);
+    CHECK(open > 300u);
+    CHECK(closed > 300u);
   }
 
   TEST_BEGIN("vpp/eq-sides-follow-term-order");

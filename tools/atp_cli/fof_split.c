@@ -5414,7 +5414,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   if (s->status == ATP_RUNNING && s->cond_on && HEAP_NEXT < heap_lim) {
     cnf_condense_inputs(s);
   }
-  if (s->status == ATP_RUNNING && s->bce_on && HEAP_NEXT < heap_lim) {
+  // Vampire's preprocessing has a pass of its own for it (vpp_bce).
+  if (s->status == ATP_RUNNING && s->bce_on && vm == NULL && HEAP_NEXT < heap_lim) {
     cnf_bce_inputs(s);
   }
   // Under Vampire's preprocessing the definitions were unfolded there,
@@ -5750,6 +5751,7 @@ static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
   if (vc.fde == 0u && (cfg->unfold_defs || cfg->fde)) {
     vc.fde = 1u;
   }
+  vc.bce = g_embedded_active ? cfg->bce : fof_env_long("THVM_FOL_BCE", cfg->bce) != 0;
   u64      heap_mark = HEAP_NEXT;
   VppHooks hooks = { fof_vpp_fresh, fof_vpp_protect, fof_vpp_eq_lab, NULL };
   Vpp      v;
@@ -5807,8 +5809,9 @@ static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
     }
     if (!g_embedded_active) {
       fprintf(stderr, "FindProof: Vampire preprocessing: %d -> %u clause(s) (sine -%u, "
-              "pure -%u, fde %u, ins %u, erd %u, gsp %u, tgt %u, entry %u)\n", ncl, v.n, v.n_sine_out,
-              v.n_pure, v.n_fde, v.n_ins, v.n_erd, v.n_gsp, v.n_tgt, v.n_entry);
+              "pure -%u, fde %u, ins %u, erd %u, gsp %u, tgt %u, blocked -%u, entry %u)\n", ncl, v.n,
+              v.n_sine_out, v.n_pure, v.n_fde, v.n_ins, v.n_erd, v.n_gsp, v.n_tgt, v.n_bce,
+              v.n_entry);
     } else if (cfg->vpp.gsp && getenv("THVM_TPTP_TRACE") != NULL) {
       fprintf(stderr, "tptp general splitting: %u split(s)\n", v.n_gsp);
     }
