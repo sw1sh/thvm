@@ -10,6 +10,8 @@
   vstrat.py table WINNERS.tsv       options we lack, ranked by the problems whose winning
                                     strategy sets them (tools/casc/vampire_unsupported.tsv)
   vstrat.py options DUMP            vampire_options.tsv from `vampire --show_options on`
+  vstrat.py slots SCHEDULE          a schedule of Vampire's, a line STRATEGY,MEGAINSTRUCTIONS each,
+                                    as the slots of tools/atp_cli/tptp_schedule.c
 
 A strategy string is SA SIGN SEL _ AWR _ OPTIONS _ TIME, as Vampire's casc mode prints it before
 each attempt (`% lrs+10_1:1_sos=on:ss=axioms_149 on PROBLEM for (149ds/104Mi)`): the saturation
@@ -955,6 +957,9 @@ def to_cfg(st, opts):
         rows = [(k, v, "unsup", "urr=full requires av=on") if (k, v) == ("urr", "full")
                 else (k, v, status, note) for k, v, status, note in rows]
         c["urr"] = 0
+    if not c.get("thi"):
+        # Shell/Options.cpp:2425: thitd is only useful with thi.
+        c.pop("thitd", None)
     if c.get("s2pl") and c["lcm"]:
         # Shell/Options.cpp:1116-1117 disallows both nonstandard literal orders.
         rows = [(k, v, "unsup", "s2pl requires lcm=standard") if k == "s2pl" and v in ("on", "no")
@@ -1064,6 +1069,39 @@ def follow(c):
         c["vpp.ss"], c["vpp.st"], c["vpp.sd"], c["vpp.sgt"] = 2 if included else 1, tolerance, depth, generality
         c["fsine"] = None
     return c
+
+
+# Million instructions of Vampire's per second of a slot.
+SLOT_MI = 5500.0
+# The lanes a slot starts from, by saturation algorithm.
+SLOT_BASES = {"v-dis": "dis+10_1", "v-lrs": "lrs+10_1", "v-ott": "ott+10_1"}
+
+
+def slot(strategy, mi):
+    """Vampire's strategy as the lane of a slot of tools/atp_cli/tptp_schedule.c: one of SLOT_BASES
+    with the fields that differ from it, or None for a run of the model finder."""
+    def fields(text):
+        text += "%si=%d" % (":" if "=" in text else "_", mi)
+        lane = spec(follow(to_cfg(parse(text), load_options())[0]))
+        return dict(f.split("=", 1) for f in lane[4:].split(",")) if lane.startswith("cfg:") else None
+
+    new = fields(strategy)
+    if new is None:
+        return None
+    base = "v-" + strategy[:3]
+    old = fields(SLOT_BASES[base])
+    edits = ["%s=%s" % (key, val) for key, val in new.items() if old.get(key) != val]
+    return ",".join([base] + edits + [key + "=0" for key in old if key not in new])
+
+
+def cmd_slots(path):
+    """A schedule of Vampire's, a line STRATEGY,MEGAINSTRUCTIONS each, as slots of a 15 s wall."""
+    with open(path) as f:
+        for line in f:
+            strategy, mi = line.strip().rsplit(",", 1)
+            lane = slot(strategy, int(mi))
+            if lane is not None:
+                print('  {"%s", %.3ff},' % (lane, max(int(mi) / SLOT_MI, 0.005)))
 
 
 def env(c):
@@ -1417,6 +1455,8 @@ if __name__ == "__main__":
         cmd_table(sys.argv[2])
     elif cmd == "options":
         cmd_options(sys.argv[2])
+    elif cmd == "slots":
+        cmd_slots(sys.argv[2])
     else:
         print(__doc__)
         sys.exit(1)
