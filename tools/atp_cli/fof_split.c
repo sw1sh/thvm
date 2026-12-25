@@ -9520,7 +9520,7 @@ static void tp_fof_load_raw(TpProblem *tp, const char *text, FolClause ***clause
   if (arith_attach != NULL) {
     arith_attach();
   }
-  if (fol_sorted()) {
+  if (fol_sorted() || g_cli_tfa) {
     tff_native_sorts(cls, ncl);
   }
   // Fresh names: the pc_intern table now holds every problem symbol.

@@ -3148,15 +3148,24 @@ typedef struct {
   int           n;
 } TeSortWalk;
 
+// 1 + the arithmetic sort s, 0 for another (fol_set_number_sorts).
+static u32 te_number_sort(const char *s) {
+  return te_theory_sort(s) ? (u32)ta_sort_ix(s) + 1u : 0u;
+}
+
 // The sort of t is that of the position it stands in, which names it for a
-// symbol without a declaration (a Skolem function).
-static void te_sort_walk(const TeSortWalk *w, Term t, u32 sort, u32 depth) {
+// symbol without a declaration (a Skolem function): the label sort, and
+// number, that of a number.
+static void te_sort_walk(const TeSortWalk *w, Term t, u32 sort, u32 number, u32 depth) {
   if (term_tag(t) != TAG_CTR || depth > CNF_TERM_MAX_DEPTH) {
     return;
   }
   u32 lab = term_ext(t);
-  if (sort != FOL_SORT_UNKNOWN && fol_head_sort(lab) == FOL_SORT_UNKNOWN) {
+  if (fol_sorted() && sort != FOL_SORT_UNKNOWN && fol_head_sort(lab) == FOL_SORT_UNKNOWN) {
     fol_set_head_sort(lab, sort);
+  }
+  if (number != 0u && number <= FOL_AR_NSORTS && fol_ar_sym_of(t) == NULL && fol_number_sorts(lab) == 0u) {
+    fol_set_number_sorts(lab, (u64)number << FOL_NUM_VALUE);
   }
   int ix = pc_ix_of(lab);
   const TeSym *f = (ix >= 0 && ix < w->n) ? w->syms[ix] : NULL;
@@ -3165,7 +3174,9 @@ static void te_sort_walk(const TeSortWalk *w, Term t, u32 sort, u32 depth) {
     u32 kid = fol_label_is_eq(lab) ? lab
               : theory ? FOL_LAB_EQ
               : (f != NULL && (int)i < f->nargs) ? te_sort_eq(f->args[i]) : FOL_SORT_UNKNOWN;
-    te_sort_walk(w, term_ctr_at(t, i), kid, depth + 1u);
+    u32 num = f != NULL && (int)i < f->nargs ? te_number_sort(f->args[i])
+              : pn_arg_at(t, i, &(PnVars){{0}}) + 1u;
+    te_sort_walk(w, term_ctr_at(t, i), kid, num, depth + 1u);
   }
 }
 
@@ -3184,7 +3195,9 @@ static void tff_native_sorts(FolClause **cls, int ncl) {
       int ix = (lab == PC_NOT_FOUND) ? -1 : pc_ix_of(lab);
       if (ix >= 0) {
         w.theory[ix] = 1u;
-        fol_set_head_sort(lab, FOL_LAB_EQ);
+        if (fol_sorted()) {
+          fol_set_head_sort(lab, FOL_LAB_EQ);
+        }
       }
     }
   }
@@ -3192,19 +3205,19 @@ static void tff_native_sorts(FolClause **cls, int ncl) {
     const TeSym *f = w.theory[i] ? NULL : tff_arith_decl(pc_lab_of(i));
     if (f != NULL) {
       w.syms[i] = f;
-      u64 args = 0u;
-      for (int j = 0; j < f->nargs && j < 63; j++) {
-        args |= (u64)(te_sort_eq(f->args[j]) == FOL_LAB_EQ) << j;
+      u64 sorts = FOL_NUM_DECLARED | (u64)te_number_sort(f->res) << FOL_NUM_VALUE;
+      for (int j = 0; j < f->nargs && j < (int)FOL_NUM_ARGS; j++) {
+        sorts |= (u64)te_number_sort(f->args[j]) << (2 * j);
       }
-      fol_set_number_args(pc_lab_of(i), args);
-      if (strcmp(f->res, "$o") != 0) {
+      fol_set_number_sorts(pc_lab_of(i), sorts);
+      if (fol_sorted() && strcmp(f->res, "$o") != 0) {
         fol_set_head_sort(pc_lab_of(i), te_sort_eq(f->res));
       }
     }
   }
   for (int c = 0; c < ncl; c++) {
     for (u32 j = 0; j < cls[c]->n_lits; j++) {
-      te_sort_walk(&w, cls[c]->lits[j].atom, FOL_SORT_UNKNOWN, 0u);
+      te_sort_walk(&w, cls[c]->lits[j].atom, FOL_SORT_UNKNOWN, 0u, 0u);
     }
   }
   free(w.syms);

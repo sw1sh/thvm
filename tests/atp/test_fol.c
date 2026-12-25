@@ -13898,6 +13898,10 @@ int main(void) {
     // A lane that follows Vampire writes a sum by the age of its monomials
     // and c * m with the symbol "c times".
     ar_setup();
+    enum { INT = FOL_AR_INT + 1 };
+    fol_set_number_sorts(P_P, FOL_NUM_DECLARED | INT);
+    fol_set_number_sorts(P_R, FOL_NUM_DECLARED | INT | INT << 2);
+    fol_set_number_sorts(L_f, FOL_NUM_DECLARED | INT | (u64)INT << FOL_NUM_VALUE);
     u32 prec[256];
     Term a = k(L_a), b = k(L_b), c = k(L_c), fa = pred1(L_f, a);
     // NEW starts a lane; out 0: the term stands as it is.
@@ -13979,18 +13983,20 @@ int main(void) {
     CHECK(d != NULL && term_eq_struct(d->lits[0].atom, pred2(P_R, a, ar_sum(b, a))));
     fol_clause_free(d);
     fol_clause_free(cl);
-    // A variable is a monomial only where a number stands.
-    for (u64 number = 0u; number < 2u; number++) {
+    // A variable is a monomial only where a number stands, and one of $real
+    // has no part in the order of $int.
+    for (u32 k = 0u; k < 3u; k++) {
+      u32 sort = (u32[]){0u, FOL_AR_INT + 1u, FOL_AR_REAL + 1u}[k];
       fol_set_tyeq_range(20u, 22u);
-      fol_set_number_args(P_P, number);
-      fol_set_number_args(P_Q, 1u);
+      fol_set_number_sorts(P_P, FOL_NUM_DECLARED | sort);
+      fol_set_number_sorts(P_Q, FOL_NUM_DECLARED | (FOL_AR_INT + 1u));
       fol_arith_order(prec, 256u, 1u);
       cl = ar_clause(2u, (Term[]){pred1(P_P, v(0u)), pred1(P_Q, ar_sum(v(1u), v(2u)))}, (u8[]){0u, 0u});
       CHECK(fol_arith_polyeval(cl) == NULL);
       fol_clause_free(cl);
       cl = ar_clause(1u, (Term[]){pred1(P_Q, ar_sum(v(1u), v(0u)))}, (u8[]){0u});
       d = fol_arith_polyeval(cl);
-      CHECK(number ? d != NULL && term_eq_struct(d->lits[0].atom, pred1(P_Q, ar_sum(v(0u), v(1u)))) : d == NULL);
+      CHECK(k == 1u ? d != NULL && term_eq_struct(d->lits[0].atom, pred1(P_Q, ar_sum(v(0u), v(1u)))) : d == NULL);
       fol_clause_free(d);
       fol_clause_free(cl);
     }

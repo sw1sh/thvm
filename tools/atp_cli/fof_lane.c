@@ -901,7 +901,7 @@ static int fof_lane_open(FofLane *L, const FofPpCfg *cfg, const u8 *guessed) {
         L->cnf[c].rec = L->cls_rec[c];
       }
     }
-    if (ok && fol_sorted()) {
+    if (ok && (fol_sorted() || g_cli_tfa)) {
       tff_native_sorts(L->cls, L->ncl);
     }
   } else {

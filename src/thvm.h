@@ -2826,7 +2826,13 @@ fn Term       fol_demodulate_atom(Term s, Term t, Term atom);
 fn void       fol_set_tyeq_range(u32 lo, u32 hi);
 fn u8         fol_sorted(void);
 fn void       fol_set_head_sort(u32 lab, u32 eq_lab);
-fn void       fol_set_number_args(u32 lab, u64 args);
+// The arithmetic sorts of a symbol, two bits each: 0 no number, else 1 + the
+// sort. Bits 2i and 2i + 1 are argument i's, for i < FOL_NUM_ARGS, and count
+// only under FOL_NUM_DECLARED; those from FOL_NUM_VALUE are the value's.
+#define FOL_NUM_ARGS     30u
+#define FOL_NUM_VALUE    60u
+#define FOL_NUM_DECLARED (1ull << 63)
+fn void       fol_set_number_sorts(u32 lab, u64 sorts);
 fn u32        fol_head_sort(u32 lab);
 fn u8         fol_arith_symbol(u32 lab);
 fn u8         fol_label_is_eq(u32 lab);

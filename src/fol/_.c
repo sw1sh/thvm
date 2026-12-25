@@ -265,14 +265,14 @@ static u32  g_fol_tyeq_lo       = 0u;
 static u32  g_fol_tyeq_hi       = 0u;
 static u32 *g_fol_head_sort     = NULL;
 static u32  g_fol_head_sort_cap = 0u;
-static u64 *g_fol_num_args      = NULL;   // bit i: argument i is a number; bit 63: declared
+static u64 *g_fol_num_sorts     = NULL;   // fol_set_number_sorts
 
 fn void fol_set_tyeq_range(u32 lo, u32 hi) {
   g_fol_tyeq_lo = lo;
   g_fol_tyeq_hi = hi;
   if (g_fol_head_sort != NULL) {
     memset(g_fol_head_sort, 0, (size_t)g_fol_head_sort_cap * sizeof *g_fol_head_sort);
-    memset(g_fol_num_args, 0, (size_t)g_fol_head_sort_cap * sizeof *g_fol_num_args);
+    memset(g_fol_num_sorts, 0, (size_t)g_fol_head_sort_cap * sizeof *g_fol_num_sorts);
   }
 }
 
@@ -293,11 +293,11 @@ static u8 fol_sort_room(u32 lab) {
     return 0u;
   }
   g_fol_head_sort = ns;
-  u64 *na = (u64 *)fol_scratch_realloc(g_fol_num_args, (size_t)cap * sizeof *na);
+  u64 *na = (u64 *)fol_scratch_realloc(g_fol_num_sorts, (size_t)cap * sizeof *na);
   if (na == NULL) {
     return 0u;
   }
-  g_fol_num_args = na;
+  g_fol_num_sorts = na;
   memset(ns + g_fol_head_sort_cap, 0, (size_t)(cap - g_fol_head_sort_cap) * sizeof *ns);
   memset(na + g_fol_head_sort_cap, 0, (size_t)(cap - g_fol_head_sort_cap) * sizeof *na);
   g_fol_head_sort_cap = cap;
@@ -312,20 +312,18 @@ fn void fol_set_head_sort(u32 lab, u32 eq_lab) {
   }
   g_fol_head_sort[lab] = eq_lab + 1u;
   if (eq_lab == FOL_SORT_UNKNOWN) {
-    g_fol_num_args[lab] = 0u;
+    g_fol_num_sorts[lab] = 0u;
   }
 }
 
-// Bit i of args: argument i of lab is a number, for i below 63.
-fn void fol_set_number_args(u32 lab, u64 args) {
+fn void fol_set_number_sorts(u32 lab, u64 sorts) {
   if (fol_sort_room(lab)) {
-    g_fol_num_args[lab] = args | (1ull << 63);
+    g_fol_num_sorts[lab] = sorts;
   }
 }
 
-// The same with bit 63 set, 0 for a symbol without a declaration.
-static u64 fol_number_args(u32 lab) {
-  return lab < g_fol_head_sort_cap ? g_fol_num_args[lab] : 0u;
+static u64 fol_number_sorts(u32 lab) {
+  return lab < g_fol_head_sort_cap ? g_fol_num_sorts[lab] : 0u;
 }
 
 // The equality of the sort of a term headed by lab, or FOL_SORT_UNKNOWN.

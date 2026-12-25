@@ -952,6 +952,10 @@ AVATAR hands to an SMT solver, a decision procedure):
      before `a`. Factors that are applications come before variables, and
      variables before sums. A numeral has no place of its own: in
      `$sum(X,-1)` it stands last when `X` was seen first.
+   - Each of `$int`, `$rat` and `$real` counts its own ages, and a term gets
+     one only where a number stands. So the front end tells the engine which
+     arguments and values of every symbol are numbers
+     (`fol_set_number_sorts`), also in a lane without sorts.
    - A monomial with the coefficient `c` is the one-place symbol
      "c times" applied to it (Vampire's `linMul`). Commutativity of the
      product cannot turn it round, which kept SWW676_1 in an endless

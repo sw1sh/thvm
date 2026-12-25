@@ -31,8 +31,10 @@ typedef u64 PnRef;   // the kind in the two high bits, the object or variable be
 
 // The words of an object: a numeral's sort and value; an application's label
 // and arguments; a product's factors, each with its power; a sum's sort and
-// summands, the product above and the numeral below.
-enum { PN_O_NUM, PN_O_FUN, PN_O_PROD, PN_O_SUM };
+// summands, the product above and the numeral below. A product's kind also
+// tells its sort: Vampire keeps x of $int and x of $real apart, each with an
+// age of its own.
+enum { PN_O_NUM, PN_O_FUN, PN_O_SUM, PN_O_PROD };
 
 typedef struct {
   u64 hash;
@@ -53,7 +55,8 @@ static struct {
 // not known, no number, or nothing known.
 enum { PN_AT_NUMBER = FOL_AR_NSORTS, PN_AT_OTHER, PN_AT_UNKNOWN };
 
-typedef struct { u64 number[(FOL_MAX_VAR + 63u) / 64u]; } PnVars;
+// 1 + the sort a variable of the clause stands at, 0 for no number.
+typedef struct { u8 at[FOL_MAX_VAR]; } PnVars;
 
 // A term read: one object, a product num * f1 * ... * fn, or a sum of n
 // summands, its operands at g_pn.s[at..].
@@ -277,8 +280,8 @@ static void pn_sort(u32 at, u32 n, u32 width, u8 summands) {
 
 // --- reading a term ----------------------------------------------------------
 
-// The product of the n factors at g_pn.s[at..].
-static u32 pn_prod(u32 at, u32 n) {
+// The product of the n factors of sort s at g_pn.s[at..].
+static u32 pn_prod(u32 at, u32 n, u8 s) {
   pn_sort(at, n, 1u, 0u);
   u32 base = g_pn.ns;
   for (u32 i = 0u; i < n && !g_fol_ar_fail;) {
@@ -290,7 +293,7 @@ static u32 pn_prod(u32 at, u32 n) {
     pn_push(f);
     pn_push(i - k);
   }
-  u32 prod = pn_intern(PN_O_PROD, g_pn.s + base, g_pn.ns - base);
+  u32 prod = pn_intern((u8)(PN_O_PROD + s), g_pn.s + base, g_pn.ns - base);
   g_pn.ns = base;
   return prod;
 }
@@ -309,7 +312,7 @@ static PnRef pn_sum(u32 at, u32 n, u8 s) {
 }
 
 static u64 pn_summand(const PnRes *x) {
-  u64 prod = pn_prod(x->at, x->n);
+  u64 prod = pn_prod(x->at, x->n, x->s);
   return (prod << 32) | x->num;
 }
 
@@ -416,41 +419,63 @@ static void pn_product(PnRes *a, const PnRes *b, u8 *folded) {
   a->kind = PN_R_PROD;
 }
 
-static u8 pn_arg_at(Term t, u32 i) {
+// The sort of the values of an operation.
+static u8 pn_result(const FolArSym *y) {
+  switch ((FolArOp)y->op) {
+    case FOL_AR_TOINT:  return FOL_AR_INT;
+    case FOL_AR_TORAT:  return FOL_AR_RAT;
+    case FOL_AR_TOREAL: return FOL_AR_REAL;
+    default:            return y->s;
+  }
+}
+
+// The sort t stands at, looked up where its place does not tell.
+static u8 pn_at(Term t, u8 at, const PnVars *vars) {
+  if (at != PN_AT_UNKNOWN && at != PN_AT_NUMBER) {
+    return at;
+  }
+  u32 lab = term_ext(t), sort = 0u;
+  if (term_tag(t) == TAG_FVR) {
+    sort = lab < FOL_MAX_VAR ? vars->at[lab] : 0u;
+  } else {
+    const FolArSym *y = fol_ar_sym_of(t);
+    sort = y == NULL                     ? (u32)(fol_number_sorts(lab) >> FOL_NUM_VALUE) & 3u
+           : y->kind == FOL_AR_K_OP ? pn_result(y) + 1u
+                                    : y->s + 1u;
+    if (sort == 0u && at == PN_AT_UNKNOWN && fol_head_sort(lab) == FOL_LAB_EQ) {
+      return PN_AT_NUMBER;
+    }
+  }
+  return sort != 0u ? (u8)(sort - 1u) : at == PN_AT_NUMBER ? PN_AT_NUMBER : PN_AT_OTHER;
+}
+
+static u8 pn_arg_at(Term t, u32 i, const PnVars *vars) {
   const FolArSym *y = fol_ar_sym_of(t);
   if (y != NULL && y->kind == FOL_AR_K_OP) {
     return y->s;
   }
-  if (!fol_sorted()) {
-    return PN_AT_NUMBER;
-  }
   u32 lab = term_ext(t);
   if (fol_label_is_eq(lab)) {
-    return lab == FOL_LAB_EQ ? PN_AT_NUMBER : PN_AT_OTHER;
+    u8 at = lab != FOL_LAB_EQ ? PN_AT_OTHER : pn_at(term_ctr_at(t, 0u), PN_AT_NUMBER, vars);
+    return at == PN_AT_NUMBER ? pn_at(term_ctr_at(t, 1u), PN_AT_NUMBER, vars) : at;
   }
-  u64 args = fol_number_args(lab);
-  return args == 0u || i >= 63u ? PN_AT_UNKNOWN : ((args >> i) & 1u) ? PN_AT_NUMBER : PN_AT_OTHER;
-}
-
-static u8 pn_at(Term t, u8 at, const PnVars *vars) {
-  if (at != PN_AT_UNKNOWN) {
-    return at;
+  u64 sorts = fol_number_sorts(lab);
+  if ((sorts & FOL_NUM_DECLARED) == 0u || i >= FOL_NUM_ARGS) {
+    return fol_sorted() ? PN_AT_UNKNOWN : PN_AT_NUMBER;
   }
-  u32 lab = term_ext(t);
-  if (term_tag(t) == TAG_FVR) {
-    return lab < FOL_MAX_VAR && ((vars->number[lab >> 6] >> (lab & 63u)) & 1u) ? PN_AT_NUMBER : PN_AT_OTHER;
-  }
-  return fol_head_sort(lab) == FOL_LAB_EQ ? PN_AT_NUMBER : PN_AT_OTHER;
+  u32 sort = (u32)(sorts >> (2u * i)) & 3u;
+  return sort != 0u ? (u8)(sort - 1u) : PN_AT_OTHER;
 }
 
 // Marks the variables that stand where a number does.
 static void pn_see_vars(Term t, u8 at, PnVars *vars, u32 depth) {
   u32 v = term_ext(t);
-  if (term_tag(t) == TAG_FVR && at <= PN_AT_NUMBER && v < FOL_MAX_VAR) {
-    vars->number[v >> 6] |= 1ull << (v & 63u);
+  if (term_tag(t) == TAG_FVR && at <= PN_AT_NUMBER && v < FOL_MAX_VAR &&
+      (vars->at[v] == 0u || vars->at[v] == PN_AT_NUMBER + 1u)) {
+    vars->at[v] = (u8)(at + 1u);
   }
   for (u32 i = 0u; term_tag(t) == TAG_CTR && depth < PN_DEPTH && i < term_ctr_n(t); i++) {
-    pn_see_vars(term_ctr_at(t, i), pn_arg_at(t, i), vars, depth + 1u);
+    pn_see_vars(term_ctr_at(t, i), pn_arg_at(t, i, vars), vars, depth + 1u);
   }
 }
 
@@ -463,16 +488,6 @@ static u8 pn_poly_op(const FolArSym *y, u32 n) {
   }
   return n == 2u && (y->op == FOL_AR_SUM || y->op == FOL_AR_PROD ||
                      (y->op == FOL_AR_QUOT && y->s != FOL_AR_INT));
-}
-
-// The sort of the values of an operation.
-static u8 pn_result(const FolArSym *y) {
-  switch ((FolArOp)y->op) {
-    case FOL_AR_TOINT:  return FOL_AR_INT;
-    case FOL_AR_TORAT:  return FOL_AR_RAT;
-    case FOL_AR_TOREAL: return FOL_AR_REAL;
-    default:            return y->s;
-  }
 }
 
 // t, standing at sort at, as a polynomial (normalizeNumSort).
@@ -489,9 +504,6 @@ static PnRes pn_read(Term t, u8 at, const PnVars *vars, u8 *folded, u32 depth) {
     const FolArSym *y = fol_ar_sym_of(t);
     u8              own = y != NULL && (at > FOL_AR_REAL || at == y->s);
     u32             n = term_ctr_n(t);
-    if (at == PN_AT_NUMBER && y != NULL && y->kind == FOL_AR_K_OP) {
-      at = pn_result(y);
-    }
     if (own && y->kind == FOL_AR_K_NUM) {
       return (PnRes){PN_R_PROD, y->s, pn_num(&g_fol_ar_num[y->num]), out.at, 0u};
     }
@@ -499,7 +511,7 @@ static PnRes pn_read(Term t, u8 at, const PnVars *vars, u8 *folded, u32 depth) {
     PnRes *a = n <= 4u ? in : (PnRes *)malloc((size_t)n * sizeof *a);
     g_fol_ar_fail |= a == NULL;
     for (u32 i = 0u; i < n && !g_fol_ar_fail; i++) {
-      a[i] = pn_read(term_ctr_at(t, i), pn_arg_at(t, i), vars, folded, depth + 1u);
+      a[i] = pn_read(term_ctr_at(t, i), pn_arg_at(t, i, vars), vars, folded, depth + 1u);
     }
     u8 done = 0u;
     if (own && !g_fol_ar_fail && pn_poly_op(y, n)) {
@@ -599,7 +611,7 @@ static u8 pn_apply(u32 lab, u32 at, u32 n, PnRef *out) {
 
 // Appends the summand m with its factors evaluated (simplifyMonom), a
 // numeral times a sum distributed.
-static void pn_eval_summand(u64 m, u32 depth) {
+static void pn_eval_summand(u64 m, u8 s, u32 depth) {
   u32      prod = (u32)(m >> 32), base = g_pn.ns;
   FolArNum c = pn_value((u32)m);
   for (u32 i = 0u; i < g_pn.o[prod].n && !g_fol_ar_fail; i += 2u) {
@@ -655,7 +667,7 @@ static void pn_eval_summand(u64 m, u32 depth) {
     }
     return;
   }
-  u64 q = pn_intern(PN_O_PROD, g_pn.s + base, 2u * k);
+  u64 q = pn_intern((u8)(PN_O_PROD + s), g_pn.s + base, 2u * k);
   g_pn.ns = base;
   pn_push((q << 32) | pn_num(&c));
 }
@@ -670,7 +682,7 @@ static PnRef pn_eval_sum(u32 sum, u32 depth) {
   u8  s = (u8)pn_word(sum, 0u);
   u32 base = g_pn.ns;
   for (u32 i = 1u; i < g_pn.o[sum].n && !g_fol_ar_fail; i++) {
-    pn_eval_summand(pn_word(sum, i), depth);
+    pn_eval_summand(pn_word(sum, i), s, depth);
   }
   if (g_fol_ar_fail) {
     return 0u;
@@ -934,7 +946,7 @@ static FolClause *fol_ar_polyeval(const FolClause *c, u8 require_reduction) {
     pn_reset(g_pn_aged);
   }
   PnVars vars = {{0}};
-  for (u32 i = 0u; g_pn_aged && fol_sorted() && i < c->n_lits; i++) {
+  for (u32 i = 0u; g_pn_aged && i < c->n_lits; i++) {
     pn_see_vars(c->lits[i].atom, PN_AT_UNKNOWN, &vars, 0u);
   }
   FolClause *r = NULL;
@@ -952,7 +964,7 @@ static FolClause *fol_ar_polyeval(const FolClause *c, u8 require_reduction) {
     u8 changed = 0u, simpler = 0u;
     for (u32 j = 0u; j < n; j++) {
       Term k = term_ctr_at(atom, j);
-      kids[j] = pn_normal(k, pn_arg_at(atom, j), &vars, &simpler);
+      kids[j] = pn_normal(k, pn_arg_at(atom, j, &vars), &vars, &simpler);
       changed |= kids[j] != k;
     }
     changed &= !require_reduction || simpler;
@@ -982,6 +994,7 @@ static Term fol_ar_written(Term t) {
   PnVars vars = {{0}};
   u8     simpler = 0u, failed = g_fol_ar_fail;
   if (t != 0 && g_pn_aged) {
+    pn_see_vars(t, PN_AT_NUMBER, &vars, 0u);
     t = pn_normal(t, PN_AT_NUMBER, &vars, &simpler);
     g_fol_ar_fail = failed;
   }
