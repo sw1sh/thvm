@@ -1494,6 +1494,14 @@ ordering. The native `--fol-select=0` keeps its maximal-literal fallback.
 Total selection allows a proof by refutation but cannot certify
 satisfiability through the saturation completeness check.
 
+29 is Vampire's selector 1 (`Kernel/MaximalLiteralSelector.cpp`). In a
+clause with negative literals it compares only those with each other and
+selects the first that no other one exceeds, whatever the positive ones are.
+In `r(X) | ~n(X,Y)` with `r` above `n` it selects `~n(X,Y)`, where 0 takes
+`r(X)`. A clause of positive literals keeps all its maximal ones. It is a
+complete selection. HWV104-1 needs it: with `r(X)` selected the
+transitions chain into clauses of more than 30 literals.
+
 Under `sos=on` Vampire moves each input axiom straight into active, in
 the order of its preprocessed clause list
 (`Saturation/SaturationAlgorithm.cpp`, `addInputSOSClause`), and the

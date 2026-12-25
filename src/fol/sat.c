@@ -5470,6 +5470,8 @@ static int cnf_vsel_cmp_as(const CnfState *s, CnfSelection sel, FolLit x, FolLit
 
 static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i);
 
+static u32 cnf_vsel_negative(const CnfState *s, const FolClause *c);
+
 static CnfSelection cnf_vsel_quality(const CnfState *s) {
   switch (s->cnf_select) {
     case CNF_SELECT_VAMP_3: { return CNF_SELECT_VAMP_1003; }
@@ -5725,6 +5727,9 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
     case CNF_SELECT_VAMP_4:
     case CNF_SELECT_VAMP_10_BEST: {
       return cnf_vsel_best(s, c, max_mask, cnf_vsel_quality(s), 1u);
+    }
+    case CNF_SELECT_VAMP_1: {
+      return (c->n_lits <= 1u) ? ~0u : cnf_vsel_negative(s, c);
     }
     case CNF_SELECT_VAMP_1002:
     case CNF_SELECT_VAMP_1003:
@@ -6209,6 +6214,12 @@ static u8 cnf_demod_checks_top(const CnfState *s, FolLit l) {
   return fol_atom_is_eq(l.atom) && (l.sign == 0u || s->drc == CNF_DRC_VORDERING);
 }
 
+static u8 cnf_lit_over(const CnfState *s, const FolLit *a, const FolLit *b) {
+  return s->vq_lit ? (cnf_vlit_cmp(s, a, b) == KBO_GT)
+       : s->sup_on ? (cnf_lit_cmp(s, a, b) == KBO_GT)
+                   : cnf_lit_gt(s, a, b);
+}
+
 // Ordered-inference gate: literal i of `c` is maximal iff no other
 // literal is strictly greater in the literal ordering (cnf_lit_gt by
 // default, cnf_lit_cmp under sup_on, cnf_vlit_cmp under vq_lit; incomparable counts as
@@ -6220,12 +6231,30 @@ static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i) {
   if (!cnf_has_ordering(s)) return 1u;
   for (u32 j = 0; j < c->n_lits; j++) {
     if (j == i) continue;
-    u8 gt = s->vq_lit ? (cnf_vlit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
-          : s->sup_on ? (cnf_lit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
-                      : cnf_lit_gt(s, &c->lits[j], &c->lits[i]);
-    if (gt) return 0u;
+    if (cnf_lit_over(s, &c->lits[j], &c->lits[i])) return 0u;
   }
   return 1u;
+}
+
+// Kernel/MaximalLiteralSelector.cpp: with a negative literal in the clause
+// only the negative ones are compared, and the first left is selected alone.
+static u32 cnf_vsel_negative(const CnfState *s, const FolClause *c) {
+  u8 less[FOL_MAX_LITS] = {0};
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    if (less[i] || !cnf_sel_sign(s, c->lits[i])) {
+      continue;
+    }
+    for (u32 j = i + 1u; j < c->n_lits && !less[i] && cnf_has_ordering(s); j++) {
+      if (!less[j] && cnf_sel_sign(s, c->lits[j])) {
+        less[i] = cnf_lit_over(s, &c->lits[j], &c->lits[i]);
+        less[j] = !less[i] && cnf_lit_over(s, &c->lits[i], &c->lits[j]);
+      }
+    }
+    if (!less[i]) {
+      return i;
+    }
+  }
+  return ~0u;
 }
 
 // The maximal ones of the first 64 literals. Vampire's comparison answers

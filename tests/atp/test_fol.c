@@ -1164,7 +1164,7 @@ static void test_sorted_saturation(void) {
   static const u32 weights[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
   static const u32 prec[16]    = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 12, 11, 14, 10, 15};
   const KboConfig  order       = {.weights = weights, .precedence = prec, .n_labels = 16, .var_weight = 1u};
-  const u8 selections[] = {CNF_SELECT_NONE, CNF_SELECT_VAMP_10, CNF_SELECT_LOOKAHEAD_11, CNF_SELECT_VAMP_10_BEST};
+  const u8 selections[] = {CNF_SELECT_NONE, CNF_SELECT_VAMP_10, CNF_SELECT_LOOKAHEAD_11, CNF_SELECT_VAMP_1};
   enum { INPUTS = 7u, FACTS = 4u };
   u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi, wrong = 0u, sat = 0u, unsat = 0u, small = 0u, vlit = 0u;
   for (u32 round = 0u; round < 600u; round++) {
@@ -9287,6 +9287,25 @@ int main(void) {
     pair->lits[0].sign = 0u;
     CHECK_EQ(cnf_select_lit(s, pair, 3u), 0u);
     cnf_set_rev_pol(s, 0u);
+    // Selection 1 compares the negative literals with each other only. mix
+    // and pre have one, which no maximal positive one displaces.
+    cnf_set_select(s, CNF_SELECT_VAMP_1);
+    CHECK(cnf_elig(s, (u32)mix, 1u) && !cnf_elig(s, (u32)mix, 0u) && !cnf_elig(s, (u32)mix, 2u));
+    CHECK(cnf_elig(s, (u32)pre, 1u) && !cnf_elig(s, (u32)pre, 0u) && !cnf_elig(s, (u32)pre, 2u));
+    pair->lits[0] = (FolLit){ pred1(P_P, k(L_a)), 1u };
+    pair->lits[1] = (FolLit){ pred1(P_P, fa), 1u };
+    CHECK_EQ(cnf_select_lit(s, pair, 2u), 1u);
+    pair->lits[0] = (FolLit){ pred1(P_P, fa), 1u };
+    pair->lits[1] = (FolLit){ pred1(P_P, k(L_a)), 1u };
+    CHECK_EQ(cnf_select_lit(s, pair, 1u), 0u);
+    pair->lits[0] = (FolLit){ pred1(P_P, v(0)), 1u };
+    pair->lits[1] = (FolLit){ pred1(P_P, v(1)), 1u };
+    CHECK_EQ(cnf_select_lit(s, pair, 3u), 0u);
+    pair->lits[0].sign = pair->lits[1].sign = 0u;
+    CHECK_EQ(cnf_select_lit(s, pair, 3u), ~0u);
+    cnf_set_rev_pol(s, 1u);
+    CHECK_EQ(cnf_select_lit(s, pair, 3u), 0u);
+    cnf_set_rev_pol(s, 0u);
     Term ids[64];
     for (u32 i = 0u; i < 64u; i++) {
       ids[i] = v(i);
@@ -11546,7 +11565,7 @@ int main(void) {
       cnf_set_lcm(s, 2u);
       CHECK_EQ(cnf_saturation_complete(s), mode == 2u);
       cnf_set_lcm(s, 0u);
-      for (u32 sel = CNF_SELECT_NONE; sel <= CNF_SELECT_VAMP_10_BEST; sel++) {
+      for (u32 sel = CNF_SELECT_NONE; sel <= CNF_SELECT_VAMP_1; sel++) {
         s->cnf_select = (CnfSelection)sel;
         u8 any = sel == CNF_SELECT_POSITIVE || sel == CNF_SELECT_LARGEST ||
                  sel == CNF_SELECT_LOOKAHEAD_1011 || sel == CNF_SELECT_VAMP_0 ||

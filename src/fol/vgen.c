@@ -2842,6 +2842,7 @@ static u8 cnf_vg_aftercheck(const CnfState *s, u32 id) {
   }
   switch (s->cnf_select) {
     case CNF_SELECT_NONE:
+    case CNF_SELECT_VAMP_1:
     case CNF_SELECT_VAMP_2:
     case CNF_SELECT_VAMP_3:
     case CNF_SELECT_VAMP_4:

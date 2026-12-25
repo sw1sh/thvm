@@ -33,7 +33,7 @@ import collections, math, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # CnfSelection (src/thvm.h) for each Vampire selection number; None where the engine lacks it.
-SELECT = {0: 27, 1: 0, 2: 10, 3: 25, 4: 26, 10: 28, 11: 23, 21: 15, 22: 16, 30: 17, 31: 18,
+SELECT = {0: 27, 1: 29, 2: 10, 3: 25, 4: 26, 10: 28, 11: 23, 21: 15, 22: 16, 30: 17, 31: 18,
           32: 19, 33: 20, 34: 21, 35: 22, 1002: 11, 1003: 12, 1004: 13, 1010: 14, 1011: 24}
 # The nearest selection the engine has, for the numbers it lacks.
 SELECT_NEAR = {20: 0, 666: 9, 1666: 14}
@@ -1327,7 +1327,7 @@ def cinit(name, c):
            "MAXIMAL_NEG", "ALL_NEG_LARGEST", "NEG_EQ_LARGEST_ANY", "VAMP_10", "VAMP_2",
            "VAMP_1002", "VAMP_1003", "VAMP_1004", "VAMP_1010", "SPASS_21", "SPASS_22", "E_30",
            "E_31", "E_32", "E_33", "E_34", "E_35", "LOOKAHEAD_11", "LOOKAHEAD_1011",
-           "VAMP_3", "VAMP_4", "VAMP_0", "VAMP_10_BEST"]
+           "VAMP_3", "VAMP_4", "VAMP_0", "VAMP_10_BEST", "VAMP_1"]
     sp = ["OCCURRENCE", "FREQUENCY", "REVERSE_FREQUENCY", "ARITY", "REVERSE_ARITY", "UNARY_FIRST",
           "UNARY_FREQUENCY", "CONST_MAX", "CONST_MIN", "CONST_FREQUENCY", "WEIGHTED_FREQUENCY",
           "REVERSE_WEIGHTED_FREQUENCY"]

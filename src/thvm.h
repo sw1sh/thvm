@@ -3151,6 +3151,7 @@ typedef enum {
   CNF_SELECT_VAMP_4             = 26, // complete selection with the 1004 comparator
   CNF_SELECT_VAMP_0             = 27, // select every literal, keep term ordering
   CNF_SELECT_VAMP_10_BEST       = 28, // complete selection with the 1010 comparator
+  CNF_SELECT_VAMP_1             = 29, // the first negative literal under no other negative one, else maximal
 } CnfSelection;
 
 // The demodulation redundancy check at the top of an equation's side

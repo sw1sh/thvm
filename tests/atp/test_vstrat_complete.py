@@ -22,7 +22,7 @@ class CompleteSelection(unittest.TestCase):
         opts = vstrat.load_options()
         for alg in ("dis", "lrs", "ott"):
             for sign in ("+", "-"):
-                for number, code in ((3, 25), (4, 26), (1003, 12), (1004, 13)):
+                for number, code in ((1, 29), (3, 25), (4, 26), (1003, 12), (1004, 13)):
                     parsed = vstrat.parse(f"{alg}{sign}{number}_1_av=off")
                     cfg, rows = vstrat.to_cfg(parsed, opts)
                     self.assertFalse(any(row[0] == "s" for row in rows))
