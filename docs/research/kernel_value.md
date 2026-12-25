@@ -11,24 +11,26 @@ the Wolfram Language's: the same expression evaluated on arrays of symbols.
 The TypeTheory kernel (the WolframInstitute/TypeTheory paclet) checks every
 proof.
 
-Thirty-seven programs are proved, 51 kernels and 207 output elements: sums,
+Thirty-nine programs are proved, 62 kernels and 219 output elements: sums,
 matrix products, a shifted sum, a row of a matrix, a flip, a pad, a broadcast
 sum, relu, maxima along either axis, a 2 x 2 max pool, quotients, means, `Exp`,
 `Log`, sigmoid, the hyperbolic tangent, row norms, and programs of several
 kernels, among them a two-layer network, layer normalization (three kernels),
-softmax (three) and an attention layer (five). At every output element
+softmax (three), an attention layer (five), the same with a causal mask (five)
+and masked attention with two heads (six). At every output element
 TypeTheory proves the program's value for every content of the input buffers,
-and every access is in bounds. Eleven programs with a kernel broken on purpose
+and every access is in bounds. Twelve programs with a kernel broken on purpose
 (an addition made a product, a load one element on, the store one element on, a
 sum dropped, two kernels in the wrong order, a comparison turned round, a loop
 one short, a quotient turned round, the last bit of a constant changed, a
-softmax whose sum leaves out the maximum) are refused.
+softmax whose sum leaves out the maximum, a causal mask turned round) are
+refused.
 
-Twenty-six more programs have one or two axes of symbolic size, which one
+Twenty-nine more programs have one or two axes of symbolic size, which one
 kernel runs at any length ([symbolic_shapes.md](../NN/symbolic_shapes.md)). Each
 is proved once, for every size: see "Every size at once". Softmax over n rows
-of length k and attention for n queries and k keys are among them. The whole
-run takes about nine minutes.
+of length k, attention for n queries and k keys, and causal attention over n
+tokens are among them. The whole run takes about 16 minutes.
 
 ## The semantics
 
@@ -38,23 +40,34 @@ expressions with `"kval"`, an inductive type of a kernel's values:
 
 | Constructor | Value at the environment g |
 | --- | --- |
-| `kvalConstant[c]` | the rational number c |
+| `kvalConstant[c]` | c, a number or minus infinity |
 | `kvalLoad[b, i]` | m[b][uopValue(g, i)], element of buffer b at the address's value |
 | `kvalAdd[x, y]`, `kvalMultiply[x, y]` | x + y, x y |
 | `kvalWhere[c, x, y]` | x where the index condition c is not 0, else y |
 | `kvalReduce[r, n, x]` | the sum of x over the environments g with r set to 0, ..., n - 1 |
-| `kvalReduceMaximum[r, n, x]` | the maximum of x over the environments g with r set to 0, ..., n - 1, and 0 where n is 0 |
+| `kvalReduceMaximum[r, n, x]` | the maximum of x over the environments g with r set to 0, ..., n - 1, and minus infinity where n is 0 |
 | `kvalLess[x, y]` | 1 where x < y, else 0 |
 | `kvalSelect[c, x, y]` | x where the value c is not 0, else y |
-| `kvalApply[f, x]` | f(x), f a function from rationals to rationals |
+| `kvalApply[f, l, x]` | f(x), f a function from rationals to rationals, and l where x is minus infinity |
 
-`"kvalValue"[m, e][g]` is that value, a rational number, by recursion on e. m
-gives each buffer's elements by natural-number address. A sum is
-`"sumBelow"` (left to right from 0) over `"envUpdate"[g, r, v]`. A maximum
-is `"maximumBelow"`, left to right from its first term. Over an empty range
-it is 0 in the model, where a kernel leaves minus infinity.
-`"rationalMaximum"` picks one of two numbers by TypeTheory's Boolean test of
-x <= y.
+`"kvalValue"[m, e][g]` is that value, by recursion on e. m gives each buffer's
+elements by natural-number address. A value is a `"kernelValue"`, one of three:
+
+| Value | What it stands for |
+| --- | --- |
+| `"finite"[x]` | the rational number x |
+| `"minusInfinity"` | minus infinity, which a causal mask adds to a score and a maximum starts from |
+| `"undefined"` | plus infinity, a NaN, or any other value the model says nothing of |
+
+Every operation gives a number where its operands are numbers. Minus infinity
+plus a number is minus infinity, and so is minus infinity times a positive
+number; times any other number it is undefined. The maximum of it and x is x, it
+is less than every number, and `exp2` and the inverse of it are 0. An undefined
+operand makes the result undefined, except in the branch a select does not
+take. A sum is `"valueSumBelow"` (left to right from 0) over
+`"envUpdate"[g, r, v]`, and a maximum `"valueMaximumBelow"`, left to right from
+minus infinity. `"rationalMaximum"` picks one of two numbers by TypeTheory's
+Boolean test of x <= y.
 
 A second inductive type, `"kstm"`, is the kernels themselves:
 
@@ -95,9 +108,9 @@ into an address (a `"uop"` term) and a value (a `"kval"` term):
 - ADD and MUL are `kvalAdd` and `kvalMultiply`, NEG a product with -1, an
   f32 CONST the fraction it holds, RECIP, EXP2, LOG2 and SQRT `kvalApply`, and
   CMPLT `kvalLess`. IWHERE in a value is `kvalWhere` on an index condition (a
-  pad) and `kvalSelect` on a condition that reads a buffer (a relu).
+  pad, a causal mask) and `kvalSelect` on a condition that reads a buffer (a relu).
 - OPT, a scheduling mark (UNROLL, UPCAST, a tensor core), is its operand.
-  INVALID is 0, as the CPU walker evaluates it
+  INVALID, what a pad gives outside its array, is 0, as the CPU walker evaluates it
   (`src/backend/cpu/uop_walk.c`): a padded load is an IWHERE whose
   condition guards both the address and the value.
 - A REDUCE sums (SUM) or takes the maximum (MAX) over the RANGEs in its
@@ -113,9 +126,11 @@ A program is a `"kstm"`, declared as the definition `"program"`. Its buffers
 are the arguments and then the output of each kernel. For each element k of
 the output buffer, `KernelValueProve` proves
 
-    ForAll[{f, m}, "kstmRun"["program"[f]][m][zeros][output][k] == spec[[k + 1]]]
+    ForAll[{f, m}, "kstmRun"["program"[f]]["finiteMemory"[m]][zeros][output][k] == "finite"[spec[[k + 1]]]]
 
-f being the unknown functions the program applies, if any. `Change` restates
+m being any contents of the buffers in rational numbers, and f the unknown
+functions the program applies, if any. So the output is a number, never an
+infinity or a NaN, and it is the program's. `Change` restates
 the left side as the number it computes to, with the loops run, the sums
 unrolled, every condition decided and every address a literal (the TypeTheory
 kernel checks that the two are equal by computation), and
@@ -198,6 +213,12 @@ intermediate's; the cases evaluate the scheduled term instead
 | layer normalization: each row less its mean, over the root of its variance plus 0.00001 | 2 x 3 | LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, LOOP 3 | 6 |
 | `TSoftmax[x]`, spec e / Total[e] of each row, e = `Exp[row - Max[row]]` | 2 x 3 | LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, LOOP 3 | 6 |
 | `TSoftmax[q . Transpose[k] / 2] . v` | 2 x 4, 2 x 4, 2 x 2 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 4; LOOP 2, REDUCE 1, UNROLL 2; LOOP 2, REDUCE 1, UNROLL 2; LOOP 2, LOOP 2; LOOP 2, LOOP 2, REDUCE 1, UNROLL 2 | 4 |
+| `TAttention[q, k, v, "Mask" -> "Causal"]`, spec row i the softmax of its first i scores, times v | 2 x 4, 2 x 4, 2 x 2 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 4; LOOP 1, UPCAST 2, REDUCE 1, UNROLL 2; LOOP 1, UPCAST 2, REDUCE 1, UNROLL 2; LOOP 1, UPCAST 2, LOOP 1, UPCAST 2; LOOP 2, LOOP 2, REDUCE 1, UNROLL 2 | 4 |
+| `TMultiHeadAttention[q, k, v, 2, mask]`, spec the masked attention of each half of the columns, joined | 2 x 4, 2 x 4, 2 x 4, 2 x 2 | LOOP 2, LOOP 2, LOOP 2, REDUCE 1, UNROLL 2; LOOP 2, LOOP 2, REDUCE 1, UNROLL 2; LOOP 2, LOOP 2, REDUCE 1, UNROLL 2; LOOP 2, LOOP 2, LOOP 2; LOOP 2, LOOP 2, LOOP 2, REDUCE 1, UNROLL 2; LOOP 2, UPCAST 4 | 8 |
+
+The first row of causal attention is the softmax of one score, which the kernels
+compute as exp2(0) / exp2(0). That is 1 only where exp2(0) is not 0, and the
+theorem is for every function `exp2`, so its spec is the quotient.
 
 The loops are thvm's plan for the kernel (`TKernelOpts`), LOOP over the output
 and REDUCE in a sum; UPCAST and UNROLL are the inner halves of a split,
@@ -214,18 +235,18 @@ k in the place of the extents. The theorem depends on where the sizes are. A
 loop over n, with rows of a fixed width w, gives one theorem per column j:
 
     ForAll[{m, n, i}, i < n \[Implies]
-      "kstmRun"["program"[n]][m][zeros][output][i w + j] == spec]
+      "kstmRun"["program"[n]]["finiteMemory"[m]][zeros][output][i w + j] == "finite"[spec]]
 
 A sum over n, with `"sumBelow"[n, f]` in the spec:
 
-    ForAll[{m, n}, "kstmRun"["program"[n]][m][zeros][output][j] == spec]
+    ForAll[{m, n}, "kstmRun"["program"[n]]["finiteMemory"[m]][zeros][output][j] == "finite"[spec]]
 
 A loop over k inside a loop over n makes the column a variable too, so one
 theorem covers the whole output. Rows are as far apart as the sizes' upper
 bound, 16, which the buffers are sized at:
 
     ForAll[{m, n, k, i, j}, k <= 16 \[Implies] i < n \[Implies] j < k \[Implies]
-      "kstmRun"["program"[n, k]][m][zeros][output][16 i + j] == spec]
+      "kstmRun"["program"[n, k]]["finiteMemory"[m]][zeros][output][16 i + j] == "finite"[spec]]
 
 A loop of n turns does not compute, so these need an induction, done once for
 all kernels in `"runBelowElement"`:
@@ -249,7 +270,22 @@ same order, so neither proof needs a law of maxima. Where a
 program has several kernels that loop over the same size, each has its theorem
 for the value its own graph gives, and the last kernel's reads of an earlier
 output are replaced by what that kernel's theorem says is stored there. In a
-sum or a maximum over k, that theorem is used at every column below k.
+sum or a maximum over k, that theorem is used at every column below k, and a
+kernel that reads another row than its own, as self-attention does, uses it at
+that row.
+
+A maximum over k numbers is a number only where k is not 0, so a program with
+one has the hypothesis 1 <= k too.
+
+A causal mask adds minus infinity to every score after a row's own, so row i
+of the kernels' sums and maxima runs over all n scores where the spec's runs
+over i + 1. The mask's condition is a comparison of two integers, in
+whatever form the kernel has it (`((i + 1) + (-1)) + 1 < ((j + 1) + (-1)) + 1`
+here). Two theorems about that form are proved for each program: it is 0 where
+j <= i and 1 where i < j. Then a sum whose terms after term i are 0 is the sum of
+the first i + 1 (`"valueSumBelowMasked"`), and a maximum whose terms after term i
+are minus infinity the maximum of the first i + 1
+(`"valueMaximumBelowMasked"`), both by induction on n.
 
 | Program | Inputs | Loops of each kernel | Theorems |
 | --- | --- | --- | --- |
@@ -279,13 +315,17 @@ sum or a maximum over k, that theorem is used at every column below k.
 | `TUOpReduce[x, 1, "MAX"]`, spec `Max /@ x` | n x k | LOOP n, REDUCE k | 1 |
 | `TSoftmax[x]` | n x k | LOOP n, REDUCE k; LOOP n, REDUCE k; LOOP n, LOOP k | 1 |
 | `TSoftmax[q . Transpose[k] / 2] . v` | n x 4, k x 4, k x 2 | LOOP n, LOOP k, REDUCE 1, UNROLL 4; LOOP n, REDUCE k; LOOP n, REDUCE k; LOOP n, LOOP k; LOOP n, LOOP 2, REDUCE k | 2 |
+| `TAttention[q, k, v, "Mask" -> mask]`, any numbers as the mask | n x 4, k x 4, k x 2, n x k | LOOP n, LOOP k, REDUCE 1, UNROLL 4; LOOP n, REDUCE k; LOOP n, REDUCE k; LOOP n, LOOP k; LOOP n, LOOP 2, REDUCE k | 2 |
+| `TAttention[q, k, v, "Mask" -> "Causal"]` | n x 4, n x 4, n x 2 | LOOP n, LOOP n, REDUCE 1, UNROLL 4; LOOP n, REDUCE n; LOOP n, REDUCE n; LOOP n, LOOP n; LOOP n, LOOP 2, REDUCE n | 2 |
+| `TAttention[x . wq, x . wk, x . wv, "Mask" -> "Causal"]` | n x 2, 2 x 4, 2 x 4, 2 x 1 | LOOP n, LOOP 4, REDUCE 1, UNROLL 2; LOOP n, LOOP 4, REDUCE 1, UNROLL 2; LOOP n, LOOP n, REDUCE 1, UNROLL 4; LOOP n, REDUCE n; LOOP n, REDUCE n; LOOP n, LOOP n; LOOP n, REDUCE 1, UNROLL 2; LOOP n, REDUCE n | 1 |
 
 The program's value as a formula in the sizes is written by hand for each
 case. It is compared with the Wolfram Language's value of the program on
-symbolic arrays, every size being 1, 2 or 3, before anything is proved. Fourteen
+symbolic arrays, every size being 1, 2 or 3, before anything is proved. Fifteen
 programs with a kernel broken on purpose are refused, each at a false
 equation, among them a sum over the wrong size, a softmax whose maximum runs
-over the number of rows in place of their length, a transpose that exchanges
+over the number of rows in place of their length, causal attention whose maximum
+leaves out the mask, a transpose that exchanges
 nothing, a vector added by rows in place of columns, and a sum that runs to
 the size's upper bound whatever the size, a mistake a backend makes when it
 does not pass the size to the kernel.
@@ -307,14 +347,23 @@ does not pass the size to the kernel.
   vector with the last axis, where the Wolfram Language threads it over the
   first; for a square matrix plus a vector the two disagree. The broadcast
   case states tinygrad's rule as its spec.
+- Causal attention over a symbolic length did not compute: the ramp its mask is
+  made from (`src/nn/arange.c`) took the length's id for a number, and the
+  failure was not passed on. The ramp now runs to the length's upper bound and
+  is cut to its value, as tinygrad's is, and a failed operand fails the op.
+- `TWhere` with an infinite branch was refused, and a tensor holding an
+  infinity or a NaN could not be read back into the Wolfram Language, since
+  LibraryLink refuses to return either; `TTensorData` now gives both.
+  `TAttention` had no way to ask for a mask and now takes a `"Mask"` option.
 
 ## What is trusted
 
 The TypeTheory kernel checks every proof term. Outside it are the
 declarations of `"kval"` and `"kvalValue"` as the meaning of a kernel, the
 translation `KernelValueTerm` (OPT as its operand, INVALID as 0, the REDUCE
-rule above), the heap readback of `TTermExpr`, the mapping of kernel slots
-to the program's buffers, and the Wolfram Language's evaluation of the spec.
+rule above), the rules of minus infinity above, the heap readback of
+`TTermExpr`, the mapping of kernel slots to the program's buffers, and the
+Wolfram Language's evaluation of the spec.
 That every access is inside its buffer is checked in the Wolfram Language,
 not proved; for a symbolic size at its upper bound, which the buffers are
 sized at. Each buffer is its own memory in the model: that the memory
@@ -328,8 +377,10 @@ rendered addresses ([machine_code.md](machine_code.md)).
 
 - The values are exact, with +, *, division, maximum, comparison and unknown
   functions of one argument. Casts, POW and SIN have no `"kval"` term, and a
-  PROD REDUCE is not translated. An infinite constant is no rational number, so
-  a kernel with one, such as the minus infinity of a causal mask, is refused.
+  PROD REDUCE is not translated. Minus infinity is the one value besides
+  numbers: a kernel whose output depends on plus infinity or a NaN is refused.
+- The inputs are numbers. A mask given as data with minus infinity in it is
+  outside the theorem; a finite one, or thvm's own causal mask, is inside.
 - Two constants are not combined: a kernel that multiplies by 0.25 where the
   program divides by 2 twice would be refused.
 - Division by zero is 0 in the theorem and an infinity in f32, so at an input
@@ -338,9 +389,8 @@ rendered addresses ([machine_code.md](machine_code.md)).
   program proved for every size has one or two symbolic sizes. Its kernels
   all loop over the same size outermost, with the other size as the loop
   directly inside or as a sum; or it is a single kernel that only sums over
-  its sizes. A loop of fixed length around a size's, a condition on a size's
-  index (a pad, a causal mask) and a sum over the rows an earlier kernel stored
-  are refused.
+  its sizes. A loop of fixed length around a size's is refused, and so is a
+  condition on a size's index other than a causal mask's, such as a pad's.
 - A read of an intermediate buffer is expanded to the polynomial stored
   there, so a chain of kernels that each read an element many times grows
   as the product of those counts.

@@ -185,8 +185,8 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    for every size at once. The values are exact fractions, and exp2, log2 and
    square roots are functions the theorems hold for whatever they compute, so
    softmax and an attention layer are proved too, for any number of queries
-   and keys. A causal mask is next: it needs minus infinity as a value and a
-   condition on a symbolic index.
+   and keys. A causal mask brings in minus infinity, which is a value beside the
+   numbers: causal self-attention is proved for every number of tokens.
 3. **Rounding.** New libraries after the pattern of `MachineReals.wl` for the
    formats kernels use: BF16, FP16, FP8 (E4M3, E5M2) and NVFP4 (E2M1 values
    with E4M3 block scales). These formats are small (FP8 has 256 values, E2M1

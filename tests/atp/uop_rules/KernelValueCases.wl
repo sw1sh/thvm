@@ -21,7 +21,7 @@ BeginPackage["KernelValueCases`", {"WolframInstitute`TypeTheory`", "WolframInsti
 
 $KernelValueCases::usage = "$KernelValueCases is the list of tensor programs whose kernels KernelValueCases proves."
 KernelValueCases::usage = "KernelValueCases[env] proves the kernels of every case of $KernelValueCases and gives one row per case."
-KernelValueMutants::usage = "KernelValueMutants[env] breaks the kernels of eleven cases (an operation, a load's address, the store's address, a reduction, the order of two kernels, a loop's extent, a comparison, a quotient, a constant) and gives, for each, its row and whether KernelValueProve refuses it."
+KernelValueMutants::usage = "KernelValueMutants[env] breaks the kernels of twelve cases (an operation, a load's address, the store's address, a reduction, the order of two kernels, a loop's extent, a comparison, a quotient, a constant, a mask) and gives, for each, its row and whether KernelValueProve refuses it."
 
 Begin["`Private`"]
 
@@ -66,13 +66,20 @@ $KernelValueCases = {
 	<|"Name" -> "layer normalization", "Program" -> (With[{x = # - byRow[Total[#, {2}] / 3]}, x / byRow[Sqrt[Total[x x, {2}] / 3 + $epsilon]]] &),
 		"Spec" -> Map[Function[row, With[{x = row - Total[row] / 3}, x / Sqrt[Total[x x] / 3 + KernelValueFloat[$epsilon]]]]], "Shapes" -> {{2, 3}}, "Kernels" -> 3|>,
 	<|"Name" -> "softmax", "Program" -> TSoftmax, "Spec" -> Map[softmax], "Shapes" -> {{2, 3}}, "Kernels" -> 3|>,
-	<|"Name" -> "attention", "Program" -> (TSoftmax[#1 . Transpose[#2] / 2] . #3 &), "Spec" -> ((softmax /@ (#1 . Transpose[#2] / 2)) . #3 &), "Shapes" -> {{2, 4}, {2, 4}, {2, 2}}, "Kernels" -> 5|>
+	<|"Name" -> "attention", "Program" -> (TSoftmax[#1 . Transpose[#2] / 2] . #3 &), "Spec" -> ((softmax /@ (#1 . Transpose[#2] / 2)) . #3 &), "Shapes" -> {{2, 4}, {2, 4}, {2, 2}}, "Kernels" -> 5|>,
+	(* the scores after a row's own are minus infinity: row i is attention to the first i keys *)
+	<|"Name" -> "causal attention", "Program" -> (TAttention[#1, #2, #3, "Mask" -> "Causal"] &), "Spec" -> (causal[#1 . Transpose[#2] / 2, KernelValueFloat[0]] . #3 &), "Shapes" -> {{2, 4}, {2, 4}, {2, 2}}, "Kernels" -> 5|>,
+	<|"Name" -> "masked attention, two heads", "Program" -> (TMultiHeadAttention[#1, #2, #3, 2, #4] &), "Shapes" -> {{2, 4}, {2, 4}, {2, 4}, {2, 2}}, "Kernels" -> 6,
+		"Spec" -> Function[{query, key, value, mask}, Join[##, 2] & @@ Table[(softmax /@ (KernelValueFloat[1 / Sqrt[2.]] query[[All, head]] . Transpose[key[[All, head]]] + mask)) . value[[All, head]], {head, {1 ;; 2, 3 ;; 4}}]]|>
 };
 
 (* a vector as a column, one number for each row *)
 byRow[t_] := TUOpReshape[t, {2, 1}]
 $epsilon = 0.00001;
-softmax[row_] := With[{x = Exp[row - Max[row]]}, x / Total[x]]
+softmax[row_, zero_ : 0] := With[{x = Exp[row - Max[row] + zero]}, x / (Total[x] + zero)]
+(* row i the softmax of its first i scores, then zeros.  The first row, of one score, is exp2(0) / exp2(0), which is 1 only
+   where exp2(0) is not 0: the theorem is for every function exp2, so its spec gives a zero the Wolfram Language keeps *)
+causal[scores_, zero_ : 0] := MapIndexed[PadRight[softmax[Take[#1, First[#2]], zero], Length[#1]] &, scores]
 
 (* the kernels' numbers are the program's: exactly where those are integers, else to f32's accuracy *)
 sameDataQ[data_, value_] := With[{x = Flatten[{data}], y = Flatten[{value /. KernelValueFloat -> Identity}]},
@@ -145,6 +152,7 @@ $mutants = {
 	{"quotient", "divided the other way round", first[swappedLoads]},
 	{"a third", "the last bit of its constant changed", first[ReplaceAll["NUM"["f32", bits_] :> "NUM"["f32", bits + 1]]]},
 	{"sigmoid", "+ made *", first[ReplaceAll["UOP"["ADD", a_, b_] :> "UOP"["MUL", a, b]]]},
+	{"causal attention", "the maximum's mask turned round", MapAt[ReplaceAll["UOP"["CMPLT", a_, b_] :> "UOP"["CMPLT", b, a]], {2, 1}]},
 	{"softmax", "the sum's kernel without its maximum", MapAt[ReplaceAll["UOP"["NEG", _] :> "UOP"["CONST", "NUM"["f32", 0]]], {2, 1}]}
 };
 
