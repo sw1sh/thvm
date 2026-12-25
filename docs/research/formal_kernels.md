@@ -97,7 +97,7 @@ in the allowed code family for the actual weights.
 | tinygrad's machine-code path | `tinygrad/renderer/isa/x86.py` renders x86 machine code from UOps, with instruction selection and register allocation as UOp passes (`tinygrad/codegen/late/regalloc.py`; the tinygrad spec's InstructionSelection, Linearize and Register/Memory Plan stages); `tinygrad/renderer/amd/` encodes and decodes AMD instructions and writes their ELF files, and `renderer/amd/sqtt.py` decodes AMD's per-instruction timing traces |
 | NVIDIA | no public SASS (machine instruction) semantics; PTX semantics in Lean, Coq and SMT-LIB as above |
 | rtl2uspec (MICRO 2021) | synthesizes an axiomatic microarchitecture model from SystemVerilog and checks it with formal property verification; for memory ordering, not timing |
-| Open GPU RTL | Vortex (a RISC-V GPGPU that runs OpenCL on FPGAs), tiny-gpu (11 instructions, for teaching), VeriGPU; simulation-based verification exists, formal proofs were not found |
+| Open GPU RTL | Vortex (a RISC-V GPGPU that runs OpenCL on FPGAs), tiny-gpu (11 instructions, for teaching), VeriGPU; simulation-based verification exists, formal proofs by others were not found |
 
 Proving timing from Verilog is possible in principle for an open core: the
 cycle count of an instruction sequence is a property of its state machines
@@ -261,8 +261,11 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    checker also reaches; with slower memories the bounds are 2F + 6 and
    4D + 22. Two facts about the design came out: its reset must be held
    two cycles, and with three cores on one data channel a core can wait
-   forever (liveness refuted, and a simulated run shows it). Vortex and
-   proofs for all configurations are next.
+   forever (liveness refuted, and a simulated run shows it). For Vortex the
+   tensor core's half precision dot product is proved: its value for every
+   input, its latency of 4 or 5 cycles, and, in TypeTheory, its error of at
+   most 5 units of 2^-24 of the terms' magnitudes. Vortex's other formats
+   and its issue logic, and proofs for all configurations, are next.
 
 What to stop doing: building instruction-set formalizations from scratch
 (PTX in Lean and AMD's pseudocode exist), and keeping separate IRs for the

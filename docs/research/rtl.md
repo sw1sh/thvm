@@ -1,10 +1,14 @@
-# RTL: instruction periods proved from tiny-gpu's Verilog
+# RTL: tiny-gpu's instruction periods and Vortex's dot product, proved from their Verilog
 
 Stage 7 of [formal_kernels.md](formal_kernels.md). Stage 5
 ([roofline.md](roofline.md)) bounds a kernel's time from machine figures
 that are measured or taken from vendors. For a GPU whose register-transfer
 level (RTL) description is public, those figures can be theorems about the
-hardware itself. This stage proves them for tiny-gpu
+hardware itself. This stage proves them for two open designs. For Vortex,
+a GPU that runs OpenCL and Vulkan programs, it proves what the tensor
+core's half precision dot product returns, and when
+([below](#vortexs-dot-product)). For the rest of this page the design is
+tiny-gpu
 ([adam-maj/tiny-gpu](https://github.com/adam-maj/tiny-gpu), commit
 `02b6c2ce`), an open teaching GPU of eleven instructions written in
 SystemVerilog:
@@ -171,6 +175,89 @@ start to the end. With two cores, core 1's longest wait in the same run is
 18 cycles. The contention bounds of the three-core chip were refuted at
 every value tried (DH = 38, 42, 48 and 60).
 
+## Vortex's dot product
+
+[Vortex](https://github.com/vortexgpgpu/vortex) (Apache 2.0, commit
+`4c548cf0`) has a tensor core whose basic operation is a fused dot product,
+`d = c + a1 b1 + ... + a4 b4` at its default size, with FP16 or BF16
+factors and an f32 `c` and `d`. It is the operation a half precision matmul
+is made of. The unit (`VX_tcu_fedp_tfr`, about 19,000 gates and 450
+register bits) multiplies exactly, shifts every term to the largest exponent,
+adds in carry-save form, and rounds once.
+
+`tests/atp/rtl/vortex/contract.sv` writes down what it must return, from
+the numerics section of Vortex's design document and not from the RTL:
+every term is cut 24 bits below the largest exponent, the cut terms are
+added exactly, and the sum is rounded once to the nearest f32, ties to
+even, with the NaN and infinity rules. `prove.sh` proves:
+
+| Statement | For | Outcome |
+| --- | --- | --- |
+| value | FP16, BF16 | the unit returns the contract's value for every input, all 2^160 of them, whatever its registers held before and whatever enters after |
+| timing | every format, integers too | the output depends on the inputs LAT cycles earlier and on nothing else |
+
+LAT is 4 in Vortex's simulation build and 5 in its ASIC build, and both
+statements are proved of both. The timing statement is exact: the same claim
+at LAT - 1 or LAT + 1 cycles is refuted. The unit starts an operation every
+cycle, so this is also its throughput. At LAT = 4 both are proved with
+`LANE_MASK = 1` too, where a lane left out for a zero factor keeps its
+registers: it adds nothing, but still turns infinity times zero into NaN, as
+the document says.
+
+### How the proof is cut up
+
+A solver of bits cannot match two different multipliers or adder trees, so
+the value proof replaces two parts by plain arithmetic, and separate lemmas
+prove the parts:
+
+| Lemma | Statement | Proved by |
+| --- | --- | --- |
+| `mul` | the 11 x 11 bit Wallace multiplier is `*` | running all 2^22 pairs |
+| `csa42` | each column of a 4:2 compressor keeps the sum of its bits, so `a + b + c + d = sum + carry` mod 2^30 | ABC |
+| `tree` | the tree feeds every operand to its compressors once | ABC, with each compressor replaced by a sum |
+| `acc` | the final adders give the sign and magnitude of the sum of the tree's two outputs | ABC |
+| `count` | the population count of the negated terms | ABC |
+| `sum` | the contract's exact sum equals the form a hardware adder uses, `-q = ~q + 1` with the ones added last | Bitwuzla, on words, one case per choice of signs |
+| value | the unit with multiplication and the tree replaced equals the contract | ABC, 12 s for FP16 and 34 s for BF16 |
+
+The step from the columns of `csa42` to the sum is a telescoping sum,
+written in the comment above the lemma and not checked by a machine.
+
+The contract is a program too, so `evaluate.py` guards against mistakes in
+it. It computes the document's rules in exact fractions and compares them
+with `contract.sv` and with the unit's netlist, multipliers and trees
+included, on 40,000 inputs per format: there is no difference.
+
+Nine wrong versions are refuted, each with an input that tells them apart:
+
+| Wrong version | Refutes |
+| --- | --- |
+| the sticky bit also set by a shift that loses nothing | value |
+| a tie always rounded up | value |
+| subnormal results on a grid one place off | value |
+| the ones of the negated terms left out | value |
+| infinity times zero not a NaN | value |
+| the contract with a window of 23 bits | value |
+| the largest exponent read one register early | timing |
+| a carry lost in the compressor | `csa42` |
+| an operand counted twice in the tree | `tree` |
+
+### The error
+
+The contract is not correct rounding: the cuts come before the sum.
+[Fused dot products](rounding.md#fused-dot-products) proves how much that
+costs, `|d - x| <= 5 * 2^-24 A` for the exact sum x and the sum A of the
+terms' magnitudes, when every factor is zero or a normal number and `d` is
+in f32's normal range. The unit's netlist reaches 4.9976 of the 5.
+
+With subnormal factors the error can be far larger. The unit reads a term's
+exponent from its fields, so a product of two subnormals takes a large
+exponent and a small value, and the window cuts `c` too early. For
+`a1 = b1 = 0x0001` and `c = 0x257fffff`, both terms positive, the netlist
+returns `0x27800000` where the rounded sum is `0x27880000`: 5.9% off.
+Vortex's document describes the cut and warns of errors when the sum
+cancels; here nothing cancels.
+
 ## What a failed proof looks like
 
 Each period changed by one cycle, and the reset shortened by one, is
@@ -199,6 +286,11 @@ refuted with a counterexample trace:
   replaying counterexamples, and Icarus Verilog for the starvation run. No
   proof certificate is produced or checked; a refuted mutant is evidence that the assertions
   bite, not proof that the engine is sound.
+- **For Vortex**: yosys and slang on the unmodified SystemVerilog (no
+  sv2v), ABC's combinational equivalence checker, Bitwuzla for one lemma,
+  `evaluate.py` for the multiplier, the hand-written telescoping step of
+  `csa42`, and `contract.sv`, a page of SystemVerilog to read against the
+  document.
 - **The harness**: the monitors that count cycles and waits, and the
   assumptions: for the core, the thread count and block id fixed for the
   block and every memory request answered within W cycles; for the chip,
@@ -209,9 +301,12 @@ refuted with a counterexample trace:
 ## Limits
 
 - tiny-gpu is a teaching design. Its period of eight cycles for an ADD is
-  set by the scheduler's states, not by any arithmetic pipeline; the
-  method carries over to a real core (Vortex is the next candidate), the
-  numbers do not.
+  set by the scheduler's states, not by any arithmetic pipeline.
+- Of Vortex one unit is proved, at its default size and settings (two
+  32-bit words, `TCU_ROUND_MODE` nearest, 24 alignment bits), and for the
+  values only FP16 and BF16. The other formats (f32, FP8 and the block
+  scaled ones), the core that issues the operations and the memory system
+  are not. A matmul's time on Vortex would need those.
 - The parameters are fixed per task (T, W, K, C, F, D). The chip's bounds
   are proved for two cores in the configurations of the table: two threads
   per core take the model checker up to an hour, four threads on two
@@ -223,7 +318,7 @@ refuted with a counterexample trace:
   or 2W + 10 cycles) under bounded memory response, and the chip's as
   eventual service of the last core's lanes. tiny-gpu's own memory is
   outside the chip; its response time is an assumption.
-- Values are not proved: the theorems are about timing only. Branch
+- tiny-gpu's theorems are about timing only, not values. Branch
   divergence is unimplemented in tiny-gpu (all threads take the last
   thread's next PC), which the periods do not see.
 - The H100, H200 and Apple GPUs that thvm targets have no public RTL, so
@@ -243,3 +338,10 @@ verdict, and exits 1 unless every
 task ends as expected and every mutant is refuted. It takes about 20
 minutes on a machine of 32 cores, which runs each file's tasks side by
 side.
+
+The Vortex proofs need only the OSS CAD Suite, whose yosys has slang built
+in, and take about five minutes on one core with 8 GB of memory:
+
+```bash
+tests/atp/rtl/vortex/prove.sh
+```

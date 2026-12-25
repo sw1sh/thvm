@@ -124,7 +124,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 - [research/rtl.md](research/rtl.md): tiny-gpu's instruction periods
   proved from its Verilog by unbounded model checking, for every program
   and memory timing, on one core and on the two-core chip with the delays
-  its memory controllers and contention add.
+  its memory controllers and contention add; and the value and latency of
+  the half precision dot product in Vortex's tensor core.
 - [research/typetheory/TensorKernels.md](research/typetheory/TensorKernels.md):
   a tutorial in the TypeTheory paclet's page format, proving an index rule,
   a certificate step, a cost bound, the roofline bound and BEAM pruning
