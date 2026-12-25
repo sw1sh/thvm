@@ -3,10 +3,10 @@
 PacletObject[<|
     "Name" -> "WolframInstitute/THVMLink",
     "PublisherID" -> "WolframInstitute",
-    "Description" -> "Wolfram Language bridge to thvm - observe and drive the interaction-net runtime.",
+    "Description" -> "Compute with interaction nets, compile tensor graphs, differentiate models and find and shorten equational proofs.",
     "Creator" -> "Wolfram Institute",
     "License" -> "MIT",
-    "Version" -> "0.2.11",
+    "Version" -> "0.2.12",
     "WolframVersion" -> "13.0+",
     "PrimaryContext" -> "WolframInstitute`THVMLink`",
     "Dependencies" -> {{"Wolfram/Parser", "1.3.2+"}},

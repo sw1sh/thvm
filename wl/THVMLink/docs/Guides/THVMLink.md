@@ -5,15 +5,15 @@ Title: THVMLink
 Context: WolframInstitute`THVMLink`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/guide/THVMLink
-Description: Lambda terms and their reduction as interaction nets, lazy tensor graphs compiled to kernels, gradients, memory plans, runtime snapshots and equational theorem proving
-Keywords: [interaction net, lambda calculus, superposition, reduction, tensor, lazy graph, kernel, automatic differentiation, gradient, training, memory plan, snapshot, theorem proving, equational logic]
-RelatedTutorials: [Overview, Tensors, Train, Gpt2, ATP, AtpMethods, CASCBenchmarks, Disproof, FindReplacePath, TPTPImport, Waldmeister, SMT, GnnGuidance, FormalKernels]
+Description: Lambda terms and their reduction as interaction nets, lazy tensor graphs compiled to kernels, gradients, memory plans, runtime snapshots and equational proof search and shortening
+Keywords: [interaction net, lambda calculus, superposition, reduction, tensor, lazy graph, kernel, automatic differentiation, gradient, training, memory plan, snapshot, theorem proving, equational logic, proof shortening]
+RelatedTutorials: [Overview, Tensors, Train, Gpt2, ATP, AtpMethods, CASCBenchmarks, Disproof, FindReplacePath, TPTPImport, Waldmeister, SMT, GnnGuidance, FormalKernels, ProofShortening]
 Links: ["[thvm source repository](https://github.com/sw1sh/thvm)", "[Neural Networks](https://reference.wolfram.com/language/guide/NeuralNetworks.html)", "[Theorem Proving](https://reference.wolfram.com/language/guide/TheoremProving.html)"]
 ---
 
 ## Abstract
 
-THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an interaction net held in one heap. It covers lambda terms and superpositions and their reduction; the inspection of terms and the heap, and drawings of interaction nets and reductions; tensors, whose arithmetic builds a lazy graph of micro-operations; the kernels such a graph compiles to, with their schedules and memory plans; gradients, training and models; runtime contexts and their snapshots; and equational theorem proving, with ground decision procedures, external provers and learned proof guidance.
+THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an interaction net held in one heap. It covers lambda terms and superpositions and their reduction; the inspection of terms and the heap, and drawings of interaction nets and reductions; tensors, whose arithmetic builds a lazy graph of micro-operations; the kernels such a graph compiles to, with their schedules and memory plans; gradients, training and models; runtime contexts and their snapshots; and equational theorem proving, with ground decision procedures, external provers, learned proof guidance and proof shortening.
 
 ## Functions
 
@@ -150,6 +150,7 @@ THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an
 ### Equational theorem proving
 
 - `TFindProof` prove a theorem from equational axioms, giving a proof object
+- `TShortenProof` search for a shorter equational proof and verify it against the original problem
 - `TKnuthBendixCompletion` complete equational axioms to a rewrite system, or give a normal form under it
 - `TAtpComplete` complete equational axioms once and keep the system for many queries
 - `TAtpSystem` a completed equational system kept in the engine

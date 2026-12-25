@@ -8,7 +8,7 @@ Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/AtpMethods
 Keywords: [theorem proving, ATP, Method, preset, portfolio, completion, superposition, resolution, AVATAR, literal selection, Waldmeister, Vampire, Twee, EProver, SInE, MePo, AutoPrecedence, GoalDirected, ENIGMA]
 RelatedGuides: [THVMLink]
-RelatedTutorials: [ATP, CASCBenchmarks, Waldmeister, GnnGuidance, SMT, TPTPImport, Disproof]
+RelatedTutorials: [ATP, ProofShortening, CASCBenchmarks, Waldmeister, GnnGuidance, SMT, TPTPImport, Disproof]
 ---
 
 [TFindProof]() has two proof engines. Completion turns the equations of a theory into rewrite rules, ranking the critical pairs (CPs) waiting in its queue and orienting equations with a term ordering; it is the engine for equational theories. The clausal engine reasons by resolution and superposition over clauses, so it handles quantifiers, connectives and predicates as well as equations, and it is the engine for problems given as TPTP (Thousands of Problems for Theorem Provers) text. The [Method]() option chooses the engine and its settings. A setting takes one of these forms:
@@ -409,6 +409,8 @@ A clause takes part in inferences through its selected literals, or through its 
 #### Shorter proofs
 
 Use <code>[Method]() -> {"Clausal", "ShortenProof" -> [True]()}</code> to keep the default portfolio and shorten unit equality proofs as the library writes them. For example, a rewrite may cite the original equation directly when a separate step would only reverse the equation. The library can also skip intermediate equalities if an earlier rule proves the later step directly. The search and proof output share one [TimeConstraint]().
+
+The `"GoalWeightedCompletion"` strategy also accepts this setting. A single `"rw"` record can rewrite disjoint occurrences on both sides of the goal. To compare certificates or spend extra time on an existing [ProofObject](), see [Shortening Equational Proofs](paclet:WolframInstitute/THVMLink/tutorial/ProofShortening).
 
 | Suboption | Default | Effect |
 | --- | --- | --- |

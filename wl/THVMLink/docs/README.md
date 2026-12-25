@@ -12,7 +12,7 @@ when the paclet is deployed.
   page (`Template: Guide`), listing every public symbol grouped by
   subsystem.
 - [`Symbols/`](Symbols/) - one `Template: Symbol` reference page per documented symbol
-  (161 pages). Model a new page on [`Symbols/TUOpAdd.md`](Symbols/TUOpAdd.md); the
+  (162 pages). Model a new page on [`Symbols/TUOpAdd.md`](Symbols/TUOpAdd.md); the
   [`wolfram-symbol-page`](https://github.com/sw1sh/MarkdownToNotebook/blob/main/skills/wolfram-symbol-page/SKILL.md)
   skill is the canonical authoring guide.
   - [`Symbols/TTensorCreate.md`](Symbols/TTensorCreate.md) - tensor ingest, zero-copy from `NumericArray`.
@@ -24,10 +24,11 @@ when the paclet is deployed.
   - [`Symbols/TContextSnapshot.md`](Symbols/TContextSnapshot.md) - portable snapshot of the live runtime.
   - [`Symbols/TBench.md`](Symbols/TBench.md) - training-loop benchmark and memory peak.
   - [`Symbols/TFindProof.md`](Symbols/TFindProof.md) - C-engine equational automated theorem proving (ATP) returning a Wolfram `ProofObject`.
-- [`Tutorials/`](Tutorials/) - free-flowing tech notes (`Template: TechNote`), 14 in all.
+  - [`Symbols/TShortenProof.md`](Symbols/TShortenProof.md) - verified shortening of proof objects and completion certificates.
+- [`Tutorials/`](Tutorials/) - free-flowing tech notes (`Template: TechNote`), 15 in all.
   - [`Tutorials/Overview.md`](Tutorials/Overview.md) - end-to-end tour: heap, tensors, autodiff, kernels, snapshots, ATP.
   - [`Tutorials/Tensors.md`](Tutorials/Tensors.md), [`Tutorials/Train.md`](Tutorials/Train.md) and [`Tutorials/Gpt2.md`](Tutorials/Gpt2.md) - tensors, training, and a GPT-2 (Generative Pre-trained Transformer 2) forward pass.
-  - [`Tutorials/ATP.md`](Tutorials/ATP.md) and the ATP companions (`AtpMethods`, `CASCBenchmarks`, `Disproof`, `FindReplacePath`, `GnnGuidance`, `SMT`, `TPTPImport`, `Waldmeister`, `FormalKernels`) - theorem proving.
+  - [`Tutorials/ATP.md`](Tutorials/ATP.md) and the ATP companions (`AtpMethods`, `CASCBenchmarks`, `Disproof`, `FindReplacePath`, `GnnGuidance`, `SMT`, `TPTPImport`, `Waldmeister`, `FormalKernels`, `ProofShortening`) - theorem proving.
 
 [`DOC_GUIDE.md`](DOC_GUIDE.md) holds the conventions every page follows, including the gates a
 changed page passes.

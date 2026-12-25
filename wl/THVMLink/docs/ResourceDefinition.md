@@ -5,9 +5,9 @@ Name: WolframInstitute/THVMLink
 Context: WolframInstitute`THVMLink`
 ContextPath: [WolframInstitute`THVMLink`ATP`]
 Paclet: WolframInstitute/THVMLink
-Description: Lambda terms, lazy tensor graphs compiled to kernels, gradients and equational theorem proving on an interaction-net runtime
+Description: Compute with interaction nets, compile tensor graphs, differentiate models and find and shorten equational proofs
 ContributedBy: Wolfram Institute
-Keywords: [interaction net, lambda calculus, superposition, tensor, lazy graph, kernel, automatic differentiation, gradient, memory plan, theorem proving, equational logic]
+Keywords: [interaction net, lambda calculus, superposition, tensor, lazy graph, kernel, automatic differentiation, gradient, memory plan, theorem proving, equational logic, proof shortening, TPTP]
 MainGuide: Documentation/English/Guides/THVMLink.nb
 License: MIT
 WolframVersion: 13.0+
@@ -24,10 +24,11 @@ SourceControlURL: https://github.com/sw1sh/thvm
 - <code>[THeapGraph]()</code> draws a term as an interaction net, <code>[TKernel]()</code> gives the properties of a compiled kernel, such as its source code, and <code>[TScheduleGraph]()</code> and <code>[TMemoryPlan]()</code> describe the kernels and buffers of the current schedule.
 - <code>[TContextSnapshot]()</code> records the runtime as an ordinary expression, and <code>[TInitialize]()</code> restores it.
 - The `` WolframInstitute`THVMLink`ATP` `` context holds the automated theorem proving functions. <code>[TFindProof]()</code> proves an equational theorem from axioms and gives a [ProofObject](), as [FindEquationalProof]() does.
+- [TShortenProof]() checks a proof and searches for a shorter derivation from the same axioms. It also reads and writes checked proofs of unit equations. The clausal methods of [TFindProof]() can shorten proofs within the original time limit.
 
 ## Usage
 
-THVMLink builds terms with [TLam](), [TApp]() and [TSup]() and reduces them with [TWnf]() and [TCollapse](); makes tensors with [TTensorCreate]() and computes their lazy graphs with [TRealize](); differentiates with [TGrad]() and [TGradOf](); inspects kernels and schedules with [TKernel](), [TScheduleGraph]() and [TMemoryPlan](); saves and restores the runtime with [TContextSnapshot]() and [TInitialize](); and proves equational theorems with [TFindProof]().
+THVMLink builds terms with [TLam](), [TApp]() and [TSup]() and reduces them with [TWnf]() and [TCollapse](). Make tensors with [TTensorCreate](), evaluate lazy graphs with [TRealize]() and differentiate with [TGrad]() and [TGradOf](). Inspect kernels and schedules with [TKernel](), [TScheduleGraph]() and [TMemoryPlan](). Save and restore the runtime with [TContextSnapshot]() and [TInitialize](). Find equational proofs with [TFindProof]() and shorten them with [TShortenProof]().
 
 ## Basic Examples
 
@@ -162,6 +163,24 @@ Prove that in an abelian group, written with [CircleTimes]() and [OverBar]() for
 TFindProof[ForAll[{a, b}, OverBar[a \[CircleTimes] b] == OverBar[a] \[CircleTimes] OverBar[b]], "AbelianGroupAxioms", TimeConstraint -> 10]
 ```
 
+---
+
+Prove that four applications of a function cancel. The first axiom removes one application at a time.
+
+```wl
+p = TFindProof[f[f[f[f[a]]]] == a, {ForAll[u, f[u] == u], ForAll[u, f[f[u]] == u]}]
+```
+
+<!-- => a ProofObject summary box, logic EquationalLogic -->
+
+Use the second axiom to cancel two applications at once. The proof shrinks from six rows to four.
+
+```wl
+TShortenProof[p]["ProofLength"]
+```
+
+<!-- => 4 -->
+
 ## Properties and Relations
 
 A tensor:
@@ -228,4 +247,4 @@ ImageResize[Import[PacletObject["WolframInstitute/THVMLink"]["AssetLocation", "H
 
 ## Author Notes
 
-The documentation was written with the assistance of Claude (Anthropic). The examples are evaluated against the paclet when the documentation is built.
+The documentation was written with assistance from Claude (Anthropic) and GPT-6 (OpenAI) under the direction of Nikolay Murzin. The examples are evaluated against the paclet when the documentation is built.

@@ -8,7 +8,7 @@ Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/Overview
 Keywords: [interaction net, lambda calculus, superposition, tensor, automatic differentiation, kernel, memory plan, snapshot, theorem proving, tour]
 RelatedGuides: [THVMLink]
-RelatedTutorials: [Tensors, Train, Gpt2, ATP]
+RelatedTutorials: [Tensors, Train, Gpt2, ATP, ProofShortening, CASCBenchmarks]
 ---
 
 THVMLink connects the Wolfram Language to `thvm`, a runtime that computes by rewriting an interaction net: a graph of agents joined by wires, reduced by local rules that each replace a pair of connected agents. Lambda terms, lazy tensor expressions and the compiled kernels that compute them are all cells of one heap. From the Wolfram Language you build terms and tensors symbolically, reduce or compute them, differentiate tensor expressions, inspect the kernels and buffers the runtime schedules, save the runtime as an expression, and prove equational theorems.
@@ -252,3 +252,11 @@ The proof object answers the usual properties, such as the number of steps:
 proof["ProofLength"]
 ```
 <!-- => 19 -->
+
+## What's new in 0.2.12
+
+[TShortenProof]() searches for a shorter proof of a theorem from the original axioms. It accepts a [ProofObject]() or a file containing a unit equality problem or a checked completion proof. To shorten a proof during a clausal search, use <code>[Method]() -> {"Clausal", "ShortenProof" -> [True]()}</code> with [TFindProof](). [Shortening Equational Proofs](paclet:WolframInstitute/THVMLink/tutorial/ProofShortening) shows how to compare the results.
+
+The clausal portfolio includes new searches for unit equations and stronger checks on proof steps. The [CASC and TPTP Benchmarks](paclet:WolframInstitute/THVMLink/tutorial/CASCBenchmarks) tutorial compares [TFindProof]() with two versions of Vampire. The paclet includes the per-problem results so the comparisons can be recomputed locally.
+
+For tensors, [Total]() now follows Wolfram Language level specifications. When several updates in a single [TRealize]() read each other's destinations, each sees the values from before the updates. [TTermExpr]() shows which axes a reduction uses, and the gradient of a double-precision rectified linear unit keeps its double precision.

@@ -5,8 +5,9 @@ Context: WolframInstitute`THVMLink`ATP`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/ref/TToProofObject
 Keywords: [proof object, conversion, ProofObject, equational proof, ATP]
-SeeAlso: [TProofObject, TFindProof, ProofObject, FindEquationalProof]
+SeeAlso: [TProofObject, TFindProof, TShortenProof, ProofObject, FindEquationalProof]
 RelatedGuides: [THVMLink]
+RelatedTutorials: ["[Shortening Equational Proofs](ProofShortening)"]
 ---
 
 ## Usage
@@ -17,6 +18,7 @@ RelatedGuides: [THVMLink]
 
 - [TToProofObject]() puts the theorem, the axioms, the variables, the constants and the steps of *proof* into a [ProofObject](), so the properties of [ProofObject](), such as `"ProofGraph"`, `"ProofFunction"` and `"ProofNotebook"`, apply to it.
 - The `"ProofObject"` property of a [TProofObject]() gives the same result.
+- For a verified equational proof, use <code>[TShortenProof]()[[TToProofObject]()[*proof*]]</code> to search for a shorter derivation.
 - [TToProofObject]() returns unevaluated on anything that is not a [TProofObject]().
 
 ## Basic Examples

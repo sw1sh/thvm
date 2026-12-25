@@ -6,9 +6,9 @@ ContextPath: [Wolfram`Parser`]
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/ref/TFindProof
 Keywords: [theorem proving, ATP, equational logic, completion, Knuth-Bendix, proof object, AxiomaticTheory, Waldmeister, Vampire]
-SeeAlso: [FindEquationalProof, ProofObject, AxiomaticTheory, TFindEquationalPath, TFindStringProof, TRelevantAxioms, TAtpSchedule, TAtpDescribeMethod, PortfolioFrontLoad, TProofObject, CounterexampleObject]
+SeeAlso: [TShortenProof, FindEquationalProof, ProofObject, AxiomaticTheory, TFindEquationalPath, TFindStringProof, TRelevantAxioms, TAtpSchedule, TAtpDescribeMethod, PortfolioFrontLoad, TProofObject, CounterexampleObject]
 RelatedGuides: [THVMLink]
-RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets for TFindProof](AtpMethods)", "[CASC and TPTP Benchmarks](CASCBenchmarks)", "[Disproving Conjectures with Countermodels](Disproof)"]
+RelatedTutorials: ["[Shortening Equational Proofs](ProofShortening)", "[Theorem Proving with THVMLink](ATP)", "[Methods and Presets for TFindProof](AtpMethods)", "[CASC and TPTP Benchmarks](CASCBenchmarks)", "[Disproving Conjectures with Countermodels](Disproof)"]
 ---
 
 ## Usage
@@ -97,6 +97,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 - For TF0 inputs, the library can recover sorts and Skolem witness bindings in a clausal refutation. It gives the typed records in `"TPTP"` and `"ProofSteps"` when the sorts can be recovered, and the original refutation otherwise.
 - A clausal preset such as `"Superposition"` selects a single strategy. The clausal suboptions choose premises, ordering, literal selection, the search loop, inferences, splitting, simplifications, preprocessing and the treatment of typed input. `"Strategy" -> "FiniteModel"` reports `"Satisfiable"` or `"CounterSatisfiable"` with a finite model. `"Strategy" -> "GoalWeightedCompletion"` runs goal-weighted completion on the clauses written as equations.
 - <code>[Method]() -> {"Clausal", "ShortenProof" -> [True]()}</code> keeps the default portfolio and tries to shorten unit equality proofs within the same [TimeConstraint](). [False]() disables this step for the call. [Automatic]() inherits the `THVM_ATP_PROOF_SHORTEN` environment setting, which defaults to off.
+- To shorten an existing equational [ProofObject](), use [TShortenProof](). The search can draw on the original axioms, including those absent from the first derivation. See [Shortening Equational Proofs](paclet:WolframInstitute/THVMLink/tutorial/ProofShortening).
 - `Method -> {"Clausal", "SearchSchedule" -> {{seconds, method}, …}}` runs a sequence of clausal attempts with one [TimeConstraint](). Each stage has its own suboptions and a cap in seconds; [All]() as a cap gives a stage the remaining time, and an early finish leaves the unused time for later stages.
 - [Methods and Presets for TFindProof](paclet:WolframInstitute/THVMLink/tutorial/AtpMethods) describes every suboption.
 - `$TPTPInProcess` is [True]() when the loaded library provides this entry. The TPTP text form returns a [Failure]() if the entry is unavailable.

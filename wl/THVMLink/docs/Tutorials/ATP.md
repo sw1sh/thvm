@@ -8,7 +8,7 @@ Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/ATP
 Keywords: [theorem proving, ATP, automated theorem proving, equational, completion, Knuth-Bendix, Waldmeister, Vampire, congruence closure, SMT, TPTP]
 RelatedGuides: [THVMLink]
-RelatedTutorials: [AtpMethods, CASCBenchmarks, Disproof, SMT, TPTPImport, FindReplacePath, Waldmeister]
+RelatedTutorials: [AtpMethods, ProofShortening, CASCBenchmarks, Disproof, SMT, TPTPImport, FindReplacePath, Waldmeister]
 ---
 
 THVMLink proves theorems of equational logic: given axioms that are equations, each holding for all values of its variables, it searches for a proof that a further equation follows from them. Its automated theorem prover is unfailing Knuth-Bendix completion, the method of the Waldmeister, Twee and Vampire provers on equational problems. Completion orients the axioms into rewrite rules, adds the equations that arise where two rules overlap (the critical pairs), and proves the conjecture when its two sides rewrite to the same term. Equations that cannot be oriented are kept and applied in whichever direction makes a term smaller, which is what makes the completion unfailing. Problems without variables are decided by congruence closure instead. For problems with quantifiers, connectives and predicates, and for problems given as TPTP (Thousands of Problems for Theorem Provers) text, [TFindProof]() has a second engine, resolution and superposition over clauses, described in [Methods and Presets for TFindProof](paclet:WolframInstitute/THVMLink/tutorial/AtpMethods) and measured on the problems of the CADE (Conference on Automated Deduction) ATP (automated theorem proving) System Competition (CASC) in [CASC and TPTP Benchmarks](paclet:WolframInstitute/THVMLink/tutorial/CASCBenchmarks).
@@ -70,6 +70,8 @@ Its proof graph shows how the lemmas derived from the axioms lead to the conclus
 ```wl
 p["ProofGraph"]
 ```
+
+[TShortenProof]() can try another derivation of the same theorem and verify the result against the original axioms. The tutorial [Shortening Equational Proofs](paclet:WolframInstitute/THVMLink/tutorial/ProofShortening) follows a proof from four rewrites to two and shows how to check both the proof object and a saved certificate.
 
 A list of conjectures is proved as one conjunction, with one [ProofObject](). The right identity and right inverse are also left ones:
 
