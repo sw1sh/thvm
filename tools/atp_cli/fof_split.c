@@ -7000,6 +7000,9 @@ static u8 *fof_gtg_marks(u8 mode, u32 gtgl, u8 *unary) {
   for (u8 pass = 0u; ok && pass < 2u; pass++) {
     g.count = (u8)(pass == 0u);
     for (u32 i = 0; ok && i < count; i++) {
+      if (fof_vampire_axiom(i)) {
+        continue;   // Vampire adds these after it has guessed (Shell/Preprocess.cpp:128-147)
+      }
       g.stamp++;
       g.found = 0u;
       ok = fof_gtg_formula(g_oe_form[i].formula, &g, 0u);

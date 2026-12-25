@@ -74,3 +74,18 @@ run assumed ''
 grep -q '^% SZS status Theorem ' "$stage/assumed.out"
 run position ,gtg=5
 grep -q '^% SZS status Timeout ' "$stage/position.out"
+
+# Read as Vampire reads it, a problem has its theory axioms added after the
+# guess. Addition is rare here though a dozen of them use it.
+cat > "$stage/input" <<'INPUT'
+tff(pt,type,p:$int>$o).
+tff(qt,type,q:$int>$o).
+tff(sum,axiom, ! [X:$int] : p($sum(X,X))).
+tff(use,axiom, ! [X:$int] : (p(X) => q(X))).
+tff(goal,conjecture,q(0)).
+INPUT
+for mode in 0 1; do
+  THVM_TPTP_LANE="cfg:select=0,sup=1,discount=1,vorder=2,awr=1:1,gtg=$mode" \
+    timeout 9 "$solver" --wall=3 "$stage/input" > "$stage/sum.out" 2> "$stage/sum.trace" || true
+  grep -Eq "^\[TG\] active: .*p\(int_sum\(X[0-9]+,X[0-9]+\)\).*goal:$mode" "$stage/sum.trace"
+done
