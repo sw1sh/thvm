@@ -15132,8 +15132,8 @@ static const char *cnf_saturation_gap(const CnfState *s) {
   if (!cnf_select_complete(s)) {
     return "the literal selection";
   }
-  if (s->vgen && s->vgen->er && !s->sup_on) {
-    return "extensionality without superposition";
+  if (s->vgen && s->vgen->gen && !s->sup_on && s->eq_seen) {
+    return "equality without superposition";
   }
   if (s->sos_on || s->no_br || s->theory_age != 0u) {
     return "a restricted inference rule";

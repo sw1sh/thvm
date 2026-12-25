@@ -1819,10 +1819,12 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 
 - Calculus. Generation ordinarily requires superposition with an
   ordering or an input without equality. Other lanes use the ordinary
-  calculus to keep all needed paramodulations. The explicit combination
-  `er=1,sup=0` keeps equality resolution and factoring with an ordering
-  but omits superposition. Such a lane can only report a refutation
-  (`cnf_vgen_entry`, `tests/atp/data/saturation/self_overlap.p`).
+  calculus to keep all needed paramodulations. Under `vorder=2` or
+  `er=1`, `sup=0` keeps equality resolution and factoring with an ordering
+  but omits superposition, as `sup=off` does in Vampire
+  (`Saturation/SaturationAlgorithm.cpp:1436-1451`). Such a lane can only
+  report a refutation (`cnf_vgen_entry`,
+  `tests/atp/data/saturation/self_overlap.p`).
 
 - Term ages. The registry assigns ids in construction order. Full pairs
   of 64-bit structural hashes live in pages of 2048 entries in that

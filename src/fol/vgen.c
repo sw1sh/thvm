@@ -3668,9 +3668,11 @@ static void cnf_vgen_entry(CnfState *s) {
   // given clauses of a problem with equations generate as without VGEN:
   // Vampire's would skip every paramodulation, and a saturation would
   // claim a model of an unsatisfiable problem.
-  // An explicit er=1,sup=0 lane keeps equality resolution and factoring.
-  // Such a lane can only refute (cnf_saturation_complete).
-  vg->gen = ((s->sup_on || vg->er) && cnf_has_ordering(s)) || !cnf_vg_input_eq(s);
+  // A lane that follows Vampire (vorder=2) or sets er keeps equality
+  // resolution and factoring alone, as Vampire does under sup=off
+  // (SaturationAlgorithm.cpp:1436-1451). Such a lane can only refute
+  // (cnf_saturation_gap).
+  vg->gen = ((s->sup_on || vg->er || s->ev_exact) && cnf_has_ordering(s)) || !cnf_vg_input_eq(s);
   if (s->ev_exact && fol_arith_on()) {
     cnf_vg_evaluate_inputs(s);
   }
@@ -4422,7 +4424,7 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
     cnf_vg_factoring(s, vg, g, gc);
   }
   if (!s->proxy_only) {
-    if (s->status == ATP_RUNNING && (s->sup_on || !vg->er)) {
+    if (s->status == ATP_RUNNING && s->sup_on) {
       cnf_vg_superposition(s, vg, g, gc);
     }
     if (s->status == ATP_RUNNING) {

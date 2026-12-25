@@ -220,7 +220,7 @@ proof ancestry and refusal cases.
 | the run ended `ATP_QUEUE_EMPTY` | a step cap or wall ends with work left |
 | a KBO, or an LPO with a total precedence; no RPO or WPO | the term ordering must be total on ground terms |
 | any selection but 2, 5, 8, 11 to 14, 24 and 27 | the others take a negative literal or fall back to the maximal ones (`cnf_select_complete`) |
-| no filtered extensionality lane with `sup=0` | this combination omits superposition on equations |
+| under Vampire's generation, superposition on wherever the input has equations | without it equations only rewrite |
 | binary resolution (no `--fol-br=0`) | it is a required generating inference |
 | reversed polarity (`--fol-rev-pol`) only under `--fol-vgen=1` | it selects positive literals (below) |
 | no set of support (`--fol-sos`) | it skips inferences between axioms |
