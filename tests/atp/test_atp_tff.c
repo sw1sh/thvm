@@ -515,6 +515,176 @@ static const RefuseCase k_refuse[] = {
   {"tff(ax, logic, p).", "unsupported role 'logic'"},
 };
 
+// --- tff_ranges.c against brute force -----------------------------------------
+// Random closed formulas over $int with numerals -3..3 and one predicate. Both
+// sides are evaluated with the quantifiers over -7..7: a range taken apart
+// ends by numerals, so nothing outside can tell them apart.
+
+typedef struct {
+  I10Name *v[3];
+  int at[3], n;
+} RangeEnv;
+
+static unsigned g_range_seed = 1u;
+
+static int range_pick(int n) {
+  g_range_seed = g_range_seed * 1103515245u + 12345u;
+  return (int)((g_range_seed >> 16) % (unsigned)n);
+}
+
+static I10Term *range_side(const RangeEnv *e, int var) {
+  return var ? i10_var_term(e->v[range_pick(e->n)])
+             : i10_app(i10_symbol(i10_fmt("\x01%d", range_pick(7) - 3), 0, 0), NULL, 0);
+}
+
+static I10Form *range_app(int neg, const char *pred, I10Term *l, I10Term *r) {
+  I10Term *a[2] = {l, r};
+  return i10_flit(i10_lit(neg, i10_atom(0, i10_app(i10_symbol(pred, 2, 1), a, 2), NULL)));
+}
+
+static const char *const k_range_less[4] = {"\x03$less", "\x03$lesseq", "\x03$greater", "\x03$greatereq"};
+
+static I10Form *range_literal(const RangeEnv *e) {
+  int      neg = range_pick(2), side = range_pick(3), kind = range_pick(6);
+  I10Term *l = range_side(e, kind < 2 || side != 0), *r = range_side(e, kind < 2 || side != 1);
+  if (kind == 2) {
+    return i10_flit(i10_lit(neg, i10_atom(1, l, r)));
+  }
+  return range_app(neg, kind < 2 ? "r" : k_range_less[range_pick(4)], l, r);
+}
+
+static I10Form *range_formula(RangeEnv *e, int depth) {
+  if (e->n == 0 || (depth > 0 && e->n < 3 && range_pick(3) == 0)) {
+    int      all = range_pick(2), first = e->n;
+    I10Form *bound = NULL;
+    for (int k = 1 + range_pick(2); k > 0 && e->n < 3; k--) {
+      I10Name *x = i10_new_name("X");
+      x->sort = "$int";
+      e->v[e->n++] = x;
+      for (int low = 0; low < 2; low++) {
+        const char *op = k_range_less[2 * low + range_pick(2)];
+        I10Form    *b = range_pick(5) == 0 ? range_literal(e)
+                                           : range_app(0, op, i10_var_term(x), range_side(e, 0));
+        bound = bound == NULL ? b : i10_f2(I10F_AND, 0, bound, b);
+      }
+    }
+    I10VSet  vs = i10_vs_of(e->v + first, e->n - first);
+    I10Form *body = range_formula(e, depth - 1);
+    e->n = first;
+    return i10_fq(all ? I10F_ALL : I10F_EX, vs,
+                  all ? i10_f2(I10F_CONN, I10C_IMPLIES, bound, body) : i10_f2(I10F_AND, 0, bound, body));
+  }
+  if (depth <= 0) {
+    return range_literal(e);
+  }
+  I10Form *k[3] = {range_formula(e, depth - 1), range_formula(e, depth - 1), range_literal(e)};
+  switch (range_pick(5)) {
+    case 0:
+      return i10_f1(I10F_NOT, k[0]);
+    case 1:
+      return i10_f2(I10F_EQUIV, 0, k[0], k[1]);
+    case 2:
+      return i10_f2(I10F_CONN, range_pick(5), k[0], k[1]);
+    default:
+      return i10_flist(range_pick(2) ? I10F_AND : I10F_OR, k, 3);
+  }
+}
+
+static int range_value(const RangeEnv *e, const I10Term *t) {
+  if (t->var == NULL) {
+    return atoi(t->fun->name->base + 1);
+  }
+  int i = e->n - 1;
+  while (i > 0 && e->v[i] != t->var) {
+    i--;
+  }
+  return e->at[i];
+}
+
+static int range_holds(const RangeEnv *e, const I10Atom *a) {
+  int x = range_value(e, a->eq ? a->l : a->l->args[0]);
+  int y = range_value(e, a->eq ? a->r : a->l->args[1]);
+  if (a->eq) {
+    return x == y;
+  }
+  const char *p = a->l->fun->name->base;
+  if (p[0] == 'r') {
+    return (int)(((unsigned)(x * 31 + y * 17 + 999) * 2654435761u >> 13) & 1u);
+  }
+  int op = 0;
+  while (strcmp(p, k_range_less[op]) != 0) {
+    op++;
+  }
+  return op == 0 ? x < y : op == 1 ? x <= y : op == 2 ? x > y : x >= y;
+}
+
+static int range_true(RangeEnv *e, const I10Form *f);
+
+// The quantifier f from its variable number i on.
+static int range_quantifier(RangeEnv *e, const I10Form *f, int i) {
+  if (i == f->vs.n) {
+    return range_true(e, f->k[0]);
+  }
+  int all = f->kind == I10F_ALL, at = e->n++, holds = all;
+  e->v[at] = f->vs.v[i];
+  for (int x = -7; x <= 7 && holds == all; x++) {
+    e->at[at] = x;
+    holds = range_quantifier(e, f, i + 1);
+  }
+  e->n = at;
+  return holds;
+}
+
+static int range_true(RangeEnv *e, const I10Form *f) {
+  switch (f->kind) {
+    case I10F_LIT:
+      return range_holds(e, f->lit->a) != f->lit->neg;
+    case I10F_NOT:
+      return !range_true(e, f->k[0]);
+    case I10F_AND:
+    case I10F_OR: {
+      int all = f->kind == I10F_AND, holds = all;
+      for (int i = 0; i < f->n && holds == all; i++) {
+        holds = range_true(e, f->k[i]);
+      }
+      return holds;
+    }
+    case I10F_EQUIV:
+      return range_true(e, f->k[0]) == range_true(e, f->k[1]);
+    case I10F_CONN: {
+      int a = range_true(e, f->k[0]), b = range_true(e, f->k[1]);
+      switch (f->conn) {
+        case I10C_IMPLIES:
+          return !a || b;
+        case I10C_FOLLOWS:
+          return a || !b;
+        case I10C_XOR:
+          return a != b;
+        case I10C_NOR:
+          return !a && !b;
+        default:
+          return !a || !b;
+      }
+    }
+    default:
+      return range_quantifier(e, f, 0);
+  }
+}
+
+static void test_ranges(void) {
+  int changed = 0, wrong = 0;
+  for (int i = 0; i < 2000; i++) {
+    i10_reset();
+    RangeEnv e = {{NULL}, {0}, 0};
+    I10Form *f = range_formula(&e, 3), *g = tr_ranges(f);
+    changed += g != f;
+    wrong += range_true(&e, f) != range_true(&e, g);
+  }
+  i10_reset();
+  check(changed > 1000, "integer ranges", "most random formulas have a short range");
+  check(wrong == 0, "integer ranges", "a formula and its values differ");
+}
+
 static void test_fmb_function(void) {
   const char *input = SORTS_AB
     "tff(d0,type,tag_a:a). tff(d1,type,u:b)."
@@ -2821,6 +2991,7 @@ int main(int argc, char **argv) {
   test_prepared_ueq();
   test_typed_schedule();
   test_sine_selection();
+  test_ranges();
   test_sine_levels();
   test_sine_symbol_levels();
   test_sine_level_saturation();

@@ -653,8 +653,10 @@ AVATAR hands to an SMT solver, a decision procedure):
    after an expansion a case for every value of `f(c)`. A formula taken
    apart grows by at most 4,096 literals, a problem to 40,000. The proof
    cites the formula as `theory_normalization`, and the checker takes the
-   input formula apart itself and compares the two (`pc_tff_ranged`). See
-   `tests/atp/atp_inproc_int_ranges.sh`.
+   input formula apart itself and compares the two (`pc_tff_ranged`). Both
+   call the same function, so `tests/atp/test_atp_tff.c` compares it with the
+   truth values of random formulas. See `tests/atp/atp_inproc_int_ranges.sh`
+   for a whole proof.
 3. **Normalization.** Every term of an arithmetic sort is put in a
    canonical form, as Vampire's theory normalization and polynomial
    evaluation do: a sum of monomials, each a numeral coefficient times a
