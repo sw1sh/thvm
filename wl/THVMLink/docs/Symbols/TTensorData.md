@@ -20,6 +20,7 @@ RelatedGuides: [THVMLink]
 - The type of the [NumericArray]() follows the dtype of the tensor: `"f32"` gives `"Real32"`, `"f64"` gives `"Real64"`, `"i32"` gives `"Integer32"`, `"i64"` gives `"Integer64"` and `"u8"` gives `"UnsignedInteger8"`.
 - For `"f16"` and `"bf16"` tensors, the [NumericArray]() holds the raw 16-bit patterns as `"UnsignedInteger16"`. <code>[Normal]()</code> of the tensor decodes them to reals.
 - <code>[Normal]()[*t*]</code> gives the same values as a list, the same as <code>[Normal]()[[TTensorData]()[*t*]]</code> for the other dtypes.
+- An infinity or a NaN in the tensor is [Infinity](), -[Infinity]() or [Indeterminate]() in the values.
 - Only a tensor that holds its values can be read. For a lazy graph, <code>[TTensorData]()</code> gives <code>[Missing]()["NotATensor", "UOP"]</code>; <code>[TRealize]()</code> computes the values first.
 - An argument that is not a [TTerm]() returns unevaluated.
 

@@ -1334,6 +1334,42 @@ static u64 wl_resolved_dims(TenDesc const *d, mint *out_dims) {
   return numel;
 }
 
+// LibraryLink refuses to return reals with an infinity or a NaN among them
+// (LibraryFunction::fpexc).  Such an array goes back as its bits, unsigned
+// integers of the same width and shape, which realArray (Tensor.wl) reads.
+static MNumericArray wl_reals_or_bits(WolframLibraryData libData, MNumericArray na) {
+  const struct st_WolframNumericArrayLibrary_Functions *naf
+      = libData->numericarrayLibraryFunctions;
+  numericarray_data_t t = naf->MNumericArray_getType(na);
+  if (t != MNumericArray_Type_Real32 && t != MNumericArray_Type_Real64) {
+    return na;
+  }
+  int  single  = t == MNumericArray_Type_Real32;
+  mint n       = naf->MNumericArray_getFlattenedLength(na);
+  void *src    = naf->MNumericArray_getData(na);
+  u32  special = 0;
+  for (mint i = 0; i < n; i++) {
+    special |= single ? (((u32 *)src)[i] & 0x7F800000u) == 0x7F800000u
+                      : (((u64 *)src)[i] & 0x7FF0000000000000ull) == 0x7FF0000000000000ull;
+  }
+  if (!special) {
+    return na;
+  }
+  MNumericArray bits;
+  naf->MNumericArray_new(single ? MNumericArray_Type_UBit32 : MNumericArray_Type_UBit64,
+                         naf->MNumericArray_getRank(na), naf->MNumericArray_getDimensions(na), &bits);
+  memcpy(naf->MNumericArray_getData(bits), src, (size_t)n * (single ? 4 : 8));
+  naf->MNumericArray_free(na);
+  return bits;
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_tensor_dtype(WolframLibraryData libData, mint argc,
+                                            MArgument *args, MArgument res) {
+  (void)libData; (void)argc;
+  MArgument_setInteger(res, (mint)TENS[MArgument_getInteger(args[0])].dtype);
+  return LIBRARY_NO_ERROR;
+}
+
 EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc,
                                            MArgument *args, MArgument res) {
   (void)argc;
@@ -1452,7 +1488,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc
     free(full);
   }
 
-  MArgument_setMNumericArray(res, out);
+  MArgument_setMNumericArray(res, wl_reals_or_bits(libData, out));
   return LIBRARY_NO_ERROR;
 }
 
@@ -1989,7 +2025,7 @@ EXTERN_C DLLEXPORT int thvm_wl_uop_const(WolframLibraryData libData, mint argc,
 }
 
 // Convert a packed UnsignedInteger16 NumericArray (raw f16 bytes) to
-// a Real64 list.  Used by Tensor.wl's TFP16ToReal helper when reading
+// a Real32 one.  Used by Tensor.wl's TFP16ToReal helper when reading
 // f16 tensors back through the bridge.
 EXTERN_C DLLEXPORT int thvm_wl_fp16_unpack(WolframLibraryData libData, mint argc,
                                            MArgument *args, MArgument res) {
@@ -2000,14 +2036,14 @@ EXTERN_C DLLEXPORT int thvm_wl_fp16_unpack(WolframLibraryData libData, mint argc
       = libData->numericarrayLibraryFunctions;
   mint n = naf->MNumericArray_getFlattenedLength(na);
   u16 *src = (u16 *)naf->MNumericArray_getData(na);
-  MTensor out;
-  libData->MTensor_new(MType_Real, 1, &n, &out);
-  double *dst = libData->MTensor_getRealData(out);
+  MNumericArray out;
+  naf->MNumericArray_new(MNumericArray_Type_Real32, 1, &n, &out);
+  u32 *dst = (u32 *)naf->MNumericArray_getData(out);
   for (mint i = 0; i < n; i++) {
     f32 v = (dtype_code == DT_BF16) ? bf16_to_f32(src[i]) : fp16_to_f32(src[i]);
-    dst[i] = (double)v;
+    memcpy(&dst[i], &v, sizeof(v));
   }
-  MArgument_setMTensor(res, out);
+  MArgument_setMNumericArray(res, wl_reals_or_bits(libData, out));
   return LIBRARY_NO_ERROR;
 }
 
@@ -2102,14 +2138,14 @@ EXTERN_C DLLEXPORT int thvm_wl_fp8_unpack(WolframLibraryData libData, mint argc,
       = libData->numericarrayLibraryFunctions;
   mint n  = naf->MNumericArray_getFlattenedLength(na);
   u8 *src = (u8 *)naf->MNumericArray_getData(na);
-  MTensor out;
-  libData->MTensor_new(MType_Real, 1, &n, &out);
-  double *dst = libData->MTensor_getRealData(out);
+  MNumericArray out;
+  naf->MNumericArray_new(MNumericArray_Type_Real32, 1, &n, &out);
+  u32 *dst = (u32 *)naf->MNumericArray_getData(out);
   for (mint i = 0; i < n; i++) {
     f32 v = (dtype_code == DT_FP8E5M2) ? fp8e5m2_to_f32(src[i]) : fp8e4m3_to_f32(src[i]);
-    dst[i] = (double)v;
+    memcpy(&dst[i], &v, sizeof(v));
   }
-  MArgument_setMTensor(res, out);
+  MArgument_setMNumericArray(res, wl_reals_or_bits(libData, out));
   return LIBRARY_NO_ERROR;
 }
 

@@ -97,7 +97,7 @@ tensorTermQ[_] := False
 
 (* A TUOpConst wraps a plain numeric.  Used to lift a scalar on the
    right-hand side of Plus / Times against a tensor term. *)
-liftNumeric[n_ ? NumericQ, dtype_String] := TUOpConst[n, dtype]
+liftNumeric[n_ ? NumericQ | n : DirectedInfinity[1 | -1], dtype_String] := TUOpConst[n, dtype]
 liftNumeric[t_TTerm, _] := t
 
 (* A tensor term's dtype is the runtime's (tUopDType, Shape.wl: term_dtype_in), so the ones
@@ -197,9 +197,17 @@ TTensorViewDebug[t_Integer] := Normal @ $tensorViewDbgFn[t]
    records, a value that differs between its calls is reported (Jit.wl). *)
 TTensorData[t_ ? tensorIdQ] := (
     jitCheckRead[t];
-    $tensorReadFn[TTermVal[t]]
+    tensorRead[TTermVal[t]]
 )
 TTensorData[t_TTerm] := Missing["NotATensor", TTagName[TTermTag[t]]]
+
+tensorRead[id_Integer] := realArray[$tensorReadFn[id], dtypeName[$tensorDTypeFn[id]]]
+
+(* LibraryLink returns no infinity and no NaN among reals, so the library gives an array that holds one as its
+   bits, unsigned integers: the same bytes under the type code of the reals in the binary format (WXF) are the reals. *)
+realArray[na_NumericArray, dtype : "f32" | "f64"] /; StringStartsQ[NumericArrayType[na], "Unsigned"] :=
+    BinaryDeserialize[Join[ByteArray[{56, 58, 194, If[dtype === "f32", 34, 35]}], BinarySerialize[na][[5 ;;]]]]
+realArray[na_, _] := na
 
 (* === UOp graph constructors === *)
 
@@ -212,6 +220,11 @@ General::term = "`1` is not a THVMLink term or tensor.";
 TUOpConst[value_ ? NumericQ, dtype_String : "f32"] /; IntegerQ[dtypeCode[dtype]] := (
     ensureInit[];
     TTerm[$uopConstFn[dtypeCode[dtype], N[value]]]
+)
+(* a machine real passes to the library as a finite number: thvm_wl_uop_const makes one past f32's range the infinity *)
+TUOpConst[DirectedInfinity[sign : 1 | -1], dtype_String : "f32"] /; IntegerQ[dtypeCode[dtype]] && ! StringMatchQ[dtype, "bool" | (("i" | "u") ~~ DigitCharacter ..)] := (
+    ensureInit[];
+    TTerm[$uopConstFn[dtypeCode[dtype], sign $MaxMachineNumber]]
 )
 TUOpConst[value_, dtype_String : "f32"] := Null /; (Message[TUOpConst::args, value, dtype]; False)
 TUOpConst::args = "TUOpConst takes a number and a THVMLink dtype name; `1` with `2` is not one.";
@@ -656,12 +669,12 @@ naTypeFor[_] := "Real32"
    the inverse TFP16ToReal / TBf16ToReal unpacks back to Reals. *)
 TRealToFP16[xs_List] := (ensureInit[]; $fp16PackFn[N @ xs, $DTFp16])
 TRealToBf16[xs_List] := (ensureInit[]; $fp16PackFn[N @ xs, $DTBf16])
-TFP16ToReal[na_NumericArray] := (ensureInit[]; $fp16UnpackFn[na, $DTFp16])
-TBf16ToReal[na_NumericArray] := (ensureInit[]; $fp16UnpackFn[na, $DTBf16])
+TFP16ToReal[na_NumericArray] := (ensureInit[]; Normal[realArray[$fp16UnpackFn[na, $DTFp16], "f32"]])
+TBf16ToReal[na_NumericArray] := (ensureInit[]; Normal[realArray[$fp16UnpackFn[na, $DTBf16], "f32"]])
 TRealToFP8E4M3[xs_List] := (ensureInit[]; $fp8PackFn[N @ xs, $DTFp8E4M3])
 TRealToFP8E5M2[xs_List] := (ensureInit[]; $fp8PackFn[N @ xs, $DTFp8E5M2])
-TFP8E4M3ToReal[na_NumericArray] := (ensureInit[]; $fp8UnpackFn[na, $DTFp8E4M3])
-TFP8E5M2ToReal[na_NumericArray] := (ensureInit[]; $fp8UnpackFn[na, $DTFp8E5M2])
+TFP8E4M3ToReal[na_NumericArray] := (ensureInit[]; Normal[realArray[$fp8UnpackFn[na, $DTFp8E4M3], "f32"]])
+TFP8E5M2ToReal[na_NumericArray] := (ensureInit[]; Normal[realArray[$fp8UnpackFn[na, $DTFp8E5M2], "f32"]])
 TPackInt4[xs_List] := (ensureInit[]; $int4PackFn[Round @ Flatten[{xs}], $DTInt4])
 TPackUInt4[xs_List] := (ensureInit[]; $int4PackFn[Round @ Flatten[{xs}], $DTUInt4])
 TUnpackInt4[na_NumericArray, numel_Integer] := (ensureInit[]; $int4UnpackFn[na, $DTInt4, numel])

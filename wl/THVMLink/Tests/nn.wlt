@@ -692,6 +692,23 @@ VerificationTest[
     TestID -> "nn/attention-identity-q-row-selection"
 ]
 
+(* A causal mask: row i is attention to the first i keys only, and equals the finite additive mask's.  A mask of
+   another kind is refused. *)
+VerificationTest[
+    TInit[];
+    qd = {{1., 0., 2.}, {0., 1., -1.}, {.5, -.5, 1.}};
+    kd = {{1., 2., 0.}, {0., 1., 1.}, {-1., 0., 2.}};
+    vd = {{.1, .2}, {.3, -.4}, {.5, .6}};
+    {q, k, v} = TTensorCreate[NumericArray[#, "Real32"]] & /@ {qd, kd, vd};
+    want = MapIndexed[With[{n = First[#2]}, With[{w = Exp[Take[#1, n]]}, w . Take[vd, n] / Total[w]]] &, qd . Transpose[kd] / Sqrt[3.]];
+    causal = Normal @ TTensorData @ TRealize @ TAttention[q, k, v, "Mask" -> "Causal"];
+    added = Normal @ TTensorData @ TRealize @ TAttention[q, k, v, "Mask" -> TCausalMask[3]];
+    {Max[Abs[causal - want]] < 1.*^-6, Max[Abs[added - want]] < 1.*^-6, FailureQ[TAttention[q, k, v, "Mask" -> "Diagonal"]]},
+    {True, True, True},
+    {TAttention::mask},
+    TestID -> "nn/attention-causal-mask"
+]
+
 (* === Phase-6 NN building blocks ===
    TBatchNorm / TCategoricalCrossEntropy / TSparseCategoricalCrossEntropy
    / TAdam (TAssign-form). *)
@@ -1171,6 +1188,23 @@ VerificationTest[
     Normal @ TTensorData @ TRealize @ TWhere[m, a, b],
     {-1., -2., 3.},
     TestID -> "nn/where"
+]
+
+(* An infinity is a value of either branch, and an integer tensor has none. Normal of an array with an
+   infinity is a packed list, never the same expression as a written one: the elements are compared. *)
+VerificationTest[
+    TInit[];
+    x = TTensorCreate[NumericArray[{1., -2., 3.}, "Real32"]];
+    Map[Identity, {Normal @ TTensorData @ TRealize @ TWhere[x < 0, -Infinity, x], Normal @ TTensorData @ TRealize @ TWhere[x < 0, x, Infinity]}, {2}],
+    {{1., -Infinity, 3.}, {Infinity, -2., Infinity}},
+    TestID -> "nn/where-infinity"
+]
+
+VerificationTest[
+    Head[TUOpConst[-Infinity, "i32"]],
+    TUOpConst,
+    {TUOpConst::args},
+    TestID -> "nn/integer-infinity-refused"
 ]
 
 (* TConv2D's tinygrad options: a 2x2 window of ones over a 3x3 of ones, padded by 1

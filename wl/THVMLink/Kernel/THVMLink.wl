@@ -647,6 +647,7 @@ $tensorAllocFn := $tensorAllocFn = load["thvm_wl_tensor_alloc", {Integer, {Integ
 $tensorWriteFn := $tensorWriteFn = load["thvm_wl_tensor_write", {Integer, {Real, 1}}, Integer];
 $tensorWriteIFn := $tensorWriteIFn = load["thvm_wl_tensor_write", {Integer, {Integer, 1}}, Integer];
 $tensorReadFn := $tensorReadFn = load["thvm_wl_tensor_read", {Integer}, "NumericArray"];
+$tensorDTypeFn := $tensorDTypeFn = load["thvm_wl_tensor_dtype", {Integer}, Integer];
 $tensorShapeFn := $tensorShapeFn = load["thvm_wl_tensor_shape", {Integer}, {Integer, 1}];
 $tensorRcFn := $tensorRcFn = load["thvm_wl_tensor_refcount",{Integer}, Integer];
 $tensorSetReqGradFn := $tensorSetReqGradFn = load["thvm_wl_tensor_set_requires_grad", {Integer, Integer}, Integer];
@@ -668,9 +669,9 @@ $tensorFromNATypedFn := $tensorFromNATypedFn = load["thvm_wl_tensor_from_na_type
    inverse direction.  Used by Tensor.wl's TFP16ToReal / TRealToFP16
    / TBf16ToReal / TRealToBf16 surface. *)
 $fp16PackFn := $fp16PackFn = load["thvm_wl_fp16_pack", {{Real, 1}, Integer}, "NumericArray"];
-$fp16UnpackFn := $fp16UnpackFn = load["thvm_wl_fp16_unpack", {{"NumericArray", "Constant"}, Integer}, {Real, 1}];
+$fp16UnpackFn := $fp16UnpackFn = load["thvm_wl_fp16_unpack", {{"NumericArray", "Constant"}, Integer}, "NumericArray"];
 $fp8PackFn := $fp8PackFn = load["thvm_wl_fp8_pack", {{Real, 1}, Integer}, "NumericArray"];
-$fp8UnpackFn := $fp8UnpackFn = load["thvm_wl_fp8_unpack", {{"NumericArray", "Constant"}, Integer}, {Real, 1}];
+$fp8UnpackFn := $fp8UnpackFn = load["thvm_wl_fp8_unpack", {{"NumericArray", "Constant"}, Integer}, "NumericArray"];
 $int4PackFn := $int4PackFn = load["thvm_wl_int4_pack", {{Integer, 1}, Integer}, "NumericArray"];
 $int4UnpackFn := $int4UnpackFn = load["thvm_wl_int4_unpack", {{"NumericArray", "Constant"}, Integer, Integer}, {Integer, 1}];
 

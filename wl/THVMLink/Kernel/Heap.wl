@@ -352,7 +352,7 @@ snapshotImpl[rootRawOrMissing_] := Module[{
     ];
     bookCells = snapshotBookCells[remap];
     tensors = Association @ KeyValueMap[
-        {rid, slot} |-> slot -> $tensorReadFn[rid],
+        {rid, slot} |-> slot -> tensorRead[rid],
         remap
     ];
     defs = snapshotDefs[remap];
