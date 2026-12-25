@@ -262,10 +262,12 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    4D + 22. Two facts about the design came out: its reset must be held
    two cycles, and with three cores on one data channel a core can wait
    forever (liveness refuted, and a simulated run shows it). For Vortex the
-   tensor core's half precision dot product is proved: its value for every
-   input, its latency of 4 or 5 cycles, and, in TypeTheory, its error of at
-   most 5 units of 2^-24 of the terms' magnitudes. Vortex's other formats
-   and its issue logic, and proofs for all configurations, are next.
+   tensor core's dot product is proved, with FP16, BF16, FP8, BF8, INT8 and
+   UINT8 factors and at two sizes: its value for every input, its latency of
+   4 or 5 cycles, and, in TypeTheory, its error, at most 5 units of 2^-24 of
+   the terms' magnitudes for four half precision products and 17 for eight
+   8-bit ones. Vortex's other formats and its issue logic, and proofs for all
+   configurations, are next.
 
 What to stop doing: building instruction-set formalizations from scratch
 (PTX in Lean and AMD's pseudocode exist), and keeping separate IRs for the

@@ -1,8 +1,10 @@
-"""evaluate.py RTL.aig SPEC16.aig SPECBF.aig MUL.aig: run netlists on chosen and random inputs, many at once.
+"""Run netlists on chosen and random inputs, many at once.
 
-The unit's own netlist (from the RTL, multipliers and adder trees included) and the contract's (contract.sv) are both
-compared with section 2.2 of the design document computed in exact rationals here, so a mistake in contract.sv shows
-up without a solver.  MUL.aig, the pairs of lemma `mul`, is run on all 2^22 operand pairs, which proves it.
+evaluate.py N LATENCY UNIT.aig FORMAT=SPEC.aig ...: the unit's own netlist (from the RTL, multipliers and adder trees
+included) and the contract's (contract.sv) are both compared with sections 2.2 and 3.2 of the design document computed
+in exact rationals here, so a mistake in contract.sv shows up without a solver.
+
+evaluate.py mul MUL.aig ...: the pairs of lemma `mul`, run on all pairs of operands, which proves it.
 """
 import random
 import sys
@@ -76,7 +78,12 @@ class Netlist:
         return [sum((columns[k][n] == '1') << b for b, k in enumerate(order)) for n in range(count)]
 
 
-FORMATS = {'fp16': (5, 10), 'bf16': (8, 7), 'fp32': (8, 23)}
+FORMATS = {'fp16': (5, 10), 'bf16': (8, 7), 'fp8': (4, 3), 'bf8': (5, 2), 'fp32': (8, 23)}
+CODES = {'fp16': 2, 'bf16': 3, 'fp8': 4, 'bf8': 5, 'int8': 17, 'uint8': 18}   # Vortex's
+
+
+def bits(fmt):
+    return 16 if fmt[-2:] == '16' else 8
 
 
 def value(x, fmt):
@@ -84,7 +91,7 @@ def value(x, fmt):
     eb, mb = FORMATS[fmt]
     s, e, f = x >> (eb + mb), x >> mb & (1 << eb) - 1, x & (1 << mb) - 1
     bias = (1 << eb - 1) - 1
-    if e == (1 << eb) - 1:
+    if e == (1 << eb) - 1 and (fmt != 'fp8' or f == 7):     # FP8 is E4M3: its largest exponent holds numbers and a NaN
         return s, 'nan' if f else 'inf', None, e - bias
     return s, 'num', (-1) ** s * F((e > 0) << mb | f) * F(2) ** (max(e, 1) - bias - mb), max(e, 1) - bias
 
@@ -102,27 +109,46 @@ def round32(v, lost=False):
     return s << 31 | min((k + 126 << 23) + n, 0x7f800000)
 
 
+def lane(products):
+    """The two 8-bit products (value, exponent) of a lane as one term: section 3.2's 24-bit adder, halved."""
+    (v0, x0), (v1, x1) = products
+    if not v0 and not v1 or x0 == x1 and v0 == -v1:
+        return None
+    (v, x), (w, _) = products if v0 and (not v1 or x0 >= x1) else products[::-1]
+    unit = F(2) ** (x - 22)
+    q = abs(w) / unit
+    total = v / unit + (q.numerator // q.denominator) * (-1 if w < 0 else 1)
+    return (abs(total.numerator) // 2) * 2 * unit * (-1 if total < 0 else 1), x + 1
+
+
 def contract(a, b, c, fmt, window=24):
-    """Section 2.2: cut each term window bits below the largest exponent, add, round once."""
-    terms, signs, nan = [], set(), False
+    """Cut each term window bits below the largest exponent, add, round once; integers modulo 2^32."""
+    if fmt in ('int8', 'uint8'):
+        signed = lambda x: x - 256 if fmt == 'int8' and x > 127 else x
+        return (c + sum(signed(x) * signed(y) for x, y in zip(a, b))) % 2 ** 32
+    products, signs, nan = [], set(), False
     for x, y in zip(a, b):
         (sx, cx, vx, ex), (sy, cy, vy, ey) = value(x, fmt), value(y, fmt)
+        products.append((F(0), 0))
         if 'nan' in (cx, cy) or cx == 'inf' and vy == 0 or cy == 'inf' and vx == 0:
             nan = True
         elif 'inf' in (cx, cy):
             signs.add(sx ^ sy)
-        elif vx * vy:
-            terms.append((vx * vy, ex + ey))
+        else:
+            products[-1] = vx * vy, ex + ey
     s, k, v, e = value(c, 'fp32')
     nan |= k == 'nan'
     if k == 'inf':
         signs.add(s)
-    elif k == 'num' and v:
-        terms.append((v, e))
     if nan or len(signs) == 2:
         return 0x7fc00000
     if signs:
         return signs.pop() << 31 | 0x7f800000
+    if bits(fmt) == 8:
+        terms = [t for t in map(lane, zip(products[::2], products[1::2])) if t]
+    else:
+        terms = [t for t in products if t[0]]
+    terms += [(v, e)] if v else []
     if not terms:
         return 0
     unit = F(2) ** (max(e for _, e in terms) - window)
@@ -139,19 +165,25 @@ def exact(a, b, c, fmt):
     return sum(value(x, fmt)[2] * value(y, fmt)[2] for x, y in zip(a, b)) + value(c, 'fp32')[2]
 
 
+def size_of(a, b, c, fmt):
+    return sum(abs(value(x, fmt)[2] * value(y, fmt)[2]) for x, y in zip(a, b)) + abs(value(c, 'fp32')[2])
+
+
 def bounded(a, b, c, d, fmt):
-    """|d - exact| over 2^-24 times the sum of the terms' magnitudes, None outside FusedDotProduct.wl's hypotheses."""
+    """|d - exact| over 2^-24 times the sum of the products' and c's magnitudes, None outside the bound's hypotheses."""
     factors = [value(x, fmt) for x in a + b] + [value(c, 'fp32')]
-    if any(k != 'num' or v and abs(v) < F(2) ** (-14 if fmt == 'fp16' and i < 8 else -126) for i, (_, k, v, _) in enumerate(factors)):
+    least = [F(2) ** (2 - 2 ** (FORMATS[fmt][0] - 1))] * len(a + b) + [F(2) ** -126]
+    if any(k != 'num' or v and abs(v) < m for (_, k, v, _), m in zip(factors, least)):
         return None
     y = exact(a, b, c, fmt)
-    size = sum(abs(factors[k][2] * factors[k + 4][2]) for k in range(4)) + abs(factors[8][2])
     if value(d, 'fp32')[1] != 'num' or abs(y) < F(2) ** -125:
         return None
-    return abs(value(d, 'fp32')[2] - y) / size * 2 ** 24
+    return abs(value(d, 'fp32')[2] - y) / size_of(a, b, c, fmt) * 2 ** 24
 
 
 def draw(r, fmt):
+    if fmt in ('int8', 'uint8'):
+        return r.choice([0, 1, 127, 128, 255, r.getrandbits(8), r.getrandbits(8), r.getrandbits(8)])
     eb, mb = FORMATS[fmt]
     top = (1 << eb) - 1
     e = r.choice([0, 0, 1, r.randrange(top), r.randrange(top), r.randrange(top), r.randrange(1, 6), top if r.random() < .05 else 2])
@@ -159,7 +191,9 @@ def draw(r, fmt):
 
 
 def near(r, a, b, fmt):
-    """An fp32 close to minus the largest product, for cancellation, or a random one."""
+    """A c: an fp32 close to minus the largest product, for cancellation, or a random one; for integers any word."""
+    if fmt in ('int8', 'uint8'):
+        return r.choice([0, 0x7fffffff, 0x80000000, 0xffffffff, r.getrandbits(25), r.getrandbits(32), r.getrandbits(32)])
     vs = [value(x, fmt)[2] * value(y, fmt)[2] for x, y in zip(a, b) if value(x, fmt)[1] == value(y, fmt)[1] == 'num']
     kind = r.randrange(3)
     if kind and any(vs):
@@ -168,60 +202,81 @@ def near(r, a, b, fmt):
     return draw(r, 'fp32')
 
 
-def main(rtl, spec16, specbf, mul):
+def chosen(fmt, m):
+    """Inputs whose error is large: with every cut in one direction, or with subnormal factors."""
+    if fmt == 'fp16':       # 1 + 2^-23 less 1.999 2^-24 and m - 1 times 1.999 2^-25
+        return [([0x17ff] + [0x13ff] * (m - 1), [0x8400] * m, 0x3f800001),
+                ([1], [1], 0x257fffff), ([1], [1], 0xa57fffff), ([1], [0x3c00], 0x2c7fffff)]
+    if fmt == 'fp8':        # 2^16 + 126 2^-10 in one lane, 126 2^-14 in each other one, and 2^-7
+        return [([0x78, 0x29] + [0x19, 0] * (m // 2 - 1), [0x78, 0x2e] + [0x1e, 0] * (m // 2 - 1), 0x3bffffff)]
+    if fmt == 'bf8':        # 2^16 + 120 2^-12, 120 2^-14 and 2^-7
+        return [([0x5c, 0x31] + [0x2d, 0] * (m // 2 - 1), [0x5c, 0x32] + [0x2e, 0] * (m // 2 - 1), 0x3bffffff)]
+    return []
+
+
+def compare(size, latency, rtl, specs):
     r = random.Random(7)
-    unit, specs = Netlist(rtl), {'fp16': Netlist(spec16), 'bf16': Netlist(specbf)}
+    unit, ok = Netlist(rtl), True
     print(f'unit: {unit.a} and gates, {unit.l} registers')
-    ok = True
-    pack = lambda v: sum(x << 16 * k for k, x in enumerate(v))
-    chosen = [([1, 0, 0, 0], [1, 0, 0, 0], c) for c in (0x257fffff, 0xa57fffff)] + [([1, 0, 0, 0], [0x3c00, 0, 0, 0], 0x2c7fffff)]
-    # every cut and the rounding in one direction: 1 + 2^-23 less 1.999 2^-24 and three times 1.999 2^-25
-    chosen.append(([0x17ff, 0x13ff, 0x13ff, 0x13ff], [0x8400] * 4, 0x3f800001))
-    for fmt, code in (('fp16', 2), ('bf16', 3)):
-        cases = list(chosen) if fmt == 'fp16' else []
+    for fmt, spec in specs.items():
+        w = bits(fmt)
+        m = 32 * size // w                              # products
+        pack = lambda v: sum(x << w * k for k, x in enumerate(v))
+        cases = [(a + [0] * (m - len(a)), b + [0] * (m - len(b)), c) for a, b, c in chosen(fmt, m)]
+        few = len(cases)
         while len(cases) < 40000:
-            a, b = [draw(r, fmt) for _ in range(4)], [draw(r, fmt) for _ in range(4)]
+            a, b = [draw(r, fmt) for _ in range(m)], [draw(r, fmt) for _ in range(m)]
             if r.random() < .3:
-                for k in r.sample(range(4), r.randrange(1, 4)):
+                for k in r.sample(range(m), r.randrange(1, m)):
                     a[k] = 0
             cases.append((a, b, near(r, a, b, fmt)))
         n = len(cases)
         want = [contract(*t, fmt) for t in cases]
-        words = {'a': (64, [pack(t[0]) for t in cases]), 'b': (64, [pack(t[1]) for t in cases]), 'c': (32, [t[2] for t in cases])}
-        got = {'contract.sv': specs[fmt].run(words, n), 'RTL': unit.run({**words, 'fmt': (5, [code] * n), 'on': (4, [15] * n)}, n, LAT)}
+        words = {'a': (32 * size, [pack(t[0]) for t in cases]), 'b': (32 * size, [pack(t[1]) for t in cases]), 'c': (32, [t[2] for t in cases])}
+        got = {'contract.sv': Netlist(spec).run(words, n),
+               'RTL': unit.run({**words, 'fmt': (5, [CODES[fmt]] * n), 'on': (4 * size, [2 ** (4 * size) - 1] * n)}, n, latency)}
         for who, values in got.items():
             bad = [k for k in range(n) if values[k] != want[k]]
             ok &= not bad
             print(f'{fmt}: {who} differs from the exact contract on {len(bad)} of {n} inputs')
             for k in bad[:3]:
                 print('  ', [hex(x) for x in cases[k][0] + cases[k][1]], hex(cases[k][2]), 'gives', hex(values[k]), 'not', hex(want[k]))
+        if fmt in ('int8', 'uint8'):
+            continue
         kinds = [value(x, 'fp32')[1] for x in want]
         print(f'{fmt}: results {kinds.count("num")} finite ({sum(0 < x & 0x7fffffff < 0x800000 for x in want)} subnormal), {kinds.count("inf")} infinite, {kinds.count("nan")} NaN')
         ratios = [x for x in (bounded(*t, d, fmt) for t, d in zip(cases, got['RTL'])) if x is not None]
-        ok &= max(ratios) <= 5
-        print(f'{fmt}: largest error {float(max(ratios)):.4f} times 2^-24 A on the {len(ratios)} inputs without subnormal factors (proved bound 5)')
-        if fmt == 'fp16':
-            for k, t in enumerate(chosen):
-                x, y = value(got['RTL'][k], 'fp32')[2], exact(*t, fmt)
-                print(f'RTL: a = {t[0][0]:#06x}, b = {t[1][0]:#06x}, c = {t[2]:#010x} gives {got["RTL"][k]:#010x}, rounded sum {round32(y):#010x}, relative error {float(abs(x - y) / abs(y)):.4f}')
-    net = Netlist(mul)
-    full, bad = (1 << 2048 * 32) - 1, 0
-    period = lambda k: sum(((1 << (1 << k)) - 1) << (1 << k) << j for j in range(0, 1 << 16, 2 << k)) if k < 16 else None
-    low = [period(k) for k in range(16)]
-    index = [net.names[f'{p}[{b}]'][1] for p in 'ab' for b in range(11)]
-    for high in range(64):
+        bound = 2 * size + 1 if w == 16 else 4 * size + 9
+        ok &= max(ratios) <= bound
+        print(f'{fmt}: largest error {float(max(ratios)):.4f} times 2^-24 A on the {len(ratios)} inputs without subnormal factors (proved bound {bound})')
+        for k, t in enumerate(cases[:few]):
+            x, y = value(got['RTL'][k], 'fp32')[2], exact(*t, fmt)
+            print(f'RTL: a = {t[0][0]:#x}, b = {t[1][0]:#x}, c = {t[2]:#010x} gives {got["RTL"][k]:#010x}, rounded sum {round32(y):#010x}, relative error {float(abs(x - y) / abs(y)):.4g}, {float(abs(x - y) / size_of(*t, fmt) * 2 ** 24):.4f} times 2^-24 A')
+    return ok
+
+
+def multiplier(path):
+    net = Netlist(path)
+    width = net.i // 2
+    low = min(16, 2 * width)                            # index bits run at once
+    full, bad = (1 << (1 << low)) - 1, 0
+    period = [sum(((1 << (1 << k)) - 1) << (1 << k) << j for j in range(0, 1 << low, 2 << k)) for k in range(low)]
+    index = [net.names[f'{p}[{b}]'][1] for p in 'ab' for b in range(width)]
+    for high in range(1 << 2 * width - low):
         inputs = [0] * net.i
         for k, z in enumerate(index):
-            inputs[z] = low[k] if k < 16 else full * (high >> (k - 16) & 1)
+            inputs[z] = period[k] if k < low else full * (high >> (k - low) & 1)
         out, _ = net.step(inputs, [], full)
         order = [net.names[f'o[{b}]'][1] for b in range(net.o)]
         bad += sum(bin(out[order[2 * b]] ^ out[order[2 * b + 1]]).count('1') for b in range(net.o // 2))
-    ok &= bad == 0
-    print(f'mul: {bad} wrong bits over all 2^22 operand pairs')
-    print('EVALUATE', 'ok' if ok else 'FAILED')
-    return 0 if ok else 1
+    print(f'mul: {bad} wrong bits over all 2^{2 * width} pairs of {width}-bit operands')
+    return bad == 0
 
 
 if __name__ == '__main__':
-    LAT = int(sys.argv[5]) if len(sys.argv) > 5 else 4
-    sys.exit(main(*sys.argv[1:5]))
+    if sys.argv[1] == 'mul':
+        good = all([multiplier(path) for path in sys.argv[2:]])
+    else:
+        good = compare(int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], dict(x.split('=', 1) for x in sys.argv[4:]))
+    print('EVALUATE', 'ok' if good else 'FAILED')
+    sys.exit(0 if good else 1)
