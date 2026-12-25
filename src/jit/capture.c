@@ -856,54 +856,22 @@ static u32 jit_capture_kernel_op_count(KernelEntry const *ke) {
 // pipeline cache and autotune.  A root's heap location is no key: garbage
 // collection and hash-consing move nodes.  Every payload that changes the
 // generated code is hashed, since a collision would reuse a wrong pipeline.
-// Memoised per call by location, so shared subgraphs hash once.
-
-#define UOP_CONTENT_HASH_CACHE_CAP 8192    // power of two
+// A node waits on `open` until its children have hashes, so the walk is exact
+// at any depth, and `done` hashes a shared node once.
 typedef struct {
-  u32 gen;
-  u64 loc;
-  u64 hash;
-} UopContentHashSlot;
-static UopContentHashSlot UOP_CONTENT_HASH_CACHE[UOP_CONTENT_HASH_CACHE_CAP];
-static u32 UOP_CONTENT_HASH_GEN = 0;
+  UOpMap done;                  // heap location + 1 -> hash
+  Term  *open;
+  u32    n_open;
+  u32    cap_open;
+} UopContentHash;
 
+// The shift folds the high half back: an xor and a product alone carry bits only
+// upward, so x*x canceled the low bits of x's hash and, after 41 squarings, any
+// two values hashed equal.
 static inline u64 uop_content_mix(u64 h, u64 v) {
   h ^= v;
   h *= 0x100000001b3ULL;
-  return h;
-}
-
-static inline u32 uop_content_cache_hash(u64 loc) {
-  loc ^= loc >> 33; loc *= 0xff51afd7ed558ccdULL;
-  loc ^= loc >> 33; loc *= 0xc4ceb9fe1a85ec53ULL;
-  loc ^= loc >> 33;
-  return (u32)loc & (UOP_CONTENT_HASH_CACHE_CAP - 1);
-}
-
-static int uop_content_cache_lookup(u64 loc, u64 *out) {
-  u32 h = uop_content_cache_hash(loc);
-  for (u32 probe = 0; probe < UOP_CONTENT_HASH_CACHE_CAP; probe++) {
-    u32 i = (h + probe) & (UOP_CONTENT_HASH_CACHE_CAP - 1);
-    UopContentHashSlot *s = &UOP_CONTENT_HASH_CACHE[i];
-    if (s->gen != UOP_CONTENT_HASH_GEN) return 0;     // empty for this gen
-    if (s->loc == loc) { *out = s->hash; return 1; }
-  }
-  return 0;
-}
-
-static void uop_content_cache_insert(u64 loc, u64 hash) {
-  u32 h = uop_content_cache_hash(loc);
-  for (u32 probe = 0; probe < UOP_CONTENT_HASH_CACHE_CAP; probe++) {
-    u32 i = (h + probe) & (UOP_CONTENT_HASH_CACHE_CAP - 1);
-    UopContentHashSlot *s = &UOP_CONTENT_HASH_CACHE[i];
-    if (s->gen != UOP_CONTENT_HASH_GEN || s->loc == loc) {
-      s->gen = UOP_CONTENT_HASH_GEN;
-      s->loc = loc;
-      s->hash = hash;
-      return;
-    }
-  }
-  // Full table: the node is recomputed on its next visit.
+  return h ^ (h >> 32);
 }
 
 // A non-UOp term hashes by tag, ext and val, none of which a collection moves.
@@ -914,16 +882,29 @@ static inline u64 uop_content_hash_atom(u64 h, Term t) {
   return h;
 }
 
-static u64 uop_content_hash_rec(Term t, u32 depth) {
-  if (depth > 512) return 0xDEADBEEFULL;          // pathological guard
+// The hash of child `t`.  A child without one yet is opened and gives 0: its
+// parent is hashed again once every child is done.
+static u64 uop_content_child(UopContentHash *s, Term t) {
   if (term_tag(t) != TAG_UOP) {
     return uop_content_hash_atom(0xcbf29ce484222325ULL, t);
   }
+  Term h = 0;
+  if (uop_map_get(&s->done, term_val(t) + 1, &h)) {
+    return h;
+  }
+  if (s->n_open == s->cap_open) {
+    s->cap_open = s->cap_open ? 2 * s->cap_open : 64;
+    s->open     = (Term *)realloc(s->open, s->cap_open * sizeof(Term));
+    if (s->open == NULL) {
+      thvm_fatal("uop_dag_content_hash: out of memory");
+    }
+  }
+  s->open[s->n_open++] = t;
+  return 0;
+}
 
+static u64 uop_content_hash_node(UopContentHash *s, Term t) {
   u64 loc = term_val(t);
-  u64 cached;
-  if (uop_content_cache_lookup(loc, &cached)) return cached;
-
   u32 op = term_ext(t);
   u64 h = 0xcbf29ce484222325ULL;
   h = uop_content_mix(h, 0x55554F50ULL);          // "UOP" domain tag
@@ -966,7 +947,7 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
     case UOP_OPT: {
       h = uop_content_mix(h, (u64)uop_opt_kind(t));
       h = uop_content_mix(h, (u64)uop_opt_factor(t));
-      h = uop_content_mix(h, uop_content_hash_rec(uop_opt_target(t), depth + 1));
+      h = uop_content_mix(h, uop_content_child(s, uop_opt_target(t)));
       break;
     }
 
@@ -975,10 +956,10 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
       u32 n_axes = uop_reduce_n_axes(t);
       h = uop_content_mix(h, (u64)n_axes);
       for (u32 i = 0; i < n_axes; i++) {
-        h = uop_content_mix(h, uop_reduce_is_ranged(t) ? uop_content_hash_rec(uop_reduce_slot(t, i), depth + 1)
+        h = uop_content_mix(h, uop_reduce_is_ranged(t) ? uop_content_child(s, uop_reduce_slot(t, i))
                                                        : (u64)uop_reduce_axis(t, i));
       }
-      h = uop_content_mix(h, uop_content_hash_rec(uop_reduce_src(t), depth + 1));
+      h = uop_content_mix(h, uop_content_child(s, uop_reduce_src(t)));
       break;
     }
 
@@ -989,10 +970,10 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
       u32 nr = uop_bufferize_n_ranges(t);
       h = uop_content_mix(h, (u64)nr);
       h = uop_content_mix(h,
-            uop_content_hash_rec(uop_bufferize_value(t), depth + 1));
+            uop_content_child(s, uop_bufferize_value(t)));
       for (u32 i = 0; i < nr; i++) {
         h = uop_content_mix(h,
-              uop_content_hash_rec(uop_bufferize_range_at(t, i), depth + 1));
+              uop_content_child(s, uop_bufferize_range_at(t, i)));
       }
       break;
     }
@@ -1001,7 +982,7 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
       u32 n = uop_src_count(t);
       h = uop_content_mix(h, (u64)n);
       for (u32 i = 0; i < n; i++) {
-        h = uop_content_mix(h, uop_content_hash_rec(uop_src_at(t, i), depth + 1));
+        h = uop_content_mix(h, uop_content_child(s, uop_src_at(t, i)));
       }
       break;
     }
@@ -1010,7 +991,7 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
     // for PAD and SHRINK.
     case UOP_RESHAPE: case UOP_EXPAND: case UOP_PERMUTE:
     case UOP_PAD:     case UOP_SHRINK: {
-      h = uop_content_mix(h, uop_content_hash_rec(heap_read(loc + 0), depth + 1));
+      h = uop_content_mix(h, uop_content_child(s, heap_read(loc + 0)));
       u32 ndim = (u32)term_val(heap_read(loc + 1));
       if (ndim > MAX_DIM) ndim = MAX_DIM;     // clamp defensively
       u32 per_dim = (op == UOP_PAD || op == UOP_SHRINK) ? 2u : 1u;
@@ -1025,7 +1006,7 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
     // FLIP [src, NUM(mask)]; CAST/BITCAST [src, NUM(dst_dtype)];
     // COPY [src, NUM(device+1)].
     case UOP_FLIP: case UOP_CAST: case UOP_BITCAST: case UOP_COPY: {
-      h = uop_content_mix(h, uop_content_hash_rec(heap_read(loc + 0), depth + 1));
+      h = uop_content_mix(h, uop_content_child(s, heap_read(loc + 0)));
       h = uop_content_hash_atom(h, heap_read(loc + 1));
       break;
     }
@@ -1037,7 +1018,7 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
       u32 n_src  = (op == UOP_GATHER) ? 2u : 3u;
       u32 n_cell = (op == UOP_GATHER) ? 3u : 6u;
       for (u32 i = 0; i < n_src; i++) {
-        h = uop_content_mix(h, uop_content_hash_rec(heap_read(loc + i), depth + 1));
+        h = uop_content_mix(h, uop_content_child(s, heap_read(loc + i)));
       }
       for (u32 i = n_src; i < n_cell; i++) {
         h = uop_content_hash_atom(h, heap_read(loc + i));
@@ -1048,31 +1029,41 @@ static u64 uop_content_hash_rec(Term t, u32 depth) {
     // AFTER [node, after_node] orders side effects in a multi-store kernel.
     // uop_arity is 0 for it, so both children are hashed explicitly.
     case UOP_AFTER: {
-      h = uop_content_mix(h, uop_content_hash_rec(heap_read(loc + 0), depth + 1));
-      h = uop_content_mix(h, uop_content_hash_rec(heap_read(loc + 1), depth + 1));
+      h = uop_content_mix(h, uop_content_child(s, heap_read(loc + 0)));
+      h = uop_content_mix(h, uop_content_child(s, heap_read(loc + 1)));
       break;
     }
 
     default: {
       u8 ar = uop_arity((u8)op);
       for (u8 i = 0; i < ar && i < MAX_UOP_SRC; i++) {
-        h = uop_content_mix(h, uop_content_hash_rec(heap_read(loc + i), depth + 1));
+        h = uop_content_mix(h, uop_content_child(s, heap_read(loc + i)));
       }
       break;
     }
   }
 
-  uop_content_cache_insert(loc, h);
   return h;
 }
 
-// Bumping the generation empties the memo without a memset; the heap may have
-// moved since the last call.
 u64 uop_dag_content_hash(Term root) {
-  if (root == 0) return 0;
-  UOP_CONTENT_HASH_GEN++;
-  if (UOP_CONTENT_HASH_GEN == 0) UOP_CONTENT_HASH_GEN = 1;  // skip sentinel
-  return uop_content_hash_rec(root, 0);
+  if (root == 0) {
+    return 0;
+  }
+  UopContentHash s = {0};
+  u64 h = uop_content_child(&s, root);
+  while (s.n_open > 0) {
+    u32  n = s.n_open;
+    Term t = s.open[n - 1];
+    h = uop_content_hash_node(&s, t);
+    if (s.n_open == n) {
+      uop_map_put(&s.done, term_val(t) + 1, h);
+      s.n_open--;
+    }
+  }
+  uop_map_free(&s.done);
+  free(s.open);
+  return h;
 }
 
 // The capture as a flat table for WL profiling: header {n_ops, row_width},
