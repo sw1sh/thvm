@@ -558,6 +558,8 @@ the single positive equality may occur in any position. For example,
 in SEV424_1 the equalities `cardinality(S) = 1` and `n = 1 + x` imply
 `n = cardinality(S) + x`. The checker requires ground terms, the
 equality theory source and a contradiction from all complements.
+Reflexivity, symmetry and transitivity may have variables
+(`pc_tff_equality_axiom`): an equality proxy's axioms are such steps.
 
 `tests/atp/atp_inproc_smt_nested.sh` isolates the ground conflict
 from SWW597_2. The two reads `tb2t2(get(a,t2tb(i)))` and

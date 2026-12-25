@@ -1298,7 +1298,7 @@ static int pc_erased_eval_clause(Term parent, Term conclusion) {
 static int pc_erased_congruence(Term formula) {
   Term lits[PC_SUP_LITS];
   int n = 0, ring = 0, work = 512;
-  if (pc_max_var(formula) || !pc_clause_lits(formula, lits, &n) || (n != 3 && n != 4)) {
+  if (!pc_clause_lits(formula, lits, &n) || n > 4) {
     return 0;
   }
   PcTffClause clause = {.n = n};
@@ -1314,6 +1314,12 @@ static int pc_erased_congruence(Term formula) {
       return 0;
     }
     clause.lits[i] = (PcTffLit){i10_atom(1, left, right), neg};
+  }
+  if (pc_tff_equality_axiom(&clause)) {
+    return 1;
+  }
+  if (pc_max_var(formula) || n < 3) {
+    return 0;
   }
   if (n == 3) {
     // The SAT conflict writer can emit the implied equation first.
@@ -1476,6 +1482,9 @@ static int pc_erased_theory(const PcStep *step) {
     return step->n_parents == 1 && pc_erased_norm_ineq(&pc_steps[step->par[0]], step->formula);
   }
   if (pc_tff_fof_real()) {
+    if (!strcmp(step->rule_name, "theory_tautology_sat_conflict")) {
+      return step->n_parents == 0 && pc_erased_congruence(step->formula);
+    }
     int eval = !strcmp(step->rule_name, "evaluation");
     if (eval || !strcmp(step->rule_name, "theory_instantiation")) {
       return step->n_parents == 1 &&

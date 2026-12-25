@@ -3,6 +3,40 @@ static int pc_tff_congruence_endpoints(const I10Atom *eq, I10Term *a, I10Term *b
          (i10_eq_term(eq->l, b) && i10_eq_term(eq->r, a));
 }
 
+// Reflexivity, symmetry or transitivity: the equations that the negative
+// literals deny join the two sides of the only positive one.
+static int pc_tff_equality_axiom(const PcTffClause *out) {
+  const I10Atom *goal = NULL, *eq[2];
+  int n = 0;
+  for (int i = 0; i < out->n; i++) {
+    PcTffLit l = out->lits[i];
+    if (!l.atom->eq || (l.neg ? n == 2 : goal != NULL)) {
+      return 0;
+    }
+    if (l.neg) {
+      eq[n++] = l.atom;
+    } else {
+      goal = l.atom;
+    }
+  }
+  if (goal == NULL) {
+    return 0;
+  }
+  if (n < 2) {
+    return n == 0 ? i10_eq_term(goal->l, goal->r)
+                  : pc_tff_congruence_endpoints(eq[0], goal->l, goal->r);
+  }
+  for (int i = 0; i < 4; i++) {
+    const I10Atom *near = eq[i & 1], *far = eq[1 - (i & 1)];
+    I10Term *mid = i & 2 ? near->l : near->r;
+    if (pc_tff_congruence_endpoints(near, goal->l, mid) &&
+        pc_tff_congruence_endpoints(far, mid, goal->r)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int pc_tff_congruence_arguments(I10Term *a, I10Term *b, const I10Atom *eq) {
   if (a->var || b->var || a->fun != b->fun || a->nargs != b->nargs) {
     return 0;

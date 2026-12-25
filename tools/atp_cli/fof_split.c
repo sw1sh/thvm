@@ -1013,6 +1013,10 @@ static u8 *g_ep_kind = NULL;
 static u32 g_ep_cap = 0u;
 static u8  g_ep_lost = 0u;      // a mark could not be stored: no proof
 static u64 g_ep_def_done = 0u;  // by proxy
+// The proof of a problem with arithmetic shows each proxy as the equality it
+// stands for: a replaced input is then the clause read, and an axiom a
+// tautology of equality.
+static u8  g_ep_hidden = 0u;
 
 // The proxy of the literal's predicate: its number, or g_ep_n.
 static u32 fof_ep_of(Term a) {
@@ -1020,8 +1024,18 @@ static u32 fof_ep_of(Term a) {
   return k < g_ep_n ? k : g_ep_n;
 }
 
+static Term fof_ep_shown(Term a) {
+  u32 k = fof_ep_of(a);
+  if (k == g_ep_n || !g_ep_hidden) {
+    return a;
+  }
+  Term kids[2] = { term_ctr_at(a, 0), term_ctr_at(a, 1) };
+  return term_new_ctr(g_ep_eq[k], kids, 2u);
+}
+
 static u8 fof_ep_kind(u32 id) {
-  return id < g_ep_cap ? g_ep_kind[id] : FOF_EP_NONE;
+  u8 kind = id < g_ep_cap ? g_ep_kind[id] : FOF_EP_NONE;
+  return kind == FOF_EP_REPLACED && g_ep_hidden ? FOF_EP_NONE : kind;
 }
 
 static const char *prepass_name(const CnfState *s, u32 id, const int *id2cnf,
@@ -1168,6 +1182,15 @@ static int prepass_emit_ep(FILE *out, CnfState *s, u32 id, u8 kind,
   }
   if (uses == 0u) {
     return 0;
+  }
+  if (kind == FOF_EP_AXIOM && g_ep_hidden) {
+    char *txt = prov_clause_text(c);
+    if (txt != NULL) {
+      fprintf(out, "cnf(p%u, plain, %s, inference(theory_tautology_sat_conflict, [status(thm)], "
+                   "[theory(equality)])).\n", id, txt);
+    }
+    free(txt);
+    return txt != NULL;
   }
   if (kind == FOF_EP_AXIOM) {
     char *txt = prov_clause_text(c);
@@ -5112,6 +5135,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     g_ep_lab = FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next;
     g_fol_tseitin_next += g_ep_n;
     g_ep_lost = g_cli_want_proof && id2cnf == NULL;
+    g_ep_hidden = g_prov_lift != NULL && fol_arith_on();
     // SaturationAlgorithm.hpp:60-64. Proxy replacement removes the last
     // source of native equality on uninterpreted inputs.
     s->proxy_only = s->n == 0u && !fol_arith_on();

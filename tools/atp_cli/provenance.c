@@ -535,6 +535,8 @@ static char *prov_formula_text(Term f, const ProvRec *pr) {
 
 // Serialize one FolClause as a TPTP cnf literal disjunction (implicit
 // universal quantification; variables named X<id>).
+static Term fof_ep_shown(Term a);
+
 static char *prov_clause_text(const FolClause *c) {
   static char buf[1 << 18];
   size_t o = 0;
@@ -543,7 +545,7 @@ static char *prov_clause_text(const FolClause *c) {
   if (c->n_lits == 0u) return strdup("$false");
   for (u32 i = 0; i < c->n_lits; i++) {
     if (i > 0) prov_emit_s(buf, sizeof buf, &o, " | ");
-    Term a = c->lits[i].atom;
+    Term a = fof_ep_shown(c->lits[i].atom);
     if (fol_atom_is_eq(a) && !prov_sorted_variables(a)) {
       prov_ser_term(term_ctr_at(a, 0u), NULL, buf, sizeof buf, &o);
       prov_emit_s(buf, sizeof buf, &o, c->lits[i].sign ? " != " : " = ");

@@ -114,4 +114,26 @@ if grep -q thvm_eq_ "$tmp/typed.proof"; then exit 1; fi
 sed 's/eqproxy_def1\])/eqproxy_def])/' "$tmp/typed.proof" > "$tmp/typed-bad.proof"
 timeout 14 "$checker" --check --szs "$tmp/typed-bad.proof" > "$tmp/typed-bad.check" 2>&1 || true
 if grep -q '^% SZS status VerifiedGood ' "$tmp/typed-bad.check"; then exit 1; fi
+# With arithmetic the proof shows the proxies as the equalities they stand for.
+hidden() {
+  run "$1" "$2"
+  grep 'inference(theory_tautology_sat_conflict,' "$tmp/$1.proof" | grep -q ' != '
+  if grep -q 'def0\|eqproxy' "$tmp/$1.proof"; then exit 1; fi
+  sed '/inference(theory_tautology_sat_conflict,/s/ != / = /' "$tmp/$1.proof" > "$tmp/$1-bad.proof"
+  timeout 14 "$checker" --check --szs "$tmp/$1-bad.proof" > "$tmp/$1-bad.check" 2>&1 || true
+  if grep -q '^% SZS status VerifiedGood ' "$tmp/$1-bad.check"; then exit 1; fi
+}
+for case_name in int:2 real:2.0; do
+  sort=${case_name%:*} two=${case_name#*:}
+  cat > "$tmp/input" <<P
+tff(a, type, a: \$$sort).
+tff(c, type, c: \$$sort).
+tff(p, type, p: \$$sort > \$o).
+tff(a1, axiom, ! [X: \$$sort] : (p(X) => X = $two)).
+tff(a2, axiom, p(a)).
+tff(a3, axiom, $two = c).
+tff(goal, conjecture, a = c).
+P
+  hidden "rst-$sort" "$cfg,ep=3"
+done
 echo 'inproc equality proxy: ok'

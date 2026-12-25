@@ -981,7 +981,8 @@ static int pc_tff_step(PcTffCheck *check, const PcTffRecord *record, PcTffClause
     return record->role == PC_ROLE_PLAIN && strcmp(status, "thm") == 0 && n == 1 &&
            pc_tff_gt(parents->kid[0], "theory", 1) &&
            pc_tff_gt(parents->kid[0]->kid[0], "equality", 0) &&
-           (pc_tff_predicate_congruence(out) || pc_tff_function_congruence(out));
+           (pc_tff_equality_axiom(out) || pc_tff_predicate_congruence(out) ||
+            pc_tff_function_congruence(out));
   }
   if (strcmp(rule, "avatar_sat_refutation") == 0) {
     return record->role == PC_ROLE_PLAIN && strcmp(status, "thm") == 0 &&

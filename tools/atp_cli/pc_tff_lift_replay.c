@@ -177,7 +177,8 @@ static int pc_tff_lift_clause(const I10Form *f) {
 static int pc_tff_lift_clause_rule(const char *rule, int avatar) {
   if (!strcmp(rule, "cnf_transformation") || !strcmp(rule, "superposition") ||
       !strcmp(rule, "evaluation") || !strcmp(rule, "demodulation") ||
-      !strcmp(rule, "equality_resolution") || !strcmp(rule, "resolution")) {
+      !strcmp(rule, "equality_resolution") || !strcmp(rule, "resolution") ||
+      !strcmp(rule, "theory_tautology_sat_conflict")) {
     return 1;
   }
   return avatar && (!strcmp(rule, "avatar_component_clause") ||

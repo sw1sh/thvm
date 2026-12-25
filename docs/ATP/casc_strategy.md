@@ -161,7 +161,10 @@ inapplicable:
   `cfg:ep=1` to `4` for clausal lanes. Zero keeps the default off.
   Typed input has an equality per sort, and each gets a proxy of its own in
   the order the clauses first use them, the axioms of a sort together
-  (Vampire's `Shell/EqualityProxy.cpp`). The congruence axioms know no
+  (Vampire's `Shell/EqualityProxy.cpp`). With arithmetic the proof shows each
+  proxy as the equation it stands for: the replaced clauses are then the
+  input's own, and the axioms are `theory_tautology_sat_conflict` steps that
+  cite `theory(equality)`. The congruence axioms know no
   argument sorts, so `4` stays off when an equality is sort-indexed.
   A proof prints each definition used, an `equality_proxy_replacement` step
   per replaced input and proxy, and an `equality_proxy_axiom` step per axiom. When

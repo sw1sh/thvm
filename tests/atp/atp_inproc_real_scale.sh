@@ -97,7 +97,10 @@ reject_lift zero occurrence 's/sk2(Delta) != a/sk2(sk1) != a/'
 reject_lift zero alias 's/sk2/f/g'
 sed 's/93\.0/47.0/g' "$fixture" > "$stage/input"
 grep -q 'inference(factoring,' "$stage/unit.proof"
-reject_lift unit factor_parent '/^tff(p39,/s/proof_resolvent_48/p26/'
-reject_lift unit dropped_guard '/^tff(p39,/s/sk2(sk0(sk1)),a/a,sk2(sk0(sk1))/'
+# Clause numbers vary with the search.
+factor=$(awk -F'[(,]' '/^tff\(p[0-9]+, .*inference\(factoring,/ && /sk2\(sk0\(sk1\)\),a/ { print $2; exit }' "$stage/unit.proof")
+other=$(awk -F'[(,]' '/^tff\(p[0-9]+, .*inference\(resolution,/ { print $2; exit }' "$stage/unit.proof")
+reject_lift unit factor_parent "/^tff($factor,/s/proof_resolvent_[0-9]*/$other/"
+reject_lift unit dropped_guard "/^tff($factor,/s/sk2(sk0(sk1)),a/a,sk2(sk0(sk1))/"
 reject_lift unit wrong_group '/^tff(f0_sk,/s/\[sk0\]/[sk2]/'
 reject_lift unit wrong_radius '/^tff(f0_sk,/s/bind(Delta,sk0(Epsilon))/bind(Delta,sk0(Delta))/'
