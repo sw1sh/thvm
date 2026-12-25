@@ -14857,6 +14857,15 @@ static u8 cnf_vlit_covers(const CnfState *s, u32 id) {
   return 1u;
 }
 
+// Whether split e only says that a ground atom or its complement holds, as two
+// names of one var do.  Every model of the clauses satisfies it, so the guard
+// model may choose neither: the minimizer drops a var no clause needs.
+static u8 cnf_split_trivial(const CnfState *s, u32 e) {
+  u32        n;
+  const u32 *g = cnf_aset_list(s, s->split_pos[e], &n);
+  return s->vav_on && n == 2u && s->vav_name[g[0]] == (s->vav_name[g[1]] ^ 1u);
+}
+
 // An empty passive set certifies the clauses given to the state
 // satisfiable (Bachmair and Ganzinger's saturation theorem; with AVATAR,
 // Voronkov CAV 2014 Theorem 2) only when every inference the calculus
@@ -14868,13 +14877,14 @@ static u8 cnf_vlit_covers(const CnfState *s, u32 id) {
 // negative literal below its complement, which changes no maximal literal,
 // since only a tautology holds both, unless lcm=reverse turns the atoms
 // round.  It also compares equations blind to their signs, so the final set
-// must be saturated under the sign as well (cnf_vlit_covers).  Reversed polarity selects and factors as if every predicate
-// but equality were its complement, and no other rule tells the two apart
-// (under vgen).  Under AVATAR, the final
-// guard model must additionally satisfy every recorded split and
-// refutation clause with no unknown CDCL solve, no missing TRUE component,
-// no active clause left parked, and every live active clause processed,
-// except a clause made redundant by the final set (cnf_parked_redundant).
+// must be saturated under the sign as well (cnf_vlit_covers).  Reversed
+// polarity selects and factors as if every predicate but equality were its
+// complement, and no other rule tells the two apart (under vgen).  Under
+// AVATAR, the final guard model must additionally satisfy every recorded split
+// (but the trivial ones) and refutation clause, with no unknown CDCL solve, no
+// missing TRUE component, no active clause left parked, and every live active
+// clause processed, except a clause made redundant by the final set
+// (cnf_parked_redundant).
 // docs/ATP/saturation.md and docs/ATP/avatar.md have the argument.
 // The first condition that fails, NULL when none does.
 static const char *cnf_saturation_gap(const CnfState *s) {
@@ -14937,7 +14947,7 @@ static const char *cnf_saturation_gap(const CnfState *s) {
   }
   for (u32 e = 0u; e < s->n_split; e++) {
     if (cnf_aset_all_true(s, s->split_neg[e]) &&
-        !cnf_aset_any_true(s, s->split_pos[e])) {
+        !cnf_aset_any_true(s, s->split_pos[e]) && !cnf_split_trivial(s, e)) {
       return "the model leaves a split open";
     }
   }

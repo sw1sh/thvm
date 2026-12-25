@@ -107,7 +107,7 @@ tff(two, axiom, p(a,c)).
 tff(three, axiom, a != b).
 tff(goal, conjecture, d = c).
 P
-proxy typed "$cfg,ep=2" '~def0(X0,X1) | def0(X1,X0)'
+proxy typed "$cfg,ep=2" '~ (def1(X0,X1)) | def1(X1,X0)))'
 grep -Eq '^tff\(eqproxy_def, definition, .*: s.*def0\(X0, ?X1\) <=> ' "$tmp/typed.proof"
 grep -Eq '^tff\(eqproxy_def1, definition, .*: t.*def1\(X0, ?X1\) <=> ' "$tmp/typed.proof"
 if grep -q thvm_eq_ "$tmp/typed.proof"; then exit 1; fi

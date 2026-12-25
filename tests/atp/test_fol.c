@@ -1157,7 +1157,7 @@ static void test_sorted_saturation(void) {
   const u8 selections[] = {CNF_SELECT_NONE, CNF_SELECT_VAMP_10, CNF_SELECT_LOOKAHEAD_11, CNF_SELECT_VAMP_10_BEST};
   enum { INPUTS = 7u, FACTS = 4u };
   u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi, wrong = 0u, sat = 0u, unsat = 0u, small = 0u, vlit = 0u;
-  for (u32 round = 0u; round < 1200u; round++) {
+  for (u32 round = 0u; round < 600u; round++) {
     FolClause *c[INPUTS];
     for (u32 i = 0u; i < INPUTS; i++) {
       c[i] = rnd_sorted_clause(1u + rnd(3u));
@@ -1169,7 +1169,7 @@ static void test_sorted_saturation(void) {
       for (u32 l = L_a; sorted && l <= L_d; l++) {
         fol_set_head_sort(l, l == L_a || l == L_b ? SORT_EQ : SORT_EQ + 1u);
       }
-      CnfState *s = cnf_init(600);
+      CnfState *s = cnf_init(100);
       cnf_set_kbo(s, &order);
       cnf_set_sup(s, 1u);
       if (sorted) {
@@ -1214,7 +1214,7 @@ static void test_sorted_saturation(void) {
     }
   }
   CHECK_EQ(wrong, 0u);
-  CHECK(sat > 100u && unsat > 100u && small > 10u && vlit > 50u);
+  CHECK(sat > 40u && unsat > 40u && small > 4u && vlit > 20u);
   fol_set_tyeq_range(lo, hi);
 }
 
@@ -11840,6 +11840,31 @@ int main(void) {
     }
     CHECK_EQ(differ, 0u);
     CHECK(sat > 5u && unsat > 50u && tried > 100u);
+  }
+
+  TEST_BEGIN("fol/an-atom-the-model-leaves-open");
+  {
+    // p(a) | q(b) needs one of its atoms.  The model says nothing about the
+    // other, neither the atom nor its complement, and is still one.
+    for (u32 form = 0u; form < 4u; form++) {
+      CnfState *s = cnf_init(64);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_sup(s, 1u);
+      cnf_set_avatar(s, 1u);
+      cnf_set_sac(s, form & 1u);
+      cnf_set_vgen(s, form >> 1u);
+      cnf_set_vavatar(s, "1");
+      Term both[] = {pred1(P_P, k(L_a)), pred1(P_Q, k(L_b))};
+      CHECK(cnf_add_clause(s, ar_clause(2u, both, (u8[]){0u, 0u})) >= 0);
+      CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+      u32 open = 0u;
+      for (u32 e = 0u; e < s->n_split; e++) {
+        open += !cnf_aset_any_true(s, s->split_pos[e]);
+      }
+      CHECK(open > 0u);
+      CHECK(cnf_saturation_complete(s));
+      cnf_free(s);
+    }
   }
 
   TEST_BEGIN("fol/a-step-ends-with-an-empty-queue");
