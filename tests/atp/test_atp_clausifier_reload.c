@@ -594,7 +594,7 @@ static int test_slot_tables(void) {
   for (size_t t = 0u; t < sizeof tables / sizeof tables[0]; t++) {
     for (size_t i = 0u; i < tables[t].n; i++) {
       const char *lane = tables[t].v[i].lane;
-      int known = strcmp(lane, "herbrand") == 0 || strcmp(lane, "ueq-wm") == 0 ||
+      int known = strcmp(lane, "herbrand") == 0 || strcmp(lane, "linear-model") == 0 || strcmp(lane, "ueq-wm") == 0 ||
                   strcmp(lane, "ueq-tgt-fold") == 0 || tptp_lane_by_name(lane) != NULL;
       ok &= check(known && tables[t].v[i].sec > 0.0f, lane);
     }

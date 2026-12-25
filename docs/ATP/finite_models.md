@@ -609,8 +609,8 @@ slot. On a second run the size test kept every KRS problem and dropped
 365 of the 465 theorems and unsatisfiable problems that qualified
 under the earlier test.
 
-The portfolio's late slot after the clausal lanes (0.12 of the wall and at
-most three quarters of the time left, whichever is longer) is skipped
+The portfolio's late slot after the clausal lanes (three quarters of the time
+they leave, 0.12 of the wall) is skipped
 when the climb refuted every size up to 9 (`FMB_DEEP_N`) and past the
 input's constant count, on input that is not monotone, with no
 multi-sorted vector left (`fmb_deep`).

@@ -113,6 +113,7 @@ static int embedded_abort_requested(void) {
 #include "atp_cli/pc_native_rules.c"
 #include "atp_cli/tptp_pr.c"
 #include "atp_cli/fmb.c"
+#include "atp_cli/linear_model.c"
 #include "atp_cli/epr.c"
 #include "atp_cli/herbrand.c"
 #include "atp_cli/szs.c"

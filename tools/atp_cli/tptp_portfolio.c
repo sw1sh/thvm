@@ -292,6 +292,7 @@ typedef struct {
   FofRelevance  relevance;
   int           nm, cnf;           // the phase's naming threshold and clausifier
   int           cur_nm, cur_cnf, cur_tfa_axioms;
+  double        seconds;           // what the last load took
   TptpInputPasses passes;
   u8            on;
   u8            wide;             // the input has a clause of more than FOL_WIDE_LITS literals
@@ -400,7 +401,8 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   int changed = nm != g_tptp_load.cur_nm || cnf != g_tptp_load.cur_cnf ||
                 tfa_axioms != g_tptp_load.cur_tfa_axioms || reload_passes;
   double load_end = fmin(in_slot ? lane_end + 0.05 * (deadline - now) : lane_end, deadline);
-  if (changed && (load_end <= now || embedded_abort_requested() ||
+  // A load that would not end in time costs its time and another one, for the phase's input.
+  if (changed && (load_end <= now + g_tptp_load.seconds || embedded_abort_requested() ||
                   !tptp_lane_load(nm, cnf, tfa_axioms, passes, load_end, deadline))) {
     return 0;
   }
@@ -872,12 +874,14 @@ static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
                               int nm_override, FofRelevance relevance, double deadline,
                               char **pre_out, FolClause ***clauses_out,
                               u8 **goals_out, int *count_out, const char **early_out) {
+  double start = cli_wall_now();
   int ok = tptp_load_problem(raw_pre, is_thf, is_tff, tfa_axioms, tff_guards, thf_comp,
                              nm_override, -1, (TptpInputPasses){0}, relevance, deadline, pre_out, clauses_out,
                              goals_out, count_out, early_out);
   tptp_load_note(clauses_out, goals_out, count_out, pre_out, is_thf, is_tff, tfa_axioms,
                  tff_guards, nm_override, -1, relevance);
   g_tptp_load.on &= (u8)(ok && raw_pre == g_tptp_raw_pre);
+  g_tptp_load.seconds = cli_wall_now() - start;
   if (g_tptp_trace && is_thf) {
     fprintf(stderr, "tptp load thf_comp=%d, %d clause(s)\n", thf_comp, ok ? *count_out : 0);
   }
@@ -2291,6 +2295,7 @@ typedef struct {
 static const TptpSlot TPTP_SMALL_SLOTS[] = {
   {"vamp-x-urrs2a", 0.08f}, {"vs-lrs+10_16:1", 0.25f}, {"vs-lrs-1010_1c", 0.03f},
   {"vc-lrs+34_16:1", 0.05f}, {"vc-dis+1010_3", 0.12f}, {"vs-dis-1010_1", 0.18f}, {"herbrand", 0.15f},
+  {"linear-model", 0.20f},
   {"vs-dis-1011_10b", 0.05f}, {"vamp-s-n10w", 0.25f}, {"vamp-sx-s10", 0.05f},
   {"sup-sine-rev", 0.12f}, {"vs-dis-1011_1", 0.25f}, {"vs-lrs-1011_1c", 0.03f},
   {"vs-lrs+1002_1", 0.12f}, {"vs-dis+1011_93b", 0.18f}, {"vs-lrs+2_64", 0.08f},
@@ -2334,7 +2339,7 @@ static const TptpSlot TPTP_CNF_SMALL_SLOTS[] = {
   {"vamp-lrg", 0.12f}, {"vs-lrs+0_1", 0.05f}, {"vs-ott+10_1b", 0.12f}, {"vs-dis+21_1024", 0.05f},
   {"vc-dis+1010_3", 0.12f}, {"vs-lrs+1010_4", 0.05f}, {"vs-ott+1002_1", 0.08f},
   {"vs-dis+11_5", 0.08f}, {"vc-ott+10_1", 0.05f}, {"cnf-support", 0.04f}, {"vs-lrs-34_4", 0.04f},
-  {"herbrand", 0.15f},
+  {"herbrand", 0.15f}, {"linear-model", 0.20f},
   {"vamp-x-urrs2a", 0.04f}, {"vs-lrs+10_4", 0.25f}, {"cnf-reverse", 0.70f},
   {"vs-dis+10_2:3", 0.05f}, {"vs-dis+3_3", 0.05f}, {"cnf-ground", 0.12f}, {"cnf-target", 0.70f},
   {"vs-dis+1011_2:3", 0.35f}, {"vamp-lpo-n10", 0.18f}, {"vs-lrs-1011_3", 0.25f}, {"cnf-age", 0.70f},
@@ -2346,8 +2351,8 @@ static const TptpSlot TPTP_CNF_SLOTS[] = {
   {"vc-dis+1010_3", 0.12f}, {"vs-dis+1011_4", 0.35f}, {"vc-dis-1010_1", 0.04f},
   {"sup-sine-rev", 0.12f}, {"vs-dis+1010_1", 0.04f}, {"vc-lrs+1010_4", 0.05f},
   {"vs-lrs-1011_128", 0.05f}, {"vamp-s-n10w", 0.12f}, {"vs-lrs-34_4", 0.05f}, {"vs-dis+3_3", 0.25f},
-  {"vc-ott+10_1", 0.05f}, {"herbrand", 0.15f}, {"cnf-ext", 0.70f}, {"vamp-lpo-sac", 0.04f},
-  {"vs-dis+1010_2", 0.04f},
+  {"vc-ott+10_1", 0.05f}, {"herbrand", 0.15f}, {"linear-model", 0.20f}, {"cnf-ext", 0.70f},
+  {"vamp-lpo-sac", 0.04f}, {"vs-dis+1010_2", 0.04f},
   {"vs-lrs+10_128", 0.04f}, {"cnf-ground", 0.05f}, {"vs-lrs+1011_1", 0.05f},
   {"vs-dis+1011_93b", 0.70f},
 };
@@ -2363,9 +2368,10 @@ static const TptpSlot TPTP_CNF_LARGE_SLOTS[] = {
   {"vamp-sos", 0.35f},
 };
 
-// Typed problems without arithmetic, on the many-sorted input: Vampire's
+// Typed problems without arithmetic, on the many-sorted input: models over the integers, then Vampire's
 // dis+10_4_bsr=on:sp=reverse_arity:cn=on:sac=on:bd=all, whose finite saturations take under 0.1 s.
 static const TptpSlot TPTP_TF0_SLOTS[] = {
+  {"linear-model", 0.20f},
   {"v-dis,sac=1,cn=1,sp=4,bsr=1,bd_mode=0,awr=1:4,split_entry=0", 0.30f},
 };
 
@@ -3467,6 +3473,23 @@ static int tptp_open_model(FolClause **clauses, int count, const char *pre, doub
   return model ? 2 : 0;
 }
 
+static int tptp_linear_model(FolClause **clauses, int count, double end) {
+  if (g_tptp_load.on) {
+    clauses = *g_tptp_load.clauses;
+    count   = *g_tptp_load.count;
+  }
+  double t0 = cli_wall_now();
+  int    r  = linear_model(clauses, count, end) ? 2 : 0;
+  if (r != 0) {
+    strcpy(g_tptp_winner, "linear-model");
+  }
+  if (g_tptp_trace) {
+    fprintf(stderr, "tptp lane linear-model           %.3f.. %.3f r=%d\n", t0 - g_tptp_t0,
+            cli_wall_now() - g_tptp_t0, r);
+  }
+  return r;
+}
+
 static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count,
                                  const char *pre, int epr, int focus, int cnf,
                                  double wall, double deadline, TptpSolveOptions options, u64 heap_base) {
@@ -3486,6 +3509,10 @@ static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count
     return 0;
   }
   int live = g_fmb.resumable || g_fmb_wall_stopped || cli_wall_now() >= probe;
+  // Most of the infinite models that linear-model finds take it under 0.01 s.
+  if (!epr && tptp_linear_model(clauses, count, cli_wall_now() + fmin(0.02, 0.0007 * wall))) {
+    return 2;
+  }
   if (!epr) {
     double t0 = cli_wall_now();
     int    r  = tptp_run_slots(clauses, goals, count, (TptpSlots){TPTP_OPEN_SLOTS, cnf ? 1u : 2u},
@@ -3631,13 +3658,17 @@ static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, TptpS
     if (strcmp(lane, "herbrand") == 0) {
       tptp_phase_load(deadline);
       r = tptp_herbrand(clauses, goals, count, end, deadline, heap_base);
+    } else if (strcmp(lane, "linear-model") == 0) {
+      tptp_phase_load(deadline);
+      r = tptp_linear_model(clauses, count, end);
     } else if (strncmp(lane, "ueq-", 4) == 0) {
       tptp_phase_load(deadline);
       r = tptp_status_result(tptp_ueq_tail_lane(
           clauses, goals, count, end, strcmp(lane, "ueq-wm") == 0 ? &TPTP_UEQ_WM : &TPTP_UEQ_TGT_FOLD));
     } else {
       g_tptp_slot_setup = 0.01 * wall;
-      r = tptp_run_cfg(clauses, goals, count, tptp_lane_by_name(lane), end, until, options, heap_base);
+      r = tptp_run_cfg(clauses, goals, count, tptp_lane_by_name(lane), end, deadline, options,
+                       heap_base);
       g_tptp_slot_setup = 0.0;
     }
     if (r != 0) {
@@ -4198,6 +4229,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (strcmp(only, "herbrand") == 0) {
       r = tptp_herbrand(clauses, goals, count, deadline, deadline, heap_base);
       return r == 1 ? tptp_status_from_r(r) : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
+    if (strcmp(only, "linear-model") == 0) {
+      r = tptp_linear_model(clauses, count, deadline);
+      return r != 0 ? tptp_status_from_r(r) : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
     }
     if (only_lane == NULL) {
       return "Error";
@@ -5320,7 +5355,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     // Not for a climb that refuted its sizes deep past its constants (fmb_deep).
     if (parked && !g_fmb_deep && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      double now = cli_wall_now(), end = now + fmax(keep * wall, 0.75 * (deadline - now));
+      double now = cli_wall_now(), end = now + 0.75 * (deadline - now);
       int ok = g_fmb.resumable
                  ? tptp_resume_fmb_slice(pre, 0, end, deadline, heap_base)
                  : tptp_run_fmb_slice(clauses, count, pre, 0, end, deadline, heap_base);
