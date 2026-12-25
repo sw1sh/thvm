@@ -170,9 +170,11 @@ The transformation indexes normalized subterms by structural hash. A
 fold finds its dependencies by the fresh symbols in the term and cites
 them in definition order.
 The decoder maps `gsp=on` to `vpp.gsp=1`. General splitting takes a
-least-connected variable, breaking ties by its first occurrence, and moves
-its literals to a component clause. A fresh predicate over its neighbors
-links the component to the remaining clause. The proof records the defining
+least-connected variable and moves its literals to a component clause. A
+fresh predicate over its neighbors links the component to the remaining
+clause. Ties and the order of the predicate's arguments follow Vampire's hash
+tables (`Lib/Set.hpp`, `Lib/DHMultiset.hpp`), which `vampire_pp.c` fills with
+the same variables in the same order. The proof records the defining
 formula for that predicate and cites it in the split clauses.
 The steps read the engine's clause roles, so
 `hypothesis` clauses are Vampire's assumptions (not goals, which the Twee

@@ -1045,14 +1045,28 @@ static u8 cnf_vg_flatten(CnfVgen *vg, Term t, u32 depth) {
   return 1u;
 }
 
-// Lib/Hash.hpp hashes the variable's four bytes with FNV-1a, then
-// uses the variable itself as the second hash.
-static u8 cnf_vg_var_insert(u32 *tab, u32 cap, u32 key) {
+// FnvHash (Lib/Hash.hpp) of a variable: FNV-1a over its four bytes.
+static u32 cnf_vg_var_hash(u32 key) {
   u32 hash = 2166136261u;
   for (u32 b = 0; b < 4u; b++) {
     hash = (hash ^ ((key >> (8u * b)) & 255u)) * 16777619u;
   }
-  u32 pos = hash % cap, step = key % cap;
+  return hash;
+}
+
+// Lib/DHMap.hpp and Lib/DHMultiset.hpp over variables: the second hash is
+// the variable itself, and a full table grows even for a key it holds.
+typedef struct {
+  u32 cell[509];   // ~0 free
+  u32 cap, step, n;
+} CnfVgVarTable;
+
+static void cnf_vg_var_table(CnfVgVarTable *t) {
+  t->cap = t->step = t->n = 0u;
+}
+
+static u8 cnf_vg_var_insert(u32 *tab, u32 cap, u32 key) {
+  u32 pos = cnf_vg_var_hash(key) % cap, step = key % cap;
   while (tab[pos] != ~0u) {
     if (tab[pos] == key) {
       return 0u;
@@ -1063,40 +1077,44 @@ static u8 cnf_vg_var_insert(u32 *tab, u32 cap, u32 key) {
   return 1u;
 }
 
-// SortHelper::collectVariableSorts sees the leaves in reverse order.
-// Lib/DHMap.hpp grows even on a duplicate insertion into a full table.
-static u32 cnf_vg_variables(const u32 *x, u32 n, u32 *out) {
+static u8 cnf_vg_var_note(CnfVgVarTable *t, u32 key) {
   static const u32 cap[] = { 0u, 7u, 13u, 31u, 61u, 127u, 251u, 509u };
   static const u32 max[] = { 0u, 4u, 9u, 21u, 42u, 88u, 175u, 356u };
-  u32 tab[509], old[509];
-  u32 ci = 0u, size = 0u;
+  if (t->n >= max[t->step]) {
+    if (t->step + 1u >= sizeof cap / sizeof cap[0]) {
+      return 0u;
+    }
+    u32 old[509], before = t->cap;
+    memcpy(old, t->cell, before * sizeof(u32));
+    t->cap = cap[++t->step];
+    memset(t->cell, 0xff, t->cap * sizeof(u32));
+    for (u32 k = 0; k < before; k++) {
+      if (old[k] != ~0u) {
+        cnf_vg_var_insert(t->cell, t->cap, old[k]);
+      }
+    }
+  }
+  t->n += cnf_vg_var_insert(t->cell, t->cap, key);
+  return 1u;
+}
+
+// SortHelper::collectVariableSorts sees the leaves in reverse order.
+static u32 cnf_vg_variables(const u32 *x, u32 n, u32 *out) {
+  CnfVgVarTable t;
+  cnf_vg_var_table(&t);
   for (u32 i = n; i-- > 1u;) {
     // Each function is followed by its arity. All other words are variables.
     if ((x[i] | x[i - 1u]) & CNF_VG_FUN) {
       continue;
     }
-    if (size >= max[ci]) {
-      if (ci + 1u >= sizeof cap / sizeof cap[0]) {
-        return ~0u;
-      }
-      u32 before = cap[ci++];
-      memcpy(old, tab, before * sizeof(u32));
-      memset(tab, 0xff, cap[ci] * sizeof(u32));
-      for (u32 k = 0; k < before; k++) {
-        if (old[k] != ~0u) {
-          cnf_vg_var_insert(tab, cap[ci], old[k]);
-        }
-      }
-    }
-    size += cnf_vg_var_insert(tab, cap[ci], x[i]);
-    if (size > FOL_MAX_VAR) {
+    if (!cnf_vg_var_note(&t, x[i]) || t.n > FOL_MAX_VAR) {
       return ~0u;
     }
   }
   u32 m = 0u;
-  for (u32 k = 0; k < cap[ci]; k++) {
-    if (tab[k] != ~0u) {
-      out[m++] = tab[k];
+  for (u32 k = 0; k < t.cap; k++) {
+    if (t.cell[k] != ~0u) {
+      out[m++] = t.cell[k];
     }
   }
   return m;

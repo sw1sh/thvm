@@ -1797,9 +1797,9 @@ static u8 vpp_erd(Vpp *v) {
 // share a literal.  While a variable x has fewer neighbours than there are
 // other variables (the graph is not complete), the literals with x leave in
 // a clause of their own, L(x,Y) | p(Y) over a fresh predicate p of x's
-// neighbours Y, and the rest, R(Y,Z) | ~p(Y), is split again.  Vampire takes
-// the first variable of least degree in its hash set's order, which follows
-// its own variable numbers; here it is the first in order of occurrence.
+// neighbours Y, and the rest, R(Y,Z) | ~p(Y), is split again.  The first
+// variable of least degree and the order of Y are those of Vampire's hash
+// tables (VppVarSet, CnfVgVarTable).
 // A split clause leaves the list, and its units go to the front as
 // apply(UnitList*&) pushes them: the last clause's first, each clause's
 // last remainder before its components, the later component first.  Each
@@ -1814,6 +1814,44 @@ static u32 vpp_gsp_index(const u32 *vars, u32 nv, u32 var) {
     }
   }
   return nv;
+}
+
+// Set<unsigned, FnvHash> (Lib/Set.hpp): linear probing in 31 cells, twice as
+// many once four fifths are full, even when the key inserted is there.
+typedef struct {
+  u32 cell[496];   // the variable plus one, 0 free
+  u32 cap, n;
+} VppVarSet;
+
+static void vpp_set_insert(VppVarSet *s, u32 var) {
+  if (s->n >= 4u * s->cap / 5u && 2u * s->cap <= 496u) {
+    VppVarSet old = *s;
+    *s = (VppVarSet){.cap = 2u * old.cap};
+    for (u32 i = 0; i < old.cap; i++) {
+      if (old.cell[i] != 0u) {
+        vpp_set_insert(s, old.cell[i] - 1u);
+      }
+    }
+  }
+  u32 code = cnf_vg_var_hash(var), at = (code < 2u ? 2u : code) % s->cap;
+  while (s->cell[at] != 0u) {
+    if (s->cell[at] == var + 1u) {
+      return;
+    }
+    at = (at + 1u) % s->cap;
+  }
+  s->cell[at] = var + 1u;
+  s->n++;
+}
+
+static void vpp_set_term(VppVarSet *s, Term t) {
+  if (term_tag(t) == TAG_FVR) {
+    vpp_set_insert(s, term_ext(t));
+    return;
+  }
+  for (u32 i = 0; term_tag(t) == TAG_CTR && i < term_ctr_n(t); i++) {
+    vpp_set_term(s, term_ctr_at(t, i));
+  }
 }
 
 // GeneralSplitting::apply(Clause*&, UnitList*&) on c: 1 with the component
@@ -1834,10 +1872,20 @@ static u8 vpp_gsp_split(Vpp *v, const FolClause *c, FolClause **comp, FolClause 
   }
   memset(adj, 0, (size_t)nv * nv);
   memset(deg, 0, sizeof(u32) * nv);
+  VppVarSet all = {.cap = 31u};
+  CnfVgVarTable degrees;
+  cnf_vg_var_table(&degrees);
   for (u32 j = 0; j < c->n_lits; j++) {
+    VppVarSet lit = {.cap = 31u};
+    vpp_set_term(&lit, c->lits[j].atom);
     u32 nl = 0u;
-    vpp_vars(c->lits[j].atom, lv, &nl, VPP_GSP_VARS);
+    for (u32 i = 0; i < lit.cap; i++) {
+      if (lit.cell[i] != 0u) {
+        lv[nl++] = lit.cell[i] - 1u;
+      }
+    }
     for (u32 a = 0; a < nl; a++) {
+      vpp_set_insert(&all, lv[a]);
       u32 ia = vpp_gsp_index(vars, nv, lv[a]);
       for (u32 b = a + 1u; b < nl; b++) {
         u32 ib = vpp_gsp_index(vars, nv, lv[b]);
@@ -1845,13 +1893,16 @@ static u8 vpp_gsp_split(Vpp *v, const FolClause *c, FolClause **comp, FolClause 
           adj[ia * nv + ib] = adj[ib * nv + ia] = 1u;
           deg[ia]++;
           deg[ib]++;
+          cnf_vg_var_note(&degrees, lv[a]);
+          cnf_vg_var_note(&degrees, lv[b]);
         }
       }
     }
   }
   u32 min = nv - 1u, x = nv;
-  for (u32 k = 0; k < nv; k++) {
-    if (deg[k] < min) {
+  for (u32 i = 0; i < all.cap; i++) {
+    u32 k = all.cell[i] != 0u ? vpp_gsp_index(vars, nv, all.cell[i] - 1u) : nv;
+    if (k < nv && deg[k] < min) {
       min = deg[k];
       x = k;
     }
@@ -1865,8 +1916,9 @@ static u8 vpp_gsp_split(Vpp *v, const FolClause *c, FolClause **comp, FolClause 
   }
   Term args[VPP_GSP_VARS];
   u32  na = 0u;
-  for (u32 k = 0; k < nv; k++) {
-    if (k != x && adj[x * nv + k]) {
+  for (u32 i = 0; i < degrees.cap; i++) {
+    u32 k = degrees.cell[i] != ~0u ? vpp_gsp_index(vars, nv, degrees.cell[i]) : nv;
+    if (k < nv && adj[x * nv + k]) {
       args[na++] = term_new_fvr(vars[k]);
     }
   }

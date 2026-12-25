@@ -461,9 +461,10 @@ int main(void) {
 
   TEST_BEGIN("vpp/gsp-splits-by-the-variable-graph");
   {
-    // p(X,Y) | q(Y,Z) | r(Z,W): X has one neighbour of three, so
-    // p(X,Y) | sP0(Y) leaves; then Y in q(Y,Z) | r(Z,W) | ~sP0(Y), so
-    // q(Y,Z) | ~sP0(Y) | sP1(Z) leaves; r(Z,W) | ~sP1(Z) is complete.
+    // p(X,Y) | q(Y,Z) | r(Z,W): X and W have one neighbour of three, and
+    // the hash set lists Z, W, X, Y, so r(Z,W) | sP0(Z) leaves; then Z in
+    // p(X,Y) | q(Y,Z) | ~sP0(Z), so q(Y,Z) | ~sP0(Z) | sP1(Y) leaves;
+    // p(X,Y) | ~sP1(Y) is complete.
     // The clause after it is ground and stays.  The units go to the front,
     // the last remainder first; each split numbers its component, then
     // its remainder.
@@ -483,28 +484,51 @@ int main(void) {
     CHECK_EQ(vp.u[0].ref_n, 2u);
     CHECK_EQ(vp.u[1].src, -1);
     CHECK_EQ(vp.u[1].ref_n, 1u);
-    // rem2 r(Z,W) | ~sP1(Z)
+    // rem2 p(X,Y) | ~sP1(Y)
     CHECK_EQ(vp.u[0].c->n_lits, 2u);
-    CHECK(same(vp.u[0].c->lits[0].atom, f2(P_R, v(2), v(3))));
-    CHECK(vp.u[0].c->lits[1].sign == 1u && same(vp.u[0].c->lits[1].atom, f1(s1, v(2))));
+    CHECK(same(vp.u[0].c->lits[0].atom, f2(P_P, v(0), v(1))));
+    CHECK(vp.u[0].c->lits[1].sign == 1u && same(vp.u[0].c->lits[1].atom, f1(s1, v(1))));
     CHECK_EQ(vp.u[0].rule, (u8)VPP_RULE_GSP);
     CHECK_EQ(vp.u[0].num, 6u);
-    // comp2 q(Y,Z) | ~sP0(Y) | sP1(Z)
+    // comp2 q(Y,Z) | ~sP0(Z) | sP1(Y)
     CHECK_EQ(vp.u[1].c->n_lits, 3u);
     CHECK(same(vp.u[1].c->lits[0].atom, f2(P_Q, v(1), v(2))));
-    CHECK(vp.u[1].c->lits[1].sign == 1u && same(vp.u[1].c->lits[1].atom, f1(s0, v(1))));
-    CHECK(vp.u[1].c->lits[2].sign == 0u && same(vp.u[1].c->lits[2].atom, f1(s1, v(2))));
+    CHECK(vp.u[1].c->lits[1].sign == 1u && same(vp.u[1].c->lits[1].atom, f1(s0, v(2))));
+    CHECK(vp.u[1].c->lits[2].sign == 0u && same(vp.u[1].c->lits[2].atom, f1(s1, v(1))));
     CHECK_EQ(vp.u[1].rule, (u8)VPP_RULE_GSP_COMPONENT);
     CHECK_EQ(vp.u[1].num, 5u);
-    // comp1 p(X,Y) | sP0(Y)
+    // comp1 r(Z,W) | sP0(Z)
     CHECK_EQ(vp.u[2].c->n_lits, 2u);
-    CHECK(same(vp.u[2].c->lits[1].atom, f1(s0, v(1))) && vp.u[2].c->lits[1].sign == 0u);
+    CHECK(same(vp.u[2].c->lits[0].atom, f2(P_R, v(2), v(3))));
+    CHECK(same(vp.u[2].c->lits[1].atom, f1(s0, v(2))) && vp.u[2].c->lits[1].sign == 0u);
     CHECK_EQ(vp.u[2].rule, (u8)VPP_RULE_GSP_COMPONENT);
     CHECK_EQ(vp.u[2].num, 3u);
     CHECK_EQ(vp.u[2].role, (u8)VPP_GOAL);
     CHECK_EQ(vp.u[3].rule, (u8)VPP_RULE_NONE);
     CHECK_EQ(vp.u[3].num, 2u);
     CHECK_EQ(vp.u[3].changed, 0u);
+    vpp_free(&vp);
+  }
+
+  TEST_BEGIN("vpp/gsp-name-arguments");
+  {
+    // p(X,g(Y,Z)) | q(Y,W) | r(Z,W): X and W have two neighbours, W comes
+    // first, and the name lists Z before Y.
+    FolClause *c0 = fol_clause_new(3);
+    c0->lits[0] = pos(f2(P_P, v(0), f2(L_G, v(1), v(2))));
+    c0->lits[1] = pos(f2(P_Q, v(1), v(3)));
+    c0->lits[2] = pos(f2(P_R, v(2), v(3)));
+    FolClause *cls[1] = { c0 };
+    u8  role[1] = { VPP_AXIOM };
+    Vpp vp;
+    build(&vp, cls, role, NULL, 1);
+    CHECK(vpp_gsp(&vp));
+    CHECK_EQ(vp.n, 2u);
+    u32 s0 = vp.intro[0].sym;
+    CHECK_EQ(vp.u[1].c->n_lits, 3u);
+    CHECK(same(vp.u[1].c->lits[2].atom, f2(s0, v(2), v(1))));
+    CHECK_EQ(vp.u[0].c->n_lits, 2u);
+    CHECK(same(vp.u[0].c->lits[1].atom, f2(s0, v(2), v(1))));
     vpp_free(&vp);
   }
 
