@@ -14856,13 +14856,13 @@ static u8 cnf_select_complete(const CnfState *s) {
 // on ground terms), a selection that picks negative literals only (or
 // none), no incomplete restriction (SOS, disabled binary resolution, LRS
 // drop, or lost clause), and the literal ordering and the polarity the
-// theorem is proved for.  Two options keep it only while no clause holds an
-// equality.  Vampire's literal ordering (vq_lit) puts a negative literal
-// below its complement and compares equations blind to their signs; without
-// equations that changes no maximal literal, since only a tautology holds
-// both, unless lcm=reverse turns the atoms round.  Reversed polarity
-// selects and factors as if every predicate were its complement, and
-// resolution does not tell the two apart.  Under AVATAR, the final
+// theorem is proved for.  Vampire's literal ordering (vq_lit) puts a
+// negative literal below its complement and compares equations blind to
+// their signs: while no clause holds an equality that changes no maximal
+// literal, since only a tautology holds both, unless lcm=reverse turns the
+// atoms round.  Reversed polarity selects and factors as if every predicate
+// but equality were its complement, and no other rule tells the two apart
+// (under vgen).  Under AVATAR, the final
 // guard model must additionally satisfy every recorded split and
 // refutation clause with no unknown CDCL solve, no missing TRUE component,
 // no active clause left parked, and every live active clause processed,
@@ -14904,7 +14904,7 @@ static const char *cnf_saturation_gap(const CnfState *s) {
   if (s->vq_lit && (s->eq_seen || s->lcm == 2u)) {
     return "the literal ordering";
   }
-  if (s->rev_pol && (s->eq_seen || s->vgen == NULL)) {
+  if (s->rev_pol && s->vgen == NULL) {
     return "reversed polarity";
   }
   if (s->sup_on && s->sfv_off && s->eq_seen) {

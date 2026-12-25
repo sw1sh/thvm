@@ -11162,7 +11162,7 @@ int main(void) {
       cnf_set_vgen(s, 1u);
       CHECK_EQ(cnf_saturation_complete(s), 1u);
       s->eq_seen = 1u;
-      CHECK_EQ(cnf_saturation_complete(s), 0u);
+      CHECK_EQ(cnf_saturation_complete(s), 1u);
       s->eq_seen = 0u;
       cnf_set_vgen(s, 0u);
       cnf_set_rev_pol(s, 0u);
@@ -11626,6 +11626,8 @@ int main(void) {
       for (u32 on = 0u; on < 2u; on++) {
         CnfState *s = cnf_init(400);
         cnf_set_kbo(s, &skbo);
+        cnf_set_sup(s, 1u);
+        cnf_set_vgen(s, round / 2u % 2u);
         cnf_set_avatar(s, 1u);
         cnf_set_sac(s, round % 2u);
         cnf_set_vavatar(s, "1");
@@ -11649,6 +11651,41 @@ int main(void) {
     }
     CHECK_EQ(differ, 0u);
     CHECK(sat > 5u && unsat > 50u && tried > 100u);
+  }
+
+  TEST_BEGIN("fol/reversed-polarity-keeps-the-verdict");
+  {
+    const u8 selections[] = {CNF_SELECT_VAMP_10, CNF_SELECT_LOOKAHEAD_11, CNF_SELECT_VAMP_10_BEST};
+    u32 differ = 0u, sat = 0u, unsat = 0u;
+    for (u32 round = 0u; round < 600u; round++) {
+      FolClause *c[6];
+      for (u32 i = 0u; i < 6u; i++) {
+        c[i] = rnd_clause(1u + rnd(3u), rnd(3u));
+      }
+      AtpStatus r[2];
+      for (u32 rev = 0u; rev < 2u; rev++) {
+        CnfState *s = cnf_init(400);
+        cnf_set_kbo(s, &skbo);
+        cnf_set_sup(s, 1u);
+        cnf_set_vgen(s, 1u);
+        cnf_set_select(s, selections[round % 3u]);
+        cnf_set_rev_pol(s, rev);
+        for (u32 i = 0u; i < 6u; i++) {
+          cnf_add_clause(s, cnf_clause_copy(c[i]));
+        }
+        r[rev] = cnf_run(s);
+        r[rev] = r[rev] == ATP_QUEUE_EMPTY && !cnf_saturation_complete(s) ? ATP_ABORTED : r[rev];
+        cnf_free(s);
+      }
+      differ += (r[0] == ATP_PROVED && r[1] == ATP_QUEUE_EMPTY) || (r[0] == ATP_QUEUE_EMPTY && r[1] == ATP_PROVED);
+      sat    += r[1] == ATP_QUEUE_EMPTY;
+      unsat  += r[1] == ATP_PROVED;
+      for (u32 i = 0u; i < 6u; i++) {
+        fol_clause_free(c[i]);
+      }
+    }
+    CHECK_EQ(differ, 0u);
+    CHECK(sat > 20u && unsat > 50u);
   }
 
   TEST_BEGIN("fol/vavatar-smt-ground-units");

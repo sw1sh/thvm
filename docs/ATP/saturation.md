@@ -222,7 +222,7 @@ proof ancestry and refusal cases.
 | any selection but 2, 5, 8, 11 to 14, 24 and 27 | the others take a negative literal or fall back to the maximal ones (`cnf_select_complete`) |
 | no filtered extensionality lane with `sup=0` | this combination omits superposition on equations |
 | binary resolution (no `--fol-br=0`) | it is a required generating inference |
-| reversed polarity (`--fol-rev-pol`) only under `--fol-vgen=1` and on clauses without equality | it selects positive literals (below) |
+| reversed polarity (`--fol-rev-pol`) only under `--fol-vgen=1` | it selects positive literals (below) |
 | no set of support (`--fol-sos`) | it skips inferences between axioms |
 | no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |
 | unrestricted ground joinability disabled | only the proper-subterm congruence test above certifies its deletions here |
@@ -246,12 +246,15 @@ atoms, and is refused. `eq_seen` records any stored clause with an
 equality, also one deleted later.
 
 Reversed polarity, Vampire's negative selection numbers, is the same
-search on other clauses. Replace every predicate by its complement: the
-clauses change their signs, and a model of the new set gives one of the
-old. Resolution and the redundancy tests do not depend on the signs, the
-selection takes the literals that are negative in the new set, and under
-`--fol-vgen=1` factoring takes the positive ones there. An equality cannot
-be replaced by its complement, so a stored one refuses the claim.
+search on other clauses. Replace every predicate but equality by its
+complement: the clauses change their signs, and a model of the new set gives
+one of the old. An equality keeps its sign in both sets, and the selection
+reads it by that sign (`cnf_sel_sign`). Of the other literals the selection
+takes those that are negative in the new set, and under `--fol-vgen=1`
+factoring and the maximality test after a unifier read their signs there too.
+Resolution, superposition into a predicate and the redundancy tests do not
+depend on the sign. The literal ordering does only between a literal and its
+complement, which a clause other than a tautology never holds both.
 
 A refusal names its reason (`cnf_saturation_gap`), the in-process entry
 under `THVM_FOL_TRACE_GIVEN=1` only.
