@@ -1474,20 +1474,21 @@ and selects the maximal literals in a clause without negative literals,
 1011 among all literals. A Vampire strategy with a negative number
 (`dis-1011`, `lrs-34`) adds `--fol-rev-pol=1`.
 
-25 and 26 implement Vampire's complete selectors 3 and 4
+10, 25 and 26 implement Vampire's complete selectors 2, 3 and 4
 (`Kernel/BestLiteralSelector.hpp`). They use the comparator chains of
-1003 and 1004. Both avoid positive equalities and prefer fewer top-level
-variables. Selector 3 then prefers fewer distinct variables. Selector 4
-prefers fewer variable occurrences and then larger literals. Lexicographic
-order breaks ties. Equality comparisons put terms before variables and
-order variables by number. Two compound sides retain their native order
+1002, 1003 and 1004. Selector 2 prefers larger literals. The other two
+avoid positive equalities and prefer fewer top-level variables. Selector
+3 then prefers fewer distinct variables. Selector 4 prefers fewer
+variable occurrences and then larger literals. Lexicographic order
+breaks ties. Equality comparisons put terms before variables and order
+variables by number. Two compound sides retain their native order
 because Vampire's term sharing IDs are unavailable.
 
 The best negative literal wins unless every maximal literal outranks it.
 Otherwise the maximal literals are selected. In Vampire generation order
 a proper subset of several maximals moves to the front in quality order.
 The entire clause keeps its original order when all literals are selected.
-The two selectors check maximality beyond the 64-bit eligibility cache on
+These selectors check maximality beyond the 64-bit eligibility cache on
 demand. Run `bash tests/atp/atp_inproc_complete_selection.sh` with the
 in-process solver and checker paths to exercise both polarities.
 

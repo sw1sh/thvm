@@ -9269,6 +9269,13 @@ int main(void) {
       pair->lits[0] = (FolLit){ pred2(0u, v(1), fa), 0u };
       CHECK_EQ(cnf_vlit_cmp(s, &pair->lits[0], &pair->lits[1]), KBO_GT);
     }
+    // Two maximal literals of one size: the later predicate is the better one.
+    cnf_set_select(s, CNF_SELECT_VAMP_2);
+    pair->lits[0] = (FolLit){ pred1(P_P, v(0)), 0u };
+    pair->lits[1] = (FolLit){ pred1(P_Q, v(1)), 1u };
+    CHECK_EQ(cnf_select_lit(s, pair, 3u), 1u);
+    pair->lits[0].sign = 1u;
+    CHECK_EQ(cnf_select_lit(s, pair, 3u), 1u);
     cnf_set_select(s, CNF_SELECT_VAMP_10);
     CHECK(cnf_elig(s, (u32)mix, 0u) && cnf_elig(s, (u32)mix, 2u));
     CHECK(!cnf_elig(s, (u32)mix, 1u));
@@ -13441,8 +13448,10 @@ int main(void) {
     c->lits[1] = (FolLit){ pred2(P_R, pred1(L_f, v(0)), pred1(L_f, k(L_a))), 0u };
     cnf_set_select(s, CNF_SELECT_VAMP_10);
     CHECK_EQ(cnf_select_lit(s, c, ~0ull), ~0u);
+    // Under VAMP_2 the larger one wins only when it alone is maximal.
     cnf_set_select(s, CNF_SELECT_VAMP_2);
-    CHECK_EQ(cnf_select_lit(s, c, ~0ull), ~0u);
+    CHECK_EQ(cnf_select_lit(s, c, 2ull), ~0u);
+    CHECK_EQ(cnf_select_lit(s, c, 3ull), 0u);
     // Negative equality beats positive non-equality under VAMP_10.
     FolClause *ce = fol_clause_new(2);
     ce->lits[0] = (FolLit){ pred2(0u, v(0), k(L_a)), 1u };
@@ -13450,7 +13459,7 @@ int main(void) {
     cnf_set_select(s, CNF_SELECT_VAMP_10);
     CHECK_EQ(cnf_select_lit(s, ce, ~0ull), 0u);
     cnf_set_select(s, CNF_SELECT_VAMP_2);
-    CHECK_EQ(cnf_select_lit(s, ce, ~0ull), ~0u);
+    CHECK_EQ(cnf_select_lit(s, ce, 2ull), ~0u);
     fol_clause_free(c);
     fol_clause_free(ce);
     cnf_free(s);

@@ -5393,8 +5393,8 @@ static int cnf_vsel_lex(FolLit x, FolLit y, u8 normalize_eq) {
 }
 
 static u8 cnf_vsel_complete(const CnfState *s) {
-  return s->cnf_select == CNF_SELECT_VAMP_3 || s->cnf_select == CNF_SELECT_VAMP_4 ||
-         s->cnf_select == CNF_SELECT_VAMP_10_BEST;
+  return s->cnf_select == CNF_SELECT_VAMP_2 || s->cnf_select == CNF_SELECT_VAMP_3 ||
+         s->cnf_select == CNF_SELECT_VAMP_4 || s->cnf_select == CNF_SELECT_VAMP_10_BEST;
 }
 
 // Erasure wraps naked variables in positive equations. Count them as
@@ -5474,6 +5474,7 @@ static u32 cnf_vsel_negative(const CnfState *s, const FolClause *c);
 
 static CnfSelection cnf_vsel_quality(const CnfState *s) {
   switch (s->cnf_select) {
+    case CNF_SELECT_VAMP_2: { return CNF_SELECT_VAMP_1002; }
     case CNF_SELECT_VAMP_3: { return CNF_SELECT_VAMP_1003; }
     case CNF_SELECT_VAMP_4: { return CNF_SELECT_VAMP_1004; }
     default: { return CNF_SELECT_VAMP_1010; }
@@ -5723,6 +5724,7 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
       }
       return best;
     }
+    case CNF_SELECT_VAMP_2:
     case CNF_SELECT_VAMP_3:
     case CNF_SELECT_VAMP_4:
     case CNF_SELECT_VAMP_10_BEST: {
@@ -5744,25 +5746,6 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
     case CNF_SELECT_E_34:
     case CNF_SELECT_E_35: {
       return (c->n_lits <= 1u) ? ~0u : cnf_esel(s, c);
-    }
-    case CNF_SELECT_VAMP_2: {
-      if (c->n_lits <= 1u) {
-        return ~0u;
-      }
-      // Vampire 2 (complete): best over ALL literals by (size, pos); select
-      // only when negative, otherwise fall back to all maximal literals (~0u).
-      u32 best = ~0u, best_w = 0u;
-      u8 best_pos = 0u;
-      for (u32 i = 0; i < c->n_lits; i++) {
-        u32 w = cnf_term_symcount(c->lits[i].atom);
-        u8 pos = (u8)(cnf_sel_sign(s, c->lits[i]) == 0u);
-        if (best == ~0u || w > best_w || (w == best_w && pos > best_pos)) {
-          best = i;
-          best_w = w;
-          best_pos = pos;
-        }
-      }
-      return (best != ~0u && !best_pos) ? best : ~0u;
     }
     default:
       return ~0u;
