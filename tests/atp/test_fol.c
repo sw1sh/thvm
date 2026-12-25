@@ -14808,6 +14808,76 @@ int main(void) {
     fol_arith_reset();
   }
 
+  TEST_BEGIN("fol/thi-tautology");
+  {
+    // The literals that theory instantiation takes can be true by
+    // themselves: over the integers one of X < 2, 1 < X holds.
+    ar_setup();
+    Term x = v(0), y = v(1), z = v(2);
+    Term zero = ar_num(0), one = ar_num(1), two = ar_num(2);
+    FolClause *c = ar_clause(3u, (Term[]){pred1(P_P, x), pred2(AR_LESS, x, two), pred2(AR_LESS, one, x)},
+                             (u8[]){0u, 0u, 0u});
+    CHECK(fol_smt_tautology(c, 1u) && fol_smt_tautology(c, 2u) && fol_smt_tautology(c, 4u));
+    CHECK(!fol_smt_tautology(c, 0u) && !fol_smt_tautology(c, 3u));
+    fol_clause_free(c);
+    c = ar_clause(3u, (Term[]){pred1(P_P, x), pred2(AR_LESS, x, one), pred2(AR_LESS, one, x)},
+                  (u8[]){0u, 0u, 0u});
+    CHECK(!fol_smt_tautology(c, 1u));
+    fol_clause_free(c);
+    // X = 1 closes the gap, a positive equation that thi=strong leaves out.
+    c = ar_clause(4u, (Term[]){pred1(P_P, x), pred2(AR_LESS, x, one), pred2(AR_LESS, one, x),
+                               pred2(FOL_LAB_EQ, x, one)}, (u8[]){0u, 0u, 0u, 0u});
+    CHECK(fol_smt_tautology(c, 1u) && fol_smt_tautology(c, 4u) && !fol_smt_tautology(c, 2u));
+    fol_clause_free(c);
+    // Products of variables: X < Y and 0 < Z give X * Z < Y * Z.
+    Term mono[] = {pred2(AR_LESS, x, y), pred2(AR_LESS, zero, z),
+                   pred2(AR_LESS, ar_prod(x, z), ar_prod(y, z))};
+    c = ar_clause(3u, mono, (u8[]){1u, 1u, 0u});
+    CHECK(fol_smt_tautology(c, 1u) && fol_arith_thi(c, 1u) != NULL);
+    fol_clause_free(c);
+    c = ar_clause(2u, (Term[]){mono[0], mono[2]}, (u8[]){1u, 0u});
+    CHECK(!fol_smt_tautology(c, 1u));
+    fol_clause_free(c);
+    // A constant is not pure.
+    c = ar_clause(2u, (Term[]){pred2(AR_LESS, k(L_a), two), pred2(AR_LESS, one, k(L_a))}, (u8[]){0u, 0u});
+    CHECK(!fol_smt_tautology(c, 1u));
+    fol_clause_free(c);
+    // It leaves the search at its activation when thitd is on and it is no
+    // theory axiom nor derived from theory axioms alone.
+    for (u32 mode = 0u; mode < 5u; mode++) {
+      CnfState *s = cnf_init(4096);
+      cnf_set_thi(s, 1u);
+      s->thi_drop = mode != 1u;
+      s->ev_exact = mode != 2u;
+      Term law[] = {pred2(AR_LESS, x, two), pred2(AR_LESS, one, x)};
+      i32 id = cnf_add_clause_goal(s, ar_clause(2u, law, (u8[]){0u, 0u}), mode >= 3u ? CNF_THEORY_AXIOM : 0u);
+      if (mode == 4u) {
+        id = cnf_add_clause_traced(s, ar_clause(2u, law, (u8[]){0u, 0u}), FOL_INF_RESOLVE, (u32)id, (u32)id);
+      }
+      CHECK(id >= 0);
+      cnf_gen_thi(s, (u32)id);
+      CHECK_EQ(s->clauses[id] == NULL, mode == 0u);
+      CHECK_EQ(cnf_theory_only(s, (u32)id), mode >= 3u);
+      cnf_free(s);
+    }
+    // An instance comes before what the clause generates.
+    CnfState *s = cnf_init(4096);
+    cnf_set_vgen(s, 1u);
+    cnf_set_thi(s, 1u);
+    CHECK(cnf_add_clause(s, ar_clause(2u, (Term[]){pred1(P_P, x), pred1(P_Q, x)}, (u8[]){1u, 0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(2u, (Term[]){pred1(P_P, x), pred2(AR_LESS, zero, x)},
+                                      (u8[]){0u, 0u})) >= 0);
+    (void)cnf_run(s);
+    u32 inst = ~0u, res = ~0u;
+    for (u32 i = 0u; i < s->n; i++) {
+      inst = inst == ~0u && s->trace[i].rule == FOL_INF_THI ? i : inst;
+      res = res == ~0u && s->trace[i].rule == FOL_INF_RESOLVE ? i : res;
+    }
+    CHECK(inst < res && res != ~0u);
+    cnf_free(s);
+    fol_arith_reset();
+  }
+
   TEST_BEGIN("fol/arith-keep-identities");
   {
     ar_setup();

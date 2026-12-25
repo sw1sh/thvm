@@ -1693,6 +1693,12 @@ static u8 cnf_inference_goal(const CnfState *s, u8 goal, u32 parent_a, u32 paren
   return goal;
 }
 
+// Clause::isPureTheoryDescendant: a theory axiom, or derived from such alone.
+// A split component is not (Splitter.cpp:1195).
+static u8 cnf_theory_only(const CnfState *s, u32 id) {
+  return (s->cgoal[id] & CNF_THEORY_AXIOM) || (s->cindexed[id] & CNF_THEORY_DERIVED);
+}
+
 static u8 cnf_folded_input(const CnfState *s, FolInference rule, u32 parent) {
   if (rule != FOL_INF_EVAL || s->norm_ineq != 2u || parent == FOL_NO_PARENT ||
       s->trace[parent].rule != FOL_INF_NORM_INEQ) {
@@ -1921,6 +1927,10 @@ static i32 cnf_add_clause_sig(CnfState *s, FolClause *c, FolInference rule,
   s->cret_by[2u * id] = ~0u;
   s->cret_by[2u * id + 1u] = ~0u;
   s->cindexed[id] = 0u;
+  if (rule != FOL_INF_SPLIT && parent_a != FOL_NO_PARENT && cnf_theory_only(s, parent_a) &&
+      (parent_b == FOL_NO_PARENT || cnf_theory_only(s, parent_b))) {
+    s->cindexed[id] = CNF_THEORY_DERIVED;
+  }
   s->celig_valid[id] = 0u;
   s->cnvars[id]  = sig.nvars;
   // Past FOL_RENAME_OFFSET variables a rename-apart lands on the other
@@ -2996,7 +3006,7 @@ static u8 cnf_is_active(CnfState *s, u32 id) {
 
 // cindexed, next to its bits 1 (indexed) and 2 (activated).
 enum { CNF_LA_START = 4u, CNF_SOS_TOTAL = 8u, CNF_UEQ_INDEXED = 16u, CNF_VAV_NONSPLIT = 32u,
-       CNF_THEORY_CONFLICT = 64u };
+       CNF_THEORY_CONFLICT = 64u, CNF_THEORY_DERIVED = 128u };
 
 // Park an inactive clause for later reactivation (a passive pop, or
 // an active clause hit as a skipped inference partner), or one that
@@ -14438,14 +14448,20 @@ static u8 cnf_ev_cautious(CnfState *s, u32 id) {
   return smaller ? cnf_cautious_retire(s, id, first, FOL_INF_POLYEVAL) : s->clauses[id] == NULL;
 }
 
+// Vampire's theory instantiation simplifies before anything generates, and a
+// premise it finds redundant generates nothing (CompositeSGI::generateSimplify).
 static void cnf_gen_thi(CnfState *s, u32 id) {
-  if (s->thi_mode == 0u || s->clauses[id] == NULL || !cnf_is_active(s, id)) {
+  if (s->thi_mode == 0u || s->clauses[id] == NULL || !cnf_is_active(s, id) || cnf_theory_only(s, id)) {
     return;
   }
   u32 n_before = s->n;
   u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-  FolClause *d = fol_arith_thi(s->clauses[id], s->thi_mode);
-  cnf_consider(s, d, FOL_INF_THI, id, FOL_NO_PARENT);
+  // The theory axioms are known apart only in Vampire's input order.
+  if (s->thi_drop && s->ev_exact && fol_smt_tautology(s->clauses[id], s->thi_mode)) {
+    cnf_retire(s, id);
+  } else {
+    cnf_consider(s, fol_arith_thi(s->clauses[id], s->thi_mode), FOL_INF_THI, id, FOL_NO_PARENT);
+  }
   cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
 }
 
@@ -14754,9 +14770,12 @@ fn AtpStatus cnf_step(CnfState *s) {
     }
   }
   if (s->vgen != NULL && s->vgen->gen) {
-    cnf_vgen_generate(s, given_id);
-    if (s->status != ATP_RUNNING) return s->status;
     cnf_gen_thi(s, given_id);
+    if (s->status != ATP_RUNNING) return s->status;
+    if (s->clauses[given_id] == NULL) {
+      return cnf_end_step(s);
+    }
+    cnf_vgen_generate(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
     return cnf_end_step(s);
   }

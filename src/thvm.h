@@ -3678,6 +3678,7 @@ typedef struct {
   u32        *ar_units;
   u32         n_ar_units, cap_ar_units;
   u8          thi_mode;
+  u8          thi_drop;       // an arithmetic tautology leaves at its activation
   u8          ev_mode;      // 0 simple, 1 force, 2 cautious, 3 cautious with reduction, FOL_EV_OFF
   u8          theory_flattening;
   u8          canc;         // 0 off, 1 force, 2 cautious

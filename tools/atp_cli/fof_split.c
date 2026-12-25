@@ -3287,6 +3287,7 @@ typedef struct {
   u8     gtgl;        // symbol limit in formulas
   u8     gtgl_explicit; // an explicit zero disables symbol-based guesses
   u8     thi;         // 0 off, 1 all, 2 strong, 3 neg_eq, 4 overlap
+  u8     thitd;       // a clause that thi finds true in arithmetic leaves
   u8     smt;         // model-level arithmetic in AVATAR
   u8     smt_pred;
   u8     smt_fun;
@@ -4815,6 +4816,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   }
   if (cfg->thi) {
     cnf_set_thi(s, cfg->thi);
+    s->thi_drop = cfg->thitd;
   }
   CnfSmtInts smt_ints;
   if (cfg->smt) {

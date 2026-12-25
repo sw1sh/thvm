@@ -2240,7 +2240,7 @@ static const FofPpCfg TPTP_VT_LANES[] = {
    .discount = 0, .lrs = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .cond = 1, .rev_pol = 1,
    .age_depth = 1, .bd_mode = 2, .vorder = 2, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1,
    .split_entry = 1, .lcm = 1, .drc = 1, .bs_off = 1, .vavatar = 1, .vav_queue = 1, .vav_fsr = 1,
-   .add = 2, .gtg = 1, .thi = 4, .cnf = 4, .nm = 30, .max_lits = 255, .vpp = {.updr = 1,
+   .add = 2, .gtg = 1, .thi = 4, .thitd = 1, .cnf = 4, .nm = 30, .max_lits = 255, .vpp = {.updr = 1,
    .erd = 1}, .lrs_horizon = 163.2653f, .sq_sine = {.on = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 1,
    .goal_tier = -1, .sine = -1},
   // lrs+10_1_to=lpo:si=on:sos=on:urr=on:gtg=exists_top
@@ -3077,7 +3077,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(vpp.ins),  TPTP_CFG_FIELD(vpp.erd),     TPTP_CFG_FIELD(vpp.gsp),
   TPTP_CFG_FIELD(vpp.tgt),
   TPTP_CFG_FIELD(gtg),
-  TPTP_CFG_FIELD(thi),
+  TPTP_CFG_FIELD(thi),      TPTP_CFG_FIELD(thitd),
   TPTP_CFG_FIELD(smt),
   TPTP_CFG_FIELD(smt_pred),
   TPTP_CFG_FIELD(smt_fun),
@@ -3252,6 +3252,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "lrs_weight_only") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "lrs_admission") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "thi") == 0 && (v < 0 || v > 4)) ||
+      (strcmp(key, "thitd") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "smt") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "smt_pred") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "smt_fun") == 0 && (v < 0 || v > 8)) ||
@@ -3359,7 +3360,7 @@ static int tptp_cfg_edit(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
   return !(c->s2pl && c->lcm) && !(c->erd_off && c->vpp.erd) &&
          !((c->fdi || c->er) && !(c->vgen_explicit ? c->vgen : c->vorder)) &&
          !(c->fdi && !c->sup) &&
-         !(c->ev_keep && c->ev) && !(c->urr_sym && c->urr != 3u) &&
+         !(c->thitd && !c->thi) && !(c->ev_keep && c->ev) && !(c->urr_sym && c->urr != 3u) &&
          !(c->tfa_descent && c->tfa_fsine.tolerance) &&
          !(c->tf0_projection && (c->tfa_descent || c->tfa_fsine.tolerance)) &&
          !((c->tfa_descent || c->tf0_projection || c->tfa_fsine.tolerance) &&

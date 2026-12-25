@@ -120,6 +120,7 @@ typedef struct FolSmtS {
   u32        *fv, *tv, fcap, tcap, nfk, ntk;
   u8         *head;                          // sort + 1 learned for a label
   u32         chead;
+  u8          vsort[FOL_MAX_VAR];            // sort + 1 learned for a variable (cc->rigid)
   u32         call, nodes, pivots, late, moves, cases;
   u32         splits[4];                     // of an integer, a factor, a disequality, a congruence
   u64         clear;                         // hash of the last literals found consistent
@@ -779,12 +780,16 @@ static int fol_smt_assert(FolSmt *z, const FolArPoly *p, u8 rel, u32 fact) {
 
 // --- terms --------------------------------------------------------------------
 
-static int fol_smt_head_sort(const FolSmt *z, u32 lab) {
+static int fol_smt_head_sort(const FolSmt *z, Term t) {
+  u32 lab = term_ext(t);
   if (g_fol_ar_hooks.integer_only) {
     return FOL_AR_INT;
   }
   if (g_fol_ar_hooks.real_only) {
     return FOL_AR_REAL;
+  }
+  if (term_tag(t) == TAG_FVR) {
+    return lab < FOL_MAX_VAR ? (int)z->vsort[lab] - 1 : -1;
   }
   if (g_fol_ar_hooks.int_result != NULL && g_fol_ar_hooks.int_result(lab)) {
     return FOL_AR_INT;
@@ -794,10 +799,14 @@ static int fol_smt_head_sort(const FolSmt *z, u32 lab) {
 
 // Whether that is news.
 static u8 fol_smt_learn_sort(FolSmt *z, Term t, int s) {
+  u32 lab = term_ext(t);
+  if (s >= 0 && term_tag(t) == TAG_FVR && lab < FOL_MAX_VAR && z->vsort[lab] == 0u) {
+    z->vsort[lab] = (u8)(s + 1);
+    return 1u;
+  }
   if (s < 0 || term_tag(t) != TAG_CTR || fol_ar_sym_of(t) != NULL) {
     return 0u;
   }
-  u32 lab = term_ext(t);
   if (lab >= z->chead) {
     u32 cap = z->chead ? z->chead : 256u;
     while (cap <= lab) {
@@ -833,17 +842,18 @@ static int fol_smt_term_sort(const FolSmt *z, Term t) {
     return y->kind == FOL_AR_K_OP && y->op >= FOL_AR_TOINT && y->op <= FOL_AR_TOREAL
              ? (int)y->op - FOL_AR_TOINT : y->s;
   }
-  return fol_smt_head_sort(z, term_ext(t));
+  return fol_smt_head_sort(z, t);
 }
 
 // Whether t is of an arithmetic sort.
 static u8 fol_smt_arith(Term t) {
-  return fol_ar_sym_of(t) != NULL || !fol_sorted() || fol_head_sort(term_ext(t)) == FOL_LAB_EQ;
+  return fol_ar_sym_of(t) != NULL || term_tag(t) == TAG_FVR || !fol_sorted() ||
+         fol_head_sort(term_ext(t)) == FOL_LAB_EQ;
 }
 
 // The term's index + 1; 0 when it cannot be read.
 static u32 fol_smt_term(FolSmt *z, Term t, u32 kind, u32 depth) {
-  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+  if ((term_tag(t) != TAG_CTR && term_tag(t) != TAG_FVR) || depth >= CNF_TERM_MAX_DEPTH) {
     return 0u;
   }
   u32 node = fol_scc_term(z->cc, t, kind, 0u);
@@ -1977,4 +1987,38 @@ static int fol_smt_check(FolSmt *z, const FolLit *lits, const u32 *keys, u32 n) 
   }
   z->fail |= g_fol_ar_fail;
   return z->fail ? -1 : r;
+}
+
+// Whether the literals that theory instantiation takes from c are true in
+// arithmetic by themselves: their negations have no model with c's variables
+// as constants (InstanceFn, Inferences/TheoryInstAndSimp.cpp).
+static u8 fol_smt_tautology(const FolClause *c, u8 mode) {
+  if (c == NULL || mode == 0u || mode > 4u || !fol_arith_on() || c->n_lits > FOL_MAX_LITS) {
+    return 0u;
+  }
+  u8     pure[FOL_MAX_LITS], sel[FOL_MAX_LITS];
+  FolLit lits[FOL_MAX_LITS];
+  u32    keys[FOL_MAX_LITS], n = 0u;
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    pure[i] = fol_ar_pure(c->lits[i]);
+  }
+  if (fol_thi_select(c, mode, pure, sel) == 0u) {
+    return 0u;
+  }
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    if (sel[i]) {
+      lits[n] = c->lits[i];
+      lits[n].sign ^= 1u;
+      keys[n] = n;
+      n++;
+    }
+  }
+  FolSmt *z = fol_smt_new();
+  if (z == NULL) {
+    return 0u;
+  }
+  z->cc->rigid = 1u;
+  u8 valid = fol_smt_check(z, lits, keys, n) == 0;
+  fol_smt_free(z);
+  return valid;
 }

@@ -47,6 +47,7 @@ typedef struct FolSccS {
   u32        top, bot;          // TRUE and FALSE
   u32        etr_visits;
   u8         etr;               // fresh clause-local CC with rigid variables
+  u8         rigid;             // a variable is a constant of its own
   u8         oom;
 } FolScc;
 
@@ -311,7 +312,10 @@ static u32 fol_scc_term(FolScc *cc, Term t, u32 kind, u32 depth) {
     }
   }
   if (term_tag(t) != TAG_CTR) {
-    return (term_tag(t) == TAG_FVR) ? 0u : fol_scc_sym(cc, ((u64)t << 2) | 2u);
+    if (term_tag(t) == TAG_FVR) {
+      return cc->rigid ? fol_scc_sym(cc, (((u64)term_ext(t) + 1u) << 2) | 3u) : 0u;
+    }
+    return fol_scc_sym(cc, ((u64)t << 2) | 2u);
   }
   u32 n = term_ctr_n(t);
   u32 kids[REWRITE_MAX_ARITY];

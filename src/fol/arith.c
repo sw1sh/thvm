@@ -3069,24 +3069,16 @@ static Term fol_thi_xeq(FolLit l) {
   return 0;
 }
 
-fn FolClause *fol_arith_thi(const FolClause *c, u8 mode) {
-  if (c == NULL || mode == 0u || mode > 4u || !fol_arith_on() || c->n_lits > FOL_MAX_LITS) {
-    return NULL;
-  }
-  u32 n = c->n_lits;
-  u8  pure[FOL_MAX_LITS], triv[FOL_MAX_LITS], sel[FOL_MAX_LITS];
-  Term xs[FOL_THI_VARS];
-  int  vs[FOL_THI_VARS];
-  FolThiRow r;
-  for (u32 i = 0; i < n; i++) {
-    u32 nx = 0u;
-    pure[i] = (u8)fol_thi_row(c->lits[i], 0u, xs, &nx, vs, &r);
-    triv[i] = pure[i] && fol_thi_xeq(c->lits[i]) != 0;
-  }
+// The literals of c that theory instantiation takes: the pure ones that are
+// not trivial (selectTheoryLiterals) and that the mode lets through
+// (filterLiterals). Their number.
+static u32 fol_thi_select(const FolClause *c, u8 mode, const u8 *pure, u8 *sel) {
   // TheoryInstAndSimp::selectTrivialLiterals: X != t stays out unless X
   // occurs in a non-trivial pure literal, transitively.
-  u8 check[FOL_MAX_LITS];
+  u32 n = c->n_lits;
+  u8  triv[FOL_MAX_LITS], check[FOL_MAX_LITS];
   for (u32 i = 0; i < n; i++) {
+    triv[i] = pure[i] && fol_thi_xeq(c->lits[i]) != 0;
     check[i] = pure[i] && !triv[i];
   }
   for (u8 more = 1u; more;) {
@@ -3140,6 +3132,54 @@ fn FolClause *fol_arith_thi(const FolClause *c, u8 mode) {
   for (u32 i = 0; i < n; i++) {
     ns += sel[i];
   }
+  return ns;
+}
+
+// TheoryInstAndSimp::isPure: an arithmetic literal over variables, numerals
+// and operations, products of variables included.
+static u8 fol_ar_pure_term(Term t, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    return 1u;
+  }
+  if (fol_ar_sym_of(t) == NULL || depth > FOL_AR_DEPTH) {
+    return 0u;
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    if (!fol_ar_pure_term(term_ctr_at(t, i), depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 fol_ar_pure(FolLit l) {
+  Term a = l.atom;
+  if (term_tag(a) != TAG_CTR) {
+    return 0u;
+  }
+  if (!fol_arith_pred(a) &&
+      !(fol_ar_eq(a) && (fol_sorted() || fol_ar_sym_of(term_ctr_at(a, 0u)) != NULL ||
+                         fol_ar_sym_of(term_ctr_at(a, 1u)) != NULL))) {
+    return 0u;
+  }
+  return fol_ar_pure_term(term_ctr_at(a, 0u), 0u) &&
+         (term_ctr_n(a) < 2u || fol_ar_pure_term(term_ctr_at(a, 1u), 0u));
+}
+
+fn FolClause *fol_arith_thi(const FolClause *c, u8 mode) {
+  if (c == NULL || mode == 0u || mode > 4u || !fol_arith_on() || c->n_lits > FOL_MAX_LITS) {
+    return NULL;
+  }
+  u32 n = c->n_lits;
+  u8  pure[FOL_MAX_LITS], sel[FOL_MAX_LITS];
+  Term xs[FOL_THI_VARS];
+  int  vs[FOL_THI_VARS];
+  FolThiRow r;
+  for (u32 i = 0; i < n; i++) {
+    u32 nx = 0u;
+    pure[i] = (u8)fol_thi_row(c->lits[i], 0u, xs, &nx, vs, &r);
+  }
+  u32 ns = fol_thi_select(c, mode, pure, sel);
   if (ns == 0u || ns > FOL_THI_ROWS) {
     return NULL;
   }
