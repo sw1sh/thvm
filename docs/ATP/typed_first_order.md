@@ -2128,7 +2128,23 @@ needs its clauses too, so under `vorder=2` items 1 to 6 change:
 - Clauses are evaluated as Vampire does it (`fol_arith_evaluate`): when one
   enters the unprocessed queue, before subsumption. All inputs are evaluated
   before the first one leaves that queue (`cnf_vg_evaluate_inputs`). A theory
-  axiom is not evaluated. `ev=4` turns evaluation off.
+  axiom is not evaluated, but the component it is split into is
+  (`cnf_vg_axiom_part`): commutativity is a tautology to `ev=1`, and kept it
+  would rewrite sums against the order that evaluation writes them in
+  (`tests/atp/atp_inproc_axiom_component.sh`). `ev=4` turns evaluation off.
+- Forced evaluation (`ev=1`) writes the arguments of a literal in normal form
+  and then decides the literal where Vampire does (`fol_arith_decide`): two
+  equal sides, or a comparison of two numerals. The other lanes decide more,
+  such as X < X + 2.
+- Cautious evaluation (`ev=2`, `ev=3`) waits until the clause is selected
+  (`cnf_ev_cautious`), so ~ 3 < 5 can be an active clause. A sum whose order
+  alone would change stays as it is. The evaluated clause keeps the age of the
+  selected one, as after the cancellation and variable elimination that wait
+  with it (`cnf_inference_age`).
+  A selected clause that a cautious rule shows true, or whose simpler form
+  is smaller, generates nothing more, whatever becomes of that form
+  (`cnf_cautious_retire`). Only a theory axiom itself is exempt: a clause
+  that one rewrote is an ordinary clause.
 - `sos=4` is Vampire's `sos=theory`: the theory axioms start active and are
   not combined with one another. Unlike `sos=2`, which does the same to all
   axioms, it restricts nothing else, so two clauses of the problem need no

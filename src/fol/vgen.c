@@ -2514,7 +2514,7 @@ static u8 cnf_vgen_step(CnfState *s, FolClause *c, FolClause *d, u32 unit) {
   e.num  = cnf_vg_built(vg);
   e.fd   = fd;
   e.rw   = 1u;
-  e.goal = (u8)(e.goal | s->cgoal[unit]);
+  e.goal = (u8)(e.goal | (s->cgoal[unit] & ~CNF_THEORY_AXIOM));
   vg->pend[vg->n_pend++] = e;
   cnf_vg_bear(s, e.as, e.num);
   return 1u;
@@ -2644,10 +2644,11 @@ static void cnf_vg_turn(CnfState *s, CnfVgen *vg, const CnfVgNew *e, u8 turn) {
   cnf_reclaim_consider(s, m.n0, m.mark, m.gc, m.kbo);
 }
 
-// A forward rewrite inside a turn: its unit's goal bits pass to the result.
+// A forward rewrite inside a turn: its unit's goal bits pass to the result,
+// which is no theory axiom when its unit is one.
 static void cnf_vgen_goal_add(CnfState *s, u32 unit) {
   if (s->vgen != NULL && s->vgen->turning) {
-    s->goal_next |= s->cgoal[unit];
+    s->goal_next |= s->cgoal[unit] & ~CNF_THEORY_AXIOM;
   }
 }
 
@@ -4025,6 +4026,22 @@ static void cnf_vg_early_back(CnfState *s, CnfVgen *vg, u32 id) {
   cnf_vg_bear(s, as, num);
 }
 
+// Arithmetic leaves a theory axiom as it is, but not its split component, which
+// Vampire no longer counts as one: a commutative law is gone under ev=1.
+static u8 cnf_vg_axiom_part(const CnfState *s, u32 id) {
+  const FolTrace *t = &s->trace[id];
+  if (!s->ev_exact || !fol_arith_on() || t->rule != FOL_INF_SPLIT || t->parent_a == FOL_NO_PARENT ||
+      !(s->cgoal[t->parent_a] & CNF_THEORY_AXIOM)) {
+    return 0u;
+  }
+  FolInference rule;
+  u8           taut;
+  FolClause   *d = cnf_early_simp(s, s->clauses[id], 1u, &taut, &rule);
+  taut |= d != NULL;
+  fol_clause_free(d);
+  return taut;
+}
+
 // Clause id waits in the queue, out of the search until its turn.
 static void cnf_vgen_back(CnfState *s, u32 id) {
   CnfVgen *vg = s->vgen;
@@ -4036,6 +4053,7 @@ static void cnf_vgen_back(CnfState *s, u32 id) {
     return;
   }
   cnf_trace_back(s, id);
+  vg->early[id] |= cnf_vg_axiom_part(s, id);
   if (vg->early[id] && s->status == ATP_RUNNING) {
     cnf_vg_early_back(s, vg, id);
     return;

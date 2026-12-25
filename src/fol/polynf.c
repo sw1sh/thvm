@@ -988,6 +988,50 @@ fn FolClause *fol_arith_polyeval(const FolClause *c) {
   return fol_ar_polyeval(c, 0u);
 }
 
+// The truth of an atom with its arguments in normal form, -1 where Vampire
+// decides nothing (Kernel/PolynomialNormalizer/PredicateEvaluator.hpp).
+static int pn_truth(Term atom) {
+  const FolArSym *y = fol_ar_sym_of(atom);
+  u8 eq = term_tag(atom) == TAG_CTR && fol_atom_is_eq(atom);
+  if (eq || (y != NULL && y->kind == FOL_AR_K_OP && y->op == FOL_AR_LESS)) {
+    Term a = term_ctr_at(atom, 0u), b = term_ctr_at(atom, 1u);
+    if (term_eq_struct(a, b)) {
+      return eq;
+    }
+    return fol_ar_num_of(a) != NULL && fol_ar_num_of(b) != NULL ? fol_ar_truth(atom) : -1;
+  }
+  return fol_ar_truth(atom);
+}
+
+// c without its false literals, once the normal form of their arguments shows
+// them so (normal: c is in it); *taut when a literal is true.  NULL when
+// nothing is decided.
+fn FolClause *fol_arith_decide(const FolClause *c, u8 normal, u8 *taut) {
+  *taut = 0u;
+  if (c == NULL || !fol_arith_on()) {
+    return NULL;
+  }
+  FolClause *n = normal ? NULL : fol_ar_polyeval(c, 0u);
+  FolLit     keep[FOL_MAX_LITS];
+  u32        nk = 0u;
+  for (u32 i = 0u; i < c->n_lits && !*taut; i++) {
+    int truth = pn_truth((n != NULL ? n : c)->lits[i].atom);
+    if (truth < 0) {
+      keep[nk++] = c->lits[i];
+    }
+    *taut = truth >= 0 && (truth == 1) != (c->lits[i].sign == 1u);
+  }
+  fol_clause_free(n);
+  if (*taut || nk == c->n_lits) {
+    return NULL;
+  }
+  FolClause *r = fol_clause_new(nk);
+  if (r != NULL && nk > 0u) {
+    memcpy(r->lits, keep, (size_t)nk * sizeof(FolLit));
+  }
+  return r;
+}
+
 // A polynomial another rule computed, written as Vampire writes it in a lane
 // that follows it.
 static Term fol_ar_written(Term t) {

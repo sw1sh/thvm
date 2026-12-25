@@ -1738,6 +1738,11 @@ static u32 cnf_inference_age(const CnfState *s, FolInference rule,
     age = s->cage[parent_a];
   } else if (s->vq_on && age_of != FOL_NO_PARENT) {
     age = s->cage[age_of];
+  } else if (s->ev_exact && parent_a != FOL_NO_PARENT &&
+             (rule == FOL_INF_EVAL || rule == FOL_INF_POLYEVAL || rule == FOL_INF_CANCEL || rule == FOL_INF_GVE ||
+              (rule == FOL_INF_REFLEX && !generated))) {
+    // Cautious simplifications of the selected clause, which may stay.
+    age = s->cage[parent_a];
   } else if (s->vq_on && rule == FOL_INF_DEMOD && parent_b != FOL_NO_PARENT) {
     // Vampire: a simplifying inference keeps its main premise's age
     // (Kernel/Inference.cpp:434-442); a demodulation's is the rewritten clause.
@@ -8099,9 +8104,11 @@ static FolClause *cnf_arith_eval(const CnfState *s, const FolClause *c, u8 *taut
     *rule = FOL_INF_EVAL;
     return pushed;
   }
-  if (s->ev_mode == FOL_EV_OFF || (s->ev_exact && s->ev_mode == 0u)) {
+  // Vampire's cautious evaluation waits until the clause is selected
+  // (cnf_ev_cautious).
+  if (s->ev_mode == FOL_EV_OFF || (s->ev_exact && s->ev_mode != 1u)) {
     *rule = FOL_INF_EVAL;
-    FolClause *e = s->ev_mode == FOL_EV_OFF ? NULL : fol_arith_evaluate(c, s->norm_ineq, taut);
+    FolClause *e = s->ev_mode != 0u ? NULL : fol_arith_evaluate(c, s->norm_ineq, taut);
     if (!*taut && e == NULL && s->canc == 1u) {
       *rule = FOL_INF_CANCEL;
       e = fol_arith_cancel(c);
@@ -8123,7 +8130,7 @@ static FolClause *cnf_arith_eval(const CnfState *s, const FolClause *c, u8 *taut
     return d;
   }
   *rule = FOL_INF_EVAL;
-  d = fol_arith_simplify(c, taut);
+  d = s->ev_exact ? fol_arith_decide(c, s->ev_mode == 1u, taut) : fol_arith_simplify(c, taut);
   // A derived polynomial identity can rewrite inside an uninterpreted
   // application, e.g. -(X + -Y) = -X + Y in a difference under a sum.
   if (*taut && s->ev_keep && c->n_lits == 1u && !c->lits[0].sign) {
@@ -14371,11 +14378,17 @@ static u8 cnf_arith_given(CnfState *s, u32 id) {
   return 1u;
 }
 
-static u8 cnf_cautious_retire(CnfState *s, u32 id, u32 first, FolInference rule) {
+// from: the last step from id to the clause that replaces it. Vampire drops a
+// premise its simpler form makes redundant whatever becomes of that form;
+// elsewhere it stays unless the form is stored as it is.
+static u8 cnf_cautious_retire(CnfState *s, u32 id, u32 from, u32 first, FolInference rule) {
+  if (s->status == ATP_RUNNING && s->clauses[id] != NULL && s->ev_exact) {
+    cnf_retire(s, id);
+  }
   if (s->status == ATP_RUNNING && s->clauses[id] != NULL) {
     for (u32 i = first; i < s->n; i++) {
       if (s->clauses[i] != NULL && !s->cpicked[i] && !s->cstale[i] &&
-          s->trace[i].rule == rule && s->trace[i].parent_a == id &&
+          s->trace[i].rule == rule && s->trace[i].parent_a == from &&
           s->cassume[i] == s->cassume[id]) {
         cnf_retire(s, id);
         cnf_retired_by(s, id, i, FOL_NO_PARENT);
@@ -14441,7 +14454,7 @@ static u8 cnf_cancel_cautious(CnfState *s, u32 id) {
     cnf_consider(s, d, FOL_INF_CANCEL, id, FOL_NO_PARENT);
   }
   cnf_reclaim_consider(s, first, mark, gc_snap, kbo_snap);
-  return smaller ? cnf_cautious_retire(s, id, first, FOL_INF_CANCEL) : s->clauses[id] == NULL;
+  return smaller ? cnf_cautious_retire(s, id, id, first, FOL_INF_CANCEL) : s->clauses[id] == NULL;
 }
 
 static u8 cnf_ev_cautious(CnfState *s, u32 id) {
@@ -14458,7 +14471,22 @@ static u8 cnf_ev_cautious(CnfState *s, u32 id) {
     cnf_reclaim_consider(s, first, mark, gc_snap, kbo_snap);
     return 1u;
   }
-  FolClause *d = fol_ar_polyeval(c, s->ev_mode == 3u);
+  // SimplifyingGeneratingLiteralSimplification::simplify: a clause that shows
+  // true goes, and one that only loses literals stays beside the shorter one.
+  u8         taut = 0u;
+  FolClause *cut = s->ev_exact ? fol_arith_decide(c, 0u, &taut) : NULL;
+  if (taut || cut != NULL) {
+    u8 gone = taut && !(s->cgoal[id] & CNF_THEORY_AXIOM);
+    if (gone) {
+      cnf_retire(s, id);
+    } else if (cut != NULL) {
+      cnf_consider(s, cut, FOL_INF_EVAL, id, FOL_NO_PARENT);
+    }
+    cnf_reclaim_consider(s, first, mark, gc_snap, kbo_snap);
+    return s->clauses[id] == NULL;
+  }
+  // Order alone is no change here (PolynomialEvaluation.cpp:30-79).
+  FolClause *d = fol_ar_polyeval(c, s->ev_exact || s->ev_mode == 3u);
   if (d == NULL) {
     cnf_reclaim_consider(s, first, mark, gc_snap, kbo_snap);
     return 0u;
@@ -14466,7 +14494,7 @@ static u8 cnf_ev_cautious(CnfState *s, u32 id) {
   u8 smaller = cnf_cautious_smaller(s, c, d);
   cnf_consider(s, d, FOL_INF_POLYEVAL, id, FOL_NO_PARENT);
   cnf_reclaim_consider(s, first, mark, gc_snap, kbo_snap);
-  return smaller ? cnf_cautious_retire(s, id, first, FOL_INF_POLYEVAL) : s->clauses[id] == NULL;
+  return smaller ? cnf_cautious_retire(s, id, id, first, FOL_INF_POLYEVAL) : s->clauses[id] == NULL;
 }
 
 // Vampire's theory instantiation simplifies before anything generates, and a

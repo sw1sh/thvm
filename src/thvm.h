@@ -2916,6 +2916,8 @@ fn FolClause *fol_arith_simplify(const FolClause *c, u8 *taut);
 // nowhere in s; NULL when no literal does.
 fn FolClause *fol_arith_gve(const FolClause *c);
 fn FolClause *fol_arith_polyeval(const FolClause *c);
+fn FolClause *fol_arith_decide(const FolClause *c, u8 normal, u8 *taut);
+fn u8         fol_arith_numeral(u32 lab);
 fn FolClause *fol_arith_norm_ineq(const FolClause *c);
 // -(s + t) as -s + -t and -(-t) as t, anywhere in the clause; NULL when
 // neither occurs.
