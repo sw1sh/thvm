@@ -22,7 +22,7 @@ RelatedGuides: [THVMLink]
 - `"Kernels"` has one record per kernel, with its `"id"`, its `"input_tids"` and `"output_tid"`, and its `"depth"` in the kernel graph: 0 for a kernel that reads only tensors no kernel produces, and one more than the deepest kernel it reads from otherwise.
 - `"Tens"` has one record per tensor, with the buffer it lives in, as `"buf_id"`, and the kernel that produces it, as `"producer_kid"`.
 - `"Bufs"` has one record per buffer, with its size `"nbytes"`, its `"dtype"`, the depths `"alloc_depth"` and `"last_use_depth"` at which it is first written and last read, their span `"alive_span"`, and its `"status"`. Tensors that share a buffer, such as views, are listed together in `"alias_tids"`.
-- The status of a buffer is `"External"` for an input that no kernel produces, `"Live"` for a buffer a kernel produces, and `"Preserved"`, `"Freeable"` or `"Dead"` for buffers the runtime keeps, may reuse, or has released.
+- The status of a buffer is `"External"` for an input that no kernel produces, `"Live"` for a buffer a kernel produces, and `"Preserved"` or `"Dead"` for a buffer the runtime keeps or has released.
 - `"Peak"` holds `"peak_bytes"`, the largest total size of the buffers in use at any one depth, the depth `"peak_depth"` where it occurs, and `"total_bytes"`, the total size of all buffers. The difference is what an allocator reusing buffers could save.
 - The snapshot covers every kernel scheduled since the runtime was last reset with <code>[TReset]()</code>. Taken after <code>[TMaterialize]()</code>, it shows the schedule before anything runs.
 - <code>[TMemoryPlanReport]()</code> summarizes a plan as text, and <code>[TMemoryPlanGantt]()</code> draws its buffer lifetimes.

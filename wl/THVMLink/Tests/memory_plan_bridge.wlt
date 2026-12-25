@@ -63,9 +63,9 @@ VerificationTest[
     b   = TTensorCreate @ NumericArray[{4.0, 5.0, 6.0}, "Real32"];
     res = TRealize @ TUOpAdd[a, b];
     cb  = TCpuBufTable[];
-    (* >= 3 buffers, schema width 5, refcount column non-zero
+    (* >= 3 buffers, schema width 4, refcount column non-zero
        (live bufs after materialize). *)
-    {Length[cb] >= 3, Length[First[cb]] === 5,
+    {Length[cb] >= 3, Length[First[cb]] === 4,
      Max[#[[2]] & /@ cb] >= 1},
     {True, True, True},
     TestID -> "memory-plan-bridge/cpu-buf-table-shape-and-refcount"

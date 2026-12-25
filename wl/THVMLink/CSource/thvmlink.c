@@ -3200,9 +3200,9 @@ EXTERN_C DLLEXPORT int thvm_wl_tens_table(WolframLibraryData libData, mint argc,
 EXTERN_C DLLEXPORT int thvm_wl_cpu_buf_table(WolframLibraryData libData, mint argc,
                                              MArgument *args, MArgument res) {
   (void)argc; (void)args;
-  // Cols per buf: [nbytes, refcount, preserved, freeable, owns_data].
+  // Cols per buf: [nbytes, refcount, preserved, owns_data].
   mint nRows = (mint)(CPU_BUFS_NEXT > 0 ? CPU_BUFS_NEXT - 1 : 0);
-  mint nCols = 5;
+  mint nCols = 4;
   mint dims[1] = {nRows * nCols};
   MTensor out;
   libData->MTensor_new(MType_Integer, 1, dims, &out);
@@ -3212,8 +3212,7 @@ EXTERN_C DLLEXPORT int thvm_wl_cpu_buf_table(WolframLibraryData libData, mint ar
     dst[b * nCols + 0] = (mint)cb->nbytes;
     dst[b * nCols + 1] = (mint)cb->refcount;
     dst[b * nCols + 2] = (mint)cb->preserved;
-    dst[b * nCols + 3] = (mint)cb->freeable;
-    dst[b * nCols + 4] = (mint)cb->owns_data;
+    dst[b * nCols + 3] = (mint)cb->owns_data;
   }
   MArgument_setMTensor(res, out);
   return LIBRARY_NO_ERROR;
@@ -3239,8 +3238,8 @@ extern void thvm_metal_gpu_time(u64 *out_total_us, u64 *out_flush_count);
 EXTERN_C DLLEXPORT int thvm_wl_metal_buf_table(WolframLibraryData libData, mint argc,
                                                MArgument *args, MArgument res) {
   (void)argc; (void)args;
-  // Cols per buf: [nbytes, refcount].  Metal has no preserved /
-  // freeable bookkeeping, so the schema is narrower than CPU.
+  // Cols per buf: [nbytes, refcount].  Metal has no preserved
+  // bookkeeping, so the schema is narrower than CPU.
   // When the dylib was built without Metal, return an empty 0x2
   // tensor so the WL side can treat the result uniformly.
   mint nRows = 0;

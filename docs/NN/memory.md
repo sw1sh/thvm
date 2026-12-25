@@ -33,7 +33,7 @@ future replay can read it.
 `TCpuBufTable[]` returns one row per CPU buffer:
 
 ```text
-{nbytes, refcount, preserved, freeable, owns_data}
+{nbytes, refcount, preserved, owns_data}
 ```
 
 CPU also has a per-realize pool boundary:

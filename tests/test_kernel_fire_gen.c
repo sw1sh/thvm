@@ -59,7 +59,6 @@ int main(void) {
   CHECK_EQ(K2->consumer_count, 0);
   CHECK_EQ(K3->consumer_count, 0);
   CHECK(k1_buf > 0);
-  CHECK_EQ(CPU_BUFS[k1_buf].freeable, 0);
 
   TEST_BEGIN("kernel-fire/first-generation-fires-producer-and-consumer");
   kernel_fire_gen_bump();
@@ -70,7 +69,6 @@ int main(void) {
   CHECK_EQ(cg_kernel_dispatch_count(k1), 1);
   CHECK_EQ(cg_kernel_dispatch_count(k2), 1);
   CHECK_EQ(K1->consumer_count, 2);
-  CHECK_EQ(CPU_BUFS[k1_buf].freeable, 0);
 
   TEST_BEGIN("kernel-fire/same-generation-repeat-is-no-op");
   kernel_fire_by_id(k2);
@@ -93,7 +91,6 @@ int main(void) {
   CHECK_EQ(cg_kernel_dispatch_count(k1), 2);
   CHECK_EQ(cg_kernel_dispatch_count(k2), 2);
   CHECK_EQ(K1->consumer_count, 2);
-  CHECK_EQ(CPU_BUFS[k1_buf].freeable, 0);
 
   TEST_BEGIN("kernel-fire/benchmark-fire-dispatches-kernel-directly");
   u32 before_k1 = cg_kernel_dispatch_count(k1);
@@ -108,16 +105,6 @@ int main(void) {
   CHECK_EQ(KERNEL_FIRE_GEN, before_gen);
   CHECK_EQ(K1->fire_gen, before_k1_fire_gen);
   CHECK_EQ(K2->fire_gen, before_k2_fire_gen);
-
-  TEST_BEGIN("kernel-fire/leaf-input-bufs-not-marked-freeable");
-  u32 a_buf = TENS[(u32)term_val(a)].buf_id;
-  u32 b_buf = TENS[(u32)term_val(b)].buf_id;
-  u32 c_buf = TENS[(u32)term_val(c)].buf_id;
-  u32 d_buf = TENS[(u32)term_val(d)].buf_id;
-  CHECK_EQ(CPU_BUFS[a_buf].freeable, 0);
-  CHECK_EQ(CPU_BUFS[b_buf].freeable, 0);
-  CHECK_EQ(CPU_BUFS[c_buf].freeable, 0);
-  CHECK_EQ(CPU_BUFS[d_buf].freeable, 0);
 
   TEST_BEGIN("kernel-fire/realize-wraps-backend-dispatch-scope");
   CPU_BACKEND.dispatch_begin = scope_begin_cb;

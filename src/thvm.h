@@ -1147,7 +1147,6 @@ typedef struct {
   u32   refcount;
   u8    owns_data;
   u8    preserved;
-  u8    freeable;
   // skip_freelist: when set, cpu_buf_pool_rollback_with_preserve
   // real-frees this buf via cpu_buf_free instead of parking it on
   // CPU_FREELIST.  Set on per-realize arena CpuBufs (each one is a
