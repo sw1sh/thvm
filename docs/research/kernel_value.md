@@ -11,21 +11,23 @@ the Wolfram Language's: the same expression evaluated on arrays of symbols.
 The TypeTheory kernel (the WolframInstitute/TypeTheory paclet) checks every
 proof.
 
-Twenty-four programs are proved, 29 kernels and 142 output elements: sums,
+Thirty-seven programs are proved, 51 kernels and 207 output elements: sums,
 matrix products, a shifted sum, a row of a matrix, a flip, a pad, a broadcast
-sum, relu, maxima along either axis, a 2 x 2 max pool, and five programs of
-two kernels (a product of three matrices, rows less their mean, the Gram
-matrix of a product, relu of a matrix product, a two-layer network). At every
-output element TypeTheory proves the program's value for every content of the
-input buffers, and every access is in bounds. Seven programs with a kernel
-broken on purpose (an addition made a product, a load one element on, the
-store one element on, a sum dropped, two kernels in the wrong order, a
-comparison turned round, a loop one short) are refused.
+sum, relu, maxima along either axis, a 2 x 2 max pool, quotients, means, `Exp`,
+`Log`, sigmoid, the hyperbolic tangent, row norms, and programs of several
+kernels, among them a two-layer network, layer normalization (three kernels),
+softmax (three) and an attention layer (five). At every output element
+TypeTheory proves the program's value for every content of the input buffers,
+and every access is in bounds. Eleven programs with a kernel broken on purpose
+(an addition made a product, a load one element on, the store one element on, a
+sum dropped, two kernels in the wrong order, a comparison turned round, a loop
+one short, a quotient turned round, the last bit of a constant changed, a
+softmax whose sum leaves out the maximum) are refused.
 
-Nineteen more programs have one or two axes of symbolic size, which one kernel
-runs at any length ([symbolic_shapes.md](../NN/symbolic_shapes.md)). Each is
-proved once, for every size: see "Every size at once". The whole run
-takes about four minutes.
+Twenty-three more programs have one or two axes of symbolic size, which one
+kernel runs at any length ([symbolic_shapes.md](../NN/symbolic_shapes.md)). Each
+is proved once, for every size: see "Every size at once". The whole run
+takes about eight minutes.
 
 ## The semantics
 
@@ -35,7 +37,7 @@ expressions with `"kval"`, an inductive type of a kernel's values:
 
 | Constructor | Value at the environment g |
 | --- | --- |
-| `kvalConstant[c]` | the integer c |
+| `kvalConstant[c]` | the rational number c |
 | `kvalLoad[b, i]` | m[b][uopValue(g, i)], element of buffer b at the address's value |
 | `kvalAdd[x, y]`, `kvalMultiply[x, y]` | x + y, x y |
 | `kvalWhere[c, x, y]` | x where the index condition c is not 0, else y |
@@ -43,13 +45,14 @@ expressions with `"kval"`, an inductive type of a kernel's values:
 | `kvalReduceMaximum[r, n, x]` | the maximum of x over the environments g with r set to 0, ..., n |
 | `kvalLess[x, y]` | 1 where x < y, else 0 |
 | `kvalSelect[c, x, y]` | x where the value c is not 0, else y |
+| `kvalApply[f, x]` | f(x), f a function from rationals to rationals |
 
-`"kvalValue"[m, e][g]` is that value, an integer, by recursion on e. m
+`"kvalValue"[m, e][g]` is that value, a rational number, by recursion on e. m
 gives each buffer's elements by natural-number address. A sum is
 `"sumBelow"` (left to right from 0) over `"envUpdate"[g, r, v]`. A maximum
 is `"maximumBelow"`, left to right from its first term: it has no value over
 an empty range, so its bound is the last index and not the extent.
-`"integerMaximum"` picks one of two integers by TypeTheory's Boolean test of
+`"rationalMaximum"` picks one of two numbers by TypeTheory's Boolean test of
 x <= y.
 
 A second inductive type, `"kstm"`, is the kernels themselves:
@@ -67,9 +70,18 @@ number: a negative one would be element 0, and the run checks in the Wolfram
 Language that every load and store of the proved kernels is inside its
 buffer.
 
-The values are exact integers. The rounding of f32 arithmetic is not
-modeled here; [rounding.md](rounding.md) bounds it for sums and dot
-products.
+The values are exact fractions, and an f32 constant is the fraction its bits
+hold: `x / 3` multiplies by 11184811 / 33554432, not by 1/3. The rounding of f32
+arithmetic is not modeled here; [rounding.md](rounding.md) bounds it for sums
+and dot products.
+
+Division is the rationals' own: a RECIP applies `"rationalInverse"`, which is 0
+at 0, where f32 gives an infinity. EXP2, LOG2 and SQRT have no exact value in
+the rationals, and a kernel computes each to f32's accuracy. They apply
+functions that are variables of the program, `"program"[exp2]`, and the theorem
+holds for every such function: the kernels apply `exp2` to the arguments the
+program does and combine its values as the program does. A kernel that relied on
+a law of `exp2`, such as exp2(x + y) = exp2(x) exp2(y), would be refused.
 
 ## Translating a kernel
 
@@ -80,9 +92,9 @@ into an address (a `"uop"` term) and a value (a `"kval"` term):
   replay; INDEX_E is a load from the buffer whose BUFFER node carries the
   slot.
 - ADD and MUL are `kvalAdd` and `kvalMultiply`, NEG a product with -1, an
-  integer-valued f32 CONST its integer, and CMPLT `kvalLess`. IWHERE in a
-  value is `kvalWhere` on an index condition (a pad) and `kvalSelect` on a
-  condition that reads a buffer (a relu).
+  f32 CONST the fraction it holds, RECIP, EXP2, LOG2 and SQRT `kvalApply`, and
+  CMPLT `kvalLess`. IWHERE in a value is `kvalWhere` on an index condition (a
+  pad) and `kvalSelect` on a condition that reads a buffer (a relu).
 - OPT, a scheduling mark (UNROLL, UPCAST, a tensor core), is its operand.
   INVALID is 0, as the CPU walker evaluates it
   (`src/backend/cpu/uop_walk.c`): a padded load is an IWHERE whose
@@ -100,11 +112,12 @@ A program is a `"kstm"`, declared as the definition `"program"`. Its buffers
 are the arguments and then the output of each kernel. For each element k of
 the output buffer, `KernelValueProve` proves
 
-    ForAll[m, "kstmRun"["program"][m][zeros][output][k] == spec[[k + 1]]]
+    ForAll[{f, m}, "kstmRun"["program"[f]][m][zeros][output][k] == spec[[k + 1]]]
 
-`Change` restates the left side as the integer it computes to, with the loops
-run, the sums unrolled, every condition decided and every address a literal
-(the TypeTheory kernel checks that the two are equal by computation), and
+f being the unknown functions the program applies, if any. `Change` restates
+the left side as the number it computes to, with the loops run, the sums
+unrolled, every condition decided and every address a literal (the TypeTheory
+kernel checks that the two are equal by computation), and
 `Ring` proves that polynomial in the reads m[b][j] equal to the spec's. Every
 finished proof is then declared a theorem, which the kernel checks again. An
 element that no kernel wrote would still be m[output][k], and no spec entry
@@ -115,21 +128,24 @@ The spec is the program's value on symbolic arrays: element j of argument
 b's storage is the read m[b][j] (a kernel over a view, a transpose or a row,
 folds the view's offset and strides into its addresses). A kernel's input
 slot is the output of the kernel that made it, else the argument whose
-storage it shares (`TTensorViewDebug`'s producer and buffer ids). The value
-is a polynomial with integer coefficients in the reads. Two such polynomials
-equal for every integer m are equal as polynomials, so the kernels compute
-the program's exact value over any commutative ring, the real numbers
-included.
+storage it shares (`TTensorViewDebug`'s producer and buffer ids). A constant of
+the program that is no integer is the f32 nearest it, and `Exp[x]` is
+`exp2` of x times the f32 nearest Log2[E], which is how thvm lowers them
+(`Log[x]` is the f32 nearest Log[2] times `log2` of x).
 
-A maximum or a select is an atom to `Ring`. So the proof first rewrites the
-polynomials inside each to the spec's form (`Have`, by `Ring`, then
-`Rewrite`), the inner ones first. An unrolled MAX REDUCE computes a maximum
-of maxima, where the spec's is taken left to right:
-`"integerMaximumAssociativity"`, max(x, max(y, z)) = max(max(x, y), z), makes
-the two the same. It is proved for all integers from the transitivity of the
-order and of its negation. With a maximum or a select the spec is no
-polynomial, so those theorems hold for the integers and do not carry over to
-every commutative ring.
+Where the value is a polynomial in the reads, two such polynomials equal for
+every rational m are equal as polynomials, so the kernels compute the program's
+exact value over the real numbers too. With a function, a maximum or a select
+it is no polynomial, and the theorem is about rational inputs and functions.
+
+A function's value, a maximum or a select is an atom to `Ring`. So the proof
+first rewrites the polynomials inside each to one form, sums of products in the
+Wolfram Language's order (`Have`, by `Ring`, then `Rewrite`), the inner ones
+first. An unrolled MAX REDUCE computes a maximum of maxima, and the kernel may
+read the terms in another order than the spec lists them. A maximum's terms are
+taken left to right by `"rationalMaximumAssociativity"`, then sorted by
+exchanges of neighbors (`"rationalMaximumExchange"`). Both are proved for all
+rationals from the order's transitivity, totality and antisymmetry.
 
 ## The programs
 
@@ -166,8 +182,21 @@ intermediate's; the cases evaluate the scheduled term instead
 | `TUOpReduce[x, 1, "MAX"]`, spec `Max /@ x` | 3 x 8 | LOOP 3, REDUCE 1, UNROLL 8 | 3 |
 | `TUOpReduce[x, 0, "MAX"]`, spec `Max /@ Transpose[x]` | 4 x 8 | LOOP 8, REDUCE 4 | 8 |
 | `TUOpReduce[x, 1, "MAX"]` | 2 x 40 | LOOP 2, REDUCE 10, UNROLL 4 | 2 |
+| `TUOpReduce[TUOpFlip[x, {1}], 1, "MAX"]`, spec `Max /@ x` | 2 x 4 | LOOP 2, REDUCE 1, UNROLL 4 | 2 |
 | `TMaxPool2d[x, 2]`, spec the maxima of the 2 x 2 blocks | 1 x 4 x 4 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 2, REDUCE 1, UNROLL 2 | 4 |
 | `TReLU[x . w1] . w2` | 2 x 2, 2 x 3, 3 x 1 | LOOP 2, LOOP 3, REDUCE 1, UNROLL 2; LOOP 1, UPCAST 2, REDUCE 1, UNROLL 3 | 2 |
+| `x / y` | 2 x 3, 2 x 3 | LOOP 6 | 6 |
+| `x / 3` | 2 x 3 | LOOP 6 | 6 |
+| `Total[x, {2}] / 4` | 3 x 4 | LOOP 3, REDUCE 1, UNROLL 4 | 3 |
+| each row over its sum | 2 x 3 | LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, LOOP 3 | 6 |
+| `Exp[x]` | 2 x 3 | LOOP 6 | 6 |
+| `Log[x]` | 2 x 3 | LOOP 6 | 6 |
+| `TSigmoid[x]`, spec `1 / (1 + Exp[-x])` | 2 x 3 | LOOP 6 | 6 |
+| `TTanh[x]`, spec `2 / (1 + Exp[-2 x]) - 1` | 2 x 3 | LOOP 6 | 6 |
+| `Sqrt[Total[x^2, {2}]]` | 2 x 3 | LOOP 2, REDUCE 1, UNROLL 3 | 2 |
+| layer normalization: each row less its mean, over the root of its variance plus 0.00001 | 2 x 3 | LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, LOOP 3 | 6 |
+| `TSoftmax[x]`, spec e / Total[e] of each row, e = `Exp[row - Max[row]]` | 2 x 3 | LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, LOOP 3 | 6 |
+| `TSoftmax[q . Transpose[k] / 2] . v` | 2 x 4, 2 x 4, 2 x 2 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 4; LOOP 2, REDUCE 1, UNROLL 2; LOOP 2, REDUCE 1, UNROLL 2; LOOP 2, LOOP 2; LOOP 2, LOOP 2, REDUCE 1, UNROLL 2 | 4 |
 
 The loops are thvm's plan for the kernel (`TKernelOpts`), LOOP over the output
 and REDUCE in a sum; UPCAST and UNROLL are the inner halves of a split,
@@ -240,10 +269,14 @@ sum over k, that theorem is used at every column below k.
 | `x . Transpose[x]` | n x 4 | LOOP n, LOOP n, REDUCE 1, UNROLL 4 | 1 |
 | `TReLU[x . w1] . w2` | n x k, k x 3, 3 x 2 | LOOP n, LOOP 3, REDUCE k; LOOP n, LOOP 1, UPCAST 3; LOOP n, LOOP 2, REDUCE 1, UNROLL 3 | 2 |
 | `TReLU[x . w1] . w2` | n x 2, 2 x k, k x 2 | LOOP n, LOOP k, REDUCE 1, UNROLL 2; LOOP n, LOOP k; LOOP n, LOOP 2, REDUCE k | 2 |
+| `TSigmoid[x]` | n x k | LOOP n, LOOP k | 1 |
+| each row over its sum | n x k | LOOP n, REDUCE k; LOOP n, LOOP k | 1 |
+| `TSoftmax[x]` | n x 4 | LOOP n, REDUCE 1, UNROLL 4; LOOP n, REDUCE 1, UNROLL 4; LOOP n, LOOP 1, UPCAST 4 | 4 |
+| `TSoftmax[q . Transpose[k] / 2] . v` | n x 4, 2 x 4, 2 x 2 | LOOP n, LOOP 2, REDUCE 1, UNROLL 4; LOOP n, REDUCE 1, UNROLL 2; LOOP n, REDUCE 1, UNROLL 2; LOOP n, LOOP 2; LOOP n, LOOP 2, REDUCE 1, UNROLL 2 | 2 |
 
 The program's value as a formula in the sizes is written by hand for each
 case. It is compared with the Wolfram Language's value of the program on
-symbolic arrays, every size being 1, 2 or 3, before anything is proved. Eleven
+symbolic arrays, every size being 1, 2 or 3, before anything is proved. Thirteen
 programs with a kernel broken on purpose are refused, each at a false
 equation, among them a sum over the wrong size, a transpose that exchanges
 nothing, a vector added by rows in place of columns, and a sum that runs to
@@ -286,12 +319,13 @@ rendered addresses ([machine_code.md](machine_code.md)).
 
 ## Limits
 
-- The values are exact integers with +, *, maximum and comparison. Division,
-  `exp2` and casts have no `"kval"` constructor, and a PROD REDUCE is not
-  translated.
-- The maximum's order matters to a proof: the terms are folded in the order
-  the kernel reads them, and commutativity is not used, so a kernel that
-  reordered them would be refused.
+- The values are exact, with +, *, division, maximum, comparison and unknown
+  functions of one argument. Casts, POW and SIN have no `"kval"` term, and a
+  PROD REDUCE is not translated.
+- Two constants are not combined: a kernel that multiplies by 0.25 where the
+  program divides by 2 twice would be refused.
+- Division by zero is 0 in the theorem and an infinity in f32, so at an input
+  where a denominator is 0 the theorem says nothing about the kernel.
 - The proofs at fixed shapes hold for those shapes, element by element. A
   program proved for every size has one or two symbolic sizes. Its kernels
   all loop over the same size outermost, with the other size as the loop

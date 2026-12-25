@@ -102,9 +102,10 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   step proved in TypeTheory against an exact semantics of index
   expressions.
 - [research/kernel_value.md](research/kernel_value.md): tensor programs whose
-  kernels (loads, sums, maxima, stores), run one after another, are proved in
-  TypeTheory to leave the Wolfram Language's value of the program, at every
-  output element; with symbolic axes, for every size at once.
+  kernels (loads, sums, maxima, division, `exp2` as an unknown function,
+  stores), run one after another, are proved in TypeTheory to leave the Wolfram
+  Language's value of the program, at every output element; with symbolic axes,
+  for every size at once. Softmax and an attention layer are among them.
 - [research/rounding.md](research/rounding.md): BF16, FP16, FP8 and E2M1
   as TypeTheory theorems for every mantissa width (spacing, the standard
   model), and a sweep of every f32 input through thvm's conversions; the

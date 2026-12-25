@@ -42,7 +42,7 @@ BeginPackage["KernelValueSizes`", {"WolframInstitute`TypeTheory`", "WolframInsti
 KernelValueSizeEnvironment::usage = "KernelValueSizeEnvironment[] is KernelValueEnvironment[] with the theorems about loops of any length."
 $KernelValueSizeCases::usage = "$KernelValueSizeCases is the list of tensor programs with symbolic sizes whose kernels KernelValueSizeCases proves."
 KernelValueSizeCases::usage = "KernelValueSizeCases[env] proves the kernel of every case of $KernelValueSizeCases for every size and gives one row per case."
-KernelValueSizeMutants::usage = "KernelValueSizeMutants[env] breaks the kernels of eleven cases (an operation, a load's address, a comparison, a sum over the wrong size) and gives, for each, its row and whether its proof is refused."
+KernelValueSizeMutants::usage = "KernelValueSizeMutants[env] breaks the kernels of thirteen cases (an operation, a load's address, a comparison, a sum over the wrong size) and gives, for each, its row and whether its proof is refused."
 
 Begin["`Private`"]
 
@@ -67,13 +67,13 @@ $declarations = ReleaseHold[Hold[{
 	lemma["naturalAdditionCommutes", ForAll[{Typed[a, N0], Typed[b, N0]}, a + b == b + a], {"Introduce"[a, b], "Ring"}],
 	lemma["naturalAdditionZeroLeft", ForAll[{Typed[a, N0]}, 0 + a == a], {"Introduce"[a], "Ring"}],
 	lemma["notEqualSymmetry", ForAll[{Typed[a, N0], Typed[b, N0]}, Implies[Not[a == b], Not[b == a]]], {"Introduce"[a, b, h, q], "Exact"[h["equalitySymmetry"[q]]]}],
-	lemma["memoryUpdateSame", ForAll[{Typed[m, memoryType], Typed[b, N0], Typed[k, N0], Typed[x, Integers]}, "memoryUpdate"[m, b, k, x][b][k] == x],
+	lemma["memoryUpdateSame", ForAll[{Typed[m, memoryType], Typed[b, N0], Typed[k, N0], Typed[x, Rationals]}, "memoryUpdate"[m, b, k, x][b][k] == x],
 		{"Introduce"[m, b, k, x], "Change"[choose[m[b][k], choose[m[b][k], x, "equal"[k, k]], "equal"[b, b]] == x], "RewriteRepeated"["equalSame"]}],
 	lemma["memoryUpdateBuffer",
-		ForAll[{Typed[m, memoryType], Typed[b, N0], Typed[k, N0], Typed[x, Integers], Typed[c, N0], Typed[j, N0]}, Implies[Not[c == b], "memoryUpdate"[m, b, k, x][c][j] == m[c][j]]],
+		ForAll[{Typed[m, memoryType], Typed[b, N0], Typed[k, N0], Typed[x, Rationals], Typed[c, N0], Typed[j, N0]}, Implies[Not[c == b], "memoryUpdate"[m, b, k, x][c][j] == m[c][j]]],
 		{"Introduce"[m, b, k, x, c, j, h], "Change"[choose[m[c][j], choose[m[c][j], x, "equal"[j, k]], "equal"[c, b]] == m[c][j]], "Rewrite"["equalOfNot"[c, b, h]], "Reflexivity"}],
 	lemma["memoryUpdateElement",
-		ForAll[{Typed[m, memoryType], Typed[b, N0], Typed[k, N0], Typed[x, Integers], Typed[c, N0], Typed[j, N0]}, Implies[Not[j == k], "memoryUpdate"[m, b, k, x][c][j] == m[c][j]]],
+		ForAll[{Typed[m, memoryType], Typed[b, N0], Typed[k, N0], Typed[x, Rationals], Typed[c, N0], Typed[j, N0]}, Implies[Not[j == k], "memoryUpdate"[m, b, k, x][c][j] == m[c][j]]],
 		{"Introduce"[m, b, k, x, c, j, h], "Change"[choose[m[c][j], choose[m[c][j], x, "equal"[j, k]], "equal"[c, b]] == m[c][j]], "Rewrite"["equalOfNot"[j, k, h]],
 			"Cases"["equal"[c, b]], "Reflexivity", "Reflexivity"}],
 	lemma["runBelowFrame",
@@ -93,7 +93,7 @@ $declarations = ReleaseHold[Hold[{
 			"Exact"[ih[Function[{Typed[v, N0], Typed[acc, memoryType], Typed[l, v < p]}, h[v, acc, "belowNext"[v, p, l]]]]]}],
 	(* turn i leaves x in element j of buffer o, no other turn touches it, and no turn writes another buffer *)
 	lemma["runBelowElement",
-		ForAll[{Typed[n, N0], Typed[step, stepType], Typed[m, memoryType], Typed[o, N0], Typed[j, N0], Typed[x, Integers], Typed[i, N0]},
+		ForAll[{Typed[n, N0], Typed[step, stepType], Typed[m, memoryType], Typed[o, N0], Typed[j, N0], Typed[x, Rationals], Typed[i, N0]},
 			Implies[ForAll[{Typed[v, N0], Typed[acc, memoryType], Typed[c, N0], Typed[k, N0]}, Implies[Not[c == o], step[v][acc][c][k] == acc[c][k]]],
 			Implies[ForAll[{Typed[acc, memoryType]}, Implies[ForAll[{Typed[c, N0], Typed[k, N0]}, Implies[Not[c == o], acc[c][k] == m[c][k]]], step[i][acc][o][j] == x]],
 			Implies[ForAll[{Typed[v, N0], Typed[acc, memoryType]}, Implies[Not[v == i], step[v][acc][o][j] == acc[o][j]]],
@@ -106,9 +106,9 @@ $declarations = ReleaseHold[Hold[{
 						"runBelowFrame"[i, step, m, c, k, Function[{Typed[v, N0], Typed[acc, memoryType]}, inputs[v, acc, c, k, hc]]]]]],
 				"Introduce"[c2], "Have"[ne, Not[p == i]], "Introduce"[q], "LinearArithmetic", "Rewrite"[others[p, "runBelow"[p, step, m], ne]], "Exact"[ih[c2]]}],
 	lemma["sumBelowCongruence",
-		ForAll[{Typed[n, N0], Typed[f, N0 -> Integers], Typed[g, N0 -> Integers]}, Implies[ForAll[{Typed[v, N0]}, Implies[v < n, f[v] == g[v]]], "sumBelow"[n, f] == "sumBelow"[n, g]]],
+		ForAll[{Typed[n, N0], Typed[f, N0 -> Rationals], Typed[g, N0 -> Rationals]}, Implies[ForAll[{Typed[v, N0]}, Implies[v < n, f[v] == g[v]]], "sumBelow"[n, f] == "sumBelow"[n, g]]],
 		{"Introduce"[n, f, g], "Induction"[n], "Introduce"[h], "Reflexivity", "Introduce"[p, ih, h],
-			"Change"["integerAddition"["sumBelow"[p, f], f[p]] == "integerAddition"["sumBelow"[p, g], g[p]]],
+			"Change"["rationalAddition"["sumBelow"[p, f], f[p]] == "rationalAddition"["sumBelow"[p, g], g[p]]],
 			"Rewrite"[ih[Function[{Typed[v, N0], Typed[l, v < p]}, h[v, "belowNext"[v, p, l]]]]], "Rewrite"[h[p, "belowItself"[p]]]}],
 	(* rows of width w: another row, or another column, is another element *)
 	lemma["rowApart",
@@ -150,8 +150,8 @@ $declarations = ReleaseHold[Hold[{
 				"Exact"["equalityTransitivity"[
 					ihb["bothTrueSecond"["kstmStoresOnly"[o, a], "kstmStoresOnly"[o, b], hw], "kstmRun"[a][m][g], g],
 					iha["bothTrueFirst"["kstmStoresOnly"[o, a], "kstmStoresOnly"[o, b], hw], m, g]]]}]
-}] //. choose[f_, t_, b_] :> InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Integers], f, t, b] /.
-	stepType -> (N0 -> memoryType -> N0 -> N0 -> Integers) /. memoryType -> (N0 -> N0 -> Integers) /. N0 -> NonNegativeIntegers]
+}] //. choose[f_, t_, b_] :> InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Rationals], f, t, b] /.
+	stepType -> (N0 -> memoryType -> N0 -> N0 -> Rationals) /. memoryType -> (N0 -> N0 -> Rationals) /. N0 -> NonNegativeIntegers]
 
 KernelValueSizeEnvironment[] := Catch[Fold[TypeTheoryEnvironment[#1, #2[#1]] &, KernelValueEnvironment[], $declarations], unproved]
 
@@ -161,8 +161,10 @@ KernelValueSizeEnvironment[] := Catch[Fold[TypeTheoryEnvironment[#1, #2[#1]] &, 
    i the row and y the column of an element, m the memory; u1 and u2 run through sums *)
 $bound = 16;
 $names = <|n -> "n", q -> "k"|>;
-naturals[variables_] := Typed[#, NonNegativeIntegers] & /@ variables
-$memory = NonNegativeIntegers -> NonNegativeIntegers -> Integers;
+typeOf[f : KernelValue`Private`exp2 | KernelValue`Private`log2 | KernelValue`Private`sqrt] := Rationals -> Rationals
+typeOf[_] := NonNegativeIntegers
+typed[variables_] := Typed[#, typeOf[#]] & /@ variables
+$memory = NonNegativeIntegers -> NonNegativeIntegers -> Rationals;
 
 (* a natural number linear in its variables, written v w + u + j, the larger coefficients first *)
 naturalTerm[a_Integer] := a
@@ -188,12 +190,14 @@ polynomial[t_] := Expand[t /. {"naturalPlus" -> Plus, "naturalTimes" -> Times}]
 valueAt[e_, env_, m_] := Replace[e, {
 	"kvalConstant"[c_] :> c,
 	"kvalLoad"[b_, i_] :> m[b][addressTerm[i, env]],
-	"kvalAdd"[x_, y_] :> "integerAddition"[valueAt[x, env, m], valueAt[y, env, m]],
-	"kvalMultiply"[x_, y_] :> "integerMultiplication"[valueAt[x, env, m], valueAt[y, env, m]],
-	"kvalReduce"[r_, k_Integer, x_] :> Fold["integerAddition"[#1, #2] &, "integerOfNatural"[0], Table[valueAt[x, Append[env, r -> t], m], {t, 0, k - 1}]],
-	"kvalReduce"[r_, size_, x_] :> With[{u = sumVariable[Values[env]]}, "sumBelow"[size, Function @@ {naturals[{u}], valueAt[x, Append[env, r -> u], m]}]],
-	"kvalLess"[x_, y_] :> "integerLessValue"[valueAt[x, env, m], valueAt[y, env, m]],
-	"kvalSelect"[c_, x_, y_] :> "integerSelect"[valueAt[c, env, m], valueAt[x, env, m], valueAt[y, env, m]],
+	"kvalAdd"[x_, y_] :> "rationalAddition"[valueAt[x, env, m], valueAt[y, env, m]],
+	"kvalMultiply"[x_, y_] :> "rationalMultiplication"[valueAt[x, env, m], valueAt[y, env, m]],
+	"kvalReduce"[r_, k_Integer, x_] :> Fold["rationalAddition"[#1, #2] &, KernelValue`Private`literal[0], Table[valueAt[x, Append[env, r -> t], m], {t, 0, k - 1}]],
+	"kvalReduce"[r_, size_, x_] :> With[{u = sumVariable[Values[env]]}, "sumBelow"[size, Function @@ {typed[{u}], valueAt[x, Append[env, r -> u], m]}]],
+	"kvalReduceMaximum"[r_, k_Integer, x_] :> Fold["rationalMaximum"[#1, #2] &, Table[valueAt[x, Append[env, r -> t], m], {t, 0, k}]],
+	"kvalLess"[x_, y_] :> "rationalLessValue"[valueAt[x, env, m], valueAt[y, env, m]],
+	"kvalSelect"[c_, x_, y_] :> "rationalSelect"[valueAt[c, env, m], valueAt[x, env, m], valueAt[y, env, m]],
+	"kvalApply"[f_, x_] :> f[valueAt[x, env, m]],
 	_ :> Throw[Failure["Value", <|"Message" -> "No value for `Term` at a symbolic size.", "Term" -> ToString[Short[e, 3], InputForm]|>], unproved]
 }]
 
@@ -204,9 +208,9 @@ storesOf[s_, _] := Throw[Failure["Loop", <|"Message" -> "The size is no outermos
 
 (* a spec entry as an integer term, in the form KernelValue.wl's equationTactics bring a kernel's value to; its reads'
    elements may depend on the theorem's variables *)
-specAt[e_, m_, used_ : {}] := KernelValue`Private`specTerm[Expand[e /. {
+specAt[e_, m_, used_ : {}] := KernelValue`Private`argumentTerm[e /. {
 	KernelValueRead[b_, k_] /; ! IntegerQ[k] :> KernelValue`Private`atom[m[b][naturalTerm[Expand[k]]]],
-	sizeSum[size_, f_] :> With[{u = sumVariable[used]}, KernelValue`Private`atom["sumBelow"[size, Function @@ {naturals[{u}], specAt[f[u], m, Append[used, u]]}]]]}], m]
+	sizeSum[size_, f_] :> With[{u = sumVariable[used]}, KernelValue`Private`atom["sumBelow"[size, Function @@ {typed[{u}], specAt[f[u], m, Append[used, u]]}]]]}, m]
 
 zeros = Function[{Typed[k, NonNegativeIntegers]}, "integerOfNatural"[0]]
 holds = "equalityReflexivity"["true"]
@@ -217,7 +221,7 @@ transitive[steps_List] := Fold["equalityTransitivity"[#2, #1] &, Last[steps], Re
 
 (* a theorem for every memory m and all natural numbers variables, under the hypotheses *)
 claimProof[env_, variables_, hypotheses_, left_, right_, tactics_] := With[
-	{binders = Prepend[naturals[variables], Typed[m, $memory]], claim = Fold[Implies[#2, #1] &, left == right, Reverse[hypotheses]]},
+	{binders = Prepend[typed[variables], Typed[m, $memory]], claim = Fold[Implies[#2, #1] &, left == right, Reverse[hypotheses]]},
 	TypeTheoryProof[ForAll[binders, claim], env, tactics]]
 
 (* kernel l of the program: "kernel1"[n, q] its statement at the sizes, "step1"[n, q][v] the memory turn v of its outermost loop
@@ -226,7 +230,7 @@ kernelName[l_] := "kernel" <> ToString[l]
 stepName[l_] := "step" <> ToString[l]
 innerName[l_] := "inner" <> ToString[l]
 elementName[l_, j_] := "kernel" <> ToString[l] <> "element" <> If[IntegerQ[j], ToString[j], ""]
-defined[name_, sizes_, body_, type_] := With[{f = Function @@ {naturals[sizes], body}, t = Nest[NonNegativeIntegers -> # &, type, Length[sizes]]}, TypeTheoryDefinition[name, Typed[f, t]]]
+defined[name_, sizes_, body_, type_] := With[{f = Function @@ {typed[sizes], body}, t = Fold[typeOf[#2] -> #1 &, type, Reverse[sizes]]}, TypeTheoryDefinition[name, Typed[f, t]]]
 kernelDefinitions[l_, statement_, sizes_] := Join[{defined[kernelName[l], sizes, statement, "kstm"]}, Replace[statement, {
 	"kstmLoop"[r_, _Symbol, body_] :> With[{outer = "envUpdate"[zeros, r, "integerOfNatural"[v]]}, Join[
 		{defined[stepName[l], sizes, Function @@ {{Typed[v, NonNegativeIntegers], Typed[acc, $memory]}, "kstmRun"[body][acc][outer]}, NonNegativeIntegers -> $memory -> $memory]},
@@ -253,10 +257,10 @@ elementVariables[{_, _}] := {i, y}
 unitsOf[t_, from_] := Which[FreeQ[t, from], {}, MatchQ[t, "sumBelow"[__] | from[_][_]], {t}, AtomQ[t], {}, True, Union @@ (unitsOf[#, from] & /@ List @@ t)]
 exchanged[unit_, from_, to_] := Replace[unit, {
 	from[buffer_][element_] :> to[buffer, element],
-	"sumBelow"[size_, HoldPattern[f : Function[{Typed[u_, _]}, a_]]] :> With[{steps = exchange[a, from, to]}, With[{g = Function @@ {naturals[{u}], steps[[-1, 1]]}},
+	"sumBelow"[size_, HoldPattern[f : Function[{Typed[u_, _]}, a_]]] :> With[{steps = exchange[a, from, to]}, With[{g = Function @@ {typed[{u}], steps[[-1, 1]]}},
 		{"sumBelow"[size, g], "sumBelowCongruence"[size, f, g, Function @@ {{Typed[u, NonNegativeIntegers], Typed[insideOf[u], u < size]}, transitive[steps[[All, 2]]]}]}]]}]
 exchange[t_, from_, to_] := FoldPairList[Function[{term, unit}, With[{new = exchanged[unit, from, to]}, With[{hole = term /. unit -> z, next = term /. unit -> new[[1]]},
-	{{next, "equalityCongruence"[Function[{Typed[z, Integers]}, hole], new[[2]]]}, next}]]], t, unitsOf[t, from]]
+	{{next, "equalityCongruence"[Function[{Typed[z, Rationals]}, hole], new[[2]]]}, next}]]], t, unitsOf[t, from]]
 inputsOnly[value_, m_, o_] := If[MemberQ[reads[value, m][[All, 1]], o], Throw[Failure["Reads", <|"Message" -> "The kernel reads the buffer it writes."|>], unproved]]
 
 (* the kernel loops over a size, and its rows have w elements: {value, proof} for element i w + j of buffer o, for every i below
@@ -281,11 +285,11 @@ loopProof[env_, l_, sizes_, o_, statement : "kstmLoop"[r_, rows_, body_], j_Inte
 		{"memoryUpdateSame"[memories[i][[turn]], o, element, stored[i][[turn]]]}, swaps[[All, 2]]]];
 	With[{oo = o, el = element, ss = stored[i][[turn]] /. acc -> m, bb = body, rr = r, zz = zeros, hh = holds, elsewhereTerm = elsewhere, writtenTerm = written, step = stepName[l] @@ sizes, size = rows},
 		With[{
-				inputs = Function[{Typed[v, NonNegativeIntegers], Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Integers], Typed[c, NonNegativeIntegers], Typed[k, NonNegativeIntegers], Typed[hc, Not[c == oo]]},
+				inputs = Function[{Typed[v, NonNegativeIntegers], Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Rationals], Typed[c, NonNegativeIntegers], Typed[k, NonNegativeIntegers], Typed[hc, Not[c == oo]]},
 					"kstmFrame"[oo, c, k, bb, hc, hh, acc, "envUpdate"[zz, rr, "integerOfNatural"[v]]]],
-				writes = Function[{Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Integers],
+				writes = Function[{Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Rationals],
 						Typed[same, ForAll[{Typed[c, NonNegativeIntegers], Typed[k, NonNegativeIntegers]}, Implies[Not[c == oo], acc[c][k] == m[c][k]]]]}, writtenTerm],
-				others = Function[{Typed[v, NonNegativeIntegers], Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Integers], Typed[hv, Not[v == i]]}, elsewhereTerm]},
+				others = Function[{Typed[v, NonNegativeIntegers], Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Rationals], Typed[hv, Not[v == i]]}, elsewhereTerm]},
 			{ss, kernelClaim[env, l, sizes, o, loopsOf[statement], el, ss, "runBelowElement"[size, step, m, oo, el, ss, i, inputs, writes, others, below]]}]]
 ]
 kernelClaim[env_, l_, sizes_, o_, loops_, element_, value_, proof_] := claimProof[env, Join[sizes, elementVariables[loops]], hypothesesOf[loops],
@@ -308,19 +312,19 @@ loopProof[env_, l_, sizes_, o_, statement : "kstmLoop"[r_, rows_, row : "kstmLoo
 	With[{oo = o, el = element, ss = stored[i, y, m], bb = row, st = store, rr = r, rr2 = r2, zz = zeros, hh = holds, elsewhereTerm = elsewhere, writtenTerm = written, apartTerm = apart,
 			step = stepName[l] @@ sizes, inner = innerName[l] @@ sizes, size = rows, width = columns},
 		With[{
-				inputs = Function[{Typed[v, NonNegativeIntegers], Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Integers], Typed[c, NonNegativeIntegers], Typed[k, NonNegativeIntegers], Typed[hc, Not[c == oo]]},
+				inputs = Function[{Typed[v, NonNegativeIntegers], Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Rationals], Typed[c, NonNegativeIntegers], Typed[k, NonNegativeIntegers], Typed[hc, Not[c == oo]]},
 					"kstmFrame"[oo, c, k, bb, hc, hh, acc, "envUpdate"[zz, rr, "integerOfNatural"[v]]]],
-				innerInputs = Function[{Typed[u, NonNegativeIntegers], Typed[acc2, NonNegativeIntegers -> NonNegativeIntegers -> Integers], Typed[c, NonNegativeIntegers], Typed[k, NonNegativeIntegers], Typed[hc, Not[c == oo]]},
+				innerInputs = Function[{Typed[u, NonNegativeIntegers], Typed[acc2, NonNegativeIntegers -> NonNegativeIntegers -> Rationals], Typed[c, NonNegativeIntegers], Typed[k, NonNegativeIntegers], Typed[hc, Not[c == oo]]},
 					"kstmFrame"[oo, c, k, st, hc, hh, acc2, "envUpdate"["envUpdate"[zz, rr, "integerOfNatural"[i]], rr2, "integerOfNatural"[u]]]],
-				innerWrites = Function[{Typed[acc2, NonNegativeIntegers -> NonNegativeIntegers -> Integers],
+				innerWrites = Function[{Typed[acc2, NonNegativeIntegers -> NonNegativeIntegers -> Rationals],
 						Typed[same2, ForAll[{Typed[c, NonNegativeIntegers], Typed[k, NonNegativeIntegers]}, Implies[Not[c == oo], acc2[c][k] == acc[c][k]]]]}, writtenTerm],
-				innerOthers = Function[{Typed[u, NonNegativeIntegers], Typed[acc2, NonNegativeIntegers -> NonNegativeIntegers -> Integers], Typed[hu, Not[u == y]]}, apartTerm],
-				innerElsewhere = Function[{Typed[u, NonNegativeIntegers], Typed[acc2, NonNegativeIntegers -> NonNegativeIntegers -> Integers], Typed[lu, u < width]}, elsewhereTerm]},
+				innerOthers = Function[{Typed[u, NonNegativeIntegers], Typed[acc2, NonNegativeIntegers -> NonNegativeIntegers -> Rationals], Typed[hu, Not[u == y]]}, apartTerm],
+				innerElsewhere = Function[{Typed[u, NonNegativeIntegers], Typed[acc2, NonNegativeIntegers -> NonNegativeIntegers -> Rationals], Typed[lu, u < width]}, elsewhereTerm]},
 			With[{
-					writes = Function[{Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Integers],
+					writes = Function[{Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Rationals],
 							Typed[same, ForAll[{Typed[c, NonNegativeIntegers], Typed[k, NonNegativeIntegers]}, Implies[Not[c == oo], acc[c][k] == m[c][k]]]]},
 						"runBelowElement"[width, inner[i], acc, oo, el, ss, y, innerInputs, innerWrites, innerOthers, inside]],
-					others = Function[{Typed[v, NonNegativeIntegers], Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Integers], Typed[hv, Not[v == i]]},
+					others = Function[{Typed[v, NonNegativeIntegers], Typed[acc, NonNegativeIntegers -> NonNegativeIntegers -> Rationals], Typed[hv, Not[v == i]]},
 						"runBelowFrameWithin"[width, inner[v], acc, oo, el, innerElsewhere]]},
 				{ss, kernelClaim[env, l, sizes, o, loopsOf[statement], el, ss, "runBelowElement"[size, step, m, oo, el, ss, i, inputs, writes, others, below]]}]]]
 ]
@@ -426,7 +430,16 @@ $KernelValueSizeCases = {
 	<|"Name" -> "network, k inputs", "Program" -> (TReLU[#1 . #2] . #3 &), "Spec" -> (Map[Ramp, #1 . #2, {2}] . #3 &), "Shapes" -> {{n, q}, {q, 3}, {3, 2}}, "Output" -> {n, 2}, "Kernels" -> 3,
 		"Element" -> Function[{read, at}, Total[Function[h, Ramp[sizeSum[q, read[1][{at[[1]], #}] read[2][{#, h}] &]] read[3][{h, at[[2]]}]] /@ Range[0, 2]]]|>,
 	<|"Name" -> "network, k hidden units", "Program" -> (TReLU[#1 . #2] . #3 &), "Spec" -> (Map[Ramp, #1 . #2, {2}] . #3 &), "Shapes" -> {{n, 2}, {2, q}, {q, 2}}, "Output" -> {n, 2}, "Kernels" -> 3,
-		"Element" -> Function[{read, at}, sizeSum[q, Function[h, Ramp[Sum[read[1][{at[[1]], k}] read[2][{k, h}], {k, 0, 1}]] read[3][{h, at[[2]]}]]]]|>
+		"Element" -> Function[{read, at}, sizeSum[q, Function[h, Ramp[Sum[read[1][{at[[1]], k}] read[2][{k, h}], {k, 0, 1}]] read[3][{h, at[[2]]}]]]]|>,
+	(* division, and functions whatever they compute *)
+	<|"Name" -> "sigmoid, n x k", "Program" -> TSigmoid, "Spec" -> (1 / (1 + Exp[-#]) &), "Shapes" -> {{n, q}}, "Output" -> {n, q}, "Element" -> (1 / (1 + Exp[-#1[1][#2]]) &)|>,
+	<|"Name" -> "rows over their sums, n x k", "Program" -> (Transpose[Transpose[#] / Total[#, {2}]] &), "Spec" -> Map[# / Total[#] &], "Shapes" -> {{n, q}}, "Output" -> {n, q}, "From" -> 1, "Kernels" -> 2,
+		"Element" -> Function[{read, at}, read[1][at] / sizeSum[q, read[1][{at[[1]], #}] &]]|>,
+	<|"Name" -> "softmax, n x 4", "Program" -> TSoftmax, "Spec" -> Map[KernelValueCases`Private`softmax], "Shapes" -> {{n, 4}}, "Output" -> {n, 4}, "Kernels" -> 3,
+		"Element" -> Function[{read, at}, KernelValueCases`Private`softmax[Table[read[1][{at[[1]], k}], {k, 0, 3}]][[at[[2]] + 1]]]|>,
+	<|"Name" -> "attention, n queries", "Program" -> (TSoftmax[#1 . Transpose[#2] / 2] . #3 &), "Spec" -> ((KernelValueCases`Private`softmax /@ (#1 . Transpose[#2] / 2)) . #3 &),
+		"Shapes" -> {{n, 4}, {2, 4}, {2, 2}}, "Output" -> {n, 2}, "Kernels" -> 5,
+		"Element" -> Function[{read, at}, KernelValueCases`Private`softmax[Table[Sum[read[1][{at[[1]], k}] read[2][{h, k}], {k, 0, 3}] / 2, {h, 0, 1}]] . Table[read[3][{h, at[[2]]}], {h, 0, 1}]]|>
 };
 
 atBound[x_] := x /. {n -> $bound, q -> $bound}
@@ -456,15 +469,15 @@ kernelTheorems[env_, l_, sizes_, o_, statement_] := Module[{w, columns, rows},
 		<|"Output" -> o, "Loops" -> loopsOf[statement], "Width" -> w, "Values" -> AssociationThread[columns -> rows[[All, 1]]]|>}]
 
 runCase[env_, case_, mutate_ : Identity] := Catch[Module[{t0 = AbsoluteTime[], sizes = sizesOf[case], ids, values, numbers, args, before, result, data, kids, outputs, places, buffer, statements, penv, count = Length[case["Shapes"]],
-		at, columns, formula, kernels = {}, theorem, proofs, checked, numels, accesses},
+		at, columns, formula, functions, parameters, kernels = {}, theorem, proofs, checked, numels, accesses},
 	If[! formulaQ[case], Throw[Failure["Formula", <|"Message" -> "The case's formula is not the program's value."|>], unproved]];
 	TInit[]; ids = AssociationMap[TKVarAlloc[1, $bound] &, sizes]; values = Thread[sizes -> Take[{5, 3}, Length[sizes]]];
-	numbers = ArrayReshape[Range[Times @@ #] - Quotient[Times @@ #, 2], #] & /@ atBound[case["Shapes"]];
+	numbers = KernelValueCases`Private`numbersOf[case, atBound[case["Shapes"]]];
 	args = MapThread[Function[{x, shape}, Fold[Function[{t, axis}, If[MemberQ[sizes, shape[[axis]]], TSymbolicAxis[t, axis - 1, ids[shape[[axis]]]], t]],
 		TTensorCreate[NumericArray[N[x], "Real32"]], Range[Length[shape]]]], {numbers, case["Shapes"]}];
 	KeyValueMap[TKVarSet[#2, #1 /. values] &, ids]; before = TKernelCount[];
 	result = TWnf[TMaterialize[TNf[case["Program"] @@ args]]];
-	data = Flatten[{Normal[TTensorData[result]]}] == N[Flatten[{Lookup[case, "Spec", case["Program"]] @@ MapThread[Take[#1, Sequence @@ (#2 /. values)] &, {numbers, case["Shapes"]}]}]];
+	data = KernelValueCases`Private`sameDataQ[Normal[TTensorData[result]], Lookup[case, "Spec", case["Program"]] @@ MapThread[Take[#1, Sequence @@ (#2 /. values)] &, {numbers, case["Shapes"]}]];
 	kids = Range[before, TKernelCount[] - 1];
 	If[Length[kids] =!= Lookup[case, "Kernels", 1], Throw[Failure["Kernels", <|"Message" -> "The program made the kernels `Kernels`.", "Kernels" -> kids|>], unproved]];
 	outputs = TKernelTable[][[kids, 2]];
@@ -478,18 +491,20 @@ runCase[env_, case_, mutate_ : Identity] := Catch[Module[{t0 = AbsoluteTime[], s
 	statements = MapIndexed[KernelStatement[#1, Association[Prepend[MapIndexed[First[#2] -> buffer[#1] &, TKernelInputs[kids[[First[#2]]]]], 0 -> count + First[#2]]]] &,
 		mutate[TTermExpr[TKernelStoreRoot[#]] /. KeyValueMap["NUM"[15 * 2^28 + #2] -> "NUM"[#1] &, ids] & /@ kids]];
 	Scan[If[FailureQ[#], Throw[#, unproved]] &, statements];
-	penv = declared[env, Join @@ MapIndexed[kernelDefinitions[First[#2], #1, sizes] &, statements]];
-	penv = declared[penv, {defined["program", sizes, Fold["kstmThen"[#1, #2] &, Table[kernelName[l] @@ sizes, {l, Length[kids]}]], "kstm"]}];
 	(* an element's index: its row i, and its column a number or y *)
 	at[j_] := Which[j === y, {i, y}, MemberQ[sizes, First[case["Output"], None]], Prepend[indexOf[j, Rest[case["Output"]]], i], True, indexOf[j, case["Output"]]];
 	columns = If[MemberQ[sizes, First[case["Output"], None]] && IntersectingQ[sizes, Rest[case["Output"]]], {y}, Range[0, Times @@ DeleteCases[case["Output"], n | q] - 1]];
 	formula[j_] := case["Element"][readOf[case["Shapes"]], at[j]];
+	(* the program's variables: the functions it applies, whatever they compute, and its sizes *)
+	functions = KernelValue`Private`unknownFunctionsIn[{statements, specAt[formula[#], m] & /@ columns}]; parameters = Join[functions, sizes];
+	penv = declared[env, Join @@ MapIndexed[kernelDefinitions[First[#2], #1, parameters] &, statements]];
+	penv = declared[penv, {defined["program", parameters, Fold["kstmThen"[#1, #2] &, Table[kernelName[l] @@ parameters, {l, Length[kids]}]], "kstm"]}];
 	proofs = Which[
 		! MemberQ[loopsOf /@ statements, None] && SameQ @@ (First[loopsOf[#]] & /@ statements),
-			Do[{penv, theorem} = kernelTheorems[penv, l, sizes, count + l, statements[[l]]]; AppendTo[kernels, theorem], {l, Length[kids]}];
-			Table[MemoryConstrained[programProof[penv, sizes, kernels, j, formula[j]], 2*10^9, $Aborted], {j, columns}],
+			Do[{penv, theorem} = kernelTheorems[penv, l, parameters, count + l, statements[[l]]]; AppendTo[kernels, theorem], {l, Length[kids]}];
+			Table[MemoryConstrained[programProof[penv, parameters, kernels, j, formula[j]], 2*10^9, $Aborted], {j, columns}],
 		Length[kids] === 1,
-			Table[MemoryConstrained[sumProof[penv, sizes, count + 1, First[statements], j, formula[j]], 2*10^9, $Aborted], {j, columns}],
+			Table[MemoryConstrained[sumProof[penv, parameters, count + 1, First[statements], j, formula[j]], 2*10^9, $Aborted], {j, columns}],
 		True, Throw[Failure["Schedule", <|"Message" -> "Only kernels that all loop over the same size are proved one after another."|>], unproved]];
 	numels = Join[AssociationThread[Range[count], Times @@@ atBound[case["Shapes"]]], AssociationThread[count + Range[Length[kids]], TKernelTable[][[kids, 6]]]];
 	accesses = Union @ Flatten[Reap[KernelValue`Private`ran[atBound[Fold["kstmThen"[#1, #2] &, statements]], <||>, <||>, m], KernelValue`Private`access][[2]], 1];
@@ -515,15 +530,14 @@ $mutants = {
 	{"scale and shift, n x k", "+ made *", ReplaceAll["UOP"["ADD", a_, b_] :> "UOP"["MUL", a, b]]},
 	{"transpose, n x k", "rows and columns not exchanged", Map[Function[store, store /. "UOP"["INDEX_E", b_, _] :> With[{at = store[[3]]}, "UOP"["INDEX_E", b, at] /; True]]]},
 	{"broadcast sum, n x k", "the vector read by rows", ReplaceAll["UOP"["INDEX_E", b_, "UOP"["RANGE", "NUM"[1], k_, _]] :> "UOP"["INDEX_E", b, "UOP"["RANGE", "NUM"[0], k, "NUM"[n]]]]},
-	{"network, k hidden units", "the first kernel's * made +", MapAt[ReplaceAll["UOP"["MUL", a_, b_] :> "UOP"["ADD", a, b]], 1]}
+	{"network, k hidden units", "the first kernel's * made +", MapAt[ReplaceAll["UOP"["MUL", a_, b_] :> "UOP"["ADD", a, b]], 1]},
+	{"sigmoid, n x k", "+ made *", ReplaceAll["UOP"["ADD", a_, b_] :> "UOP"["MUL", a, b]]},
+	{"softmax, n x 4", "the sum's kernel without its maximum", MapAt[ReplaceAll["UOP"["NEG", _] :> "UOP"["CONST", "NUM"["f32", 0]]], 2]}
 };
 
-(* what a proof stopped at: its open goals, or the tactic that failed *)
-stoppedAt[p_] := Which[Head[p] === TypeTheoryProof, "open goals", FailureQ[p], First[p], True, p]
-(* a case that did not reach its proofs refuses nothing, nor does a term the type theory cannot read *)
 KernelValueSizeMutants[env_] := (SetEnvironment["THVM_WL_TENSOR_VIEW_DEBUG" -> "1"];
 	Map[Function[mutant, With[{row = named[mutant[[1]] <> ", " <> mutant[[2]], runCase[env, SelectFirst[$KernelValueSizeCases, #Name === mutant[[1]] &], mutant[[3]]]]},
-		Append[row, "Refused" -> ! KeyExistsQ[row, "Failure"] && row["Open"] =!= {} && ! MemberQ[stoppedAt /@ row["Open"], "ElaborationFailed" | $Aborted]]]], $mutants])
+		Append[row, "Refused" -> KernelValueCases`Private`refusedQ[row]]]], $mutants])
 
 End[]
 EndPackage[]

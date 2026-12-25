@@ -1,14 +1,17 @@
 (* KernelValue.wl - what a program of thvm kernels leaves in memory, in TypeTheory, and
    the proof that it is the Wolfram Language's value of the tensor program.
 
-   "kval" is an inductive type of a kernel's values: an integer constant, a load
-   from buffer b at a uop address, +, *, a select on an index condition (IWHERE,
-   the form a padded load takes) or on a value (a relu), the comparison of two
-   values, and the sum or the maximum of a value over a RANGE variable.
-   "kvalValue"[m, e][g] is the exact value of e, an integer, where m[b][k] is element
-   k of buffer b and g gives each RANGE variable's value: a load reads m at its
-   address's value, a sum is "sumBelow" and a maximum "maximumBelow" over the
-   environments "envUpdate"[g, r, v], v running below the variable's extent.
+   "kval" is an inductive type of a kernel's values: a constant, a load from buffer b
+   at a uop address, +, *, a function applied to a value, a select on an index
+   condition (IWHERE, the form a padded load takes) or on a value (a relu), the
+   comparison of two values, and the sum or the maximum of a value over a RANGE
+   variable.  "kvalValue"[m, e][g] is the exact value of e, a rational number, where
+   m[b][k] is element k of buffer b and g gives each RANGE variable's value: a load
+   reads m at its address's value, a sum is "sumBelow" and a maximum "maximumBelow"
+   over the environments "envUpdate"[g, r, v], v running below the variable's extent.
+   An f32 constant is the fraction its bits hold.  RECIP applies the rationals' own
+   inverse (0 for the inverse of 0); EXP2, LOG2 and SQRT apply functions that are
+   variables of the theorem, which so holds whatever they compute.
 
    "kstm" is an inductive type of statements: a store of a value to buffer b at an
    address, a loop of a RANGE variable r < n over a statement, and one statement
@@ -29,19 +32,19 @@
 
    KernelValueProve proves, for each element k of the program's output,
 
-     ForAll[m, "kstmRun"[program][m][zeros][output][k] == spec[[k + 1]]]
+     ForAll[{f, m}, "kstmRun"["program"[f]][m][zeros][output][k] == spec[[k + 1]]]
 
-   by "Change" to the form the left side computes to (the loops run, the sums
-   unrolled, every address a literal), then "Ring", which takes a maximum or a select
-   as an atom: before it, "Have" and "Rewrite" bring the polynomials inside each to the
-   spec's form, and "integerMaximumAssociativity" flattens a maximum of maxima, as an
-   unrolled MAX REDUCE computes one.  An element no kernel wrote would
-   be m[output][k], which no spec entry is, so the theorem covers the whole output.
+   for every memory m and all functions f the program applies, by "Change" to the form
+   the left side computes to (the loops run, the sums unrolled, every address a
+   literal), then "Ring", which takes a maximum, a select or a function's value as an
+   atom: before it, "Have" and "Rewrite" bring the polynomials inside each to the spec's
+   form, and a maximum's terms, a maximum of maxima among them (an unrolled MAX REDUCE),
+   into the spec's order.  An element no kernel wrote would be m[output][k], which no
+   spec entry is, so the theorem covers the whole output.
    The spec is the Wolfram Language's value of the tensor program on symbolic arrays,
-   a polynomial with integer coefficients in the reads m[b][k] and in the Ramp and Max
-   of such.  Equal for every integer m, two polynomials are equal as polynomials, so
-   where there is no Ramp or Max the kernels compute the program's exact value over
-   any commutative ring (the real numbers included).
+   in the reads m[b][k], constants and the Ramp, Max, Exp, Log, square roots and inverses
+   of such.  A constant that is no integer stands for the f32 nearest it, as the kernel
+   holds it, and Exp[x] for exp2 of x times the f32 nearest Log2[E], as thvm lowers it.
    The rounding of f32 arithmetic is not modeled here (docs/research/rounding.md
    bounds it for sums).
 
@@ -52,17 +55,18 @@
 BeginPackage["KernelValue`", {"WolframInstitute`TypeTheory`", "UOpCertificate`"}]
 
 KernelValueDeclarations::usage = "KernelValueDeclarations is the list of TypeTheory declarations of the kval and kstm types and their meanings."
-KernelValueEnvironment::usage = "KernelValueEnvironment[] is UOpEnvironment[] with KernelValueDeclarations."
+KernelValueEnvironment::usage = "KernelValueEnvironment[] is the rationals' environment with UOpDeclarations and KernelValueDeclarations."
 KernelValueTerm::usage = "KernelValueTerm[store] is <|\"Address\" -> uop, \"Value\" -> kval, \"Loops\" -> {{axis, extent}, ...}, \"Output\" -> dims|> for a kernel's STORE expression, or a Failure naming the node it cannot translate."
 KernelStatement::usage = "KernelStatement[store, buffers] is the kstm of a kernel: its STORE under its loops, the kernel's buffer s (0 the output, s + 1 its input slot s) being the program's buffer buffers[s]; or the Failure of KernelValueTerm."
 KernelValueRead::usage = "KernelValueRead[b, k] is a symbolic read of element k of the program's buffer b, the entries of a spec's symbolic arrays."
-KernelValueProve::usage = "KernelValueProve[env, {{store, buffers}, ...}, output, spec, numels] proves, for every element k of the buffer output, that the kernels run in order leave spec[[k + 1]] there, a polynomial in KernelValueRead[b, j] and in Ramp and Max of such; numels gives each buffer's element count."
+KernelValueFloat::usage = "KernelValueFloat[x] is the f32 nearest x, in a spec: a constant that the Wolfram Language does not combine with others."
+KernelValueProve::usage = "KernelValueProve[env, {{store, buffers}, ...}, output, spec, numels] proves, for every element k of the buffer output, that the kernels run in order leave spec[[k + 1]] there, a sum of products of KernelValueRead[b, j], constants, and Ramp, Max, Exp, Log, square roots and inverses of such; numels gives each buffer's element count."
 
 Begin["`Private`"]
 
 KernelValueDeclarations = ReleaseHold[Hold[{
 	TypeTheoryInductiveType["kval", TypeUniverse[1], {
-		"kvalConstant" -> ForAll[{Typed[c, Integers]}, "kval"],
+		"kvalConstant" -> ForAll[{Typed[c, Q]}, "kval"],
 		"kvalLoad" -> ForAll[{Typed[b, N0], Typed[i, "uop"]}, "kval"],
 		"kvalAdd" -> ForAll[{Typed[a, "kval"], Typed[b, "kval"]}, "kval"],
 		"kvalMultiply" -> ForAll[{Typed[a, "kval"], Typed[b, "kval"]}, "kval"],
@@ -71,7 +75,8 @@ KernelValueDeclarations = ReleaseHold[Hold[{
 		"kvalLess" -> ForAll[{Typed[a, "kval"], Typed[b, "kval"]}, "kval"],
 		"kvalSelect" -> ForAll[{Typed[c, "kval"], Typed[a, "kval"], Typed[b, "kval"]}, "kval"],
 		(* over r = 0, ..., n: a maximum has no value over an empty range *)
-		"kvalReduceMaximum" -> ForAll[{Typed[r, N0], Typed[n, N0], Typed[a, "kval"]}, "kval"]
+		"kvalReduceMaximum" -> ForAll[{Typed[r, N0], Typed[n, N0], Typed[a, "kval"]}, "kval"],
+		"kvalApply" -> ForAll[{Typed[f, Q -> Q], Typed[a, "kval"]}, "kval"]
 	}],
 	(* g with variable r set to x *)
 	TypeTheoryDefinition["envUpdate", Typed[
@@ -80,41 +85,42 @@ KernelValueDeclarations = ReleaseHold[Hold[{
 		(N0 -> Integers) -> N0 -> Integers -> N0 -> Integers]],
 	(* f[0] + f[1] + ... + f[n - 1], added left to right *)
 	TypeTheoryDefinition["sumBelow", Typed[
-		Function[{Typed[n, N0], Typed[f, N0 -> Integers]},
-			InductiveRecursor[N0][Function[{Typed[j, N0]}, Integers], "integerOfNatural"[0],
-				Function[{Typed[j, N0], Typed[acc, Integers]}, "integerAddition"[acc, f[j]]], n]],
-		N0 -> (N0 -> Integers) -> Integers]],
+		Function[{Typed[n, N0], Typed[f, N0 -> Q]},
+			InductiveRecursor[N0][Function[{Typed[j, N0]}, Q], "rationalOfInteger"["integerOfNatural"[0]],
+				Function[{Typed[j, N0], Typed[acc, Q]}, "rationalAddition"[acc, f[j]]], n]],
+		N0 -> (N0 -> Q) -> Q]],
 	(* the maximum of f[0], f[1], ..., f[n], taken left to right *)
 	TypeTheoryDefinition["maximumBelow", Typed[
-		Function[{Typed[n, N0], Typed[f, N0 -> Integers]},
-			InductiveRecursor[N0][Function[{Typed[j, N0]}, Integers], f[0],
-				Function[{Typed[j, N0], Typed[acc, Integers]}, "integerMaximum"[acc, f[j + 1]]], n]],
-		N0 -> (N0 -> Integers) -> Integers]],
+		Function[{Typed[n, N0], Typed[f, N0 -> Q]},
+			InductiveRecursor[N0][Function[{Typed[j, N0]}, Q], f[0],
+				Function[{Typed[j, N0], Typed[acc, Q]}, "rationalMaximum"[acc, f[j + 1]]], n]],
+		N0 -> (N0 -> Q) -> Q]],
 	TypeTheoryDefinition["kvalValue", Typed[
-		Function[{Typed[memory, N0 -> N0 -> Integers], Typed[e, "kval"]},
+		Function[{Typed[memory, N0 -> N0 -> Q], Typed[e, "kval"]},
 			InductiveRecursor["kval"][
-				Function[{Typed[u, "kval"]}, (N0 -> Integers) -> Integers],
-				Function[{Typed[c, Integers]}, Function[{Typed[env, N0 -> Integers]}, c]],
+				Function[{Typed[u, "kval"]}, (N0 -> Integers) -> Q],
+				Function[{Typed[c, Q]}, Function[{Typed[env, N0 -> Integers]}, c]],
 				Function[{Typed[b, N0], Typed[i, "uop"]},
 					Function[{Typed[env, N0 -> Integers]}, memory[b]["integerNormalPair"["uopValue"[env, i]][[1]]]]],
-				Function[{Typed[a, "kval"], Typed[b, "kval"], Typed[ra, (N0 -> Integers) -> Integers], Typed[rb, (N0 -> Integers) -> Integers]},
-					Function[{Typed[env, N0 -> Integers]}, "integerAddition"[ra[env], rb[env]]]],
-				Function[{Typed[a, "kval"], Typed[b, "kval"], Typed[ra, (N0 -> Integers) -> Integers], Typed[rb, (N0 -> Integers) -> Integers]},
-					Function[{Typed[env, N0 -> Integers]}, "integerMultiplication"[ra[env], rb[env]]]],
-				Function[{Typed[c, "uop"], Typed[a, "kval"], Typed[b, "kval"], Typed[ra, (N0 -> Integers) -> Integers], Typed[rb, (N0 -> Integers) -> Integers]},
-					Function[{Typed[env, N0 -> Integers]}, "integerSelect"["uopValue"[env, c], ra[env], rb[env]]]],
-				Function[{Typed[r, N0], Typed[n, N0], Typed[a, "kval"], Typed[ra, (N0 -> Integers) -> Integers]},
+				Function[{Typed[a, "kval"], Typed[b, "kval"], Typed[ra, (N0 -> Integers) -> Q], Typed[rb, (N0 -> Integers) -> Q]},
+					Function[{Typed[env, N0 -> Integers]}, "rationalAddition"[ra[env], rb[env]]]],
+				Function[{Typed[a, "kval"], Typed[b, "kval"], Typed[ra, (N0 -> Integers) -> Q], Typed[rb, (N0 -> Integers) -> Q]},
+					Function[{Typed[env, N0 -> Integers]}, "rationalMultiplication"[ra[env], rb[env]]]],
+				Function[{Typed[c, "uop"], Typed[a, "kval"], Typed[b, "kval"], Typed[ra, (N0 -> Integers) -> Q], Typed[rb, (N0 -> Integers) -> Q]},
+					Function[{Typed[env, N0 -> Integers]}, "rationalWhere"["uopValue"[env, c], ra[env], rb[env]]]],
+				Function[{Typed[r, N0], Typed[n, N0], Typed[a, "kval"], Typed[ra, (N0 -> Integers) -> Q]},
 					Function[{Typed[env, N0 -> Integers]}, "sumBelow"[n, Function[{Typed[v, N0]}, ra["envUpdate"[env, r, "integerOfNatural"[v]]]]]]],
-				Function[{Typed[a, "kval"], Typed[b, "kval"], Typed[ra, (N0 -> Integers) -> Integers], Typed[rb, (N0 -> Integers) -> Integers]},
-					Function[{Typed[env, N0 -> Integers]}, "integerLessValue"[ra[env], rb[env]]]],
-				Function[{Typed[c, "kval"], Typed[a, "kval"], Typed[b, "kval"], Typed[rc, (N0 -> Integers) -> Integers],
-						Typed[ra, (N0 -> Integers) -> Integers], Typed[rb, (N0 -> Integers) -> Integers]},
-					Function[{Typed[env, N0 -> Integers]}, "integerSelect"[rc[env], ra[env], rb[env]]]],
-				Function[{Typed[r, N0], Typed[n, N0], Typed[a, "kval"], Typed[ra, (N0 -> Integers) -> Integers]},
+				Function[{Typed[a, "kval"], Typed[b, "kval"], Typed[ra, (N0 -> Integers) -> Q], Typed[rb, (N0 -> Integers) -> Q]},
+					Function[{Typed[env, N0 -> Integers]}, "rationalLessValue"[ra[env], rb[env]]]],
+				Function[{Typed[c, "kval"], Typed[a, "kval"], Typed[b, "kval"], Typed[rc, (N0 -> Integers) -> Q],
+						Typed[ra, (N0 -> Integers) -> Q], Typed[rb, (N0 -> Integers) -> Q]},
+					Function[{Typed[env, N0 -> Integers]}, "rationalSelect"[rc[env], ra[env], rb[env]]]],
+				Function[{Typed[r, N0], Typed[n, N0], Typed[a, "kval"], Typed[ra, (N0 -> Integers) -> Q]},
 					Function[{Typed[env, N0 -> Integers]}, "maximumBelow"[n, Function[{Typed[v, N0]}, ra["envUpdate"[env, r, "integerOfNatural"[v]]]]]]],
+				Function[{Typed[f, Q -> Q], Typed[a, "kval"], Typed[ra, (N0 -> Integers) -> Q]}, Function[{Typed[env, N0 -> Integers]}, f[ra[env]]]],
 				e
 			]],
-		(N0 -> N0 -> Integers) -> "kval" -> (N0 -> Integers) -> Integers]],
+		(N0 -> N0 -> Q) -> "kval" -> (N0 -> Integers) -> Q]],
 	TypeTheoryInductiveType["kstm", TypeUniverse[1], {
 		"kstmStore" -> ForAll[{Typed[b, N0], Typed[i, "uop"], Typed[x, "kval"]}, "kstm"],
 		"kstmLoop" -> ForAll[{Typed[r, N0], Typed[n, N0], Typed[s, "kstm"]}, "kstm"],
@@ -122,104 +128,130 @@ KernelValueDeclarations = ReleaseHold[Hold[{
 	}],
 	(* memory with element k of buffer b set to x *)
 	TypeTheoryDefinition["memoryUpdate", Typed[
-		Function[{Typed[memory, N0 -> N0 -> Integers], Typed[b, N0], Typed[k, N0], Typed[x, Integers]},
+		Function[{Typed[memory, N0 -> N0 -> Q], Typed[b, N0], Typed[k, N0], Typed[x, Q]},
 			Function[{Typed[c, N0], Typed[j, N0]},
-				InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Integers], memory[c][j],
-					InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Integers], memory[c][j], x, "equal"[j, k]], "equal"[c, b]]]],
-		(N0 -> N0 -> Integers) -> N0 -> N0 -> Integers -> N0 -> N0 -> Integers]],
+				InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Q], memory[c][j],
+					InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Q], memory[c][j], x, "equal"[j, k]], "equal"[c, b]]]],
+		(N0 -> N0 -> Q) -> N0 -> N0 -> Q -> N0 -> N0 -> Q]],
 	(* step[n - 1] after ... after step[0] *)
 	TypeTheoryDefinition["runBelow", Typed[
-		Function[{Typed[n, N0], Typed[step, N0 -> (N0 -> N0 -> Integers) -> N0 -> N0 -> Integers], Typed[memory, N0 -> N0 -> Integers]},
-			InductiveRecursor[N0][Function[{Typed[j, N0]}, N0 -> N0 -> Integers], memory,
-				Function[{Typed[j, N0], Typed[acc, N0 -> N0 -> Integers]}, step[j][acc]], n]],
-		N0 -> (N0 -> (N0 -> N0 -> Integers) -> N0 -> N0 -> Integers) -> (N0 -> N0 -> Integers) -> N0 -> N0 -> Integers]],
+		Function[{Typed[n, N0], Typed[step, N0 -> (N0 -> N0 -> Q) -> N0 -> N0 -> Q], Typed[memory, N0 -> N0 -> Q]},
+			InductiveRecursor[N0][Function[{Typed[j, N0]}, N0 -> N0 -> Q], memory,
+				Function[{Typed[j, N0], Typed[acc, N0 -> N0 -> Q]}, step[j][acc]], n]],
+		N0 -> (N0 -> (N0 -> N0 -> Q) -> N0 -> N0 -> Q) -> (N0 -> N0 -> Q) -> N0 -> N0 -> Q]],
 	TypeTheoryDefinition["kstmRun", Typed[
 		Function[{Typed[s, "kstm"]},
 			InductiveRecursor["kstm"][
-				Function[{Typed[u, "kstm"]}, (N0 -> N0 -> Integers) -> (N0 -> Integers) -> N0 -> N0 -> Integers],
+				Function[{Typed[u, "kstm"]}, (N0 -> N0 -> Q) -> (N0 -> Integers) -> N0 -> N0 -> Q],
 				Function[{Typed[b, N0], Typed[i, "uop"], Typed[x, "kval"]},
-					Function[{Typed[memory, N0 -> N0 -> Integers], Typed[env, N0 -> Integers]},
+					Function[{Typed[memory, N0 -> N0 -> Q], Typed[env, N0 -> Integers]},
 						"memoryUpdate"[memory, b, "integerNormalPair"["uopValue"[env, i]][[1]], "kvalValue"[memory, x][env]]]],
-				Function[{Typed[r, N0], Typed[n, N0], Typed[a, "kstm"], Typed[ra, (N0 -> N0 -> Integers) -> (N0 -> Integers) -> N0 -> N0 -> Integers]},
-					Function[{Typed[memory, N0 -> N0 -> Integers], Typed[env, N0 -> Integers]},
-						"runBelow"[n, Function[{Typed[v, N0], Typed[acc, N0 -> N0 -> Integers]}, ra[acc]["envUpdate"[env, r, "integerOfNatural"[v]]]], memory]]],
-				Function[{Typed[a, "kstm"], Typed[b, "kstm"], Typed[ra, (N0 -> N0 -> Integers) -> (N0 -> Integers) -> N0 -> N0 -> Integers],
-						Typed[rb, (N0 -> N0 -> Integers) -> (N0 -> Integers) -> N0 -> N0 -> Integers]},
-					Function[{Typed[memory, N0 -> N0 -> Integers], Typed[env, N0 -> Integers]}, rb[ra[memory][env]][env]]],
+				Function[{Typed[r, N0], Typed[n, N0], Typed[a, "kstm"], Typed[ra, (N0 -> N0 -> Q) -> (N0 -> Integers) -> N0 -> N0 -> Q]},
+					Function[{Typed[memory, N0 -> N0 -> Q], Typed[env, N0 -> Integers]},
+						"runBelow"[n, Function[{Typed[v, N0], Typed[acc, N0 -> N0 -> Q]}, ra[acc]["envUpdate"[env, r, "integerOfNatural"[v]]]], memory]]],
+				Function[{Typed[a, "kstm"], Typed[b, "kstm"], Typed[ra, (N0 -> N0 -> Q) -> (N0 -> Integers) -> N0 -> N0 -> Q],
+						Typed[rb, (N0 -> N0 -> Q) -> (N0 -> Integers) -> N0 -> N0 -> Q]},
+					Function[{Typed[memory, N0 -> N0 -> Q], Typed[env, N0 -> Integers]}, rb[ra[memory][env]][env]]],
 				s
 			]],
-		"kstm" -> (N0 -> N0 -> Integers) -> (N0 -> Integers) -> N0 -> N0 -> Integers]]
-}] /. N0 -> NonNegativeIntegers]
+		"kstm" -> (N0 -> N0 -> Q) -> (N0 -> Integers) -> N0 -> N0 -> Q]]
+}] /. {N0 -> NonNegativeIntegers, Q -> Rationals}]
 
 (* a declaration made from the environment before it: a theorem by tactics *)
 SetAttributes[lemma, HoldAll]
 lemma[name_, statement_, tactics_] := Function[before, With[{given = before}, {TypeTheoryTheorem[name, TypeTheoryProof[statement, given, tactics]]}]]
 
-(* the maximum of two integers, read off the Boolean of x <= y, and max(x, max(y, z)) == max(max(x, y), z): the
-   order is transitive, and so is its negation, both on the pairs of natural numbers that represent integers *)
-$maximumDeclarations = ReleaseHold[Hold[{
-	{TypeTheoryDefinition["integerMaximum", Typed[
-		Function[{Typed[x, Integers], Typed[y, Integers]}, InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Integers], x, y, "integerLessEqualQ"[x, y]]],
-		Integers -> Integers -> Integers]]} &,
-	lemma["pairOrderTransitive",
-		ForAll[{Typed[a, N0], Typed[b, N0], Typed[c, N0], Typed[d, N0], Typed[e, N0], Typed[f, N0]}, Implies[a + d <= c + b, Implies[c + f <= e + d, a + f <= e + b]]],
-		{"Introduce"[a, b, c, d, e, f, h1, h2], "LinearArithmetic"}],
-	lemma["pairOrderTransitiveNot",
-		ForAll[{Typed[a, N0], Typed[b, N0], Typed[c, N0], Typed[d, N0], Typed[e, N0], Typed[f, N0]},
-			Implies[Not[a + d <= c + b], Implies[Not[c + f <= e + d], Not[a + f <= e + b]]]],
-		{"Introduce"[a, b, c, d, e, f, h1, h2, h3],
-			"Cases"["lessEqualTotality"[a + d, c + b]], "Introduce"[w], "Exact"[h1[w]], "Introduce"[w1],
-			"Cases"["lessEqualTotality"[c + f, e + d]], "Introduce"[v], "Exact"[h2[v]], "Introduce"[v1], "LinearArithmetic"}],
-	{TypeTheoryTheorem["lessEqualIncomplete",
-		ForAll[{Typed[j, N0], Typed[n, N0]}, Implies[Not[j <= n], "lessEqual"[j, n] == "false"]],
-		Function[{Typed[j, N0], Typed[n, N0], Typed[h, Not[j <= n]]},
-			InductiveRecursor[Booleans][
-				Function[{Typed[b, Booleans]}, Implies["lessEqual"[j, n] == b, "lessEqual"[j, n] == "false"]],
-				Function[{Typed[e, "lessEqual"[j, n] == "false"]}, e],
-				Function[{Typed[e, "lessEqual"[j, n] == "true"]}, "falseElimination"[h["lessEqualTrue"[j, n, e]]]],
-				"lessEqual"[j, n]
-			]["equalityReflexivity"["lessEqual"[j, n]]]]]} &,
-	lemma["integerLessEqualQTransitive",
-		ForAll[{Typed[x, Integers], Typed[y, Integers], Typed[z, Integers]},
-			Implies["integerLessEqualQ"[x, y] == "true", Implies["integerLessEqualQ"[y, z] == "true", "integerLessEqualQ"[x, z] == "true"]]],
-		{"Introduce"[x, y, z], "Induction"[x], "Introduce"[p], "Induction"[y], "Introduce"[q], "Induction"[z], "Introduce"[r, h1, h2],
-			"Exact"["lessEqualComplete"[p[[1]] + r[[2]], r[[1]] + p[[2]], "pairOrderTransitive"[p[[1]], p[[2]], q[[1]], q[[2]], r[[1]], r[[2]],
-				"lessEqualTrue"[p[[1]] + q[[2]], q[[1]] + p[[2]], h1], "lessEqualTrue"[q[[1]] + r[[2]], r[[1]] + q[[2]], h2]]]]}],
-	lemma["integerLessEqualQTransitiveNot",
-		ForAll[{Typed[x, Integers], Typed[y, Integers], Typed[z, Integers]},
-			Implies["integerLessEqualQ"[x, y] == "false", Implies["integerLessEqualQ"[y, z] == "false", "integerLessEqualQ"[x, z] == "false"]]],
-		{"Introduce"[x, y, z], "Induction"[x], "Introduce"[p], "Induction"[y], "Introduce"[q], "Induction"[z], "Introduce"[r, h1, h2],
-			"Exact"["lessEqualIncomplete"[p[[1]] + r[[2]], r[[1]] + p[[2]], "pairOrderTransitiveNot"[p[[1]], p[[2]], q[[1]], q[[2]], r[[1]], r[[2]],
-				"lessEqualFalse"[p[[1]] + q[[2]], q[[1]] + p[[2]], h1], "lessEqualFalse"[q[[1]] + r[[2]], r[[1]] + q[[2]], h2]]]]}],
-	lemma["integerMaximumFirst",
-		ForAll[{Typed[x, Integers], Typed[y, Integers]}, Implies["integerLessEqualQ"[x, y] == "false", "integerMaximum"[x, y] == x]],
-		{"Introduce"[x, y, h], "Exact"["equalityCongruence"[Function[{Typed[b, Booleans]}, InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Integers], x, y, b]], h]]}],
-	lemma["integerMaximumSecond",
-		ForAll[{Typed[x, Integers], Typed[y, Integers]}, Implies["integerLessEqualQ"[x, y] == "true", "integerMaximum"[x, y] == y]],
-		{"Introduce"[x, y, h], "Exact"["equalityCongruence"[Function[{Typed[b, Booleans]}, InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Integers], x, y, b]], h]]}],
-	lemma["integerMaximumCases",
-		ForAll[{Typed[x, Integers], Typed[y, Integers], Typed[z, Integers], Typed[b, Booleans], Typed[c, Booleans]},
-			Implies["integerLessEqualQ"[x, y] == b, Implies["integerLessEqualQ"[y, z] == c, "integerMaximum"[x, "integerMaximum"[y, z]] == "integerMaximum"["integerMaximum"[x, y], z]]]],
+(* the operations of values on the rationals.  A maximum is read off the Boolean of x <= y.  It is associative, since the
+   order and its negation are transitive, and commutative, since the order is total and antisymmetric *)
+$valueDeclarations = ReleaseHold[Hold[{
+	{
+		(* x < y as 1 or 0 *)
+		TypeTheoryDefinition["rationalLessValue", Typed[
+			Function[{Typed[x, Q], Typed[y, Q]}, InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Q], zero, one, "rationalLessQ"[x, y]]], Q -> Q -> Q]],
+		(* x where c is not 0, else y, c a value or an index condition *)
+		TypeTheoryDefinition["rationalSelect", Typed[
+			Function[{Typed[c, Q], Typed[x, Q], Typed[y, Q]}, InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Q], x, y, "rationalEqual"[c, zero]]], Q -> Q -> Q -> Q]],
+		TypeTheoryDefinition["rationalWhere", Typed[
+			Function[{Typed[c, Integers], Typed[x, Q], Typed[y, Q]}, InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Q], x, y, "integerEqual"[c, "integerOfNatural"[0]]]],
+			Integers -> Q -> Q -> Q]],
+		TypeTheoryDefinition["rationalMaximum", Typed[
+			Function[{Typed[x, Q], Typed[y, Q]}, InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Q], x, y, "rationalLessEqualQ"[x, y]]], Q -> Q -> Q]],
+		TypeTheoryTheorem["rationalLessEqualQIncomplete",
+			ForAll[{Typed[x, Q], Typed[y, Q]}, Implies[Not[x <= y], "rationalLessEqualQ"[x, y] == "false"]],
+			Function[{Typed[x, Q], Typed[y, Q], Typed[h, Not[x <= y]]},
+				InductiveRecursor[Booleans][
+					Function[{Typed[b, Booleans]}, Implies["rationalLessEqualQ"[x, y] == b, "rationalLessEqualQ"[x, y] == "false"]],
+					Function[{Typed[e, "rationalLessEqualQ"[x, y] == "false"]}, e],
+					Function[{Typed[e, "rationalLessEqualQ"[x, y] == "true"]}, "falseElimination"[h["rationalLessEqualQTrue"[x, y, e]]]],
+					"rationalLessEqualQ"[x, y]
+				]["equalityReflexivity"["rationalLessEqualQ"[x, y]]]]]
+	} &,
+	lemma["rationalLessEqualQTransitive",
+		ForAll[{Typed[x, Q], Typed[y, Q], Typed[z, Q]},
+			Implies["rationalLessEqualQ"[x, y] == "true", Implies["rationalLessEqualQ"[y, z] == "true", "rationalLessEqualQ"[x, z] == "true"]]],
+		{"Introduce"[x, y, z, h1, h2], "Exact"["rationalNonNegativeQComplete"["rationalSubtraction"[z, x], "rationalDifferenceOfLessEqual"[x, z,
+			"rationalLessEqualTransitivity"[x, y, z, "rationalLessEqualQTrue"[x, y, h1], "rationalLessEqualQTrue"[y, z, h2]]]]]}],
+	lemma["rationalLessEqualQTransitiveNot",
+		ForAll[{Typed[x, Q], Typed[y, Q], Typed[z, Q]},
+			Implies["rationalLessEqualQ"[x, y] == "false", Implies["rationalLessEqualQ"[y, z] == "false", "rationalLessEqualQ"[x, z] == "false"]]],
+		{"Introduce"[x, y, z, h1, h2], "Apply"["rationalLessEqualQIncomplete"], "Introduce"[l], "Cases"["rationalLessEqualTotality"[y, z]],
+			"Introduce"[w], "Exact"["rationalLessEqualQFalse"[y, z, h2][w]],
+			"Introduce"[w], "Exact"["rationalLessEqualQFalse"[x, y, h1]["rationalLessEqualTransitivity"[x, z, y, l, w]]]}],
+	lemma["rationalMaximumFirst",
+		ForAll[{Typed[x, Q], Typed[y, Q]}, Implies["rationalLessEqualQ"[x, y] == "false", "rationalMaximum"[x, y] == x]],
+		{"Introduce"[x, y, h], "Exact"["equalityCongruence"[Function[{Typed[b, Booleans]}, InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Q], x, y, b]], h]]}],
+	lemma["rationalMaximumSecond",
+		ForAll[{Typed[x, Q], Typed[y, Q]}, Implies["rationalLessEqualQ"[x, y] == "true", "rationalMaximum"[x, y] == y]],
+		{"Introduce"[x, y, h], "Exact"["equalityCongruence"[Function[{Typed[b, Booleans]}, InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Q], x, y, b]], h]]}],
+	lemma["rationalMaximumCases",
+		ForAll[{Typed[x, Q], Typed[y, Q], Typed[z, Q], Typed[b, Booleans], Typed[c, Booleans]},
+			Implies["rationalLessEqualQ"[x, y] == b, Implies["rationalLessEqualQ"[y, z] == c, "rationalMaximum"[x, "rationalMaximum"[y, z]] == "rationalMaximum"["rationalMaximum"[x, y], z]]]],
 		{"Introduce"[x, y, z, b, c], "Cases"[b],
 			"Cases"[c],
-				"Introduce"[h1, h2], "Have"[e1, "integerMaximum"[y, z] == y], "Exact"["integerMaximumFirst"[y, z, h2]], "Have"[e2, "integerMaximum"[x, y] == x], "Exact"["integerMaximumFirst"[x, y, h1]],
-					"Have"[e3, "integerMaximum"[x, z] == x], "Exact"["integerMaximumFirst"[x, z, "integerLessEqualQTransitiveNot"[x, y, z, h1, h2]]], "RewriteRepeated"[e1, e2, e3],
-				"Introduce"[h1, h2], "Have"[e1, "integerMaximum"[y, z] == z], "Exact"["integerMaximumSecond"[y, z, h2]], "Have"[e2, "integerMaximum"[x, y] == x], "Exact"["integerMaximumFirst"[x, y, h1]], "RewriteRepeated"[e1, e2],
+				"Introduce"[h1, h2], "Have"[e1, "rationalMaximum"[y, z] == y], "Exact"["rationalMaximumFirst"[y, z, h2]], "Have"[e2, "rationalMaximum"[x, y] == x], "Exact"["rationalMaximumFirst"[x, y, h1]],
+					"Have"[e3, "rationalMaximum"[x, z] == x], "Exact"["rationalMaximumFirst"[x, z, "rationalLessEqualQTransitiveNot"[x, y, z, h1, h2]]], "RewriteRepeated"[e1, e2, e3],
+				"Introduce"[h1, h2], "Have"[e1, "rationalMaximum"[y, z] == z], "Exact"["rationalMaximumSecond"[y, z, h2]], "Have"[e2, "rationalMaximum"[x, y] == x], "Exact"["rationalMaximumFirst"[x, y, h1]], "RewriteRepeated"[e1, e2],
 			"Cases"[c],
-				"Introduce"[h1, h2], "Have"[e1, "integerMaximum"[y, z] == y], "Exact"["integerMaximumFirst"[y, z, h2]], "Have"[e2, "integerMaximum"[x, y] == y], "Exact"["integerMaximumSecond"[x, y, h1]], "RewriteRepeated"[e1, e2],
-				"Introduce"[h1, h2], "Have"[e1, "integerMaximum"[y, z] == z], "Exact"["integerMaximumSecond"[y, z, h2]], "Have"[e2, "integerMaximum"[x, y] == y], "Exact"["integerMaximumSecond"[x, y, h1]],
-					"Have"[e3, "integerMaximum"[x, z] == z], "Exact"["integerMaximumSecond"[x, z, "integerLessEqualQTransitive"[x, y, z, h1, h2]]], "RewriteRepeated"[e1, e2, e3]}],
-	lemma["integerMaximumAssociativity",
-		ForAll[{Typed[x, Integers], Typed[y, Integers], Typed[z, Integers]}, "integerMaximum"[x, "integerMaximum"[y, z]] == "integerMaximum"["integerMaximum"[x, y], z]],
-		{"Introduce"[x, y, z], "Exact"["integerMaximumCases"[x, y, z, "integerLessEqualQ"[x, y], "integerLessEqualQ"[y, z],
-			"equalityReflexivity"["integerLessEqualQ"[x, y]], "equalityReflexivity"["integerLessEqualQ"[y, z]]]]}]
-}] /. N0 -> NonNegativeIntegers]
+				"Introduce"[h1, h2], "Have"[e1, "rationalMaximum"[y, z] == y], "Exact"["rationalMaximumFirst"[y, z, h2]], "Have"[e2, "rationalMaximum"[x, y] == y], "Exact"["rationalMaximumSecond"[x, y, h1]], "RewriteRepeated"[e1, e2],
+				"Introduce"[h1, h2], "Have"[e1, "rationalMaximum"[y, z] == z], "Exact"["rationalMaximumSecond"[y, z, h2]], "Have"[e2, "rationalMaximum"[x, y] == y], "Exact"["rationalMaximumSecond"[x, y, h1]],
+					"Have"[e3, "rationalMaximum"[x, z] == z], "Exact"["rationalMaximumSecond"[x, z, "rationalLessEqualQTransitive"[x, y, z, h1, h2]]], "RewriteRepeated"[e1, e2, e3]}],
+	lemma["rationalMaximumAssociativity",
+		ForAll[{Typed[x, Q], Typed[y, Q], Typed[z, Q]}, "rationalMaximum"[x, "rationalMaximum"[y, z]] == "rationalMaximum"["rationalMaximum"[x, y], z]],
+		{"Introduce"[x, y, z], "Exact"["rationalMaximumCases"[x, y, z, "rationalLessEqualQ"[x, y], "rationalLessEqualQ"[y, z],
+			"equalityReflexivity"["rationalLessEqualQ"[x, y]], "equalityReflexivity"["rationalLessEqualQ"[y, z]]]]}],
+	lemma["rationalMaximumCommutativityCases",
+		ForAll[{Typed[x, Q], Typed[y, Q], Typed[b, Booleans], Typed[c, Booleans]},
+			Implies["rationalLessEqualQ"[x, y] == b, Implies["rationalLessEqualQ"[y, x] == c, "rationalMaximum"[x, y] == "rationalMaximum"[y, x]]]],
+		{"Introduce"[x, y, b, c], "Cases"[b],
+			"Cases"[c],
+				"Introduce"[h1, h2], "Cases"["rationalLessEqualTotality"[x, y]],
+					"Introduce"[w], "Exact"["falseElimination"["rationalLessEqualQFalse"[x, y, h1][w]]],
+					"Introduce"[w], "Exact"["falseElimination"["rationalLessEqualQFalse"[y, x, h2][w]]],
+				"Introduce"[h1, h2], "Exact"["equalityTransitivity"["rationalMaximumFirst"[x, y, h1], "equalitySymmetry"["rationalMaximumSecond"[y, x, h2]]]],
+			"Cases"[c],
+				"Introduce"[h1, h2], "Exact"["equalityTransitivity"["rationalMaximumSecond"[x, y, h1], "equalitySymmetry"["rationalMaximumFirst"[y, x, h2]]]],
+				"Introduce"[h1, h2], "Have"[e, x == y], "Exact"["rationalLessEqualAntisymmetry"[x, y, "rationalLessEqualQTrue"[x, y, h1], "rationalLessEqualQTrue"[y, x, h2]]],
+					"Exact"["equalityTransitivity"["rationalMaximumSecond"[x, y, h1], "equalityTransitivity"["equalitySymmetry"[e], "equalitySymmetry"["rationalMaximumSecond"[y, x, h2]]]]]}],
+	lemma["rationalMaximumCommutativity",
+		ForAll[{Typed[x, Q], Typed[y, Q]}, "rationalMaximum"[x, y] == "rationalMaximum"[y, x]],
+		{"Introduce"[x, y], "Exact"["rationalMaximumCommutativityCases"[x, y, "rationalLessEqualQ"[x, y], "rationalLessEqualQ"[y, x],
+			"equalityReflexivity"["rationalLessEqualQ"[x, y]], "equalityReflexivity"["rationalLessEqualQ"[y, x]]]]}],
+	(* two neighbors of a maximum taken left to right change places *)
+	lemma["rationalMaximumExchange",
+		ForAll[{Typed[x, Q], Typed[y, Q], Typed[z, Q]}, "rationalMaximum"["rationalMaximum"[x, y], z] == "rationalMaximum"["rationalMaximum"[x, z], y]],
+		{"Introduce"[x, y, z], "Exact"["equalityTransitivity"["equalitySymmetry"["rationalMaximumAssociativity"[x, y, z]],
+			"equalityTransitivity"["equalityCongruence"[Function[{Typed[w, Q]}, "rationalMaximum"[x, w]], "rationalMaximumCommutativity"[y, z]], "rationalMaximumAssociativity"[x, z, y]]]]}]
+}] /. {zero -> "rationalOfInteger"["integerOfNatural"[0]], one -> "rationalOfInteger"["integerOfNatural"[1]]} /. {N0 -> NonNegativeIntegers, Q -> Rationals}]
 
 KernelValueEnvironment[] := KernelValueEnvironment[] = TypeTheoryEnvironment[
-	Fold[TypeTheoryEnvironment[#1, #2[#1]] &, UOpEnvironment[], $maximumDeclarations], KernelValueDeclarations]
+	Fold[TypeTheoryEnvironment[#1, #2[#1]] &, TypeTheoryEnvironment[TypeTheoryEnvironment["Rationals"], UOpDeclarations], $valueDeclarations], KernelValueDeclarations]
 
-literal[v_Integer?NonNegative] := "integerOfNatural"[v]
-literal[v_Integer] := "integerNegation"["integerOfNatural"[-v]]
+(* an index, and a value: an integer, or a fraction with a denominator d > 1, the pair of its numerator and d - 1 *)
+indexLiteral[v_Integer?NonNegative] := "integerOfNatural"[v]
+indexLiteral[v_Integer] := "integerNegation"["integerOfNatural"[-v]]
+literal[v_Integer] := "rationalOfInteger"[indexLiteral[v]]
+literal[v_Rational?Positive] := "rationalOfPair"["pair"[indexLiteral[Numerator[v]], Denominator[v] - 1]]
+literal[v_Rational] := "rationalNegation"[literal[-v]]
 
 untranslated[node_] := Throw[Failure["Untranslated", <|"Message" -> "No kval or uop term for the node `Node`.",
 	"Node" -> ToString[Short[node, 3], InputForm]|>], kernelValue]
@@ -228,18 +260,24 @@ $uopConstructors = <|"IADD" -> "uopAdd", "ISUB" -> "uopSubtract", "IMUL" -> "uop
 	"IMOD" -> "uopRemainder", "ILT" -> "uopLess", "IAND" -> "uopAnd"|>
 
 indexTerm[node_] := Replace[node, {
-	"UOP"["CONST", "NUM"[v_Integer]] :> "uopConstant"[literal[v]],
+	"UOP"["CONST", "NUM"[v_Integer]] :> "uopConstant"[indexLiteral[v]],
 	"UOP"["RANGE", "NUM"[axis_Integer], __] :> "uopVariable"[axis],
 	"UOP"["OPT", x_, __] :> indexTerm[x],
-	"UOP"["INVALID", ___] :> "uopConstant"[literal[0]],
+	"UOP"["INVALID", ___] :> "uopConstant"[indexLiteral[0]],
 	"UOP"[op_String /; KeyExistsQ[$uopConstructors, op], x_, y_] :> $uopConstructors[op][indexTerm[x], indexTerm[y]],
 	"UOP"["IWHERE", c_, x_, y_] :> "uopWhere"[indexTerm[c], indexTerm[x], indexTerm[y]],
 	_ :> untranslated[node]
 }]
 
-(* a float constant's bits, as the integer it holds *)
+(* the number an f32 constant's bits hold, and the f32 nearest a number, both exact *)
 floatConstant[dtype_, bits_Integer] := With[{x = First @ ImportByteArray[ByteArray[Reverse @ IntegerDigits[bits, 256, 4]], "Real32"]},
-	If[dtype === "f32" && x == Round[x], Round[x], untranslated["NUM"[dtype, bits]]]]
+	If[dtype === "f32" && MachineNumberQ[x], SetPrecision[x, Infinity], untranslated["NUM"[dtype, bits]]]]
+nearestFloat[x_] := SetPrecision[First @ Normal @ NumericArray[{N[x]}, "Real32"], Infinity]
+
+(* the function each unary node applies: the inverse is the rationals' own, with 0 for the inverse of 0, and the others are
+   variables of the theorem, which holds whatever they compute *)
+$functions = <|"RECIP" -> "rationalInverse", "EXP2" -> exp2, "LOG2" -> log2, "SQRT" -> sqrt|>;
+unknownFunctionsIn[t_] := Select[{exp2, log2, sqrt}, ! FreeQ[t, #] &]
 
 instance["UOP"["BUFFER", _, _, _, "NUM"[inst_Integer], ___]] := inst
 instance[node_] := untranslated[node]
@@ -251,6 +289,7 @@ valueTerm[node_, binders_] := Replace[node, {
 	"UOP"["ADD", x_, y_] :> "kvalAdd"[valueTerm[x, binders], valueTerm[y, binders]],
 	"UOP"["MUL", x_, y_] :> "kvalMultiply"[valueTerm[x, binders], valueTerm[y, binders]],
 	"UOP"["NEG", x_] :> "kvalMultiply"["kvalConstant"[literal[-1]], valueTerm[x, binders]],
+	"UOP"[op_String /; KeyExistsQ[$functions, op], x_] :> "kvalApply"[$functions[op], valueTerm[x, binders]],
 	"UOP"["CMPLT", x_, y_] :> "kvalLess"[valueTerm[x, binders], valueTerm[y, binders]],
 	"UOP"["IWHERE", c_, x_, y_] :> If[FreeQ[c, "INDEX_E" | "CMPLT"], "kvalWhere"[indexTerm[c], valueTerm[x, binders], valueTerm[y, binders]],
 		"kvalSelect"[valueTerm[c, binders], valueTerm[x, binders], valueTerm[y, binders]]],
@@ -300,13 +339,14 @@ indexValue[t_, env_] := Replace[t, {
 computed[e_, env_, memory_, m_] := Replace[e, {
 	"kvalConstant"[c_] :> c,
 	"kvalLoad"[b_, i_] :> With[{a = indexValue[i, env]}, Sow[{b, a}, access]; Lookup[memory, Key[{b, a}], m[b][a]]],
-	"kvalAdd"[x_, y_] :> "integerAddition"[computed[x, env, memory, m], computed[y, env, memory, m]],
-	"kvalMultiply"[x_, y_] :> "integerMultiplication"[computed[x, env, memory, m], computed[y, env, memory, m]],
+	"kvalAdd"[x_, y_] :> "rationalAddition"[computed[x, env, memory, m], computed[y, env, memory, m]],
+	"kvalMultiply"[x_, y_] :> "rationalMultiplication"[computed[x, env, memory, m], computed[y, env, memory, m]],
 	"kvalWhere"[c_, x_, y_] :> If[indexValue[c, env] != 0, computed[x, env, memory, m], computed[y, env, memory, m]],
-	"kvalReduce"[r_, n_, x_] :> Fold["integerAddition"[#1, #2] &, literal[0], Table[computed[x, Append[env, r -> v], memory, m], {v, 0, n - 1}]],
-	"kvalLess"[x_, y_] :> "integerLessValue"[computed[x, env, memory, m], computed[y, env, memory, m]],
-	"kvalSelect"[c_, x_, y_] :> "integerSelect"[computed[c, env, memory, m], computed[x, env, memory, m], computed[y, env, memory, m]],
-	"kvalReduceMaximum"[r_, n_, x_] :> Fold["integerMaximum"[#1, #2] &, Table[computed[x, Append[env, r -> v], memory, m], {v, 0, n}]]
+	"kvalReduce"[r_, n_, x_] :> Fold["rationalAddition"[#1, #2] &, literal[0], Table[computed[x, Append[env, r -> v], memory, m], {v, 0, n - 1}]],
+	"kvalLess"[x_, y_] :> "rationalLessValue"[computed[x, env, memory, m], computed[y, env, memory, m]],
+	"kvalSelect"[c_, x_, y_] :> "rationalSelect"[computed[c, env, memory, m], computed[x, env, memory, m], computed[y, env, memory, m]],
+	"kvalReduceMaximum"[r_, n_, x_] :> Fold["rationalMaximum"[#1, #2] &, Table[computed[x, Append[env, r -> v], memory, m], {v, 0, n}]],
+	"kvalApply"[f_, x_] :> f[computed[x, env, memory, m]]
 }]
 
 (* the elements written once s has run *)
@@ -316,78 +356,116 @@ ran[s_, env_, memory_, m_] := Replace[s, {
 	"kstmThen"[t_, u_] :> ran[u, env, ran[t, env, memory, m], m]
 }]
 
-(* a spec entry as an integer term in m; atom[t] is the term t itself *)
+(* a spec entry as a term of rationals in m; atom[t] is the term t itself.  A constant that is no integer is the f32 nearest
+   it, as a kernel holds it, and the Wolfram Language's functions are the kernels': E^x is exp2 of x times the f32 nearest
+   Log2[E], Log[x] the f32 nearest Log[2] times log2 of x *)
 specTerm[e_, m_] := Replace[e, {
 	KernelValueRead[b_Integer, k_Integer?NonNegative] :> m[b][k],
 	n_Integer :> literal[n],
-	x_Plus :> Fold["integerAddition"[#1, #2] &, specTerm[#, m] & /@ List @@ x],
-	x_Times :> Fold["integerMultiplication"[#1, #2] &, specTerm[#, m] & /@ List @@ x],
-	Power[x_, k_Integer?Positive] :> Fold["integerMultiplication"[#1, #2] &, ConstantArray[specTerm[x, m], k]],
+	KernelValueFloat[x_] | (x : _Rational | _Real) :> literal[nearestFloat[x]],
+	x_Plus :> Fold["rationalAddition"[#1, #2] &, specTerm[#, m] & /@ List @@ x],
+	Power[E, x_] :> exp2[argumentTerm[KernelValueFloat[Log2[E]] x, m]],
+	Log[x_] :> "rationalMultiplication"[literal[nearestFloat[Log[2]]], log2[argumentTerm[x, m]]],
+	Power[x_, Rational[1, 2]] :> sqrt[argumentTerm[x, m]],
+	Power[x_, k_?Negative] :> "rationalInverse"[argumentTerm[Power[x, -k], m]],
+	x_Times :> Fold["rationalMultiplication"[#1, #2] &, specTerm[#, m] & /@ List @@ x],
+	Power[x_, k_Integer?Positive] :> Fold["rationalMultiplication"[#1, #2] &, ConstantArray[specTerm[x, m], k]],
 	atom[t_] :> t,
-	Ramp[x_] :> With[{t = specTerm[Expand[x], m]}, "integerSelect"["integerLessValue"[literal[0], t], t, literal[0]]],
-	x_Max :> Fold["integerMaximum"[#1, #2] &, specTerm[Expand[#], m] & /@ List @@ x],
-	_ :> Throw[Failure["SpecTerm", <|"Message" -> "The spec entry `Entry` is not a polynomial with integer coefficients in reads, Ramp and Max.",
+	Ramp[x_] :> With[{t = argumentTerm[x, m]}, "rationalSelect"["rationalLessValue"[literal[0], t], t, literal[0]]],
+	x_Max :> maximumOf[Sort[argumentTerm[#, m] & /@ List @@ x]],
+	_ :> Throw[Failure["SpecTerm", <|"Message" -> "The spec entry `Entry` is no sum or product of reads, constants, Ramp, Max, Exp, Log, square roots and inverses of such.",
 		"Entry" -> ToString[Short[e, 3], InputForm]|>], kernelValue]
 }]
+argumentTerm[x_, m_] := canonical[specTerm[x, m], m]
+
+(* t, whose arguments of functions, maxima and selects are canonical, as a sum of products in the Wolfram Language's order:
+   equal polynomials in the same atoms have one form *)
+canonical[t_, m_] := specTerm[Expand[expression[t, m]], m]
 
 zeroEnvironment = Function[{Typed[k, NonNegativeIntegers]}, "integerOfNatural"[0]]
 
 finishedQ[p_TypeTheoryProof] := p["Goals"] === {}
 finishedQ[_] := False
 
-(* the expression whose specTerm the term t equals by "Ring" *)
+(* the expression whose specTerm the term t equals by "Ring", which computes with integers and takes any other constant for
+   an atom *)
 expression[t_, m_] := Replace[t, {
-	"integerOfNatural"[n_Integer] :> n,
-	"integerNegation"[x_] :> - expression[x, m],
-	"integerAddition"[x_, y_] :> expression[x, m] + expression[y, m],
-	"integerMultiplication"[x_, y_] :> expression[x, m] expression[y, m],
+	"rationalOfInteger"["integerOfNatural"[n_Integer]] :> n,
+	"rationalOfInteger"["integerNegation"["integerOfNatural"[n_Integer]]] :> -n,
+	"rationalNegation"[x_] :> - expression[x, m],
+	"rationalAddition"[x_, y_] :> expression[x, m] + expression[y, m],
+	"rationalMultiplication"[x_, y_] :> expression[x, m] expression[y, m],
 	m[b_][k_Integer] :> KernelValueRead[b, k],
 	_ :> atom[t]
 }]
 
-(* t with the polynomials inside its maxima, selects and comparisons in specTerm's form; Sow's
-   each {polynomial, its form}, the inner ones first *)
+(* a maximum taken left to right, and the terms of one taken in any order *)
+maximumOf[terms_List] := Fold["rationalMaximum"[#1, #2] &, terms]
+maximumTerms["rationalMaximum"[x_, y_]] := Join[maximumTerms[x], maximumTerms[y]]
+maximumTerms[t_] := {t}
+
+(* t with the polynomials inside its functions, maxima, selects and comparisons canonical, and its maxima taken left to right
+   in the Wolfram Language's order of their terms; Sow's each {term, its form}, the inner ones first *)
 normalized[t_, m_] := Replace[t, {
-	(f : "integerAddition" | "integerMultiplication")[x_, y_] :> f[normalized[x, m], normalized[y, m]],
-	(f : "integerMaximum")[x_, y_] :> f[normalizedArgument[x, m], normalizedArgument[y, m]],
-	(f : "integerSelect" | "integerLessValue")[x__] :> f @@ (normalizedArgument[#, m] & /@ {x})
+	(f : "rationalAddition" | "rationalMultiplication")[x_, y_] :> f[normalized[x, m], normalized[y, m]],
+	"rationalMaximum"[__] :> formSown[maximumNormalized[t, m], maximumOf[Sort[maximumTerms[#]]] &],
+	(f : "rationalSelect" | "rationalLessValue" | "rationalInverse" | exp2 | log2 | sqrt)[x__] :> f @@ (normalizedArgument[#, m] & /@ {x})
 }]
-normalizedArgument[t : "integerMaximum"[__], m_] := normalized[t, m]
-normalizedArgument[t_, m_] := With[{n = normalized[t, m]}, With[{c = specTerm[Expand[expression[n, m]], m]}, If[c =!= n, Sow[{n, c}, normal]]; c]]
+maximumNormalized["rationalMaximum"[x_, y_], m_] := "rationalMaximum"[maximumNormalized[x, m], maximumNormalized[y, m]]
+maximumNormalized[t_, m_] := normalizedArgument[t, m]
+normalizedArgument[t_, m_] := formSown[normalized[t, m], canonical[#, m] &]
+formSown[t_, form_] := With[{c = form[t]}, If[c =!= t, Sow[{t, c}, normal]]; c]
 
-flatMaximum[t_] := t //. "integerMaximum"[x_, "integerMaximum"[y_, z_]] :> "integerMaximum"["integerMaximum"[x, y], z]
+(* the tactics that prove that t is equal to its form: for a maximum, its terms taken left to right, then sorted by exchanges of neighbors *)
+formTactics[t : "rationalMaximum"[__]] := Module[{terms = maximumTerms[t], tactics = {}},
+	If[maximumOf[terms] =!= t, AppendTo[tactics, "RewriteRepeated"["rationalMaximumAssociativity"]]];
+	Do[If[Order[terms[[k]], terms[[k + 1]]] === -1,
+			AppendTo[tactics, "Rewrite"[If[k === 1, "rationalMaximumCommutativity"[terms[[1]], terms[[2]]],
+				"rationalMaximumExchange"[maximumOf[Take[terms, k - 1]], terms[[k]], terms[[k + 1]]]]]];
+			terms[[{k, k + 1}]] = terms[[{k + 1, k}]]],
+		{pass, Length[terms] - 1}, {k, Length[terms] - pass}];
+	tactics
+]
+formTactics[_] := {"Ring"}
 
-(* the tactics that take u == s to no goal; a "Rewrite" closes a goal whose sides it makes the same *)
-equationTactics[u_, s_, m_] := Module[{n, rewrites, flat},
-	{n, rewrites} = Reap[normalized[u, m], normal];
-	rewrites = DeleteDuplicates @ Flatten[rewrites, 1];
-	flat = flatMaximum[n];
-	Join[{"Change"[u == s]},
-		Join @@ MapIndexed[With[{h = Symbol["h" <> ToString[First[#2]]], a = #1[[1]], b = #1[[2]]}, {"Have"[h, a == b], "Ring", "Rewrite"[h]}] &, rewrites],
-		If[flat === n, {}, {"RewriteRepeated"["integerMaximumAssociativity"]}],
-		If[flat === s && (rewrites =!= {} || flat =!= n), {}, {"Ring"}]]
+(* the tactics that take u == s to no goal.  A "Rewrite" changes every instance of a term, in the goal and so in the
+   terms still to be rewritten, and closes a goal whose sides it makes the same *)
+equationTactics[u_, s_, m_] := Module[{rewrites = Flatten[Reap[normalized[u, m], normal][[2]], 1], goal = {u, s}, done = {}, tactics = {"Change"[u == s]}},
+	Do[With[{a = Fold[ReplaceAll, rewrite[[1]], done], b = rewrite[[2]], h = Symbol["h" <> ToString[Length[done] + 1]]},
+		If[a =!= b && ! FreeQ[goal, a] && ! SameQ @@ goal,
+			tactics = Join[tactics, {"Have"[h, a == b]}, formTactics[a], {"Rewrite"[h]}]; AppendTo[done, a -> b]; goal = goal /. a -> b]],
+		{rewrite, rewrites}];
+	If[SameQ @@ goal && done =!= {}, tactics, Append[tactics, "Ring"]]
 ]
 
-elementProof[env_, output_, k_, u_, s_] := With[{e = env, l = "kstmRun"["program"][m][zeroEnvironment][output][k], uu = u, ss = s,
-		tactics = If[u === s, {"Introduce"[m], "Reflexivity"}, Prepend[equationTactics[u, s, m], "Introduce"[m]]]},
-	TypeTheoryProof[ForAll[{Typed[m, NonNegativeIntegers -> NonNegativeIntegers -> Integers]}, l == ss], e, tactics]]
+(* a definition or a theorem at its variables, the unknown functions among them *)
+applied[name_, {}] := name
+applied[name_, variables_] := name @@ variables
+functionTypes[functions_] := Typed[#, Rationals -> Rationals] & /@ functions
+
+elementProof[env_, functions_, output_, k_, u_, s_] := With[{binders = Append[functionTypes[functions], Typed[m, NonNegativeIntegers -> NonNegativeIntegers -> Rationals]],
+		claim = "kstmRun"[applied["program", functions]][m][zeroEnvironment][output][k] == s,
+		tactics = Prepend[If[u === s, {"Reflexivity"}, equationTactics[u, s, m]], "Introduce" @@ Append[functions, m]]},
+	TypeTheoryProof[ForAll[binders, claim], env, tactics]]
 
 KernelValueProve[env_, kernels_List, output_, spec_List, numels_Association] := Catch[Module[
-	{t0 = AbsoluteTime[], statements = KernelStatement @@@ kernels, program, penv, memory, accesses, elements = Range[0, Length[spec] - 1], proofs, checked},
+	{t0 = AbsoluteTime[], statements = KernelStatement @@@ kernels, terms, program, functions, penv, memory, accesses, elements = Range[0, Length[spec] - 1], proofs, checked},
 	Scan[If[FailureQ[#], Throw[#, kernelValue]] &, statements];
 	program = Fold["kstmThen"[#1, #2] &, statements];
-	penv = With[{p = program}, TypeTheoryEnvironment[env, {TypeTheoryDefinition["program", Typed[p, "kstm"]]}]];
+	terms = specTerm[#, m] & /@ spec; functions = unknownFunctionsIn[{program, terms}];
+	penv = With[{p = If[functions === {}, program, Function @@ {functionTypes[functions], program}], type = Nest[(Rationals -> Rationals) -> # &, "kstm", Length[functions]]},
+		TypeTheoryEnvironment[env, {TypeTheoryDefinition["program", Typed[p, type]]}]];
 	If[Head[penv] =!= TypeTheoryEnvironment, Throw[penv, kernelValue]];
 	{memory, accesses} = Reap[ran[program, <||>, <||>, m], access];
-	proofs = Function[k, With[{u = Lookup[memory, Key[{output, k}], m[output][k]], s = specTerm[spec[[k + 1]], m]},
-		MemoryConstrained[elementProof[penv, output, k, u, s], 2*10^9, $Aborted]]] /@ elements;
+	proofs = Function[k, With[{u = Lookup[memory, Key[{output, k}], m[output][k]], s = terms[[k + 1]]},
+		MemoryConstrained[elementProof[penv, functions, output, k, u, s], 2*10^9, $Aborted]]] /@ elements;
 	If[MemberQ[proofs, $Aborted], Throw[Failure["Memory", <|"Message" -> "An element's proof ran out of memory."|>], kernelValue]];
 	(* the kernel checks each finished proof as it declares it a theorem *)
 	checked = TypeTheoryEnvironment[penv, MapIndexed[TypeTheoryTheorem["element" <> ToString[First[#2]], #1] &, Select[proofs, finishedQ]]];
 	<|"Kernels" -> Length[kernels], "Elements" -> Length[spec], "Proved" -> Count[proofs, _?finishedQ],
 		"InBounds" -> AllTrue[Union @ Flatten[accesses, 1], 0 <= #[[2]] < Lookup[numels, #[[1]], 0] &],
 		"Checked" -> Head[checked] === TypeTheoryEnvironment, "Seconds" -> Round[AbsoluteTime[] - t0, 0.01],
-		"Failed" -> Pick[elements, finishedQ /@ proofs, False]|>
+		"Open" -> Select[proofs, ! finishedQ[#] &]|>
 ], kernelValue]
 
 End[]
