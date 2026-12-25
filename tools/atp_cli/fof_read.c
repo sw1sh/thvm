@@ -72,6 +72,15 @@ static u64 pc_vpp_symbols[(EXT_MASK + 1u) / 64u];
 static u8 pc_vpp_introduced(u32 lab) {
   return lab <= EXT_MASK && ((pc_vpp_symbols[lab >> 6] >> (lab & 63u)) & 1u);
 }
+
+static u8 pc_vpp_any_introduced(u32 n_labels) {
+  for (u32 w = 0u; w <= EXT_MASK >> 6 && w * 64u < n_labels; w++) {
+    if (pc_vpp_symbols[w] != 0u) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
 // Wide-functor encoding (pc_curry): on in the checker only, and the
 // label of its application symbol once a formula used it.
 static int pc_curry_on = 0;

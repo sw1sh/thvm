@@ -2899,12 +2899,14 @@ static int fof_u64_cmp(const void *a, const void *b) {
   return (x > y) - (x < y);
 }
 
-// Sort by membership tier, primary precedence, then symbol label.
+// Sort by membership tier, primary precedence, then the symbol's age: its
+// label, but the names of preprocessing (sF<n>, sP<n>), which the reader's
+// table holds, are younger than the Skolem and naming symbols above it.
 static void fof_symbol_precedence_seeded(FolClause **clauses, const u8 *goals, int count,
                                          const FofInput *input, long precedence, long boost,
                                          u32 *ranks, u32 n_labels, u32 shuffle) {
   const u32 label_mask = (1u << 24) - 1u;
-  if ((!shuffle && precedence == FOF_SP_OCCURRENCE &&
+  if ((!shuffle && precedence == FOF_SP_OCCURRENCE && !pc_vpp_any_introduced(n_labels) &&
        (boost == FOF_SPB_NONE || boost == FOF_SPB_INTRO || boost == FOF_SPB_NON_INTRO)) ||
       n_labels == 0u || n_labels > label_mask) {
     return;
@@ -2963,7 +2965,7 @@ static void fof_symbol_precedence_seeded(FolClause **clauses, const u8 *goals, i
     if (intro) {
       tier = fof_symbol_introduced(i) == (boost == FOF_SPB_INTRO);
     }
-    u64 key = (tier << 56) | ((u64)primary << 24);
+    u64 key = (tier << 57) | ((u64)primary << 25) | ((u64)(pc_vpp_introduced(i) != 0) << 24);
     if (key != prev) {
       ranks[start] = i;
       start = i;
@@ -2991,7 +2993,7 @@ static void fof_symbol_precedence_seeded(FolClause **clauses, const u8 *goals, i
       for (u32 j = fof_census_next(&c, first); j < end; j = fof_census_next(&c, j + 1u)) {
         ties[tied++] = j;
       }
-      if (i + 1u == nruns || (keys[i + 1u] >> 24) != (keys[i] >> 24)) {
+      if (i + 1u == nruns || (keys[i + 1u] >> 25) != (keys[i] >> 25)) {
         for (u32 n = tied; n > 1u; n--) {
           u32 j = ties[cnf_shuffle_pick(&shuffle, n)];
           u32 k = ties[n - 1u];
