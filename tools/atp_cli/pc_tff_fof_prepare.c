@@ -492,6 +492,10 @@ static int pc_tff_fof_normal(I10Input *in, int by_sign) {
   return changed;
 }
 
+// Whether the original is read without its quantifiers over short integer
+// ranges, as te_run reads it (tff_ranges.c).
+static int pc_tff_fof_ranged = 0;
+
 static int pc_tff_fof_prepare(int mode, int int_bijection, int simple) {
   if (!pc_tff_typecheck_fof(1)) {
     return 0;
@@ -500,14 +504,24 @@ static int pc_tff_fof_prepare(int mode, int int_bijection, int simple) {
     return 0;
   }
   int arithmetic = i10_ss_has(&g_te_used_set, "$int") || pc_tff_fof_real();
-  for (int i = 0; i < g_i10_inputs.n; i++) {
+  int n = g_i10_inputs.n;
+  I10Form **written = i10_alloc((size_t)(n + 1) * sizeof *written);
+  for (int i = 0; i < n; i++) {
+    written[i] = ((const I10Input *)g_i10_inputs.v[i])->f;
+  }
+  if (pc_tff_fof_ranged) {
+    tr_apply();
+  }
+  for (int i = 0; i < n; i++) {
     I10Input *in = g_i10_inputs.v[i];
+    u8 ranged = in->f != written[i];
     in->f = ta_rw(in->f);
     pc_tff_fof_earlier[i] = *in;
-    pc_tff_fof_earlier_normalized[i] = 0u;
+    pc_tff_fof_earlier_normalized[i] = ranged;
+    pc_tff_fof_normalized[i] = ranged;
     if (arithmetic && !simple) {
-      pc_tff_fof_earlier_normalized[i] = (u8)pc_tff_fof_normal(&pc_tff_fof_earlier[i], 1);
-      pc_tff_fof_normalized[i] = (u8)pc_tff_fof_normal(in, 0);
+      pc_tff_fof_earlier_normalized[i] |= (u8)pc_tff_fof_normal(&pc_tff_fof_earlier[i], 1);
+      pc_tff_fof_normalized[i] |= (u8)pc_tff_fof_normal(in, 0);
     }
     ta_scan_form(in->f);
   }

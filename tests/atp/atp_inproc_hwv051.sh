@@ -36,12 +36,16 @@ check target VerifiedGood
 grep -Fq 'erased TFF checked inputs=1055 nodes=4651' "$stage/target.check"
 grep -Fq 'named CNF parent=f402_sk name=def32 arity=1 clauses=34' "$stage/target.check"
 grep -Eq 'AVATAR final conflict checked: [0-9]{4} clauses over [0-9]{4} names \(CDCL\)' "$stage/target.check"
-# As in HWV051_5, emit c406 before c405. Its two names are both fresh.
-awk '/^cnf\(c406,/ {print; exit}' "$stage/target.proof" > "$stage/early"
-awk 'NR == 1 {early=$0; sub(/\[def3\]/,"[def2,def3]",early); next}
-  /^cnf\(c406,/ {next}
-  /^cnf\(c405,/ {print early; sub(/, new_symbols\(definition, \[def2\]\)/,"")}
-  {print}' "$stage/early" "$stage/target.proof" > "$stage/joint.proof"
+# As in HWV051_5, c406 comes before c405 and both its names are fresh. A
+# search that uses c405 first has it the other way round.
+cp "$stage/target.proof" "$stage/joint.proof"
+if ! grep -Fq 'new_symbols(definition, [def2,def3])' "$stage/joint.proof"; then
+  awk '/^cnf\(c406,/ {print; exit}' "$stage/target.proof" > "$stage/early"
+  awk 'NR == 1 {early=$0; sub(/\[def3\]/,"[def2,def3]",early); next}
+    /^cnf\(c406,/ {next}
+    /^cnf\(c405,/ {print early; sub(/, new_symbols\(definition, \[def2\]\)/,"")}
+    {print}' "$stage/early" "$stage/target.proof" > "$stage/joint.proof"
+fi
 grep -Fq 'new_symbols(definition, [def2,def3])' "$stage/joint.proof"
 check joint VerifiedGood
 reject omitted '/^cnf(c406,/s/def2,def3/def2/' joint
@@ -53,8 +57,12 @@ reject late '/^cnf(c406,/s/def2,def3/def3/; /^cnf(c405,/s/status(esa)/status(esa
 reject alias '/^cnf(c404,/s/\[def1\]/[def0]/'
 reject chain '/^cnf(c404,/s/~def0(/~def2(/'
 reject attribution '/^cnf(c404,/s/f402_sk/f402_nnf/'
-reject coefficient '/^cnf(p729,/s/int_m3/int_m2/'
-reject unknown '/^cnf(p729,/s/inference(evaluation/inference(mystery/'
+# A quantifier over a short range is read as its values: none may change.
+ranged=$(awk -F'[(,]' '/inference\(theory_normalization,/ && /int_1/ { print $2; exit }' "$stage/target.proof")
+reject range "/^fof($ranged,/s/int_1/int_7/"
+reject lost_value "/^fof($ranged,/s/int_1/int_0/g"
+step=$(awk -F'[(,]' '/^cnf\(p[0-9]+,.*inference\(resolution,/ { print $2; exit }' "$stage/target.proof")
+reject unknown "/^cnf($step,/s/inference(resolution/inference(mystery/"
 reject ownership '/^fof(sdef4,/s/\[spl4\]/[def0]/'
 last=$(sed -n 's/^fof(sdef\([0-9]*\),.*/\1/p' "$stage/target.proof" | tail -1)
 [[ -n $last && $last != 4 ]]
@@ -81,4 +89,4 @@ if cmp -s "$fixture/input" "$stage/input"; then
   exit 1
 fi
 check target Unknown
-grep -Fq 'source refused: f402' "$stage/target.check"
+grep -Eq 'source refused: f[0-9]+$' "$stage/target.check"

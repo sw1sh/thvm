@@ -1889,45 +1889,9 @@ static int pc_erased_finish(u64 before_gc);
 #include "pc_txf_projection.c"
 #include "pc_txf_split.c"
 
-static int pc_tff_fof_replay(void) {
-  if (pc_nstep > PC_ERASED_STEPS) {
-    pc_thf_trace("PCDBG erased TFF proof record limit: %d\n", pc_nstep);
-    return 0;
-  }
-  if (setjmp(g_i10_jb) != 0) {
-    pc_thf_trace("PCDBG erased TFF input refused: %s\n", g_i10_msg);
-    return 0;
-  }
-  u64 before_gc = gc_count();
-  if (pc_txf_split_input()) {
-    return pc_txf_split(before_gc);
-  }
-  PcTxfSignature sig;
-  if (!pc_tf1_original && !pc_tff_steps.n && pc_txf_signature(&sig, PC_TXF_COMPOSE_SYMBOLS)) {
-    for (int i = 0; i < sig.n; i++) {
-      if (sig.decl[i]->nargs == 1) {
-        return pc_txf_composition(&sig, before_gc);
-      }
-    }
-  }
-  int projected = pc_txf_projection_input();
-  if (!(projected ? pc_txf_projection_prepare() :
-        pc_tf1_original ? pc_tf1_prepare() : pc_tff_fof_prepare(PC_TFF_ALL, 0, 0))) {
-    pc_thf_trace("PCDBG erased TFF original signature refused\n");
-    return 0;
-  }
-  // Authenticate every file leaf before registering any proof symbol.
-  // Never combine leaves from different erasures of the problem.
-  const PcStep *full_mismatch = pc_erased_source_mismatch(0);
-  if (projected && full_mismatch) {
-    pc_thf_trace("PCDBG TXF projection source refused: %s\n", full_mismatch->name);
-    return 0;
-  }
-  if (pc_tf1_original && full_mismatch) {
-    pc_thf_trace("PCDBG erased TF1 source refused: %s\n", full_mismatch->name);
-    return 0;
-  }
-  const PcStep *mismatch = full_mismatch;
+// The first source that no reading of the original gives, NULL when one
+// reading gives them all; mismatch is that source for the plain reading.
+static const PcStep *pc_tff_fof_reading(const PcStep *mismatch) {
   int tagged = g_te_bad.n != 0;
   // Simple evaluation prints direct file leaves even for terms that
   // would normally be collected into polynomials. Retry the whole input.
@@ -1993,6 +1957,58 @@ static int pc_tff_fof_replay(void) {
   // Reconstruct one complete assignment and require every source to match.
   if (mismatch && tagged && pc_tff_fof_prepare(PC_TFF_EXISTS_ALL, 0, 0)) {
     mismatch = pc_erased_source_mismatch(0);
+  }
+  return mismatch;
+}
+
+static int pc_tff_fof_replay(void) {
+  if (pc_nstep > PC_ERASED_STEPS) {
+    pc_thf_trace("PCDBG erased TFF proof record limit: %d\n", pc_nstep);
+    return 0;
+  }
+  if (setjmp(g_i10_jb) != 0) {
+    pc_thf_trace("PCDBG erased TFF input refused: %s\n", g_i10_msg);
+    return 0;
+  }
+  pc_tff_fof_ranged = 0;
+  u64 before_gc = gc_count();
+  if (pc_txf_split_input()) {
+    return pc_txf_split(before_gc);
+  }
+  PcTxfSignature sig;
+  if (!pc_tf1_original && !pc_tff_steps.n && pc_txf_signature(&sig, PC_TXF_COMPOSE_SYMBOLS)) {
+    for (int i = 0; i < sig.n; i++) {
+      if (sig.decl[i]->nargs == 1) {
+        return pc_txf_composition(&sig, before_gc);
+      }
+    }
+  }
+  int projected = pc_txf_projection_input();
+  if (!(projected ? pc_txf_projection_prepare() :
+        pc_tf1_original ? pc_tf1_prepare() : pc_tff_fof_prepare(PC_TFF_ALL, 0, 0))) {
+    pc_thf_trace("PCDBG erased TFF original signature refused\n");
+    return 0;
+  }
+  // Authenticate every file leaf before registering any proof symbol.
+  // Never combine leaves from different erasures of the problem.
+  const PcStep *full_mismatch = pc_erased_source_mismatch(0);
+  if (projected && full_mismatch) {
+    pc_thf_trace("PCDBG TXF projection source refused: %s\n", full_mismatch->name);
+    return 0;
+  }
+  if (pc_tf1_original && full_mismatch) {
+    pc_thf_trace("PCDBG erased TF1 source refused: %s\n", full_mismatch->name);
+    return 0;
+  }
+  const PcStep *mismatch = pc_tff_fof_reading(full_mismatch);
+  // The search may have taken the quantifiers over short ranges apart.
+  if (mismatch && !projected && !pc_tf1_original) {
+    pc_tff_fof_ranged = 1;
+    if (pc_tff_fof_prepare(PC_TFF_ALL, 0, 0) && !pc_tff_fof_reading(pc_erased_source_mismatch(0))) {
+      pc_thf_trace("PCDBG erased TFF integer ranges\n");
+      mismatch = NULL;
+    }
+    pc_tff_fof_ranged = 0;
   }
   if (mismatch) {
     if (mismatch != full_mismatch) {
