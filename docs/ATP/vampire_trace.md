@@ -1386,10 +1386,13 @@ The lane requires the original formula records and a single role and
 arity per input symbol name. It skips ambiguous signatures because the
 reader assigns one label per spelling.
 
-This follows the ranking in Vampire's `Kernel/Ordering.cpp:885-899` using
-the predicates' actual identities. The reference checkout `1b13eafd`
-encodes three symbol kinds but decodes two in `Shell/SineUtils.cpp:116-142`.
-Its literal choices can therefore differ for the same problem.
+This follows the ranking in Vampire's `Kernel/Ordering.cpp:903-916`. Under
+`vorder=2` the levels follow its numbering too: `Shell/SineUtils.cpp:48-142`
+encodes predicate p, function f and sort s as 3p, 3f + 1 and 3s + 2 but decodes
+the numbers by two, so predicate p has the level of the symbol numbered 2p, and
+the bound when there is none. Every third predicate thus takes another
+predicate's level and every third a function's. Other lanes use the predicates'
+own levels.
 
 The precedence is the engine's (`--fol-sp`, `--fol-spb`), which numbers
 predicates and functions in one order; only the order within each kind

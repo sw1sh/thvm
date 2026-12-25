@@ -33,6 +33,11 @@ for name in near far both; do
     grep -Fwq "$pair" "$tmp/$name.levels"
   done
 done
+# A lane that follows Vampire takes the level of the symbol its numbering confuses with the predicate.
+run follow ',vorder=2,s2pl=1'
+for pair in goal:2 middle:5 leaf:5 unused:5; do
+  grep -F '[TG] predicate SInE bound=5' "$tmp/follow.trace" | grep -Fwq "$pair"
+done
 grep -Fq '[TG] active: 3. middle | ~leaf [input]' "$tmp/near.trace"
 grep -Fq '[TG] active: 3. ~leaf | middle [input]' "$tmp/far.trace"
 grep -Fq '[TN] new: ~middle [resolve' "$tmp/near.trace"

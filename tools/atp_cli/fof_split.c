@@ -7412,7 +7412,8 @@ static u8 *fof_formula_theory_sources(int ncl) {
 
 // The parser interns by spelling. Predicate levels need one role and
 // arity per label, so do not feed a conflicting signature to the ordering.
-static int fof_sine_signature(u32 count) {
+// The role of each symbol (fof_oe_note), or NULL.
+static u8 *fof_sine_signature(u32 count) {
   u8 *kind = calloc((size_t)pc_nsyms + 1u, 1u);
   u32 *arity = calloc((size_t)pc_nsyms + 1u, sizeof(u32));
   int ok = kind != NULL && arity != NULL;
@@ -7420,7 +7421,45 @@ static int fof_sine_signature(u32 count) {
     ok = !cli_fe_late() && fof_oe_sig_form(g_oe_form[i].formula, kind, arity);
   }
   free(arity);
-  free(kind);
+  if (!ok) {
+    free(kind);
+    return NULL;
+  }
+  return kind;
+}
+
+// Vampire numbers a predicate p, a function f and a sort 3p, 3f + 1 and
+// 3s + 2 for SInE, but decodes the level map's keys as if they were 2p
+// and 2f + 1 (Shell/SineUtils.cpp:48-142). Predicate p so gets the level of
+// the symbol numbered 2p, or the bound when there is none. Its strategies
+// were fitted with these levels. Equality is predicate 0.
+static int fof_sine_vampire_levels(u8 *raw, const u8 *kind) {
+  u32  n = (u32)pc_nsyms, np = 1u, nf = 0u;
+  u32 *pred = malloc(((size_t)n + 1u) * sizeof(u32)), *fun = malloc(((size_t)n + 1u) * sizeof(u32));
+  u8  *level = calloc((size_t)n + 1u, 1u);
+  int  ok = pred != NULL && fun != NULL && level != NULL;
+  if (ok) {
+    pred[0] = n;
+    for (u32 i = 0; i < n; i++) {
+      if (kind[i] == 1u) {
+        pred[np++] = i;
+      } else if (kind[i] == 2u) {
+        fun[nf++] = i;
+      }
+    }
+    for (u32 p = 1u; p < np; p++) {
+      u32 role = 2u * p % 3u, at = 2u * p / 3u;
+      if (role == 0u) {
+        level[pred[p]] = raw[pred[at]];
+      } else if (role == 1u && at < nf) {
+        level[pred[p]] = raw[fun[at]];
+      }
+    }
+    memcpy(raw, level, n);
+  }
+  free(level);
+  free(fun);
+  free(pred);
   return ok;
 }
 
@@ -7432,7 +7471,8 @@ static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const
   if (count == 0u || g_oe_form[count - 1u].clause_end != ncl) {
     return out;
   }
-  if (cfg->s2pl && !fof_sine_signature(count)) {
+  u8 *kind = cfg->s2pl ? fof_sine_signature(count) : NULL;
+  if (cfg->s2pl && kind == NULL) {
     const char *trace = getenv("THVM_FOL_TRACE_GIVEN");
     if (trace != NULL && trace[0] != '\0' && trace[0] != '0') {
       fputs("[TG] predicate SInE skipped: unsupported signature or resource limit\n", stderr);
@@ -7462,6 +7502,10 @@ static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const
     ok = atp_sine_levels_with_symbols(&input, tolerance, cfg->s2agt, levels, raw,
                                       &out.bound, fof_relevance_stop, NULL);
   }
+  if (ok && raw != NULL && cfg->vorder == 2u) {
+    ok = fof_sine_vampire_levels(raw, kind);
+  }
+  free(kind);
   if (ok && raw != NULL) {
     // User labels skip the reserved range. Equality has its own fixed rank.
     out.n_labels = pc_nsyms ? pc_lab_of(pc_nsyms - 1) + 1u : 1u;
