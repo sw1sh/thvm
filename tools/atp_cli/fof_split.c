@@ -3777,11 +3777,11 @@ static int fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
   if (why == NULL && !whole) {
     why = "the pre-pass held part of the clause set";
   }
-  if (why == NULL && !cnf_saturation_complete(s)) {
-    why = "an incomplete configuration or a lost clause";
+  if (why == NULL) {
+    why = cnf_saturation_gap(s);
   }
   if (why != NULL) {
-    if (!g_embedded_active) {
+    if (!g_embedded_active || cnf_vav_tracing()) {
       fprintf(stderr, "FindProof: saturation not claimed: %s\n", why);
     }
     return 0;

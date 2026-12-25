@@ -3367,7 +3367,7 @@ typedef struct {
   u8          sims_off;      // superposition leaves the side literals unrewritten (Vampire sims=off)
   u8          lma;           // literal maximality after substitution in Vampire generation
   u8          sfv_off;       // exclude variable source sides from superposition
-  u8          sfv_incomplete; // equality encountered under this restriction, even if later retired
+  u8          eq_seen;       // a clause with an equality was stored, even if later retired
   u8          var_limit;     // discard clauses over this count when nonzero
   // Forward literal rewriting (Vampire flr=on, cnf_flr_*): rule r rewrites
   // an instance of the positive literal flr_key of clause flr_cl into the

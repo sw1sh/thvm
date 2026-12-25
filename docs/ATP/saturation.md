@@ -218,19 +218,43 @@ proof ancestry and refusal cases.
 | condition | refused because |
 | --- | --- |
 | the run ended `ATP_QUEUE_EMPTY` | a step cap or wall ends with work left |
-| a KBO is attached, no LPO/RPO/WPO | only the KBO configuration is argued and tested |
-| selection 0, 1, 3, 4, 6, 7, 9, 10, 19, 25, 26 or 28 | each selects a negative literal or falls back to maximal literals |
+| a KBO, or an LPO with a total precedence; no RPO or WPO | the term ordering must be total on ground terms |
+| any selection but 2, 5, 8, 11 to 14, 24 and 27 | the others take a negative literal or fall back to the maximal ones (`cnf_select_complete`) |
 | no filtered extensionality lane with `sup=0` | this combination omits superposition on equations |
-| no reversed polarity (`--fol-rev-pol`) or disabled binary resolution (`--fol-br=0`) | both drop required generating inferences |
+| binary resolution (no `--fol-br=0`) | it is a required generating inference |
+| reversed polarity (`--fol-rev-pol`) only under `--fol-vgen=1` and on clauses without equality | it selects positive literals (below) |
 | no set of support (`--fol-sos`) | it skips inferences between axioms |
 | no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |
 | unrestricted ground joinability disabled | only the proper-subterm congruence test above certifies its deletions here |
-| Vampire literal ordering disabled | Either `--fol-vq=1` or an enabled `s2pl` selects an ordering outside the completeness theorem. It puts a negative literal below its complement and ignores equation signs. The guard applies even when `s2pl` is used with `vq=0` or passive-only `vq=2`. |
+| Vampire's literal ordering only on clauses without equality, and not with `lcm=reverse` | `--fol-vq=1` or an enabled `s2pl`, also with `vq=0` or passive-only `vq=2`, ignores the signs of equations, which the superposition theorem needs (below) |
 | without AVATAR: no parked clause; with AVATAR: no unknown CDCL solve, every TRUE guard has its component, every split/refutation event holds in the final model, no active clause is parked and every live active clause was given, unless the clause that simplified it under its own assumptions is in the final saturated set, directly or through the clauses that retired it as redundant (`cnf_parked_redundant`) | ensures the active saturated set covers the whole input under the final model |
 | `g_fol_loss.total == 0` | a clause or conclusion past the lane's literal or variable bound, a failed allocation, a position below `CP_MAX_DEPTH` (64) never superposed into, a rewrite above; under Vampire's generation order (`--fol-vgen`), a key the substitution trees do not take (deeper than 256) and a conclusion its walkers stop on (deeper than 512): the trees leave the partners out, and the conclusion is dropped |
 | the state held the whole clause set | a SInE cone, a node wider than `REWRITE_MAX_ARITY`, or an atom left as `$true` / `$false` leaves part of the problem out |
 | not a fof-split branch | a branch is one case of a case split |
 | `g_fof_claim_why == NULL` | the input read as the problem means it (below) |
+
+Vampire's literal ordering also puts a negative literal below its
+complement, where the theorem puts it above. In clauses without equality
+that makes no difference. The ordering compares two literals by their
+atoms, whatever their signs, and falls back on the sign for equal atoms
+only. A ground clause that holds an atom with both signs is a tautology,
+which the argument never needs, so in every other ground clause the same
+literals are maximal under both orderings. The selections and the
+redundancy tests then are those of the theorem. `lcm=reverse` compares the
+atoms of negative literals the other way round, which is no ordering of
+atoms, and is refused. `eq_seen` records any stored clause with an
+equality, also one deleted later.
+
+Reversed polarity, Vampire's negative selection numbers, is the same
+search on other clauses. Replace every predicate by its complement: the
+clauses change their signs, and a model of the new set gives one of the
+old. Resolution and the redundancy tests do not depend on the signs, the
+selection takes the literals that are negative in the new set, and under
+`--fol-vgen=1` factoring takes the positive ones there. An equality cannot
+be replaced by its complement, so a stored one refuses the claim.
+
+A refusal names its reason (`cnf_saturation_gap`), the in-process entry
+under `THVM_FOL_TRACE_GIVEN=1` only.
 
 Vampire-order generation records allocation failures that prevent indexing
 or retrieval. An incomplete substitution-tree insertion disables that index

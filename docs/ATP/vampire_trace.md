@@ -303,7 +303,8 @@ takes Vampire's order of search, each described in its section below:
 | `otter_fd=2`, `otter_fsr=1` | on Otter and limited resource lanes, simplification by the passive clauses and of the input clauses |
 | `vpp.ss`, `vpp.st`, `vpp.sd`, `vpp.sgt` | SInE in the preprocessing port in place of the formula-level one, which leaves the units in Vampire's order |
 | `smt=2` | for `sas=z3`, a theory solver behind the SAT solver, see [avatar.md](avatar.md#equality-and-arithmetic-together-smt2) |
-| `max_lits=255` | no limit of 64 literals on a clause |
+| `max_lits=255` | no limit of 64 literals on a clause, and an input clause over it is not cut into pieces with new names |
+| `cts_off=1` | for `cts=off`, forward subsumption without the clause code tree, see [below](#forward-subsumption-without-the-code-tree-cts_off) |
 | `cnf=4`, `cnf=5`, `nm` | the lane's own clauses, by Vampire's naming or NewCNF in Vampire's order, see [below](#the-lanes-own-clauses) |
 
 `THVM_FOL_TRACE_GIVEN=1` against Vampire's `--show_active on` shows how
@@ -312,8 +313,8 @@ far the two given-clause sequences agree.
 clause sets, typed ones among them, against sequences stored from Vampire
 5.1.2. The stored lanes add `vq=1` and `lma=1`, Vampire's literal
 ordering and its maximality aftercheck, which `follow` leaves out: they
-lose proofs on the engine's own schedule, and a lane with `vq=1` never
-claims a saturation.
+lose proofs on the engine's own schedule, and a lane with `vq=1` claims a
+saturation only on clauses without equality ([saturation.md](saturation.md)).
 
 The decoder reads the option names of Vampire 5.0.1 and those 5.1.2
 replaced them with: `ss=on` is `ss=axioms`, `ss=on:ssat=axiom` is
@@ -710,6 +711,27 @@ subsumer's assumptions no longer hold. The final model still needs
 coverage for active parked clauses. Both modes exclude component
 targets, reactivations and proof-only witnesses. The option defaults
 to zero and respects `fs_off=1`.
+
+### Forward subsumption without the code tree (`cts_off`)
+
+A lane that follows Vampire finds the clause that subsumes a new one, or
+cuts one of its literals, with Vampire's clause code tree
+(`src/fol/clause_tree.c`): one walk matches all literals of the stored
+clauses at once. Under `cts=off` Vampire asks two substitution trees
+instead and checks each clause it finds by itself
+(`Inferences/ForwardSubsumptionAndResolution.cpp:64-210`). `cts_off=1`
+does the same (`src/fol/fwd_subs.c`). One tree holds the units, the other
+each longer clause under its literal of the most weight less distinct
+variables. The order of the search is Vampire's: a unit that subsumes, a
+longer clause that subsumes, the first longer clause met that cuts a
+literal, a unit that cuts, and a longer clause found by the literal it
+cuts.
+
+The option matters on clauses with many like literals. The walk of the
+code tree tries their matches one after another, exponentially many in
+the clauses of `LCL664+1.015`, which chain twelve and more literals
+`~r1(X,Y)`. The matchers of `src/fol/_.c` first rule out the literals
+without a candidate.
 
 ### Forward subsumption when AVATAR restores clauses
 

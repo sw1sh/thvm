@@ -1882,13 +1882,8 @@ static i32 cnf_add_clause_sig(CnfState *s, FolClause *c, FolInference rule,
   }
   s->clauses[id] = c;
   s->ceqo[id] = 0u;
-  if (s->sup_on && s->sfv_off && !s->sfv_incomplete) {
-    for (u32 j = 0u; j < c->n_lits; j++) {
-      if (fol_atom_is_eq(c->lits[j].atom)) {
-        s->sfv_incomplete = 1u;
-        break;
-      }
-    }
+  for (u32 j = 0u; j < c->n_lits && !s->eq_seen; j++) {
+    s->eq_seen = fol_atom_is_eq(c->lits[j].atom);
   }
   u8 fdi_own = cnf_fdi_own(s, c, rule);
   if (s->vgen != NULL) cnf_vgen_on_add(s, id, rule);
@@ -6347,7 +6342,8 @@ static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask) {
       }
     }
   }
-  if (s->cnf_select == CNF_SELECT_LOOKAHEAD_11 && __builtin_popcountll(max_mask) == 1) {
+  // The mask covers 64 literals: a longer clause can have another maximal one.
+  if (s->cnf_select == CNF_SELECT_LOOKAHEAD_11 && c->n_lits <= 64u && __builtin_popcountll(max_mask) == 1) {
     u32 m = (u32)__builtin_ctzll(max_mask);
     if (cnf_sel_sign(s, c->lits[m]) == 0u) {
       cand[n++] = m;
@@ -14718,95 +14714,127 @@ static u8 cnf_parked_redundant(const CnfState *s, u32 id) {
   return s->cstale[id] && s->cpark_by[id] != ~0u && cnf_final_covered(s, s->cpark_by[id], &budget);
 }
 
+// The selections that take a negative literal, or else every maximal one.
+static u8 cnf_select_complete(const CnfState *s) {
+  switch (s->cnf_select) {
+    case CNF_SELECT_POSITIVE:
+    case CNF_SELECT_LARGEST:
+    case CNF_SELECT_NEG_EQ_LARGEST_ANY:
+    case CNF_SELECT_VAMP_1002:
+    case CNF_SELECT_VAMP_1003:
+    case CNF_SELECT_VAMP_1004:
+    case CNF_SELECT_VAMP_1010:
+    case CNF_SELECT_LOOKAHEAD_1011:
+    case CNF_SELECT_VAMP_0: {
+      return 0u;
+    }
+    default: {
+      return 1u;
+    }
+  }
+}
+
 // An empty passive set certifies the clauses given to the state
 // satisfiable (Bachmair and Ganzinger's saturation theorem; with AVATAR,
 // Voronkov CAV 2014 Theorem 2) only when every inference the calculus
 // needs ran and every deletion was a redundancy: a KBO attached (total
 // on ground terms), a selection that picks negative literals only (or
-// none), no incomplete restriction (SOS, disabled binary resolution,
-// reversed polarity, LRS drop, or lost clause), and the literal ordering
-// the theorem is proved for: not Vampire's (vq_lit), which puts a negative
-// literal below its complement and compares equations blind to their
-// signs.  Under AVATAR, the final
+// none), no incomplete restriction (SOS, disabled binary resolution, LRS
+// drop, or lost clause), and the literal ordering and the polarity the
+// theorem is proved for.  Two options keep it only while no clause holds an
+// equality.  Vampire's literal ordering (vq_lit) puts a negative literal
+// below its complement and compares equations blind to their signs; without
+// equations that changes no maximal literal, since only a tautology holds
+// both, unless lcm=reverse turns the atoms round.  Reversed polarity
+// selects and factors as if every predicate were its complement, and
+// resolution does not tell the two apart.  Under AVATAR, the final
 // guard model must additionally satisfy every recorded split and
 // refutation clause with no unknown CDCL solve, no missing TRUE component,
 // no active clause left parked, and every live active clause processed,
 // except a clause made redundant by the final set (cnf_parked_redundant).
 // docs/ATP/saturation.md and docs/ATP/avatar.md have the argument.
-fn u8 cnf_saturation_complete(const CnfState *s) {
-  if (s == NULL || s->status != ATP_QUEUE_EMPTY || g_fol_loss.total != 0u) {
-    return 0u;
+// The first condition that fails, NULL when none does.
+static const char *cnf_saturation_gap(const CnfState *s) {
+  if (s == NULL || s->status != ATP_QUEUE_EMPTY) {
+    return "the search has not ended";
+  }
+  if (g_fol_loss.total != 0u) {
+    return "a clause was lost";
   }
   // Deleted branch descendants have no redundancy witness in the final
   // model.  Under vav_queue none is needed: a premise that came back was
   // activated again since, so its conclusions were built again.
   if (s->vav_deleted && (!s->vav_queue || s->vav_mismatch)) {
-    return 0u;
+    return "a branch's clauses were deleted";
   }
-  if (s->cnf_rpo != NULL || s->cnf_wpo != NULL || s->fgj_on != 0u) {
-    return 0u;
+  if (s->cnf_rpo != NULL || s->cnf_wpo != NULL ||
+      (s->cnf_lpo != NULL ? !s->cnf_lpo->total : s->cnf_kbo == NULL)) {
+    return "the term ordering";
   }
-  if (s->cnf_lpo != NULL) {
-    if (!s->cnf_lpo->total) {
-      return 0u;
-    }
-  } else if (s->cnf_kbo == NULL) {
-    return 0u;
+  if (s->fgj_on != 0u) {
+    return "ground joinability";
   }
-  if (s->cnf_select != CNF_SELECT_NONE &&
-      s->cnf_select != CNF_SELECT_NEGATIVE &&
-      s->cnf_select != CNF_SELECT_NEG_LARGEST &&
-      s->cnf_select != CNF_SELECT_NEG_EQ_LARGEST &&
-      s->cnf_select != CNF_SELECT_MAXIMAL_NEG &&
-      s->cnf_select != CNF_SELECT_ALL_NEG_LARGEST &&
-      s->cnf_select != CNF_SELECT_VAMP_10 &&
-      s->cnf_select != CNF_SELECT_E_32 &&
-      !cnf_vsel_complete(s) &&
-      s->cnf_select != CNF_SELECT_VAMP_2) {
-    return 0u;
+  if (!cnf_select_complete(s)) {
+    return "the literal selection";
   }
   if (s->vgen && s->vgen->er && !s->sup_on) {
-    return 0u;
+    return "extensionality without superposition";
   }
-  if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u || s->vq_lit || s->sfv_incomplete) {
-    return 0u;
+  if (s->sos_on || s->no_br) {
+    return "a restricted inference rule";
+  }
+  if (s->lrs_dropped != 0u) {
+    return "the limited resource strategy dropped a clause";
+  }
+  if (s->vq_lit && (s->eq_seen || s->lcm == 2u)) {
+    return "the literal ordering";
+  }
+  if (s->rev_pol && (s->eq_seen || s->vgen == NULL)) {
+    return "reversed polarity";
+  }
+  if (s->sup_on && s->sfv_off && s->eq_seen) {
+    return "no superposition from variables";
   }
   if (!s->avatar_on) {
-    return s->n_parked == 0u;
+    return s->n_parked == 0u ? NULL : "a parked clause";
   }
   if (s->n_sat_unknown != 0u) {
-    return 0u;
+    return "a splitting model was not found";
   }
   for (u32 g = 0u; g < s->n_guards; g++) {
     if (s->model[g] != 0u && s->guard_comp[g] == ~0u) {
-      return 0u;
+      return "a component is missing";
     }
   }
   for (u32 e = 0u; e < s->n_split; e++) {
     if (cnf_aset_all_true(s, s->split_neg[e]) &&
         !cnf_aset_any_true(s, s->split_pos[e])) {
-      return 0u;
+      return "the model leaves a split open";
     }
   }
   for (u32 r = 0u; r < s->n_refut; r++) {
     if (cnf_aset_all_true(s, s->refut_mask[r])) {
-      return 0u;
+      return "the model holds a refuted branch";
     }
   }
   for (u32 i = 0u; i < s->n_parked; i++) {
     u32 id = s->parked[i];
     if (s->clauses[id] != NULL && cnf_aset_all_true(s, s->cassume[id]) &&
         !cnf_parked_redundant(s, id)) {
-      return 0u;
+      return "a parked clause";
     }
   }
   for (u32 id = 0u; id < s->n; id++) {
     if (s->clauses[id] != NULL && cnf_aset_all_true(s, s->cassume[id]) &&
         s->cpicked[id] == 0u && !cnf_parked_redundant(s, id)) {
-      return 0u;
+      return "a clause was never selected";
     }
   }
-  return 1u;
+  return NULL;
+}
+
+fn u8 cnf_saturation_complete(const CnfState *s) {
+  return cnf_saturation_gap(s) == NULL;
 }
 
 // === given-clause trace (THVM_FOL_TRACE_GIVEN) =======================

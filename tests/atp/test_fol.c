@@ -1154,6 +1154,59 @@ static void test_clause_tree(void) {
   CHECK(found > 100u && cuts > 100u);
 }
 
+// Under cts=off the substitution trees answer with a stored clause that
+// subsumes the query if there is one, else with one that cuts a literal.
+static void test_subsumption_trees(void) {
+  TEST_BEGIN("fol/subsumption-trees-match-pairwise-subsumption");
+  enum { STORED = 24 };
+  u32 wrong = 0u, found = 0u, cuts = 0u, none = 0u;
+  for (u32 round = 0u; round < 60u; round++) {
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_avatar(s, 0u);
+    cnf_set_vgen(s, 1u);
+    s->cts_off = s->fsr = 1u;
+    u8 in[STORED];
+    for (u32 i = 0u; i < STORED; i++) {
+      FolClause *c = rnd_clause(1u + rnd(3u), 3u);
+      in[i] = 0u;
+      if (cnf_add_clause(s, c) == (i32)s->n - 1 && s->n - 1u < STORED) {
+        in[s->n - 1u] = 1u;
+        cnf_vg_fs_index(s, s->vgen, s->n - 1u, 1u);
+      }
+    }
+    for (u32 q = 0u; q < 40u; q++) {
+      if (q >= 20u && q < 20u + STORED / 2u && in[q - 20u]) {
+        cnf_vg_fs_index(s, s->vgen, q - 20u, 0u);
+        in[q - 20u] = 0u;
+      }
+      FolClause *t = rnd_clause(2u + rnd(4u), rnd(2u) * 2u);
+      u32 cut, by = cnf_fs_seek(s, t, 0u, 0u, &cut);
+      u8  sub = 0u, cuttable = 0u;
+      for (u32 i = 0u; i < STORED; i++) {
+        sub |= in[i] && fol_subsumes(s->clauses[i], t);
+        cuttable |= in[i] && fol_subresolve_pivot(s->clauses[i], t->lits, t->n_lits,
+                                                  fol_clause_nvars(s->clauses[i])) != FOL_MAX_LITS;
+      }
+      if (by == FOL_NO_PARENT) {
+        wrong += sub || cuttable;
+        none++;
+      } else if (cut == FOL_MAX_LITS) {
+        wrong += !in[by] || !fol_subsumes(s->clauses[by], t);
+        found++;
+      } else {
+        t->lits[cut].sign ^= 1u;
+        wrong += sub || !in[by] || !fol_subsumes(s->clauses[by], t);
+        cuts++;
+      }
+      fol_clause_free(t);
+    }
+    cnf_free(s);
+  }
+  CHECK_EQ(wrong, 0u);
+  CHECK(found > 100u && cuts > 100u && none > 50u);
+}
+
 // The search over sets of more than 64 literals agrees with the one over
 // words, on clauses both can read and with the rest of a wide clause added.
 static void test_wide_subsumption(void) {
@@ -8994,7 +9047,7 @@ int main(void) {
     CHECK_EQ(cnf_saturation_complete(s), 0u);
     cnf_set_rev_pol(s, 0u);
     cnf_set_vq(s, 1u);
-    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    CHECK_EQ(cnf_saturation_complete(s), 1u);
     cnf_set_vq(s, 2u);
     CHECK_EQ(cnf_saturation_complete(s), 1u);
     s->lrs_dropped = 1u;
@@ -9318,7 +9371,8 @@ int main(void) {
   TEST_BEGIN("fol/sine-predicate-level-restoration");
   {
     const u8 levels[] = {0u, 1u};
-    for (u8 vq = 0u; vq <= 2u; vq++) {
+    for (u8 kind = 0u; kind < 6u; kind++) {
+      u8 vq = kind % 3u, equality = kind >= 3u;
       CnfState *s = cnf_init(32);
       cnf_set_kbo(s, &skbo);
       cnf_set_select(s, CNF_SELECT_NONE);
@@ -9327,11 +9381,15 @@ int main(void) {
       cnf_set_s2pl(s, levels, 2u, 2u, 1u);
       cnf_set_vq(s, vq);
       CHECK(s->vq_lit && s->vq_on == (vq != 0u));
+      if (equality) {
+        FolClause *eq = ar_clause(1u, (Term[]){pred2(0u, k(L_a), k(L_b))}, (u8[]){0u});
+        CHECK(cnf_add_clause(s, eq) >= 0);
+      }
       CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
-      CHECK_EQ(cnf_saturation_complete(s), 0u);
+      CHECK_EQ(cnf_saturation_complete(s), !equality);
       cnf_set_s2pl(s, NULL, 0u, 0u, 0u);
       CHECK_EQ(s->vq_lit, vq == 1u);
-      CHECK_EQ(cnf_saturation_complete(s), vq != 1u);
+      CHECK_EQ(cnf_saturation_complete(s), !equality || vq != 1u);
       cnf_free(s);
     }
   }
@@ -9546,6 +9604,7 @@ int main(void) {
   test_fdi();
   test_ctree();
   test_clause_tree();
+  test_subsumption_trees();
   test_wide_subsumption();
   test_component_order();
   test_component_variants();
@@ -10987,9 +11046,18 @@ int main(void) {
       CHECK_EQ(cnf_saturation_complete(s), 1u);
       cnf_set_rev_pol(s, 1u);
       CHECK_EQ(cnf_saturation_complete(s), 0u);
+      cnf_set_vgen(s, 1u);
+      CHECK_EQ(cnf_saturation_complete(s), 1u);
+      s->eq_seen = 1u;
+      CHECK_EQ(cnf_saturation_complete(s), 0u);
+      s->eq_seen = 0u;
+      cnf_set_vgen(s, 0u);
       cnf_set_rev_pol(s, 0u);
       cnf_set_vq(s, 1u);
+      CHECK_EQ(cnf_saturation_complete(s), 1u);
+      s->eq_seen = 1u;
       CHECK_EQ(cnf_saturation_complete(s), 0u);
+      s->eq_seen = 0u;
       cnf_set_vq(s, 0u);
     }
     s->cnf_select = CNF_SELECT_NONE;
@@ -11000,8 +11068,9 @@ int main(void) {
   TEST_BEGIN("fol/vq-container-keeps-saturation-claims");
   {
     // (P(a) | Q(b)) & (~P(a) | R(c)) saturates under Vampire's passive
-    // container and generation order either way; only mode 1, which adds
-    // Vampire's literal ordering, keeps the saturation from answering.
+    // container and generation order either way.  Vampire's literal
+    // ordering, which mode 1 adds, answers too while no clause holds an
+    // equality, except with the atoms of negative literals reversed.
     for (u32 mode = 1; mode <= 2u; mode++) {
       CnfState *s = cnf_init(256);
       cnf_set_kbo(s, &skbo);
@@ -11018,7 +11087,32 @@ int main(void) {
       CHECK(cnf_add_clause(s, c1) >= 0);
       CHECK(cnf_add_clause(s, c2) >= 0);
       CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
-      CHECK_EQ(cnf_saturation_complete(s), (mode == 2u) ? 1u : 0u);
+      CHECK_EQ(cnf_saturation_complete(s), 1u);
+      cnf_set_lcm(s, 1u);
+      CHECK_EQ(cnf_saturation_complete(s), 1u);
+      cnf_set_lcm(s, 2u);
+      CHECK_EQ(cnf_saturation_complete(s), mode == 2u);
+      cnf_set_lcm(s, 0u);
+      for (u32 sel = CNF_SELECT_NONE; sel <= CNF_SELECT_VAMP_10_BEST; sel++) {
+        s->cnf_select = (CnfSelection)sel;
+        u8 any = sel == CNF_SELECT_POSITIVE || sel == CNF_SELECT_LARGEST ||
+                 sel == CNF_SELECT_LOOKAHEAD_1011 || sel == CNF_SELECT_VAMP_0 ||
+                 sel == CNF_SELECT_NEG_EQ_LARGEST_ANY ||
+                 (sel >= CNF_SELECT_VAMP_1002 && sel <= CNF_SELECT_VAMP_1010);
+        CHECK_EQ(cnf_saturation_complete(s), !any);
+      }
+      cnf_free(s);
+    }
+    for (u32 mode = 1; mode <= 2u; mode++) {
+      CnfState *s = cnf_init(64);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+      cnf_set_vq(s, (u8)mode);
+      cnf_set_sup(s, 1u);
+      FolClause *eq = ar_clause(1u, (Term[]){pred2(0u, k(L_a), k(L_b))}, (u8[]){0u});
+      CHECK(cnf_add_clause(s, eq) >= 0);
+      CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+      CHECK_EQ(cnf_saturation_complete(s), mode == 2u);
       cnf_free(s);
     }
   }
