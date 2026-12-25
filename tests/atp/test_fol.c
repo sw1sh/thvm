@@ -6159,6 +6159,36 @@ int main(void) {
     CHECK_EQ(g_fol_nc_clauses, 1u);
   }
 
+  // ![X]: (p(X) <=> ![Y]: (q(Y) => (r(X,Y) & p(Y)))): the clauses and their
+  // literals stand as in Vampire's unit list, and the negative side of the
+  // equivalence Skolemizes Y.
+  TEST_BEGIN("fol/newcnf-clauses-in-list-order");
+  for (u32 nm = 0u; nm <= 8u; nm += 8u) {
+    Term px = pred1(P_P, v(0)), py = pred1(P_P, v(1)), qy = pred1(P_Q, v(1)), rxy = pred2(P_R, v(0), v(1));
+    Term f = fol_mk_all(v(0), fol_mk_iff(px, fol_mk_all(v(1), fol_mk_imp(qy, fol_mk_and(rxy, py)))));
+    Term ennf = 0, *defs = NULL, *kept = NULL;
+    u32 n = 0, nc = 0;
+    CHECK(fol_name_newcnf_opts(f, nm, &ennf, &defs, &kept, &n, 1u, UINT32_MAX, UINT32_MAX) == f);
+    FolClause **cls = fol_newcnf_clauses(&nc);
+    CHECK_EQ(nc, 4u);
+    FolLit want[4][3] = {
+      {{.atom = qy, .sign = 0}, {.atom = px, .sign = 0}},
+      {{.atom = qy, .sign = 1}, {.atom = rxy, .sign = 0}, {.atom = px, .sign = 1}},
+      {{.atom = qy, .sign = 1}, {.atom = py, .sign = 0}, {.atom = px, .sign = 1}},
+      {{.atom = py, .sign = 1}, {.atom = rxy, .sign = 1}, {.atom = px, .sign = 0}},
+    };
+    for (u32 i = 0u; i < nc; i++) {
+      CHECK_EQ(cls[i]->n_lits, i == 0u ? 2u : 3u);
+      for (u32 j = 0u; j < cls[i]->n_lits; j++) {
+        CHECK(kbo_eq(cls[i]->lits[j].atom, want[i][j].atom) && cls[i]->lits[j].sign == want[i][j].sign);
+      }
+      fol_clause_free(cls[i]);
+    }
+    free(cls);
+    CHECK_EQ(g_nc_nborn, 1u);
+    CHECK(g_nc_born[0].of == 1u && !g_nc_born[0].name);
+  }
+
   TEST_BEGIN("fol/newcnf-names-past-threshold");
   {
     fol_reset_tseitin();

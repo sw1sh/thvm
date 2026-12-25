@@ -2360,6 +2360,7 @@ static int fof_cnf_mode(void) {
 // One formula's clauses: NNF, Skolemization, then definitional or
 // distributive CNF.  NULL when the clausifier fails.
 static void fof_lane_unit(Term nnf, Term read);
+static u8 fof_newcnf_on(void);
 
 static FolClause **fof_clausify_one(Term f, Term *nnf, Term *sk, u32 *nc, int *ts) {
   int mode = fof_cnf_mode();
@@ -2367,7 +2368,9 @@ static FolClause **fof_clausify_one(Term f, Term *nnf, Term *sk, u32 *nc, int *t
     Term raw = fol_nnf_mirror(f);
     *nnf = fol_rectify_reading(raw);
     *sk = fol_skolemize_min(*nnf);
-    fof_lane_unit(raw, *nnf);
+    if (!fof_newcnf_on()) {
+      fof_lane_unit(raw, *nnf);
+    }
   } else {
     *nnf = mode == FOF_CNF_PG ? fol_nnf(f) : fol_nnf_vampire(f);
     *sk = fol_skolemize_min(*nnf);
@@ -5674,7 +5677,7 @@ static u8 *fof_sos_units(FolClause **cls, int ncl);
 static u8 *fof_hyp_marks(const u8 *ccnj, int ncl, const u8 *guessed, u8 affinity);
 
 static u8 fof_vpp_formulas(int ncl);
-static void fof_vpp_formula_numbers(Vpp *v, int ncl);
+static void fof_vpp_formula_numbers(Vpp *v, int ncl, u8 whole);
 static void fof_vpp_theory(Vpp *v, int ncl);
 static int fof_lane_build(Vpp *v, FolClause **cls, const u8 *ccnj, const u8 *cand, int ncl,
                           const VppHooks *hooks);
@@ -5747,7 +5750,7 @@ static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
     fof_vpp_theory(&v, ncl);
   }
   if (ok && cfg->vorder == FOF_VORDER_INPUT) {
-    fof_vpp_formula_numbers(&v, ncl);
+    fof_vpp_formula_numbers(&v, ncl, (int)cfg->cnf - 1 == FOF_CNF_VAMPIRE_NEW);
     vpp_seat_sides(&v);
   }
   // For a cached selection start from the selected units. The cache
@@ -6261,7 +6264,8 @@ static u32 fof_vpp_theory_numbers(Vpp *v, u32 next) {
 // parsed unit, and its unit list holds them in the opposite order
 // (Shell/Preprocess.cpp, clausify, pops them off a stack).  The clausifier
 // here emits the list order, so the numbers run backwards inside a formula.
-static void fof_vpp_formula_numbers(Vpp *v, int ncl) {
+// NewCNF makes a formula's clauses and its names' in one go (whole).
+static void fof_vpp_formula_numbers(Vpp *v, int ncl, u8 whole) {
   if (!fof_vpp_formulas(ncl)) {
     return;
   }
@@ -6273,7 +6277,7 @@ static void fof_vpp_formula_numbers(Vpp *v, int ncl) {
     u8 parsed = fof_vpp_parsed(r);
     for (; c < g_oe_form[r].clause_end; c++) {
       form[c] = parsed || g_oe_form[r].theory_axiom ? 0u
-              : 4u * ((u32)r + 1u) + (g_oe_nmdef != NULL ? g_oe_nmdef[c] : 0u);
+              : 4u * ((u32)r + 1u) + (g_oe_nmdef != NULL && !whole ? g_oe_nmdef[c] : 0u);
     }
   }
   u32 next = fof_vpp_theory_numbers(v, (u32)ncl + 1u);
@@ -8866,6 +8870,9 @@ static u8 fof_pg_naming_definition(const FolClause *c, u32 start, u32 end) {
   return 0u;
 }
 
+static void fof_newcnf_part(FolClause **cls, u32 n);
+static void fof_newcnf_arrange(FofSink *s, int first, const FofRead *q);
+
 // Clausify g0, a formula of record q, into the sink.  Nested equivalences
 // whose NNF would explode are named first (fol_name_iff); each definition
 // is clausified as a formula of its own.  rec is the provenance record g0's
@@ -8880,6 +8887,7 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
   int mode = fof_cnf_mode();
   u32 nm = fof_naming_threshold();
   Term named = g0;
+  int first = s->ncl;
   u8 vampire = mode >= FOF_CNF_VAMPIRE;
   u8 replay = vampire || fof_env_long("THVM_ATP_FOF_NAMING_REPLAY", 0) != 0;
   if (mode == FOF_CNF_NEWCNF || mode == FOF_CNF_VAMPIRE_NEW) {
@@ -8933,6 +8941,9 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
                (int)(q->nm_len < 96 ? q->nm_len : 96), q->body,
                rec_tseitin ? ", Tseitin" : "");
       tp_giveup(why);
+    }
+    if (fof_newcnf_on()) {
+      fof_newcnf_part(recc, nc);
     }
     int crec = rec;
     if (rec >= 0 && k == 0u) {
@@ -8994,6 +9005,9 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
       s->ncl++;
     }
     free(recc);
+  }
+  if (fof_newcnf_on()) {
+    fof_newcnf_arrange(s, first, q);
   }
 }
 

@@ -1116,6 +1116,10 @@ static Term fol_rectify(Term f) {
   return g_vs_val[0];
 }
 
+// The variable each new one of the last fol_rectify_reading stands for.
+static u32 *g_fol_read_from = NULL;
+static u32  g_fol_read_cap = 0u, g_fol_read_n = 0u;
+
 // Vampire's rectification (Shell/Rectify.cpp): every binder of the closed
 // formula f takes the next number from 0 on, in reading order.
 fn Term fol_rectify_reading(Term f) {
@@ -1155,6 +1159,8 @@ fn Term fol_rectify_reading(Term f) {
       u32 id = term_ext(term_ctr_at(x, 0u));
       fol_run_map_fit(id);
       g_vr_task[nt++] = (FolVrTask){ g_fol_run_map[id], id, FOL_VR_RESTORE };
+      FOL_RESERVE(g_fol_read_from, g_fol_read_cap, next);
+      g_fol_read_from[next] = id;
       g_fol_run_map[id] = term_new_fvr(next++);
     }
     g_vr_task[nt++] = (FolVrTask){ x, 0u, FOL_VR_BUILD };
@@ -1162,6 +1168,7 @@ fn Term fol_rectify_reading(Term f) {
       g_vr_task[nt++] = (FolVrTask){ term_ctr_at(x, i), 0u, FOL_VR_EVAL };
     }
   }
+  g_fol_read_n = next;
   return g_vs_val[0];
 }
 
@@ -2513,8 +2520,13 @@ static u32        g_nc_defs_cap = 0u;
 static Term      *g_nc_kept = NULL;
 static u32        g_nc_kept_cap = 0u;
 static u8         g_nc_full = 0u;
+// What the replay named and Skolemized, in order: a slot or a variable.
+typedef struct { u32 of; u8 name; } FolNcBorn;
+static FolNcBorn *g_nc_born = NULL;
+static u32        g_nc_born_cap = 0u, g_nc_nborn = 0u;
 // The clauses NewCNF ends with, from the last replay that ran to the end.
 static u32        g_fol_nc_clauses = 0u;
+static u8         g_nc_done = 0u;
 // This replay's $true and $false labels and its
 // negations of them.
 static u32        g_nc_lt = 0xFFFFFFFFu, g_nc_lf = 0xFFFFFFFFu;
@@ -2766,6 +2778,11 @@ static Term fol_nc_body(Term x) {
   return x;
 }
 
+static void fol_nc_bear(u32 of, u8 name) {
+  FOL_RESERVE(g_nc_born, g_nc_born_cap, g_nc_nborn);
+  g_nc_born[g_nc_nborn++] = (FolNcBorn){ of, name };
+}
+
 // The sign of occurrence o, or 2 when its clause has left the set.
 static u8 fol_nc_occ_sign(u32 o) {
   FolNcOcc occ = g_nc_occ[o];
@@ -2796,8 +2813,8 @@ static void fol_nc_process(u32 s, u32 head, u32 *qn) {
         FolNcOcc occ = g_nc_occ[o];
         fol_nc_pop(occ.gc);
         FOL_RESERVE(g_nc_ext, g_nc_ext_cap, na);
-        for (u32 i = 0; i < na; i++) {
-          g_nc_ext[i] = fol_nc_genlit(g_nc_args[i], sign);
+        for (u32 i = 0; i < na; i++) {   // pushed onto a list, so the last argument first
+          g_nc_ext[i] = fol_nc_genlit(g_nc_args[na - 1u - i], sign);
         }
         if (sign == fsign) {
           fol_nc_extend(occ.gc, occ.pos, g_nc_ext, na);
@@ -2842,6 +2859,8 @@ static void fol_nc_process(u32 s, u32 head, u32 *qn) {
           fol_nc_queue(b, qn);
         }
       }
+      u32 last = FOL_NC_NONE, size = 0u;
+      u8  skolem = 0u;
       for (u32 o = head; o != FOL_NC_NONE; o = g_nc_occ[o].next) {
         u8 sign = fol_nc_occ_sign(o);
         if (sign == 2u) {
@@ -2849,9 +2868,17 @@ static void fol_nc_process(u32 s, u32 head, u32 *qn) {
         }
         FolNcOcc occ = g_nc_occ[o];
         g_nc_lit[g_nc_gc[occ.gc].off + occ.pos] = fol_nc_genlit(body, sign);
-        if (b != FOL_NC_NONE) {
-          fol_nc_add_occ(b, occ.gc, occ.pos);
-        }
+        skolem |= (u8)((sign == 0u) == (kind == FOL_NC_EX));
+        last = o;
+        size++;
+      }
+      if (b != FOL_NC_NONE && last != FOL_NC_NONE) {
+        g_nc_occ[last].next = g_nc_slot[b].head;
+        g_nc_slot[b].head = head;
+        g_nc_slot[b].size += size;
+      }
+      for (Term x = g; skolem && x != fol_nc_body(g); x = term_ctr_at(x, 1u)) {
+        fol_nc_bear(term_ext(term_ctr_at(x, 0u)), 0u);
       }
       break;
     }
@@ -2890,6 +2917,7 @@ static void fol_nc_name(u32 s, u32 head, u32 *qn) {
   }
   g_nc_slot[s].named = 1u;
   g_nc_slot[s].pol = pol;
+  fol_nc_bear(s, 1u);
   Term g = g_nc_slot[s].t;
   fol_nc_enqueue(g, qn);
   for (u32 sign = 1u; sign <= 1u; sign--) {
@@ -3018,7 +3046,8 @@ fn Term fol_name_newcnf_opts(Term f, u32 nm, Term *ennf, Term **defs, Term **kep
   *kept = NULL;
   *ndefs = 0u;
   g_fol_nc_clauses = 0u;
-  if (nm <= 1u) {
+  g_nc_done = 0u;
+  if (nm <= 1u && !replay) {
     return f;
   }
   u64 mark = HEAP_NEXT;
@@ -3028,7 +3057,7 @@ fn Term fol_name_newcnf_opts(Term f, u32 nm, Term *ennf, Term **defs, Term **kep
   for (u32 i = 0; i < g_nc_nslot; i++) {
     g_nc_hash[g_nc_slot[i].hpos] = FOL_NC_NONE;
   }
-  g_nc_nlit = g_nc_ngc = g_nc_nocc = g_nc_nslot = 0u;
+  g_nc_nlit = g_nc_ngc = g_nc_nocc = g_nc_nslot = g_nc_nborn = 0u;
   g_nc_full = 0u;
   g_nc_neg[0] = g_nc_neg[1] = 0;
   u32 qn = 0u, qh = 0u, nnamed = 0u;
@@ -3042,7 +3071,7 @@ fn Term fol_name_newcnf_opts(Term f, u32 nm, Term *ennf, Term **defs, Term **kep
     g_nc_slot[s].head = FOL_NC_NONE;
     g_nc_slot[s].size = 0u;
     g_nc_slot[s].in_map = 0u;
-    if (size > nm) {
+    if (nm > 1u && size > nm) {
       fol_nc_name(s, head, &qn);
       nnamed++;
     } else {
@@ -3056,6 +3085,7 @@ fn Term fol_name_newcnf_opts(Term f, u32 nm, Term *ennf, Term **defs, Term **kep
   for (u32 i = 0; i < g_nc_ngc; i++) {
     g_fol_nc_clauses += g_nc_gc[i].valid;
   }
+  g_nc_done = nnamed == 0u;
   if (nnamed == 0u) {
     HEAP_NEXT = mark;
     return f;
@@ -3085,7 +3115,40 @@ fn Term fol_name_newcnf_opts(Term f, u32 nm, Term *ennf, Term **defs, Term **kep
   *defs = g_nc_defs;
   *kept = g_nc_kept;
   *ndefs = nn;
+  g_nc_done = 1u;
   return fol_nc_fold(e, 0u);
+}
+
+// The clauses the last replay ended with, before Skolemization, in the order
+// of Vampire's unit list: the oldest first, the literals of each turned round
+// (toClauses, NewCNF.cpp; newCnf, Shell/Preprocess.cpp).  NULL when it did not
+// run to its end or a clause is too wide.  The caller frees them.
+fn FolClause **fol_newcnf_clauses(u32 *n) {
+  *n = 0u;
+  if (!g_nc_done) {
+    return NULL;
+  }
+  FolClause **out = (FolClause **)malloc(sizeof(FolClause *) * ((size_t)g_fol_nc_clauses + 1u));
+  for (u32 i = 0u; out != NULL && i < g_nc_ngc; i++) {
+    FolNcGc gc = g_nc_gc[i];
+    if (!gc.valid) {
+      continue;
+    }
+    FolClause *c = gc.n <= g_fol_lit_limit ? fol_clause_new(gc.n) : NULL;
+    if (c == NULL) {
+      while (*n > 0u) {
+        fol_clause_free(out[--*n]);
+      }
+      free(out);
+      return NULL;
+    }
+    for (u32 j = 0u; j < gc.n; j++) {
+      FolNcLit l = g_nc_lit[gc.off + j];
+      c->lits[gc.n - 1u - j] = (FolLit){ .atom = l.name ? g_nc_slot[l.slot].atom : l.f, .sign = l.sign };
+    }
+    out[(*n)++] = c;
+  }
+  return out;
 }
 
 fn Term fol_name_newcnf(Term f, u32 nm, Term *ennf, Term **defs, Term **kept, u32 *ndefs) {

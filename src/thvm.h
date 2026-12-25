@@ -3895,6 +3895,7 @@ fn Term fol_name_vampire_opts(Term f, u32 nm, Term *ennf, Term **defs, Term **ke
 // ![X..] : (d(X..) -> G), ![X..] : (G -> d(X..)) or the definition, by the
 // polarities G occurs in.
 fn Term fol_name_newcnf(Term f, u32 nm, Term *ennf, Term **defs, Term **kept, u32 *ndefs);
+fn FolClause **fol_newcnf_clauses(u32 *n);
 fn Term fol_name_newcnf_opts(Term f, u32 nm, Term *ennf, Term **defs, Term **kept,
                              u32 *ndefs, u8 replay, u32 lt, u32 lf);
 
