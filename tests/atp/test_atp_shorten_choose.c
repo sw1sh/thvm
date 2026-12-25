@@ -92,6 +92,20 @@ static void check_circle(void) {
   require(total() == 3 && lookup("T1") == 2 && proof[2].n == 2 && proof[3].n == 1);
 }
 
+// Both targets are shortest with the lemma, so it has to stay in front.
+static void check_front(void) {
+  start();
+  row("L2", 3, (const char *[]){"((ab)(cd))", "((ba)(cd))", "((ba)(dc))", "((dc)(ba))"});
+  row("T1", 2, (const char *[]){"(((ab)(cd))e)", "(((dc)(ba))e)", "(e((dc)(ba)))"});
+  row("T2", 3, (const char *[]){"((e(fg))((ab)(cd)))", "((e(fg))((ba)(cd)))", "((e(fg))((ba)(dc)))",
+                                "((e(fg))((dc)(ba)))"});
+  proof[3].rule[1] = 2;
+  check_chains();
+  require(choose_search(8) == 6);
+  check_chains();
+  require(total() == 6 && count == 5 && *proof[2].name == 'L');
+}
+
 // Two rewrites below different children can run in either order.
 static void check_turn(void) {
   start();
@@ -225,6 +239,7 @@ int main(void) {
   check_join();
   check_closed();
   check_circle();
+  check_front();
   puts("verified the joint choice of lemmas, paths and order");
   return 0;
 }
