@@ -49,10 +49,36 @@ for file in "$data"/*.p; do
   done
 done | xargs -P 6 -L 1 bash -c 'set -euo pipefail; run "$0" "$1"'
 # A saturation without arithmetic is a model.
-for file in "$data/one_beside_two.p" "$data/two_beside_any.p"; do
+for file in "$data/one_beside_two.p" "$data/one_beside_constants.p"; do
   THVM_TPTP_LANE=cfg:select=10,sup=1,discount=1,awr=1:1 \
     timeout 5 "$solver" --wall=2 "$file" > "$stage/model" 2> "$stage/log" || true
   grep -q "^% SZS status $(sed -n 's/^% Status : //p' "$file") " "$stage/model" ||
     { echo "$file: the saturation is not claimed" >&2; exit 1; }
+done
+# The equalities of all sorts are one symbol to SInE.  The equation of t is
+# the only one of its sort, and is still reached through g, as that of s is.
+cat > "$stage/input" <<'P'
+tff(s, type, s: $tType).
+tff(t, type, t: $tType).
+tff(c, type, c: s).
+tff(d, type, d: t).
+tff(f, type, f: s > t).
+tff(g, type, g: t > s).
+tff(h, type, h: s > s).
+tff(p, type, p: s > $o).
+tff(q, type, q: t > $o).
+tff(gf, axiom, ! [X: s] : g(f(X)) = X).
+tff(fg, axiom, ! [X: t] : f(g(X)) = X).
+tff(hh, axiom, ! [X: s] : h(h(X)) = X).
+tff(hc, axiom, h(c) = c).
+tff(q1, axiom, q(f(c))).
+tff(q2, axiom, q(f(h(c)))).
+tff(goal, conjecture, p(g(d))).
+P
+THVM_FOL_TRACE_GIVEN=1 THVM_TPTP_LANE=cfg:select=10,sup=1,discount=1,vorder=2,vq=1,awr=1:1,s2a_formula=1 \
+  timeout 5 "$solver" --wall=1 "$stage/input" > "$stage/model" 2> "$stage/log" || true
+for eq in 'g(f(X0))' 'f(g(X0))'; do
+  grep -Fq "$eq = X0 {goal:0,age:1}" "$stage/log" ||
+    { echo "$eq = X0 has no SInE level 1" >&2; exit 1; }
 done
 echo 'Sorted equality checks passed'

@@ -6867,9 +6867,10 @@ static int fof_relevance_scan(Term t, FofRelevanceScan *scan, u32 depth) {
     return 0;
   }
   u32 lab = term_ext(t);
-  int ix = lab == FOL_LAB_EQ ? (scan->ignore_eq ? -1 : pc_nsyms) : pc_ix_of(lab);
+  u8  eq = fol_label_is_eq(lab);   // the equalities of all sorts are one symbol
+  int ix = eq ? (scan->ignore_eq ? -1 : pc_nsyms) : pc_ix_of(lab);
   if (scan->tags != NULL) {
-    if (lab == FOL_LAB_EQ) {
+    if (eq) {
       Term lhs = term_ctr_at(t, 0u);
       int  tag = term_tag(lhs) == TAG_CTR ? pc_ix_of(term_ext(lhs)) : -1;
       if (tag >= 0 && scan->tags[tag] && term_ctr_n(lhs) == 1u &&
