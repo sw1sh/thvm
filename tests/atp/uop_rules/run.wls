@@ -26,7 +26,7 @@
          library built in this checkout) and proves, in TypeTheory, that each
          program's kernels, run in order, compute the Wolfram Language's value of
          it (KernelValue.wl), and that programs with a broken kernel are refused;
-         then the same for programs with a symbolic size, each proved for every
+         then the same for programs with symbolic sizes, each proved for every
          size at once (KernelValueSizes.wl)
 
    prove.sh runs the TPTP files through bin/tptp_inproc (the in-process
@@ -125,7 +125,7 @@ Switch[First[args, ""],
         Get[FileNameJoin[{dir, "KernelValue.wl"}]];
         Get[FileNameJoin[{dir, "KernelValueCases.wl"}]];
         Get[FileNameJoin[{dir, "KernelValueSizes.wl"}]];
-        (* the programs at their shapes, then those with a symbolic size *)
+        (* the programs at their shapes, then those with symbolic sizes *)
         report[env_, cases_, broken_] := Block[{t0 = AbsoluteTime[], rows, failed, mutants},
             If[Head[env] =!= WolframInstitute`TypeTheory`TypeTheoryEnvironment, Print[env]; Exit[1]];
             rows = cases[env];

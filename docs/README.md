@@ -104,7 +104,7 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 - [research/kernel_value.md](research/kernel_value.md): tensor programs whose
   kernels (loads, sums, maxima, stores), run one after another, are proved in
   TypeTheory to leave the Wolfram Language's value of the program, at every
-  output element; with a symbolic axis, for every size at once.
+  output element; with symbolic axes, for every size at once.
 - [research/rounding.md](research/rounding.md): BF16, FP16, FP8 and E2M1
   as TypeTheory theorems for every mantissa width (spacing, the standard
   model), and a sweep of every f32 input through thvm's conversions; the

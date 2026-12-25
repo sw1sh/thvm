@@ -181,8 +181,8 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    the lifted DAGs of a program's kernels become a TypeTheory statement with
    loads, reductions, stores and loops, and the memory it leaves is proved
    equal, at every output element, to the Wolfram Language's value of the
-   program on symbolic arrays. Kernels with one symbolic size are proved for
-   every size at once; two symbolic sizes, division and exp2 are next.
+   program on symbolic arrays. Kernels with one or two symbolic sizes are proved
+   for every size at once; division and exp2 are next.
 3. **Rounding.** New libraries after the pattern of `MachineReals.wl` for the
    formats kernels use: BF16, FP16, FP8 (E4M3, E5M2) and NVFP4 (E2M1 values
    with E4M3 block scales). These formats are small (FP8 has 256 values, E2M1

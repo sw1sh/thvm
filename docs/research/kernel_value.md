@@ -22,10 +22,10 @@ broken on purpose (an addition made a product, a load one element on, the
 store one element on, a sum dropped, two kernels in the wrong order, a
 comparison turned round, a loop one short) are refused.
 
-Seven more programs have an axis of symbolic size, which one kernel runs at
-any length ([symbolic_shapes.md](../NN/symbolic_shapes.md)). Each is proved
-once, for every size: see "Every size at once". The whole run takes about
-three minutes.
+Nineteen more programs have one or two axes of symbolic size, which one kernel
+runs at any length ([symbolic_shapes.md](../NN/symbolic_shapes.md)). Each is
+proved once, for every size: see "Every size at once". The whole run
+takes about four minutes.
 
 ## The semantics
 
@@ -178,20 +178,27 @@ into a loop and an unrolled part.
 ## Every size at once
 
 A tensor axis marked with `TSymbolicAxis` becomes a RANGE whose extent is a
-variable's id. `KernelValueSizes.wl` reads the program as a function of that
-size: `"program"[n]` is a `"kstm"` with n in the place of the extent. Where
-the size is a loop, the theorem for column j of an output with rows of width w
-is
+variable's id. `KernelValueSizes.wl` reads the program as a function of its
+sizes, one or two natural numbers: `"program"[n, k]` is a `"kstm"` with n and
+k in the place of the extents. The theorem depends on where the sizes are. A
+loop over n, with rows of a fixed width w, gives one theorem per column j:
 
     ForAll[{m, n, i}, i < n \[Implies]
       "kstmRun"["program"[n]][m][zeros][output][i w + j] == spec]
 
-and where it is a sum, with `"sumBelow"[n, f]` in the spec,
+A sum over n, with `"sumBelow"[n, f]` in the spec:
 
     ForAll[{m, n}, "kstmRun"["program"[n]][m][zeros][output][j] == spec]
 
-A loop of n turns does not compute, so the first form needs an induction,
-done once for all kernels in `"runBelowElement"`:
+A loop over k inside a loop over n makes the column a variable too, so one
+theorem covers the whole output. Rows are as far apart as the sizes' upper
+bound, 16, which the buffers are sized at:
+
+    ForAll[{m, n, k, i, j}, k <= 16 \[Implies] i < n \[Implies] j < k \[Implies]
+      "kstmRun"["program"[n, k]][m][zeros][output][16 i + j] == spec]
+
+A loop of n turns does not compute, so these need an induction, done once for
+all kernels in `"runBelowElement"`:
 
 - turn i leaves the value in the element, whatever memory it starts from, as
   long as the buffers the kernel reads are unchanged;
@@ -200,10 +207,17 @@ done once for all kernels in `"runBelowElement"`:
 - no turn writes another buffer: `"kstmFrame"`, by induction on statements;
 - then the loop leaves the value there, by induction on n.
 
-A sum over n is compared term by term (`"sumBelowCongruence"`). Where a
-program has several kernels that loop over the size, each has its theorem for
-the value its own graph gives, and the last kernel's reads of an earlier
-output are replaced by what that kernel's theorem says is stored there.
+With two loops, turn i of the outer one is itself a loop, and the same lemma
+shows that it leaves the value. Another turn's inner loop never comes to the
+element, since its columns are below k and k is at most the distance between
+rows (`"runBelowFrameWithin"`). Without the hypothesis k <= 16 the theorem is
+false: rows would overlap.
+
+A sum over a size is compared term by term (`"sumBelowCongruence"`). Where a
+program has several kernels that loop over the same size, each has its theorem
+for the value its own graph gives, and the last kernel's reads of an earlier
+output are replaced by what that kernel's theorem says is stored there. In a
+sum over k, that theorem is used at every column below k.
 
 | Program | Inputs | Loops of each kernel | Theorems |
 | --- | --- | --- | --- |
@@ -214,15 +228,27 @@ output are replaced by what that kernel's theorem says is stored there.
 | `TReLU[x . w1] . w2` | n x 2, 2 x 3, 3 x 2 | LOOP n, LOOP 3, REDUCE 1, UNROLL 2; LOOP n, LOOP 1, UPCAST 3; LOOP n, LOOP 2, REDUCE 1, UNROLL 3 | 2 |
 | `Total[x]` | n x 4 | LOOP 1, UPCAST 4, REDUCE n | 4 |
 | `Dot[x, y]` | 2 x n, n x 3 | LOOP 2, LOOP 3, REDUCE n | 6 |
+| `Total[x, {2}]` | n x k | LOOP n, REDUCE k | 1 |
+| `Total[x]` | n x k | LOOP k, REDUCE n | 1 |
+| `Total[x, 2]` | n x k | REDUCE n, REDUCE k | 1 |
+| `Dot[x, y]` | n x k, k x 3 | LOOP n, LOOP 3, REDUCE k | 3 |
+| `2 x + 1` | n x k | LOOP n, LOOP k | 1 |
+| `TReLU[x]`, spec `Ramp` | n x k | LOOP n, LOOP k | 1 |
+| `2 Transpose[x]` | n x k | LOOP k, LOOP n | 1 |
+| `x + v`, spec `(# + v) & /@ x` | n x k, k | LOOP n, LOOP k | 1 |
+| `Dot[x, y]` | n x 4, 4 x k | LOOP n, LOOP k, REDUCE 1, UNROLL 4 | 1 |
+| `x . Transpose[x]` | n x 4 | LOOP n, LOOP n, REDUCE 1, UNROLL 4 | 1 |
+| `TReLU[x . w1] . w2` | n x k, k x 3, 3 x 2 | LOOP n, LOOP 3, REDUCE k; LOOP n, LOOP 1, UPCAST 3; LOOP n, LOOP 2, REDUCE 1, UNROLL 3 | 2 |
+| `TReLU[x . w1] . w2` | n x 2, 2 x k, k x 2 | LOOP n, LOOP k, REDUCE 1, UNROLL 2; LOOP n, LOOP k; LOOP n, LOOP 2, REDUCE k | 2 |
 
-The program's value as a formula in the size is written by hand for each case.
-It is compared with the Wolfram Language's value of the program on symbolic
-arrays at sizes 1, 2 and 3 before anything is proved. Six programs with a
-kernel broken on purpose are refused, each at a false equation: an addition
-made a product, a load one element on (twice), a comparison turned round, the
-first kernel's product made a sum, and a sum that runs to the size's upper
-bound whatever the size, a mistake a backend makes when it does not pass the
-size to the kernel.
+The program's value as a formula in the sizes is written by hand for each
+case. It is compared with the Wolfram Language's value of the program on
+symbolic arrays, every size being 1, 2 or 3, before anything is proved. Eleven
+programs with a kernel broken on purpose are refused, each at a false
+equation, among them a sum over the wrong size, a transpose that exchanges
+nothing, a vector added by rows in place of columns, and a sum that runs to
+the size's upper bound whatever the size, a mistake a backend makes when it
+does not pass the size to the kernel.
 
 ## What the proofs found
 
@@ -267,10 +293,12 @@ rendered addresses ([machine_code.md](machine_code.md)).
   the kernel reads them, and commutativity is not used, so a kernel that
   reordered them would be refused.
 - The proofs at fixed shapes hold for those shapes, element by element. A
-  program proved for every size has one symbolic axis: the outermost loop of
-  each of its kernels, or one sum of a single kernel. Two symbolic sizes, a
-  maximum over a size, a condition on the size's index (a pad, a causal mask)
-  and a sum over the rows an earlier kernel stored are refused.
+  program proved for every size has one or two symbolic sizes. Its kernels
+  all loop over the same size outermost, with the other size as the loop
+  directly inside or as a sum; or it is a single kernel that only sums over
+  its sizes. A loop of fixed length around a size's, a maximum over a size, a
+  condition on a size's index (a pad, a causal mask) and a sum over the rows
+  an earlier kernel stored are refused.
 - A read of an intermediate buffer is expanded to the polynomial stored
   there, so a chain of kernels that each read an element many times grows
   as the product of those counts.
