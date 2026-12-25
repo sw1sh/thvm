@@ -43,6 +43,10 @@ typedef struct {
   u32 match, lit[2];
 } CcGroup;
 
+typedef struct {
+  u32 stamp, at, n;
+} CcPair;
+
 typedef struct FolCcS {
   FolCt     t;
   u32       stamp;
@@ -55,7 +59,8 @@ typedef struct FolCcS {
   u32      *mb;     u32 n_mb, cap_mb;         // bindings of the query's matches: flat positions
   u32      *cls;    u32 cap_cls;              // the first position found with an equal subterm
   u32      *slot;   u32 cap_slot;
-  u32      *both;   u32 cap_both;             // ctc_shared_vars
+  u32      *both;   u32 cap_both, at;         // ctc_shared_vars, the list in use starts at at
+  CcPair   *pair;   u32 cap_pair, pair_stamp; // ctc_together's lists by pair of literals
   CcGroup  *group;  u32 cap_group;
   u32      *left;   u32 cap_left;             // matchGlobalVars: remaining
   u32      *pick;   u32 cap_pick;
@@ -547,18 +552,19 @@ static u8 ctc_classes(FolCc *x) {
 }
 
 // The variables that two literals of a clause have in common, as the place
-// of each in either's bindings.
-static u32 ctc_shared_vars(FolCc *x, const CtEnd *a, const CtEnd *b) {
+// of each in either's bindings, written from both[at] on.
+static u32 ctc_shared_vars(FolCc *x, const CtEnd *a, const CtEnd *b, u32 at) {
   u32 n = a->n_var < b->n_var ? a->n_var : b->n_var, m = 0u;
-  if ((!x->classed && !ctc_classes(x)) || !vt_grow((void **)&x->both, &x->cap_both, 2u * n + 1u, sizeof(u32))) {
+  x->at = at;
+  if ((!x->classed && !ctc_classes(x)) || !vt_grow((void **)&x->both, &x->cap_both, at + 2u * n + 1u, sizeof(u32))) {
     x->t.oom = 1u;
     return 0u;
   }
   const u32 *av = a->var + a->n_var, *bv = b->var + b->n_var;
   for (u32 p = 0u, q = 0u; p < a->n_var && q < b->n_var;) {
     if (av[p] == bv[q]) {
-      x->both[2u * m]        = p++;
-      x->both[2u * m++ + 1u] = q++;
+      x->both[at + 2u * m]        = p++;
+      x->both[at + 2u * m++ + 1u] = q++;
     } else if (av[p] < bv[q]) {
       p++;
     } else {
@@ -571,7 +577,7 @@ static u32 ctc_shared_vars(FolCc *x, const CtEnd *a, const CtEnd *b) {
 // The class of what match m of e gives the k-th shared variable; side 0 for
 // ctc_shared_vars's a.
 fn u32 ctc_bound(const FolCc *x, const CtEnd *e, u32 m, u32 side, u32 k) {
-  return x->cls[x->mb[e->match[2u * m + 1u] + x->both[2u * k + side]]];
+  return x->cls[x->mb[e->match[2u * m + 1u] + x->both[x->at + 2u * k + side]]];
 }
 
 // Two literals of the clause may take these matches together.
@@ -617,7 +623,7 @@ static CcGroup *ctc_group(FolCc *x, const CtEnd *e, u32 m, u32 side, const CtEnd
 
 // Drops the matches of e that agree with none of p's (existsCompatibleMatch).
 static void ctc_drop_lone(FolCc *x, CtEnd *e, const CtEnd *p) {
-  u32 shared = ctc_shared_vars(x, e, p), cap = 4u;
+  u32 shared = ctc_shared_vars(x, e, p, 0u), cap = 4u;
   while (cap < 2u * p->n) {
     cap *= 2u;
   }
@@ -671,12 +677,19 @@ static u8 ctc_may_enter(FolCc *x) {
 // ClauseMatcher::matchGlobalVars: one match for every literal such that all
 // agree, or 0. The tries reorder the matches, as Vampire's do.
 static u8 ctc_together(FolCc *x, u32 n, u32 *cut) {
+  u32 pairs = x->cap_pair;
   if (!vt_grow((void **)&x->left, &x->cap_left, n * (n + 1u), sizeof(u32)) ||
-      !vt_grow((void **)&x->pick, &x->cap_pick, n, sizeof(u32))) {
+      !vt_grow((void **)&x->pick, &x->cap_pick, n, sizeof(u32)) ||
+      !vt_grow((void **)&x->pair, &x->cap_pair, n * n, sizeof(CcPair))) {
     x->t.oom = 1u;
     return 0u;
   }
-  u32 *left = x->left, *pick = x->pick, w = n + 1u, i = 0u;
+  memset(x->pair + pairs, 0, (size_t)(x->cap_pair - pairs) * sizeof(CcPair));
+  if (++x->pair_stamp == 0u) {
+    memset(x->pair, 0, (size_t)x->cap_pair * sizeof(CcPair));
+    x->pair_stamp = 1u;
+  }
+  u32 *left = x->left, *pick = x->pick, w = n + 1u, i = 0u, used = 0u;
   for (u32 j = 0u; j < n; j++) {
     left[j * w] = ctc_end(x, j)->n;
   }
@@ -696,7 +709,13 @@ static u8 ctc_together(FolCc *x, u32 n, u32 *cut) {
     u8 open = 1u;
     for (u32 j = i + 1u; j < n && open; j++) {
       CtEnd *o = ctc_end(x, j);
-      u32    rem = left[j * w + i], shared = ctc_shared_vars(x, e, o);
+      CcPair *c = &x->pair[j * n + i];
+      if (c->stamp != x->pair_stamp) {
+        *c   = (CcPair){ x->pair_stamp, used, ctc_shared_vars(x, e, o, used) };
+        used += 2u * c->n;
+      }
+      x->at = c->at;
+      u32 rem = left[j * w + i], shared = c->n;
       for (u32 k = 0u; k < rem && !x->t.oom;) {
         if (ctc_agree(x, e, pick[i], o, k, shared)) {
           k++;
@@ -860,7 +879,7 @@ static void fol_cc_free(FolCc *x) {
     free(x->lv[i].bt); free(x->lv[i].bind); free(x->lv[i].found);
   }
   free(x->order); free(x->local); free(x->vars); free(x->form); free(x->lv); free(x->mb);
-  free(x->left); free(x->pick); free(x->cls); free(x->slot); free(x->both); free(x->group);
+  free(x->left); free(x->pick); free(x->cls); free(x->slot); free(x->both); free(x->pair); free(x->group);
   fol_ct_release(&x->t);
   free(x);
 }
