@@ -2082,6 +2082,22 @@ static void test_vlit_covers(void) {
     CHECK_EQ(cnf_vlit_covers(s, 0u), 0u);
     cnf_free(s);
   }
+  // The same pairs after 68 copies of b = b, past the 64 literals of the mask.
+  u32 limit = g_fol_lit_limit;
+  g_fol_lit_limit = FOL_MAX_LITS;
+  for (u32 i = 0u; i < 2u; i++) {
+    FolLit lit[70];
+    for (u32 j = 0u; j < 68u; j++) {
+      lit[j] = (FolLit){pred2(FOL_LAB_EQ, k(L_b), k(L_b)), 0u};
+    }
+    memcpy(lit + 68, cases[i].lit, 2u * sizeof(FolLit));
+    CnfState *s = lma_state(0u);
+    lma_add(s, lit, 70u);
+    cnf_elig_ensure(s, 0u);
+    CHECK_EQ(cnf_vlit_covers(s, 0u), cases[i].covered);
+    cnf_free(s);
+  }
+  g_fol_lit_limit = limit;
 }
 
 static void test_vg_reuse(void) {

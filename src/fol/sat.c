@@ -15034,17 +15034,18 @@ static u8 cnf_select_complete(const CnfState *s) {
 // Whether clause id's eligible literals hold such a choice.
 static u8 cnf_vlit_covers(const CnfState *s, u32 id) {
   const FolClause *c = s->clauses[id];
-  if (!s->celig_valid[id] || c->n_lits > 64u) {
+  u8 may[FOL_MAX_LITS];
+  if (!s->celig_valid[id] || c->n_lits > FOL_MAX_LITS) {
     return 0u;
   }
-  u64 may = s->csel[id] < c->n_lits ? 1ull << s->csel[id] : s->cmaxlits[id];
   for (u32 i = 0u; i < c->n_lits; i++) {
-    if ((may >> i & 1ull) && cnf_sel_sign(s, c->lits[i])) {
+    may[i] = cnf_elig((CnfState *)s, id, i);
+    if (may[i] && cnf_sel_sign(s, c->lits[i])) {
       return 1u;
     }
   }
   for (u32 i = 0u; i < c->n_lits; i++) {
-    u8 max = !(may >> i & 1ull);
+    u8 max = !may[i];
     for (u32 j = 0u; j < c->n_lits && max; j++) {
       const FolLit *a = &c->lits[j], *b = &c->lits[i];
       if (fol_atom_is_eq(a->atom) && fol_atom_is_eq(b->atom)) {
