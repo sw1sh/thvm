@@ -2,23 +2,24 @@
 
 Stage 2 of [formal_kernels.md](formal_kernels.md), after
 [certificate_replay.md](certificate_replay.md) proved each rewrite of an
-address. Here the claim is about a whole kernel: for every input, the kernel
-writes the tensor program's value, element by element. The kernel is the
-UOp graph (DAG) thvm lifts it to (`TKernelStoreRoot`, a STORE over loads,
-reductions and arithmetic, the graph the CPU walker interprets and the
-renderers print). The program's value is the Wolfram Language's: the same
-expression evaluated on arrays of symbols. The TypeTheory kernel (the
-WolframInstitute/TypeTheory paclet) checks every proof.
+address. Here the claim is about a whole program: for every input, the
+kernels thvm made for it, run one after another, leave the tensor program's
+value in the output buffer. A kernel is the UOp graph (DAG) thvm lifts it to
+(`TKernelStoreRoot`, a STORE over loads, reductions and arithmetic, the graph
+the CPU walker interprets and the renderers print). The program's value is
+the Wolfram Language's: the same expression evaluated on arrays of symbols.
+The TypeTheory kernel (the WolframInstitute/TypeTheory paclet) checks every
+proof.
 
-On twelve programs (sums along either axis and of a transpose, a sum of
-squares, a matrix product before and after an UPCAST, a shifted sum, a row
-of a matrix, a flip, a pad and a broadcast sum) the kernels have 97 loop
-points. At each, TypeTheory proves that the store's address is the point's
-output element and that the stored value is the program's element there,
-for every content of the input buffers; every output element is written
-once and every load is in bounds. Three kernels broken on purpose (an
-addition made a product, a load one element on, the store one element on)
-are refused. The run takes about a minute on two cores.
+Seventeen programs are proved, 20 kernels and 113 output elements: sums,
+matrix products, a shifted sum, a row of a matrix, a flip, a pad, a broadcast
+sum, and three programs of two kernels (a product of three matrices, rows
+less their mean, the Gram matrix of a product). At every output element
+TypeTheory proves the program's value for every content of the input buffers,
+and every access is in bounds. Six programs with a kernel broken on purpose
+(an addition made a product, a load one element on, the store one element on,
+a sum dropped, two kernels in the wrong order, a loop one short) are refused.
+The run takes about two minutes.
 
 ## The semantics
 
@@ -35,11 +36,23 @@ expressions with `"kval"`, an inductive type of a kernel's values:
 | `kvalReduce[r, n, x]` | the sum of x over the environments g with r set to 0, ..., n - 1 |
 
 `"kvalValue"[m, e][g]` is that value, an integer, by recursion on e. m
-gives each buffer's elements by natural-number address (buffer 0 is the
-output, buffer s + 1 the kernel's input slot s), so a negative address would
-read element 0; the run checks in the Wolfram Language that no load of the
-proved kernels leaves its buffer. A sum is `"sumBelow"` (left to right from
-0) over `"envUpdate"[g, r, v]`.
+gives each buffer's elements by natural-number address. A sum is
+`"sumBelow"` (left to right from 0) over `"envUpdate"[g, r, v]`.
+
+A second inductive type, `"kstm"`, is the kernels themselves:
+
+| Constructor | What it leaves in memory, from m at the environment g |
+| --- | --- |
+| `kstmStore[b, i, x]` | m with element uopValue(g, i) of buffer b set to x's value |
+| `kstmLoop[r, n, s]` | s run with r set to 0, ..., n - 1, each run on the memory the last one left |
+| `kstmThen[s, t]` | t run on the memory s leaves |
+
+`"kstmRun"[s][m][g]` is that memory. A kernel is its store under its loops
+and a schedule its kernels in the order they run, so a kernel that reads what
+an earlier one wrote reads the value stored there. An address is a natural
+number: a negative one would be element 0, and the run checks in the Wolfram
+Language that every load and store of the proved kernels is inside its
+buffer.
 
 The values are exact integers. The rounding of f32 arithmetic is not
 modeled here; [rounding.md](rounding.md) bounds it for sums and dot
@@ -59,66 +72,76 @@ into an address (a `"uop"` term) and a value (a `"kval"` term):
   INVALID is 0, as the CPU walker evaluates it
   (`src/backend/cpu/uop_walk.c`): a padded load is an IWHERE whose
   condition guards both the address and the value.
-- A REDUCE (SUM) sums over the axes it names and the inner halves of the
-  split reduce axes it folds, the walker's rule (`uwalk_split_axes_init`):
-  a RANGE under an UNROLL or UPCAST OPT in a REDUCE's body that the store
-  address does not use belongs to the REDUCE that adds it to one of its own
-  axes, else to the innermost REDUCE holding it.
+- A REDUCE (SUM) sums over the RANGEs in its slots, where the runtime keeps
+  the ranges a kernel's reduction loops (`uop_reduce_ranges` in
+  `src/uop/reduce.c`); a split axis has both halves there. A REDUCE without a
+  RANGE in every slot is refused.
 
 The kernel's loop variables are the RANGEs no REDUCE sums.
 
 ## The theorem and its proof
 
-At each point of the loops, an environment g giving each loop variable a
-value below its extent, `KernelValueProve` proves two statements:
+A program is a `"kstm"`, declared as the definition `"program"`. Its buffers
+are the arguments and then the output of each kernel. For each element k of
+the output buffer, `KernelValueProve` proves
 
-    "uopValue"[g, address] == k                                       (Decide)
-    ForAll[m, "kvalValue"[m, value][g] == spec[[k + 1]]]       (Change, Ring)
+    ForAll[m, "kstmRun"["program"][m][zeros][output][k] == spec[[k + 1]]]
 
-The first computes: the store writes output element k. For the second,
-`Change` restates the left side as the integer it computes to, with the
-sums unrolled, every condition decided and every address a literal (the
-kernel checks that the two are equal by computation), and `Ring` proves
-that polynomial in the reads m[b][j] equal to the spec's. Every finished
-proof is then declared a theorem of one environment, which the kernel
-checks again. Outside TypeTheory, the run checks that the points' elements
-k are 0, 1, ..., N - 1, each once, and that every load's address is inside
-its buffer.
+`Change` restates the left side as the integer it computes to, with the loops
+run, the sums unrolled, every condition decided and every address a literal
+(the TypeTheory kernel checks that the two are equal by computation), and
+`Ring` proves that polynomial in the reads m[b][j] equal to the spec's. Every
+finished proof is then declared a theorem, which the kernel checks again. An
+element that no kernel wrote would still be m[output][k], and no spec entry
+is a read of the output buffer, so the theorems also say that the kernels
+write the whole output.
 
-The spec is the program's value on symbolic arrays: element j of an input's
-storage is the read m[b][j] of the kernel buffer that shares that storage
-(`TTensorViewDebug`'s buffer id; a kernel over a view, a transpose or a
-row, folds the view's offset and strides into its addresses). The value is
-a polynomial with integer coefficients in the reads. Two such polynomials
-equal for every integer m are equal as polynomials, so the kernel computes
+The spec is the program's value on symbolic arrays: element j of argument
+b's storage is the read m[b][j] (a kernel over a view, a transpose or a row,
+folds the view's offset and strides into its addresses). A kernel's input
+slot is the output of the kernel that made it, else the argument whose
+storage it shares (`TTensorViewDebug`'s producer and buffer ids). The value
+is a polynomial with integer coefficients in the reads. Two such polynomials
+equal for every integer m are equal as polynomials, so the kernels compute
 the program's exact value over any commutative ring, the real numbers
 included.
 
-## The kernels
+## The programs
 
-`KernelValueCases.wl` realizes each program with THVMLink on the CPU,
-checks that it made one kernel and that the kernel's data equals the
-program's value on the inputs' numbers, applies the case's kernel opts,
-and proves the kernel:
+`KernelValueCases.wl` schedules each program with THVMLink on the CPU and
+fires its kernels, checks how many there are and that their data equals the
+program's value on the inputs' numbers, applies the case's kernel opts, and
+proves the kernels. The graphs are read after the kernels fired, so with the
+opts thvm applies to a kernel on its first dispatch (`src/codegen/hand_opts.c`).
+A realize would free the graph of a kernel whose output nothing keeps, as an
+intermediate's; the cases evaluate the scheduled term instead
+(`TWnf[TMaterialize[...]]`), which fires the same kernels and frees none.
 
-| Program | Inputs | Points |
-| --- | --- | --- |
-| `2 x + 1` | 2 x 3 | 6 |
-| `Total[x]` | 4 x 8 | 8 |
-| `Total[x, {2}]` | 4 x 8 | 4 |
-| `Total[Transpose[x]]` | 8 x 4 | 8 |
-| `Total[x x, 2]` | 2 x 3 | 1 |
-| `Dot[x, y]` | 4 x 6, 6 x 2 | 8 |
-| `Dot[x, y]`, then UPCAST axis 0 by 2 | 4 x 6, 6 x 2 | 8 |
-| `x[[All, 1 ;; 2]] + x[[All, 2 ;; 3]]` | 2 x 4 | 4 |
-| `2 x[[2]]` | 3 x 4 | 4 |
-| `TUOpFlip[x, {1}]`, spec `Reverse[x, 2]` | 2 x 3 | 6 |
-| `TUOpPad[x, {{1, 1}, {0, 2}}]`, spec `ArrayPad[x, {{1, 1}, {0, 2}}]` | 2 x 3 | 20 |
-| `x + v`, spec `(# + v) & /@ x` | 3 x 4, 4 | 12 |
+| Program | Inputs | Loops of each kernel | Elements |
+| --- | --- | --- | --- |
+| `2 x + 1` | 2 x 3 | LOOP 6 | 6 |
+| `Total[x]` | 4 x 8 | LOOP 8, REDUCE 4 | 8 |
+| `Total[x, {2}]` | 4 x 8 | LOOP 4, REDUCE 1, UNROLL 8 | 4 |
+| `Total[x, {2}]` | 2 x 48 | LOOP 2, REDUCE 48 | 2 |
+| `Total[x, {2}]`, then UNROLL by 4 | 2 x 48 | LOOP 2, REDUCE 12, UNROLL 4 | 2 |
+| `Total[Transpose[x]]` | 8 x 4 | LOOP 8, REDUCE 1, UNROLL 4 | 8 |
+| `Total[x x, 2]` | 2 x 3 | REDUCE 1, UNROLL 6 | 1 |
+| `Dot[x, y]` | 4 x 6, 6 x 2 | LOOP 4, LOOP 2, REDUCE 1, UNROLL 6 | 8 |
+| `Dot[x, y]`, then UPCAST axis 0 by 2 | 4 x 6, 6 x 2 | LOOP 2, UPCAST 2, LOOP 2, REDUCE 1, UNROLL 6 | 8 |
+| `x[[All, 1 ;; 2]] + x[[All, 2 ;; 3]]` | 2 x 4 | LOOP 2, LOOP 2 | 4 |
+| `2 x[[2]]` | 3 x 4 | LOOP 1, UPCAST 4 | 4 |
+| `TUOpFlip[x, {1}]`, spec `Reverse[x, 2]` | 2 x 3 | LOOP 2, LOOP 3 | 6 |
+| `TUOpPad[x, {{1, 1}, {0, 2}}]`, spec `ArrayPad[x, {{1, 1}, {0, 2}}]` | 2 x 3 | LOOP 1, UPCAST 4, LOOP 1, UPCAST 5 | 20 |
+| `x + v`, spec `(# + v) & /@ x` | 3 x 4, 4 | LOOP 3, LOOP 1, UPCAST 4 | 12 |
+| `x . y . z` | 2 x 3, 3 x 2, 2 x 2 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, LOOP 2, REDUCE 1, UNROLL 2 | 4 |
+| `4 x - Total[x]`, spec `(4 # - Total[x]) & /@ x` | 4 x 3 | LOOP 3, REDUCE 1, UNROLL 4; LOOP 4, LOOP 3 | 12 |
+| `Transpose[h] . h`, h = `x . y` realized | 2 x 3, 3 x 2 | LOOP 2, LOOP 2, REDUCE 1, UNROLL 3; LOOP 2, LOOP 2, REDUCE 1, UNROLL 2 | 4 |
 
-The sums' kernels split their reduce axis and unroll the inner half, so
-the split-axis rule is exercised by every reduction; the UPCAST case proves
-a kernel after an optimization was applied to it.
+The loops are thvm's plan for the kernel (`TKernelOpts`), LOOP over the output
+and REDUCE in a sum; UPCAST and UNROLL are the inner halves of a split,
+written out. Most sums are unrolled whole (REDUCE 1). The column sums and the
+48-element row sums keep a plain loop, and the UNROLL case proves a sum split
+into a loop and an unrolled part.
 
 ## What the proofs found
 
@@ -144,9 +167,11 @@ The TypeTheory kernel checks every proof term. Outside it are the
 declarations of `"kval"` and `"kvalValue"` as the meaning of a kernel, the
 translation `KernelValueTerm` (OPT as its operand, INVALID as 0, the REDUCE
 rule above), the heap readback of `TTermExpr`, the mapping of kernel slots
-to input storage, and the Wolfram Language's evaluation of the spec.
-Coverage of the output and the bounds of the loads are checked in the
-Wolfram Language, not proved. That the rendered C, Metal or CUDA code
+to the program's buffers, and the Wolfram Language's evaluation of the spec.
+That every access is inside its buffer is checked in the Wolfram Language,
+not proved. Each buffer is its own memory in the model: that the memory
+planner never puts two buffers in use at once in the same bytes is not part
+of the theorem. That the rendered C, Metal or CUDA code
 computes the DAG's value is not part of the theorem: the kernel's data is
 compared with the program's value on one input, and stage 6 checks the
 rendered addresses ([machine_code.md](machine_code.md)).
@@ -156,11 +181,12 @@ rendered addresses ([machine_code.md](machine_code.md)).
 - The values are exact integers with + and *. Division, `exp2`, maximum,
   comparisons on values and casts have no `"kval"` constructor, and a MAX
   REDUCE is not translated.
-- The proofs hold for one compilation's shapes, point by point. Symbolic
-  shapes need the statement over all points at once and the spec as a
-  function of the point.
-- A program must make one kernel. A schedule of several needs the
-  intermediate buffers' values composed from kernel to kernel.
+- The proofs hold for one compilation's shapes, element by element. Symbolic
+  shapes need the statement over all elements at once and the spec as a
+  function of the element.
+- A read of an intermediate buffer is expanded to the polynomial stored
+  there, so a chain of kernels that each read an element many times grows
+  as the product of those counts.
 - The reductions are small enough that thvm does not split them across
   kernels (`src/schedule/split_reduceop.c` splits from 32,768 elements).
 
@@ -172,7 +198,9 @@ cd tests/atp/uop_rules
 TYPETHEORY=/path/to/TypeTheory wolframscript -f run.wls kernels
 ```
 
-The run prints, for each program, the points and the addresses and values
-proved, coverage, bounds, the kernel's check and the data comparison, then
-the three broken kernels, and fails unless every kernel is proved and every
-broken one refused. Run it memory-capped.
+The run prints, for each program, its kernels, the elements proved, the
+bounds, the TypeTheory kernel's check and the data comparison, then the
+programs with a broken kernel and how many of their elements are still
+proved. It fails unless every program is proved and every broken one refused;
+a broken one that stops before its proofs does not count as refused. Run it
+memory-capped.

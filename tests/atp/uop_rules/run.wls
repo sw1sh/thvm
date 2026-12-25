@@ -22,10 +22,10 @@
          TYPETHEORY names, or else from the installed paclets
 
      wolframscript -f run.wls kernels
-         realizes the tensor programs of KernelValueCases.wl with THVMLink (the
+         runs the tensor programs of KernelValueCases.wl with THVMLink (the
          library built in this checkout) and proves, in TypeTheory, that each
-         kernel computes the Wolfram Language's value of its program
-         (KernelValue.wl), and that three broken kernels are refused
+         program's kernels, run in order, compute the Wolfram Language's value of
+         it (KernelValue.wl), and that programs with a broken kernel are refused
 
    prove.sh runs the TPTP files through bin/tptp_inproc (the in-process
    portfolio TFindProof["TPTP" -> text] calls) and Vampire; merge.py turns the
@@ -126,14 +126,14 @@ Switch[First[args, ""],
         If[Head[env] =!= WolframInstitute`TypeTheory`TypeTheoryEnvironment, Print[env]; Exit[1]];
         rows = KernelValueCases`KernelValueCases[env];
         Scan[Function[row, Print[row["Name"], ": ", If[KeyExistsQ[row, "Failure"], row["Failure"],
-            StringRiffle[{ToString[row["Points"]] <> " points", ToString[row["Addresses"]] <> " addresses",
-                ToString[row["Values"]] <> " values proved", "covered " <> ToString[row["Covered"]], "in bounds " <> ToString[row["InBounds"]],
-                "checked " <> ToString[row["Checked"]], "data " <> ToString[row["Data"]], ToString[row["Seconds"]] <> " s"}, ", "]]]], rows];
-        failed = Select[rows, KeyExistsQ[#, "Failure"] || ! TrueQ[#Covered && #InBounds && #Checked && #Data] ||
-            #Addresses =!= #Points || #Values =!= #Points &];
+            StringRiffle[{ToString[row["Kernels"]] <> " kernels", ToString[row["Proved"]] <> " of " <> ToString[row["Elements"]] <> " elements proved",
+                "in bounds " <> ToString[row["InBounds"]], "checked " <> ToString[row["Checked"]], "data " <> ToString[row["Data"]],
+                ToString[row["Seconds"]] <> " s"}, ", "] <> "; " <> StringRiffle[row["Axes"], " | "]]]], rows];
+        failed = Select[rows, ! MatchQ[Lookup[#, {"InBounds", "Checked", "Data"}], {True, True, True}] || #["Proved"] =!= #["Elements"] &];
         mutants = KernelValueCases`KernelValueMutants[env];
-        Scan[Print["broken: ", #Name, ": refused ", #Refused] &, mutants];
-        Print[Length[rows], " kernels, ", Length[failed], " failed; ", Count[mutants, KeyValuePattern["Refused" -> True]], " of ",
+        Scan[Function[row, Print["broken: ", row["Name"], ": ", If[KeyExistsQ[row, "Failure"], row["Failure"],
+            ToString[row["Proved"]] <> " of " <> ToString[row["Elements"]] <> " elements proved, refused " <> ToString[row["Refused"]]]]], mutants];
+        Print[Length[rows], " programs, ", Length[failed], " failed; ", Count[mutants, KeyValuePattern["Refused" -> True]], " of ",
             Length[mutants], " broken kernels refused, ", Round[AbsoluteTime[] - t0], " s"];
         If[failed =!= {} || ! AllTrue[mutants, #Refused &], Exit[1]]
     ],
