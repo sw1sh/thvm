@@ -3363,6 +3363,7 @@ typedef struct {
   u8          bs_off;        // no backward subsumption (Vampire's default bs=off)
   u8          bs_unit;       // only unit clauses subsume backward
   u8          fs_off;        // no forward subsumption (Vampire fs=off)
+  u8          cts_off;       // forward subsumption without the clause tree (Vampire cts=off)
   u8          sims_off;      // superposition leaves the side literals unrewritten (Vampire sims=off)
   u8          lma;           // literal maximality after substitution in Vampire generation
   u8          sfv_off;       // exclude variable source sides from superposition

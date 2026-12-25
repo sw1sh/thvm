@@ -184,6 +184,15 @@ def h_bool(field, on=1, off=0):
     return h
 
 
+def h_cts(v, c):
+    # Shell/Options.cpp:528: on finds forward subsumption's clauses with the clause code tree.
+    c.pop("cts_off", None)
+    if _onoff(v):
+        return "same", ""
+    c["cts_off"] = 1
+    return "ok", "substitution trees, each clause checked by itself"
+
+
 def h_urr(v, c):
     # Preserve the numeric full mode already used by the shipped lanes.
     modes = {"off": 0, "ec_only": 1, "full": 2, "on": 3}
@@ -693,7 +702,7 @@ HANDLERS = {
     "st": h_sine_param(0, float), "sd": h_sine_param(1, int), "sgt": h_sine_param(2, int),
     "s2a": h_s2a, "s2pl": h_s2pl, "s2at": h_s2at, "s2agt": h_s2agt,
     "lcm": h_lcm, "prc": h_prc, "nm": h_nm, "newcnf": h_newcnf, "fgj": h_fgj,
-    "sup": h_bool("sup"), "fs": h_bool("fs_off", 0, 1), "sims": h_sims, "flr": h_bool("flr"),
+    "sup": h_bool("sup"), "fs": h_bool("fs_off", 0, 1), "cts": h_cts, "sims": h_sims, "flr": h_bool("flr"),
     "nicw": h_bool("nicw"), "fmbss": h_fmbss, "thi": h_thi, "sas": h_sas, "tha": h_tha, "ev": h_ev,
     "norm_ineq": h_norm_ineq, "gve": h_gve, "thf": h_theory_flattening,
     "aac": h_vav("aac_none", lambda v: 1 if v == "none" else 0),
@@ -707,7 +716,7 @@ UNSUP = {
     "er": "extensionality resolution",
     "afp": "AVATAR flush period", "afq": "AVATAR flush quotient", "asg": "AVATAR split generality",
     "abs": "AVATAR buffered solver", "afr": "AVATAR fast restart",
-    "cts": "complex term splitting?", "uhcvi": "use hashing variant index",
+    "uhcvi": "use hashing variant index",
     "rp": "random polarities", "si": "shuffle input",
     "uwa": "unification with abstraction",
     "rtra": "?", "ile": "?", "erml": "?",
@@ -719,8 +728,7 @@ UNSUP = {
     "foolp": "FOOL paramodulation", "e2e": "equality to equivalence", "nwc_goal": "?",
     "rnwc": "restrict nwc to goal constants",
 }
-NOOP_ALWAYS = {"i", "random_seed", "t", "m", "p", "proof_extra", "intent", "mode", "cts",
-               "uhcvi"}
+NOOP_ALWAYS = {"i", "random_seed", "t", "m", "p", "proof_extra", "intent", "mode", "uhcvi"}
 # Random perturbations, which diversify Vampire's reruns of one strategy rather than add a technique.
 RANDOM = {"si", "rp", "rtra", "rawr"}
 
@@ -971,7 +979,7 @@ def spec(c):
             "rev_pol", "kws", "kmz", "age_depth", "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10",
             "input_eq_resolution", "sos", "unfold_defs", "updr_off", "tgt", "vq", "vorder", "hyp_assume", "otter_fd",
             "otter_fsr", "split_entry", "lcm", "drc", "prc", "doe", "bs_off",
-            "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "aac_none", "amm_off", "anc", "acc", "add",
+            "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "aac_none", "amm_off", "anc", "acc", "add",
             "vpp.tgt", "vpp.gsp", "vpp.ins", "vpp.fde", "vpp.updr", "vpp.erd", "vpp.ss", "vpp.sd", "vpp.sgt",
             "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"]
     sq = c.get("sq", {})
@@ -1163,7 +1171,7 @@ def from_spec(text, envs=()):
         raise ValueError("ep must be 0, 1, 2, 3 or 4")
     if c.get("etr", 0) not in (0, 1):
         raise ValueError("etr must be 0 or 1")
-    for k in ("fsd", "bsd", "gs", "irw", "sfv_off", "erd_off", "vpp.erd", "updr_off", "vpp.updr"):
+    for k in ("fsd", "bsd", "gs", "irw", "sfv_off", "cts_off", "erd_off", "vpp.erd", "updr_off", "vpp.updr"):
         if c.get(k, 0) not in (0, 1):
             raise ValueError(k + " must be 0 or 1")
     if c.get("erd_off") and c.get("vpp.erd"):
@@ -1240,7 +1248,7 @@ def cinit(name, c):
               "rev_pol", "age_depth",
               "fd_mode", "bd_mode", "fgj", "ep", "etr", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
               "hyp_assume", "otter_fd", "otter_fsr", "split_entry",
-              "lcm", "drc", "prc", "doe", "bs_off", "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "aac_none",
+              "lcm", "drc", "prc", "doe", "bs_off", "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "aac_none",
               "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))

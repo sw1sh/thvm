@@ -39,7 +39,7 @@
 #define CNF_VG_OFF FOL_RENAME_OFFSET
 
 typedef struct {
-  u32    key;      // predicate label * 2 + negative, ~0u: empty
+  u32    key;      // (predicate label * 8 + kind) * 2 + negative, ~0u: empty
   VtTree t;
 } CnfVgSlot;
 
@@ -160,6 +160,7 @@ typedef struct CnfVgenS {
   u8         *early;             // replaced as it entered the queue, on no other clause's account (cnf_vgen_shelve)
   u32         simp_last;         // stored last: it enters them when the next clause is stored
   struct FolCcS *fs;             // forward subsumption's clauses (fwd_subs.c)
+  u32        *fs_seen; u32 cap_seen, fs_turn;  // the clauses this query has tried
   CnfTermIds  lit_ids;
   const FolClause *fs_for;       // nothing subsumes it; fs_side cuts its literal fs_cut
   Term        fs_first;
@@ -622,6 +623,7 @@ static void cnf_vg_bd_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c
 }
 
 static void cnf_vg_simp_enter(CnfState *s, CnfVgen *vg);
+static VtTree *cnf_vg_lit_tree(CnfVgen *vg, u32 kind, Term atom, u8 neg, u8 create);
 #include "clause_tree.c"
 #include "fwd_subs.c"
 
@@ -1443,13 +1445,13 @@ static u32 cnf_vg_sup_lhs(const CnfState *s, FolLit l, u32 side[2]) {
   return cnf_vg_sup_lhs_of(s, l, side, cnf_vg_sides(s, l.atom));
 }
 
-// The literal trees: binary resolution's selected literals, and for
+// The literal trees: binary resolution's selected literals, for
 // unit-resulting resolution the active units and every literal of the
-// other active clauses.
-enum { CNF_VG_BR = 0u, CNF_VG_UNIT = 1u, CNF_VG_NONUNIT = 2u };
+// other active clauses, and forward subsumption's (fwd_subs.c).
+enum { CNF_VG_BR = 0u, CNF_VG_UNIT = 1u, CNF_VG_NONUNIT = 2u, CNF_VG_FS_UNIT = 3u, CNF_VG_FS_LONG = 4u };
 
 static VtTree *cnf_vg_lit_tree(CnfVgen *vg, u32 kind, Term atom, u8 neg, u8 create) {
-  u32 key = (term_ext(atom) * 4u + kind) * 2u + (neg ? 1u : 0u);
+  u32 key = (term_ext(atom) * 8u + kind) * 2u + (neg ? 1u : 0u);
   if (create && (vg->br_n + 1u) * 2u > vg->br_cap) {
     u32 nc = vg->br_cap ? vg->br_cap * 2u : 64u;
     CnfVgSlot *t = (CnfVgSlot *)malloc((size_t)nc * sizeof(CnfVgSlot));

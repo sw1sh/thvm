@@ -108,7 +108,7 @@ typedef struct FolVtS {
   u8      oom;     // the operation gave up (vt_done)
   u8      placed;  // the insertion reached its leaf
   u8      mutation_failed; // an incomplete update may have left unlinked children
-  u8      inst;    // retrieval: the tree's variables are rigid (instances of the query)
+  u8      rigid;   // retrieval: variables of this kind stay (VT_VAR: instances of the query, VT_QVAR: generalizations)
   u8      stop;    // retrieval: set by the callback that wants no more entries
 } FolVt;
 
@@ -1279,15 +1279,15 @@ static u8 vt_unify(FolVt *x, u32 a, u32 b, u32 depth) {
     x->oom = 2u;
     return 0u;
   }
-  // Instance retrieval only matches: a query variable takes a piece of a
-  // stored term, and a special variable a node's term, whose own special
-  // variables are fresh, so no binding can reach back to its variable.
+  // Retrieval with rigid variables only matches: a variable of one side takes
+  // a piece of the other, and a special variable a node's term, whose own
+  // special variables are fresh, so no binding can reach back to its variable.
   u8 ka = x->cell[a].kind, kb = x->cell[b].kind;
-  if (ka != VT_FUN && !(x->inst && ka == VT_VAR)) {
-    return (x->inst || !vt_occurs(x, a, b)) && vt_bind(x, a, b);
+  if (ka != VT_FUN && ka != x->rigid) {
+    return (x->rigid || !vt_occurs(x, a, b)) && vt_bind(x, a, b);
   }
-  if (kb != VT_FUN && !(x->inst && kb == VT_VAR)) {
-    return (x->inst || !vt_occurs(x, b, a)) && vt_bind(x, b, a);
+  if (kb != VT_FUN && kb != x->rigid) {
+    return (x->rigid || !vt_occurs(x, b, a)) && vt_bind(x, b, a);
   }
   if (ka != VT_FUN || kb != VT_FUN || x->cell[a].sym != x->cell[b].sym || x->cell[a].n != x->cell[b].n) {
     return 0u;
@@ -1329,7 +1329,7 @@ static void vt_visit(FolVt *x, u32 node, VtHit hit, void *ctx, u32 depth) {
       // No alternative needs this trail until the enclosing branch exits.
       node = vt_children(nd)[0];
       u32 val = vt_term(x, node);
-      if (x->inst && x->cbnd[sv] == VT_NONE) {
+      if (x->rigid && x->cbnd[sv] == VT_NONE) {
         if (!vt_bind(x, sv, val)) {
           return;
         }
@@ -1346,7 +1346,7 @@ static void vt_visit(FolVt *x, u32 node, VtHit hit, void *ctx, u32 depth) {
       if (first != VT_NONE) {
         vt_try_child(x, sv, vt_children(nd)[first], hit, ctx, depth);
       }
-      if (x->inst || x->stop) {
+      if (x->rigid == VT_VAR || x->stop) {
         return;
       }
     }
@@ -1397,7 +1397,7 @@ static void vt_query(FolVt *x, VtTree *t, const u32 *args, u32 n, VtHit hit, voi
   vt_undo(x, mark);
 }
 
-static void fol_vt_unify_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ctx) {
+static void fol_vt_query_lit(FolVt *x, VtTree *t, Term atom, u8 swap, VtHit hit, void *ctx) {
   if (x->mutation_failed) {
     return;
   }
@@ -1412,7 +1412,7 @@ static void fol_vt_unify_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ct
   vt_ren_reset(x);
   u32 i = 0u;
   for (; i < n; i++) {
-    a[i] = vt_from_term(x, term_ctr_at(atom, i), VT_QVAR, 0u);
+    a[i] = vt_from_term(x, term_ctr_at(atom, swap ? n - 1u - i : i), VT_QVAR, 0u);
     if (a[i] == VT_NONE) {
       break;
     }
@@ -1424,6 +1424,22 @@ static void fol_vt_unify_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ct
     free(a);
   }
   vt_done(x);
+}
+
+static void fol_vt_unify_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ctx) {
+  fol_vt_query_lit(x, t, atom, 0u, hit, ctx);
+}
+
+// FastGeneralizationsIterator (SubstitutionTree_FastGen.hpp): the entries
+// the query is an instance of, an equation's also turned round
+// (LiteralSubstitutionTree.hpp:89-104).
+static void fol_vt_generals_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ctx) {
+  x->rigid = VT_QVAR;
+  fol_vt_query_lit(x, t, atom, 0u, hit, ctx);
+  if (fol_atom_is_eq(atom)) {
+    fol_vt_query_lit(x, t, atom, 1u, hit, ctx);
+  }
+  x->rigid = VT_FUN;
 }
 
 static void fol_vt_unify_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *ctx) {
@@ -1445,7 +1461,7 @@ static void fol_vt_unify_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *c
 // meets them; where the query binds a function term only the child with
 // its top is entered.
 static void fol_vt_instances_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *ctx) {
-  x->inst = 1u;
+  x->rigid = VT_VAR;
   fol_vt_unify_term(x, t, term, hit, ctx);
-  x->inst = 0u;
+  x->rigid = VT_FUN;
 }

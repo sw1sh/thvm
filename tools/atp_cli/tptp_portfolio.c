@@ -3094,7 +3094,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(gs),
   TPTP_CFG_FIELD(irw),
   TPTP_CFG_FIELD(sfv_off),
-  TPTP_CFG_FIELD(bs_unit),
+  TPTP_CFG_FIELD(bs_unit),  TPTP_CFG_FIELD(cts_off),
   TPTP_CFG_FIELD(alpa),     TPTP_CFG_FIELD(add),
   TPTP_CFG_FIELD(vpp.ss),   TPTP_CFG_FIELD(vpp.sd),
   TPTP_CFG_FIELD(vpp.sgt),  TPTP_CFG_FIELD(vpp.updr),    TPTP_CFG_FIELD(vpp.fde),
@@ -3251,6 +3251,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "gs") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "irw") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "sfv_off") == 0 && (v < 0 || v > 1)) ||
+      (strcmp(key, "cts_off") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "alpa") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "vav_pick_fs") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "add") == 0 && (v < 0 || v > 2)) ||
