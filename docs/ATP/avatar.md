@@ -148,6 +148,12 @@ and revisits parked clauses in order. With deletion enabled, the
 solver retains both models until it has checked for deactivations.
 Given-clause tracing reports additions and removals in SAT level order.
 
+A lane that brings clauses back in Vampire's order (`vav_queue=1`) works
+from the change alone: the solver names the variables whose value moved
+(`vsat_changes`), and each assumption lists the clauses parked for want of
+it, or held back by a clause under it (`cnf_vg_hold` in `src/fol/vgen.c`).
+A new model looks only at the lists of the assumptions that moved.
+
 An in-process lane can set `cdcl_chrono=1` for the guard solver. With
 this option a learned-clause jump over more than 100 levels above the
 assumptions undoes only the last decision level. The asserting literal
@@ -680,7 +686,8 @@ solver, which then looks for another model (`cnf_vav_smt` in
 - congruence closure (`src/fol/scc.c`) for equations and predicates;
 - a simplex tableau over exact rationals for comparisons and arithmetic
   equations (Dutertre and de Moura, CAV 2006), which rounds a bound on
-  integers and splits an integer of fractional value;
+  integers and splits an integer of fractional value. A row whose form no
+  atom of the branch uses leaves the tableau;
 - the terms they share. Equal terms of one class are equal in the tableau.
   When the tableau gives two terms one value and a congruence or a
   disequality needs to tell them apart, the search splits into `u < v`,

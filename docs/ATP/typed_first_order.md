@@ -512,12 +512,19 @@ rewritten, and the search then reports no model. For the same reason, a
 clause may drop a disequation or an equation because its domain is
 infinite only when its equality is the plain one.
 
+A saturation of such a search is a many-sorted model: every inference that
+the sorts leave out joins terms of two sorts, which no ground instance of
+the typed clauses contains. The usual conditions apply
+([saturation.md](saturation.md)). The output has the status alone, since a
+printed saturation would name the internal equalities.
+
 The finite model builder and the instantiation of
 [function-free problems](epr.md) read tags or guards instead: both work over
 one domain of constants. A proof prints the plain `=`, so the names of the
 equalities never reach the output. `tests/atp/atp_inproc_sorted_equality.sh`
 runs six searches on problems whose sorts have one, two or infinitely many
-elements and replays every proof.
+elements, replays every proof, and asks one search for the models it can
+claim.
 
 ## Strict replay, step by step
 

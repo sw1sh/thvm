@@ -22,6 +22,15 @@ class Follow(unittest.TestCase):
         self.assertFalse([k for k in keys if k.startswith("otter_")])
         self.assertNotIn("vorder", vstrat.spec(cfg))
 
+    def test_literal_ordering(self):
+        for options, lma in (("bd=all", 1), ("lma=on", 1), ("lma=off", 0)):
+            with self.subTest(options=options):
+                lane = vstrat.follow(decode(f"lrs+10_1_{options}_10"))
+                keys = vstrat.spec(lane).split(",")
+                self.assertIn("vq=1", keys)
+                self.assertIn(f"lma={lma}", keys)
+                self.assertIn(f".lma = {lma}", vstrat.cinit("check", lane))
+
     def test_vampire_avatar(self):
         keys = vstrat.spec(vstrat.follow(decode("dis+10_1024_bd=preordered_10"))).split(",")
         self.assertIn("avatar=1", keys)

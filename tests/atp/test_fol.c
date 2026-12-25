@@ -2016,6 +2016,30 @@ static void test_vg_normal_ages(void) {
   cnf_free(s);
 }
 
+// c > a > b.  Vampire's order puts c != b below c = a, the theorem's above.
+static void test_vlit_covers(void) {
+  TEST_BEGIN("fol/vampire-literals-cover-the-maximal-ones");
+  Term ca = pred2(FOL_LAB_EQ, k(L_c), k(L_a)), cb = pred2(FOL_LAB_EQ, k(L_c), k(L_b));
+  const struct {
+    FolLit lit[2];
+    u8     covered;
+  } cases[] = {
+    {{{ca, 0u}, {cb, 1u}}, 0u},
+    {{{cb, 0u}, {ca, 1u}}, 1u},
+    {{{ca, 0u}, {cb, 0u}}, 1u},
+    {{{pred1(P_P, k(L_a)), 0u}, {pred1(P_Q, k(L_b)), 1u}}, 1u},
+  };
+  for (u32 i = 0u; i < 4u; i++) {
+    CnfState *s = lma_state(0u);
+    lma_add(s, cases[i].lit, 2u);
+    cnf_elig_ensure(s, 0u);
+    CHECK_EQ(cnf_vlit_covers(s, 0u), cases[i].covered);
+    s->celig_valid[0] = 0u;
+    CHECK_EQ(cnf_vlit_covers(s, 0u), 0u);
+    cnf_free(s);
+  }
+}
+
 static void test_vg_reuse(void) {
   TEST_BEGIN("fol/vgen-unchanged-substitution");
   CnfState *s  = lma_state(0u);

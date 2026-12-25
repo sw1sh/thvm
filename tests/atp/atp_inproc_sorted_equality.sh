@@ -48,4 +48,11 @@ for file in "$data"/*.p; do
     echo "$file $lane"
   done
 done | xargs -P 6 -L 1 bash -c 'set -euo pipefail; run "$0" "$1"'
+# A saturation without arithmetic is a model.
+for file in "$data/one_beside_two.p" "$data/two_beside_any.p"; do
+  THVM_TPTP_LANE=cfg:select=10,sup=1,discount=1,awr=1:1 \
+    timeout 5 "$solver" --wall=2 "$file" > "$stage/model" 2> "$stage/log" || true
+  grep -q "^% SZS status $(sed -n 's/^% Status : //p' "$file") " "$stage/model" ||
+    { echo "$file: the saturation is not claimed" >&2; exit 1; }
+done
 echo 'Sorted equality checks passed'

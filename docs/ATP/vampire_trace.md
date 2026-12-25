@@ -297,6 +297,7 @@ takes Vampire's order of search, each described in its section below:
 | `vorder=2` | Vampire's passive container and its generation order (level 1), and its order of the input, see [below](#the-order-of-the-input-vorder2) |
 | `vavatar=1` | with AVATAR on, Vampire's AVATAR in place of the engine's |
 | `vav_queue=1`, `vav_fsr=1`, `add=2` | with AVATAR on, Vampire's unprocessed queue after a change of model, see [below](#the-queue-after-a-change-of-model-vav_queue) |
+| `vq=1`, `lma=1` | Vampire's literal ordering, and its maximality aftercheck unless `lma=off`. The first limits what a saturation may claim ([saturation.md](saturation.md)) |
 | `hyp_assume=1` | a TPTP `hypothesis` read as an assumption, no goal clause |
 | `split_entry=1` | input clauses are simplified, and with AVATAR on and `sac` off split, as they enter the search |
 | `vpp.fde`, `vpp.updr`, `vpp.erd` | definition elimination, unused predicate removal and equality resolution with deletion in the preprocessing port, at Vampire's place. `der=0`, as Vampire has no such rule during the search |
@@ -311,10 +312,7 @@ takes Vampire's order of search, each described in its section below:
 far the two given-clause sequences agree.
 `tests/atp/atp_inproc_vampire_activations.sh` checks this on small, mostly random
 clause sets, typed ones among them, against sequences stored from Vampire
-5.1.2. The stored lanes add `vq=1` and `lma=1`, Vampire's literal
-ordering and its maximality aftercheck, which `follow` leaves out: they
-lose proofs on the engine's own schedule, and a lane with `vq=1` claims a
-saturation only on clauses without equality ([saturation.md](saturation.md)).
+5.1.2.
 
 The decoder reads the option names of Vampire 5.0.1 and those 5.1.2
 replaced them with: `ss=on` is `ss=axioms`, `ss=on:ssat=axiom` is

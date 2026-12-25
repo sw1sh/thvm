@@ -101,8 +101,8 @@ records of `g_oe_form`, universally closed, the conjecture negated): the
 domain is the equality classes of the constants (`bot` left out unless it
 is the only constant), a predicate holds of a tuple of classes when its
 atom over them is true, and an atom the grounding never made is false.
-`fof_claim_refusal` refuses a claim the clausification cannot support
-(distinct objects, arithmetic). A record false in the model leaves the
+`fof_model_refusal` refuses a claim the clausification cannot support
+(distinct objects, arithmetic, an equality of its own for each sort). A record false in the model leaves the
 lane undecided.
 
 ## Where it runs

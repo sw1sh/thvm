@@ -226,7 +226,7 @@ proof ancestry and refusal cases.
 | no set of support (`--fol-sos`) | it skips inferences between axioms |
 | no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |
 | unrestricted ground joinability disabled | only the proper-subterm congruence test above certifies its deletions here |
-| Vampire's literal ordering only on clauses without equality, and not with `lcm=reverse` | `--fol-vq=1` or an enabled `s2pl`, also with `vq=0` or passive-only `vq=2`, ignores the signs of equations, which the superposition theorem needs (below) |
+| Vampire's literal ordering not with `lcm=reverse`, and once an equation was stored only if every live active clause is covered (`cnf_vlit_covers`) | `--fol-vq=1` or an enabled `s2pl`, also with `vq=0` or passive-only `vq=2`, ignores the signs of equations, which the superposition theorem needs (below) |
 | without AVATAR: no parked clause; with AVATAR: no unknown CDCL solve, every TRUE guard has its component, every split/refutation event holds in the final model, no active clause is parked and every live active clause was given, unless the clause that simplified it under its own assumptions is in the final saturated set, directly or through the clauses that retired it as redundant (`cnf_parked_redundant`) | ensures the active saturated set covers the whole input under the final model |
 | `g_fol_loss.total == 0` | a clause or conclusion past the lane's literal or variable bound, a failed allocation, a position below `CP_MAX_DEPTH` (64) never superposed into, a rewrite above; under Vampire's generation order (`--fol-vgen`), a key the substitution trees do not take (deeper than 256) and a conclusion its walkers stop on (deeper than 512): the trees leave the partners out, and the conclusion is dropped |
 | the state held the whole clause set | a SInE cone, a node wider than `REWRITE_MAX_ARITY`, or an atom left as `$true` / `$false` leaves part of the problem out |
@@ -244,6 +244,15 @@ redundancy tests then are those of the theorem. `lcm=reverse` compares the
 atoms of negative literals the other way round, which is no ordering of
 atoms, and is refused. `eq_seen` records any stored clause with an
 equality, also one deleted later.
+
+With equations the two orderings may differ: the theorem ranks `a != b` as
+the multiset {a, a, b, b} and so above `a = c` for a > c > b, and Vampire's
+ordering ranks it below. The theorem holds for any selection that takes a
+negative literal of a clause or every maximal one, so the claim asks this of
+the final set. In each live active clause the literals that took part in
+inferences must include a negative one, or every literal that is maximal
+under the theorem's ordering. If one clause fails, the saturation is
+refused.
 
 Reversed polarity, Vampire's negative selection numbers, is the same
 search on other clauses. Replace every predicate but equality by its
@@ -347,7 +356,7 @@ fresh variable; `tests/atp/data/saturation/rebound_or.p` (non-Horn) and
 `rebound_nested.p` (Horn) are the regression cases.
 
 That needs the parsed formulas to mean what the problem means.
-`fof_claim_refusal` (shared with the one-element claim) refuses: numbers,
+`fof_claim_refusal` refuses: numbers,
 distinct objects and `$`-symbols (TPTP interprets them; the clauses read
 them as plain constants), arithmetic input (`g_cli_tfa`: its theory axioms
 are incomplete, and a conjecture that arithmetic decides is folded to
@@ -358,7 +367,11 @@ and function, a quoted atom aliasing a plain name, a role outside the
 axiom/conjecture family, an unread record kind, and a comment left in the
 text. Booleans as terms (TX0) are translated to TF0 by definitions and the
 axioms of a two-element sort ([typed_first_order.md](typed_first_order.md)),
-which keeps models, so their claims stand.
+which keeps models, so their claims stand. A search with one equality per
+sort may claim its saturation
+([typed_first_order.md](typed_first_order.md#many-sorted-search)). A model
+over one domain of all sorts, the one-element claim or the grounding of
+[function-free problems](epr.md), may not (`fof_model_refusal`).
 
 ## 3. The equational saturation
 

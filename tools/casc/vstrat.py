@@ -1021,14 +1021,16 @@ def spec(c):
 
 def follow(c):
     """c with the keys under which the lane takes Vampire's search order as well as its options
-    (docs/ATP/vampire_trace.md): Vampire's passive container and generation order, Vampire's
-    AVATAR and its turns after a new model, a hypothesis read as an assumption, Otter's
+    (docs/ATP/vampire_trace.md): Vampire's passive container and generation order, its literal
+    ordering and maximality aftercheck, Vampire's AVATAR and its turns after a new model, a hypothesis read as an assumption, Otter's
     simplification by the passive clauses and of the input, and its definition elimination,
     equality resolution with deletion and SInE in the preprocessing port."""
     c = dict(c)
     if c.get("fmb"):
         return c
     c["vorder"] = 2
+    c["vq"] = 1
+    c.setdefault("lma", 1)
     c["hyp_assume"] = 1
     if c.get("smt"):
         c["smt"] = 2
