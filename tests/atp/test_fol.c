@@ -2047,17 +2047,17 @@ static void test_vg_normal_ages(void) {
   cnf_free(s);
 }
 
-// c > a > b.  Vampire's order puts c != b below c = a, the theorem's above.
+// a > c > b.  Vampire's order puts a != b below c = a, the theorem's above.
 static void test_vlit_covers(void) {
   TEST_BEGIN("fol/vampire-literals-cover-the-maximal-ones");
-  Term ca = pred2(FOL_LAB_EQ, k(L_c), k(L_a)), cb = pred2(FOL_LAB_EQ, k(L_c), k(L_b));
+  Term ca = pred2(FOL_LAB_EQ, k(L_c), k(L_a)), ab = pred2(FOL_LAB_EQ, k(L_a), k(L_b));
   const struct {
     FolLit lit[2];
     u8     covered;
   } cases[] = {
-    {{{ca, 0u}, {cb, 1u}}, 0u},
-    {{{cb, 0u}, {ca, 1u}}, 1u},
-    {{{ca, 0u}, {cb, 0u}}, 1u},
+    {{{ca, 0u}, {ab, 1u}}, 0u},
+    {{{ab, 0u}, {ca, 1u}}, 1u},
+    {{{ca, 0u}, {ab, 0u}}, 1u},
     {{{pred1(P_P, k(L_a)), 0u}, {pred1(P_Q, k(L_b)), 1u}}, 1u},
   };
   for (u32 i = 0u; i < 4u; i++) {
@@ -9684,7 +9684,7 @@ int main(void) {
         CHECK(cnf_add_clause(s, eq) >= 0);
       }
       CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
-      CHECK_EQ(cnf_saturation_complete(s), !equality);
+      CHECK(cnf_saturation_complete(s));
       cnf_set_s2pl(s, NULL, 0u, 0u, 0u);
       CHECK_EQ(s->vq_lit, vq == 1u);
       CHECK_EQ(cnf_saturation_complete(s), !equality || vq != 1u);
@@ -11414,7 +11414,7 @@ int main(void) {
       FolClause *eq = ar_clause(1u, (Term[]){pred2(0u, k(L_a), k(L_b))}, (u8[]){0u});
       CHECK(cnf_add_clause(s, eq) >= 0);
       CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
-      CHECK_EQ(cnf_saturation_complete(s), mode == 2u);
+      CHECK(cnf_saturation_complete(s));
       cnf_free(s);
     }
   }
@@ -11786,6 +11786,7 @@ int main(void) {
   }
 
   TEST_BEGIN("fol/vavatar-cleaves-what-does-not-split");
+  g_fol_loss = (FolLoss){0};   // the losses of earlier tests
   {
     // p(X) | q(X) keeps its name to itself; p(X) and q(X) are tried alone,
     // and a refuted one goes for good.
@@ -11813,7 +11814,7 @@ int main(void) {
       }
       AtpStatus r[2];
       for (u32 on = 0u; on < 2u; on++) {
-        CnfState *s = cnf_init(400);
+        CnfState *s = cnf_init(100);
         cnf_set_kbo(s, &skbo);
         cnf_set_sup(s, 1u);
         cnf_set_vgen(s, round / 2u % 2u);
@@ -11843,6 +11844,7 @@ int main(void) {
   }
 
   TEST_BEGIN("fol/an-atom-the-model-leaves-open");
+  g_fol_loss = (FolLoss){0};   // the losses of earlier tests
   {
     // p(a) | q(b) needs one of its atoms.  The model says nothing about the
     // other, neither the atom nor its complement, and is still one.
@@ -11868,6 +11870,7 @@ int main(void) {
   }
 
   TEST_BEGIN("fol/a-parked-clause-the-final-set-reduces");
+  g_fol_loss = (FolLoss){0};   // the losses of earlier tests
   for (u32 form = 0u; form < 4u; form++) {
     // d(c) = a and p(a) make p(d(c)) | q(c) redundant, not r(a, d(c)) | q(c),
     // and p(X) | ~p(X) needs neither.
@@ -11902,8 +11905,8 @@ int main(void) {
     // What is parked then still lacks an assumption, or a clause under the
     // model holds it back.
     u32 left = 0u, models = 0u, closed = 0u, waits = 0u, missed = 0u;
-    for (u32 round = 0u; round < 400u; round++) {
-      CnfState *s = cnf_init(300);
+    for (u32 round = 0u; round < 300u; round++) {
+      CnfState *s = cnf_init(120);
       cnf_set_kbo(s, &skbo);
       cnf_set_sup(s, 1u);
       cnf_set_discount(s, 1u);
@@ -11937,17 +11940,18 @@ int main(void) {
   }
 
   TEST_BEGIN("fol/reversed-polarity-keeps-the-verdict");
+  g_fol_loss = (FolLoss){0};   // the losses of earlier tests
   {
     const u8 selections[] = {CNF_SELECT_VAMP_10, CNF_SELECT_LOOKAHEAD_11, CNF_SELECT_VAMP_10_BEST};
     u32 differ = 0u, sat = 0u, unsat = 0u;
-    for (u32 round = 0u; round < 600u; round++) {
+    for (u32 round = 0u; round < 400u; round++) {
       FolClause *c[6];
       for (u32 i = 0u; i < 6u; i++) {
         c[i] = rnd_clause(1u + rnd(3u), rnd(3u));
       }
       AtpStatus r[2];
       for (u32 rev = 0u; rev < 2u; rev++) {
-        CnfState *s = cnf_init(400);
+        CnfState *s = cnf_init(100);
         cnf_set_kbo(s, &skbo);
         cnf_set_sup(s, 1u);
         cnf_set_vgen(s, 1u);

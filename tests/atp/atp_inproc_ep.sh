@@ -108,8 +108,8 @@ tff(three, axiom, a != b).
 tff(goal, conjecture, d = c).
 P
 proxy typed "$cfg,ep=2" '~ (def1(X0,X1)) | def1(X1,X0)))'
-grep -Eq '^tff\(eqproxy_def, definition, .*: s.*def0\(X0, ?X1\) <=> ' "$tmp/typed.proof"
-grep -Eq '^tff\(eqproxy_def1, definition, .*: t.*def1\(X0, ?X1\) <=> ' "$tmp/typed.proof"
+grep -Eq '^tff\(eqproxy_def, definition, .*X0:s,X1:s.*def0\(X0,X1\) <=> ' "$tmp/typed.proof"
+grep -Eq '^tff\(eqproxy_def1, definition, .*X0:t,X1:t.*def1\(X0,X1\) <=> ' "$tmp/typed.proof"
 if grep -q thvm_eq_ "$tmp/typed.proof"; then exit 1; fi
 sed 's/eqproxy_def1\])/eqproxy_def])/' "$tmp/typed.proof" > "$tmp/typed-bad.proof"
 timeout 14 "$checker" --check --szs "$tmp/typed-bad.proof" > "$tmp/typed-bad.check" 2>&1 || true

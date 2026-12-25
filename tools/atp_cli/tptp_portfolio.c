@@ -596,7 +596,7 @@ typedef struct {
   u32 start_n;
   u32 cnf;
   int nm;
-  u8  function;
+  u8  function, group;   // Vampire's fmbas
   u8  binary_cells;
   u8  ratio10;
   u8  erd_off;
@@ -657,8 +657,10 @@ static int tptp_fmb_parse(const char *lane, TptpFmbLane *cfg) {
       }
       cfg->nm = (int)n;
     } else if ((size_t)(end - p) == sizeof("as=function") - 1u &&
-               !memcmp(p, "as=function", sizeof("as=function") - 1u) && !cfg->function) {
+               !memcmp(p, "as=function", sizeof("as=function") - 1u) && !cfg->function && !cfg->group) {
       cfg->function = 1u;
+    } else if (end - p == 8 && !memcmp(p, "as=group", 8) && !cfg->function && !cfg->group) {
+      cfg->group = 1u;
     } else if ((size_t)(end - p) == sizeof("cells=all") - 1u &&
                !memcmp(p, "cells=all", sizeof("cells=all") - 1u) && !cfg->binary_cells) {
       cfg->binary_cells = 1u;
@@ -4380,7 +4382,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       if (fmb.function && fmb_trace()) {
         fprintf(stderr, "fmb adjust function projections %d uniform 1\n", projections);
       }
-      FmbOptions opts = {.start_n = fmb.start_n, .uniform_only = fmb.function,
+      FmbOptions opts = {.start_n = fmb.start_n, .uniform_only = fmb.function, .declared = fmb.group,
                          .frontend = fmb.cnf || fmb.nm >= 0 || fmb.erd_off || fmb.updr_off,
                          .binary_cells = fmb.binary_cells, .ratio10 = fmb.ratio10};
       int claimed = tptp_run_fmb_slice_ex(clauses, count, pre, is_tf0, deadline, deadline,
