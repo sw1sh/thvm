@@ -1695,6 +1695,10 @@ static int fol_smt_order(FolSmt *z, FolArPoly *p, u32 m0, u32 m1, u32 *cut, u32 
     FolArNum d = fol_smt_add(z->var[q.x[0]].val.c, fol_smt_neg(z->var[q.x[1]].val.c));
     FolArNum w = fol_smt_add(z->var[m0].val.c, fol_smt_neg(z->var[m1].val.c)), g;
     int      side = fol_smt_sign(z->var[q.y].val.c);
+    if (side == 0) {
+      // Zero in this model: the bounds of y may still leave it one sign.
+      side = fol_smt_implied(z, q.y, 0u, &g) && g.n >= 0 ? 1 : fol_smt_implied(z, q.y, 1u, &g) && g.n <= 0 ? -1 : 0;
+    }
     if (side == 0 || fol_smt_sign(d) * side == fol_smt_sign(w) ||
         !fol_smt_implied(z, q.y, side < 0, &g) || fol_smt_sign(g) * side < 0) {
       continue;

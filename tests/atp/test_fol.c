@@ -1623,7 +1623,7 @@ static void test_smt_order(void) {
   Term   a = k(L_a), b = k(L_b), c = k(L_c), zero = ar_num(0);
   Term   fa = pred1(L_f, a), fb = pred1(L_f, b), fc = pred1(L_f, c);
   Term   ac = ar_prod(a, c), bc = ar_prod(b, c), ab = ar_prod(a, b), bb = ar_prod(b, b);
-  FolLit sets[4][7] = {
+  FolLit sets[6][7] = {
     {{pred2(AR_LESS, b, a), 0u}, {pred2(AR_LESS, zero, c), 0u}, {pred2(AR_LESS, ac, bc), 0u}},
     {{pred2(AR_LESS, b, a), 0u}, {pred2(AR_LESS, c, zero), 0u}, {pred2(AR_LESS, bc, ac), 0u}},
     {{pred2(FOL_LAB_EQ, ac, bc), 0u}, {pred2(AR_LESS, zero, c), 0u}, {pred2(FOL_LAB_EQ, a, b), 1u}},
@@ -1631,9 +1631,12 @@ static void test_smt_order(void) {
     {{pred2(FOL_LAB_EQ, bb, fa), 0u}, {pred2(AR_LESS, c, fa), 0u}, {pred2(AR_LESS, c, ab), 1u},
      {pred2(AR_LESS, zero, b), 0u}, {pred2(FOL_LAB_EQ, ar_sum(a, b), fb), 0u},
      {pred2(AR_LESS, fb, ar_prod(ar_num(2), fc)), 1u}, {pred2(AR_LESS, fc, b), 1u}},
+    // The shared factor may be zero, and is in the first model.
+    {{pred2(AR_LESS, a, b), 1u}, {pred2(AR_LESS, c, zero), 1u}, {pred2(AR_LESS, ac, bc), 0u}},
+    {{pred2(AR_LESS, b, a), 1u}, {pred2(AR_LESS, zero, c), 1u}, {pred2(AR_LESS, ac, bc), 0u}},
   };
   const u32 keys[7] = {1u, 2u, 3u, 4u, 5u, 6u, 7u};
-  for (u32 i = 0u; i < 4u; i++) {
+  for (u32 i = 0u; i < 6u; i++) {
     u32     n = i == 3u ? 7u : 3u;
     FolSmt *z = fol_smt_new();
     CHECK_EQ(fol_smt_check(z, sets[i], keys, n), 0);
@@ -14940,6 +14943,9 @@ int main(void) {
                    pred2(AR_LESS, ar_prod(x, z), ar_prod(y, z))};
     c = ar_clause(3u, mono, (u8[]){1u, 1u, 0u});
     CHECK(fol_smt_tautology(c, 1u) && fol_arith_thi(c, 1u) != NULL);
+    fol_clause_free(c);
+    c = ar_clause(3u, (Term[]){mono[2], pred2(AR_LESS, z, zero), mono[0]}, (u8[]){1u, 0u, 0u});
+    CHECK(fol_smt_tautology(c, 4u));
     fol_clause_free(c);
     c = ar_clause(2u, (Term[]){mono[0], mono[2]}, (u8[]){1u, 0u});
     CHECK(!fol_smt_tautology(c, 1u));
