@@ -3298,8 +3298,8 @@ EXTERN_C DLLEXPORT int thvm_wl_metal_buf_table(WolframLibraryData libData, mint 
   mint dims[1] = {nRows * nCols};
   MTensor out;
   libData->MTensor_new(MType_Integer, 1, dims, &out);
-  mint *dst = libData->MTensor_getIntegerData(out);
 #ifdef THVM_HAS_METAL
+  mint *dst = libData->MTensor_getIntegerData(out);
   for (mint b = 0; b < nRows; b++) {
     u64 nbytes = 0; u32 refcount = 0;
     thvm_metal_buf_get((u32)(b + 1), &nbytes, &refcount);
@@ -3325,8 +3325,8 @@ EXTERN_C DLLEXPORT int thvm_wl_metal_buf_table_ex(WolframLibraryData libData, mi
   mint dims[1] = {nRows * nCols};
   MTensor out;
   libData->MTensor_new(MType_Integer, 1, dims, &out);
-  mint *dst = libData->MTensor_getIntegerData(out);
 #ifdef THVM_HAS_METAL
+  mint *dst = libData->MTensor_getIntegerData(out);
   for (mint b = 0; b < nRows; b++) {
     u64 nbytes = 0; u32 rc = 0, bor = 0, pin = 0, own = 0, pre = 0;
     thvm_metal_buf_get_ex((u32)(b + 1), &nbytes, &rc, &bor, &pin, &own, &pre);
