@@ -52,7 +52,6 @@ These have tinygrad's name and meaning, except the `AUTOTUNE*` ones and
 | `THVM_JIT_CAPTURE_RECYCLE` | on | Metal: a capture reuses the buffers whose last recorded reader has passed. |
 | `THVM_JIT_PACK_RESULT` | on | Pack the buffers of a capture that returns a result too. `0` packs only captures without one. |
 | `THVM_JIT_STATIC_PACK` | off | `1` plans every buffer internal to a capture by its lifetime, as tinygrad's memory planner does, in place of the default packer. |
-| `THVM_JIT_TWO_PHASE` (WL) | off | `1` captures Krea's whole velocity network as one schedule instead of realizing block by block. |
 | `THVM_JIT_NO_PIN` | off | Disable JIT buffer pinning. |
 | `THVM_JIT_REPLAY_PACK` | on | Pack replay dispatch records. `0` disables. |
 | `THVM_PRECISE_FIRE_MEMO` | on | Skip a kernel re-fire when none of its buffers was written since its last dispatch this pass. `0` disables. |
