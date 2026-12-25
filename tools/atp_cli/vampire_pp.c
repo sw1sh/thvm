@@ -354,6 +354,32 @@ static void vpp_number_symbol(Vpp *v, u32 lab, u8 pred) {
   v->vpred[lab] = pred;
 }
 
+// The symbols a typed problem declares, 2 * label + 1 for a predicate, as
+// the last load met them.  Vampire numbers them at their declarations.
+static u32 *g_vpp_declared = NULL;
+static u32  g_vpp_ndeclared = 0u, g_vpp_declared_cap = 0u;
+
+static void vpp_declare(u32 lab, u8 pred) {
+  if (g_vpp_ndeclared == g_vpp_declared_cap) {
+    u32  cap = g_vpp_declared_cap != 0u ? 2u * g_vpp_declared_cap : 64u;
+    u32 *p = (u32 *)realloc(g_vpp_declared, sizeof(u32) * cap);
+    if (p == NULL) {
+      return;
+    }
+    g_vpp_declared = p;
+    g_vpp_declared_cap = cap;
+  }
+  g_vpp_declared[g_vpp_ndeclared++] = 2u * lab + (pred ? 1u : 0u);
+}
+
+// The numbers a problem starts from: equality, then what it declares.
+static void vpp_number_start(Vpp *v) {
+  v->npred = 1u;
+  for (u32 i = 0u; i < g_vpp_ndeclared; i++) {
+    vpp_number_symbol(v, g_vpp_declared[i] / 2u, g_vpp_declared[i] & 1u);
+  }
+}
+
 static void vpp_number_function(void *v, u32 lab) {
   vpp_number_symbol((Vpp *)v, lab, 0u);
 }
@@ -2425,7 +2451,7 @@ static u8 vpp_sine_build(VppSineCache *cache, Vpp *v, FolClause **cls, const u8 
   *v = (Vpp){.hooks = *hooks, .num_next = n + 1u};
   if (cache->clauses != cls || cache->index.n != n || cache->gc != gc_count()) {
     vpp_sine_cache_free(cache);
-    cache->numbers.npred = 1u;
+    vpp_number_start(&cache->numbers);
     for (u32 i = 0u; i < n; i++) {
       vpp_number_clause(&cache->numbers, cls[i]);
     }
@@ -2462,7 +2488,7 @@ static u8 vpp_build(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
   if (!vpp_reserve(v, (u32)ncl + 1u)) {
     return 0u;
   }
-  v->npred = 1u;
+  vpp_number_start(v);
   for (int i = 0; i < ncl; i++) {
     vpp_number_clause(v, cls[i]);
   }
@@ -2505,7 +2531,7 @@ static u8 vpp_build_ordered(Vpp *v, FolClause **cls, const u8 *role, const u8 *c
                             const VppHooks *hooks) {
   memset(v, 0, sizeof *v);
   v->hooks = *hooks;
-  v->npred = 1u;
+  vpp_number_start(v);
   for (int i = 0; i < ncl; i++) {
     vpp_number_clause(v, cls[i]);
   }

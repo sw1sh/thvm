@@ -2700,16 +2700,22 @@ static void te_prepare_monotyped(FofRelevance relevance) {
 // Vampire numbers a symbol at its declaration, a numeral or operation where
 // the parser first builds it (Parse/TPTP.cpp), as ta_scan_form meets them.
 static void te_symbol_order(void) {
-  g_te_order = (char **)calloc((size_t)g_te_syms.n + 1u, sizeof(char *));
+  // A larger signature keeps the text's order: the loader raises the label
+  // limit only after these names are in.
+  if (g_te_syms.n > PC_MAX_SYMS / 2) {
+    return;
+  }
+  g_te_order = (TeDeclared *)calloc((size_t)g_te_syms.n + 1u, sizeof *g_te_order);
   for (int i = 0; g_te_order != NULL && i < g_te_syms.n; i++) {
+    const TeSym *sym = (const TeSym *)g_te_syms.v[i];
     TpBuf b = {0};
-    te_put_name(&b, ((const TeSym *)g_te_syms.v[i])->name, 0);
+    te_put_name(&b, sym->name, 0);
     char *name = strndup(b.s, b.n);
     free(b.s);
     if (name == NULL) {
       return;
     }
-    g_te_order[g_te_norder++] = name;
+    g_te_order[g_te_norder++] = (TeDeclared){name, strcmp(sym->res, "$o") == 0};
   }
 }
 
@@ -2775,8 +2781,10 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   }
   tp_buf_put(&g_te_out, "", 0);
   w.out = &g_te_out;
-  if (g_ta_as_written) {
+  if (g_ta_as_written || !(g_cli_tfa || g_cli_tf1 || g_cli_thf)) {
     te_symbol_order();
+  }
+  if (g_ta_as_written) {
     ta_put_vampire_axioms(&g_te_out);
   }
   int iff = g_cli_tf1 || g_cli_thf ? 0 : relevance.tfa_iff;

@@ -464,7 +464,7 @@ static int fof_lane_choose(FofLane *L, const FofPpCfg *cfg, const u8 *guessed) {
     }
     L->n_taken = count;
   }
-  L->terms.num.npred = 1u;
+  vpp_number_start(&L->terms.num);
   for (u32 r = 0u; r < count; r++) {
     if (!fof_vampire_axiom(r)) {
       fof_terms_walk(&L->terms, g_oe_form[r].formula, FOF_TERMS_READ);

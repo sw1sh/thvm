@@ -399,6 +399,12 @@ preprocessing on clauses runs:
 - **Split parts.** The literals of a part come in the order of Vampire's
   union-find (`fol_components`): the first one, and each later one right
   behind the one it was joined to.
+- **Symbols of typed input.** They are numbered as declared, used or not,
+  before the formulas are read (`te_symbol_order`, `vpp_number_start`). The
+  precedence breaks its ties by this order, and SInE visits the symbols of a
+  formula in it. A problem without arithmetic has these labels in every
+  lane, one with arithmetic under `vorder=2`. See
+  `tests/atp/atp_inproc_declared_order.sh`.
 - **Arithmetic.** Typed input keeps its formulas and gets Vampire's theory
   clauses, see [typed_first_order.md](typed_first_order.md#arithmetic-as-vampire-reads-it-vorder2).
 - **Goal affinity.** Ties of weight and age go to the clause nearer the

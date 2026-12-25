@@ -6243,12 +6243,13 @@ static int fof_vpp_formula_select(const VppCfg *cfg, const u8 *guessed, u32 *tak
   u32       *from = (u32 *)calloc((size_t)count + 1u, sizeof(u32));
   u8        *cand = (u8 *)malloc((size_t)count + 1u);
   u8        *sel = (u8 *)calloc((size_t)count + 1u, 1u);
-  Vpp          numbers = {.npred = 1u};
+  Vpp          numbers = {0};
   VppSineIndex index = {0};
   int          no = -1;
   if (unit == NULL || units == NULL || from == NULL || cand == NULL || sel == NULL) {
     goto done;
   }
+  vpp_number_start(&numbers);
   for (u32 r = 0u; r < count; r++) {
     if (((r & 255u) == 0u && cli_fe_late()) ||
         (!fof_sine_generated(r) && !fof_formula_atoms(g_oe_form[r].formula, &lits, &n, &cap, 0u))) {
@@ -9058,8 +9059,9 @@ static void tp_fof_load_raw(TpProblem *tp, const char *text, FolClause ***clause
       fol_set_tyeq_range(lo, lo + (u32)g_te_native_neq);
     }
   }
+  g_vpp_ndeclared = 0u;
   for (int i = 0; i < g_te_norder; i++) {
-    pc_intern(g_te_order[i]);
+    vpp_declare(pc_intern(g_te_order[i].name), g_te_order[i].pred);
   }
   fol_reset_skolem();
   fol_reset_tseitin();   // aux labels run per-problem, across records

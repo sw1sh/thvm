@@ -779,6 +779,38 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("vpp/sine-counts-declared-symbols-first");
+  {
+    // The goal's symbols are visited by number: p before r as the clauses
+    // name them, after it when r is declared first.
+    for (u32 declared = 0u; declared < 2u; declared++) {
+      if (declared) {
+        vpp_declare(P_W, 1u);
+        vpp_declare(P_R, 1u);
+        vpp_declare(L_A, 0u);
+        vpp_declare(P_P, 1u);
+      }
+      Term a = k(L_A);
+      FolClause *cls[] = {cl1(pos(f1(P_P, v(0)))), cl1(pos(f1(P_R, v(0)))),
+                          cl2(neg(f1(P_P, a)), neg(f1(P_R, a)))};
+      u8 role[] = {0, 0, VPP_GOAL}, cand[] = {1, 1, 0};
+      VppCfg cfg = {.ss = 1u, .st = 1.0f};
+      Vpp vp;
+      build(&vp, cls, role, cand, 3);
+      CHECK_EQ(vp.vnum[P_P], declared ? 4u : 2u);
+      CHECK_EQ(vp.vnum[P_R], 3u);
+      CHECK(vpp_sine(&vp, &cfg));
+      CHECK_EQ(vp.n, 3u);
+      if (vp.n == 3u) {
+        CHECK_EQ(vp.u[0].num, 3u);
+        CHECK_EQ(vp.u[1].num, declared ? 2u : 1u);
+        CHECK_EQ(vp.u[2].num, declared ? 1u : 2u);
+      }
+      vpp_free(&vp);
+    }
+    g_vpp_ndeclared = 0u;
+  }
+
   TEST_BEGIN("vpp/sine-symbol-allocation-failure");
   {
     FolClause *cls[] = {cl1(pos(f1(P_P, v(0)))), cl1(neg(f1(P_P, k(L_A))))};
