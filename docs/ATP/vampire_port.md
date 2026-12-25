@@ -189,7 +189,11 @@ not (casc mode, `--intent sat` for satisfiable ones; 960 solved in that
 run), and `tools/casc/vampire_unsupported.tsv` the table over them.
 The unsupported table describes the strategy conversion in that run.
 For native support of `fdi` and `rnwc`, see the clausal lane entries
-above and [the trace tests](vampire_trace.md).
+above and [the trace tests](vampire_trace.md). `fdi=N` and `er=filter`
+need Vampire's generation order, so a spec with either sets `vgen=1`;
+`fdi` is dropped under `sup=off`, where nothing acts on a definition.
+A `follow` lane adds no equality resolvents of the input clauses
+(`input_eq_resolution=0`), since Vampire builds none.
 
 `vstrat.py cfgc NAME SPEC [THVM_FOL_*=V...]` turns a spec, with the
 engine settings a lane carries as fields, into an initializer: the

@@ -591,6 +591,26 @@ def h_newcnf(v, c):
     return "ok", "first-order model lane" if c.get("fmb") else "first-order clausal lane"
 
 
+def h_er(v, c):
+    c.pop("er", None)
+    if v == "off":
+        return "same", ""
+    if v == "filter":
+        c["er"] = 1
+        return "ok", "clausal generation in Vampire's order"
+    return "unsup", "extensionality resolution " + v
+
+
+def h_fdi(v, c):
+    c.pop("fdi", None)
+    if not v.isascii() or not v.isdecimal() or int(v) >= 1 << 31:
+        return "unsup", "invalid definition threshold"
+    if int(v) == 0:
+        return "same", ""
+    c["fdi"] = int(v)
+    return "ok", "untyped clausal superposition in Vampire's order"
+
+
 def h_ep(v, c):
     # Shell/EqualityProxyMono.cpp:106-243: reflexivity, symmetry and
     # transitivity, and under RSTC the congruence of every symbol.
@@ -752,7 +772,7 @@ HANDLERS = {
     "sac": h_bool("sac"), "av": h_bool("avatar"), "fsr": h_bool("fsr"), "urr": h_urr,
     "br": h_bool("no_br", 0, 1), "bsr": h_bsr, "fd": h_fdbd("fd_mode"), "bd": h_fdbd("bd_mode"),
     "bs": h_bs, "drc": h_drc, "doe": h_bool("doe"), "cond": h_cond, "bce": h_bool("bce"),
-    "ep": h_ep, "etr": h_etr,
+    "ep": h_ep, "etr": h_etr, "er": h_er, "fdi": h_fdi, "rnwc": h_bool("rnwc"),
     "fde": h_fde, "updr": h_updr, "erd": h_erd, "tgt": h_tgt, "ss": h_ss, "ssat": h_ssat, "sosts": h_sosts, "sstl": h_sstl,
     "gsp": h_bool("vpp.gsp"), "ins": h_ins, "kmz": h_bool("kmz"), "gtg": h_gtg, "gtgl": h_gtgl,
     "st": h_sine_param(0, float), "sd": h_sine_param(1, int), "sgt": h_sine_param(2, int),
@@ -773,7 +793,6 @@ HANDLERS = {
 HANDLERS.update({key: h_sq(key) for key in SQ_KEYS})
 # Options the engine lacks, with a short note; unsup whenever the value differs from the default.
 UNSUP = {
-    "er": "extensionality resolution",
     "afp": "AVATAR flush period", "afq": "AVATAR flush quotient", "asg": "arithmetic subterm generalization",
     "abs": "AVATAR buffered solver", "afr": "AVATAR fast restart",
     "uhcvi": "use hashing variant index",
@@ -785,7 +804,6 @@ UNSUP = {
     "fmbksg": "fmb keep sbeam generators", "fmbdsb": "fmb detect sort bounds",
     "fmbswr": "fmb size weight ratio", "fmbikf": "fmb ignore known facts",
     "foolp": "FOOL paramodulation", "e2e": "equality to equivalence", "nwc_goal": "?",
-    "rnwc": "restrict nwc to goal constants",
 }
 NOOP_ALWAYS = {"i", "random_seed", "t", "m", "p", "proof_extra", "intent", "mode", "uhcvi"}
 # Random perturbations, which diversify Vampire's reruns of one strategy rather than add a technique.
@@ -1001,6 +1019,12 @@ def to_cfg(st, opts):
     if not c.get("thi"):
         # Shell/Options.cpp:2425: thitd is only useful with thi.
         c.pop("thitd", None)
+    if c.get("fdi") and not c["sup"]:
+        rows = [(k, v, "unsup", "definitions need superposition") if k == "fdi" else (k, v, status, note)
+                for k, v, status, note in rows]
+        c.pop("fdi")
+    if c.get("fdi") or c.get("er"):
+        c["vgen"] = 1
     if c.get("s2pl") and c["lcm"]:
         # Shell/Options.cpp:1116-1117 disallows both nonstandard literal orders.
         rows = [(k, v, "unsup", "s2pl requires lcm=standard") if k == "s2pl" and v in ("on", "no")
@@ -1046,7 +1070,7 @@ def spec(c):
             "lrs_retroactive", "sp", "spb", "s2a", "s2a_formula", "s2pl", "s2agt",
             "slsq", "sup", "discount", "cnf", "nm",
             "goal_tier", "sine", "lpo", "max_lits", "fsr", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
-            "rev_pol", "kws", "kmz", "age_depth", "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10",
+            "rev_pol", "kws", "kmz", "age_depth", "fd_mode", "bd_mode", "fgj", "ep", "etr", "er", "fdi", "vgen", "nwc10", "rnwc",
             "input_eq_resolution", "sos", "unfold_defs", "updr_off", "tgt", "vq", "vorder", "hyp_assume", "otter_fd",
             "otter_fsr", "split_entry", "lcm", "drc", "prc", "doe", "bs_off",
             "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "cn", "aac_none", "amm_off", "anc", "acc", "add",
@@ -1081,6 +1105,7 @@ def follow(c):
     if c.get("fmb"):
         return c
     c["vorder"] = 2
+    c.pop("vgen", None)
     c["vq"] = 1
     c.setdefault("lma", 1)
     c["hyp_assume"] = 1
@@ -1099,6 +1124,8 @@ def follow(c):
     c.setdefault("max_lits", 255)
     if c.get("unfold_defs"):
         c["unfold_defs"], c["vpp.fde"] = 0, 1
+    # Vampire adds no equality resolvents of the input clauses.
+    c["input_eq_resolution"] = 0
     if not c.get("updr_off"):
         c["vpp.updr"] = 1
     if not c.get("erd_off"):
@@ -1355,12 +1382,14 @@ def cinit(name, c):
         f.append(".sos = %s" % sos[c["sos"]])
     for k in ("s2a", "s2a_formula", "s2pl", "s2agt", "slsq", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
               "rev_pol", "age_depth",
-              "fd_mode", "bd_mode", "fgj", "ep", "etr", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
+              "fd_mode", "bd_mode", "fgj", "ep", "etr", "er", "fdi", "rnwc", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
               "hyp_assume", "otter_fd", "otter_fsr", "split_entry",
               "lcm", "drc", "prc", "doe", "bs_off", "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "cn", "aac_none",
               "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "thitd", "sstl", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq", "pum"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))
+    if "vgen" in c:
+        f.append(".vgen = %d, .vgen_explicit = 1" % c["vgen"])
     if c.get("nwc10"):
         f.append(".nwc100 = %d" % (10 * c["nwc10"]))
     if c.get("gtgl") == 0:
