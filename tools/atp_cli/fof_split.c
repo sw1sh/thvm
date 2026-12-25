@@ -3728,9 +3728,10 @@ static const char *g_fof_claim_why = "the front end has not run";
 
 // A saturated branch has a clause set to display even when it has no
 // finite model. Keep the whole block or none of it. Split branches would
-// also need the Boolean interpretation, so leave those to model search.
+// also need the Boolean interpretation, so leave those to model search, and
+// sorted clauses their types.
 static void fof_emit_saturation(const CnfState *s) {
-  if (s->n_guards != 0u || s->n_split != 0u || g_ep_lab != 0u) {
+  if (s->n_guards != 0u || s->n_split != 0u || g_ep_lab != 0u || fol_sorted()) {
     return;
   }
   char *buf = NULL;
@@ -6575,9 +6576,6 @@ static const char *fof_claim_refusal(const char *text, u8 *skind,
   if (why == NULL && g_cli_thf) {
     why = "higher-order input (its encoding is incomplete)";
   }
-  if (why == NULL && g_te_native_neq > 0) {
-    why = "native typed equality encoding";
-  }
   for (int r = 0; why == NULL && r < g_oe_nform; r++) {
     if (!fof_oe_sig_form(g_oe_form[r].formula, skind, sarity)) {
       why = "symbol shape (arity clash, predicate used as function, ...)";
@@ -6595,6 +6593,14 @@ static const char *fof_claim_refusal(const char *text, u8 *skind,
     }
   }
   return why;
+}
+
+// A model read off the clauses has one domain. Clauses with an equality for
+// each sort (tff_erase.c) may only have models with one for each, which a
+// saturated set shows without naming them.
+static const char *fof_model_refusal(const char *text, u8 *skind, u32 *sarity) {
+  const char *why = fof_claim_refusal(text, skind, sarity);
+  return why == NULL && g_te_native_neq > 0 ? "native typed equality encoding" : why;
 }
 
 // Vampire-style declaration / definition names: prefix + name, quoted
@@ -6676,7 +6682,7 @@ static void fof_one_elt_claim(const char *text) {
   if (skind == NULL || sarity == NULL || pval == NULL) {
     why = "OOM";
   } else {
-    why = fof_claim_refusal(text, skind, sarity);
+    why = fof_model_refusal(text, skind, sarity);
   }
   if (why == NULL) {
     for (int k = 0; k < g_oe_nvar; k++) {
@@ -6720,7 +6726,7 @@ static int fof_one_elt_claim_embedded(const char *text) {
   if (skind == NULL || sarity == NULL || pval == NULL) {
     why = "OOM";
   } else {
-    why = fof_claim_refusal(text, skind, sarity);
+    why = fof_model_refusal(text, skind, sarity);
   }
   if (why == NULL) {
     for (int k = 0; k < g_oe_nvar; k++) {

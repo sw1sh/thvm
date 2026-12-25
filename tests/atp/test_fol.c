@@ -1089,6 +1089,133 @@ static FolClause *rnd_clause(u32 n, u32 vars) {
   return c;
 }
 
+// Two sorts: a, b and the variables below 2 of the first, c, d(_) and the
+// variables from 2 on of the second.
+enum { SORT_EQ = 5u, SORT_GUARD = 7u };
+
+static Term rnd_sorted_term(u32 sort) {
+  if (rnd(5u) < 2u) {
+    return v(2u * sort + rnd(2u));
+  }
+  return sort == 0u ? k(rnd(2u) ? L_a : L_b) : rnd(3u) == 0u ? k(L_c) : pred1(L_d, rnd_sorted_term(0u));
+}
+
+static FolClause *rnd_sorted_clause(u32 n) {
+  FolClause *c = fol_clause_new(n);
+  for (u32 i = 0u; i < n; i++) {
+    u32  r = rnd(8u), sort = r % 2u;
+    Term a = r < 2u   ? pred1(sort ? P_Q : P_P, rnd_sorted_term(sort))
+             : r < 4u ? pred2(P_R, rnd_sorted_term(0u), rnd_sorted_term(1u))
+                      : pred2(SORT_EQ + sort, rnd_sorted_term(sort), rnd_sorted_term(sort));
+    c->lits[i] = (FolLit){a, (u8)rnd(2u)};
+  }
+  fol_clause_dedup(c);
+  return c;
+}
+
+static u32 term_vars(Term t) {
+  if (term_tag(t) == TAG_FVR) {
+    return 1u << term_ext(t);
+  }
+  u32 vars = 0u;
+  for (u32 i = 0u; i < term_ctr_n(t); i++) {
+    vars |= term_vars(term_ctr_at(t, i));
+  }
+  return vars;
+}
+
+// The clause over one sort: a guard for each variable, one equality.
+static FolClause *guard_sorts(const FolClause *c) {
+  u32 vars = 0u, n = 0u;
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    vars |= term_vars(c->lits[i].atom);
+  }
+  FolClause *g = fol_clause_new(c->n_lits + (u32)__builtin_popcount(vars));
+  for (u32 x = 0u; x < 4u; x++) {
+    if (vars >> x & 1u) {
+      g->lits[n++] = (FolLit){pred1(SORT_GUARD + x / 2u, v(x)), 1u};
+    }
+  }
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    Term a = c->lits[i].atom;
+    u32  l = term_ext(a);
+    if (l == SORT_EQ || l == SORT_EQ + 1u) {
+      a = pred2(FOL_LAB_EQ, term_ctr_at(a, 0u), term_ctr_at(a, 1u));
+    }
+    g->lits[n++] = (FolLit){a, c->lits[i].sign};
+  }
+  return g;
+}
+
+// A saturated set of sorted clauses has a model: the same clauses with
+// guards in place of the sorts are never refuted.
+static void test_sorted_saturation(void) {
+  TEST_BEGIN("fol/sorted-saturation-has-a-model");
+  static const u32 weights[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+  static const u32 prec[16]    = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 12, 11, 14, 10, 15};
+  const KboConfig  order       = {.weights = weights, .precedence = prec, .n_labels = 16, .var_weight = 1u};
+  const u8 selections[] = {CNF_SELECT_NONE, CNF_SELECT_VAMP_10, CNF_SELECT_LOOKAHEAD_11, CNF_SELECT_VAMP_10_BEST};
+  enum { INPUTS = 7u, FACTS = 4u };
+  u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi, wrong = 0u, sat = 0u, unsat = 0u, small = 0u;
+  for (u32 round = 0u; round < 1200u; round++) {
+    FolClause *c[INPUTS];
+    for (u32 i = 0u; i < INPUTS; i++) {
+      c[i] = rnd_sorted_clause(1u + rnd(3u));
+    }
+    AtpStatus r[2];
+    u32       form = rnd(1u << 10);
+    for (u32 sorted = 0u; sorted < 2u; sorted++) {
+      fol_set_tyeq_range(sorted ? SORT_EQ : 0u, sorted ? SORT_EQ + 2u : 0u);
+      for (u32 l = L_a; sorted && l <= L_d; l++) {
+        fol_set_head_sort(l, l == L_a || l == L_b ? SORT_EQ : SORT_EQ + 1u);
+      }
+      CnfState *s = cnf_init(600);
+      cnf_set_kbo(s, &order);
+      cnf_set_sup(s, 1u);
+      if (sorted) {
+        cnf_set_vgen(s, form & 1u);
+        cnf_set_discount(s, form >> 1 & 1u);
+        cnf_set_fsr(s, form >> 2 & 1u);
+        cnf_set_bsr(s, form >> 3 & 1u);
+        cnf_set_fd(s, form >> 4 & 1u ? 2u : 0u);
+        cnf_set_select(s, selections[form >> 5 & 3u]);
+        cnf_set_avatar(s, form >> 7 & 1u);
+        if (form >> 7 & form >> 8 & 1u) {
+          cnf_set_sac(s, form >> 9 & 1u);
+          cnf_set_vavatar(s, "1");
+          s->vav_queue = s->vav_fsr = (u8)(form & 1u);
+        }
+      } else {
+        Term fact[] = {pred1(SORT_GUARD, k(L_a)), pred1(SORT_GUARD, k(L_b)), pred1(SORT_GUARD + 1u, k(L_c)),
+                       pred1(SORT_GUARD + 1u, pred1(L_d, v(0)))};
+        for (u32 i = 0u; i < FACTS; i++) {
+          cnf_add_clause(s, ar_clause(1u, &fact[i], (u8[]){0u}));
+        }
+      }
+      for (u32 i = 0u; i < INPUTS; i++) {
+        cnf_add_clause(s, sorted ? cnf_clause_copy(c[i]) : guard_sorts(c[i]));
+      }
+      r[sorted] = cnf_run(s);
+      if (r[sorted] == ATP_QUEUE_EMPTY && !cnf_saturation_complete(s)) {
+        r[sorted] = ATP_ABORTED;
+      }
+      cnf_free(s);
+    }
+    wrong += (r[0] == ATP_PROVED && r[1] == ATP_QUEUE_EMPTY) || (r[0] == ATP_QUEUE_EMPTY && r[1] == ATP_PROVED);
+    sat   += r[0] == ATP_QUEUE_EMPTY && r[1] == ATP_QUEUE_EMPTY;
+    unsat += r[0] == ATP_PROVED && r[1] == ATP_PROVED;
+    for (u32 i = 0u; i < INPUTS; i++) {
+      const FolLit *l = c[i]->lits;
+      small += r[1] == ATP_QUEUE_EMPTY && c[i]->n_lits == 1u && l->sign == 0u && term_ext(l->atom) == SORT_EQ &&
+               (term_tag(term_ctr_at(l->atom, 0u)) == TAG_FVR) != (term_tag(term_ctr_at(l->atom, 1u)) == TAG_FVR);
+      fol_clause_free(c[i]);
+    }
+  }
+  CHECK_EQ(wrong, 0u);
+  CHECK(sat > 100u && unsat > 100u && small > 10u);
+  fol_set_tyeq_range(lo, hi);
+}
+
 // The clause tree returns the stored clauses that subsume a query or cut one
 // of its literals, each once.  One that does both may come as either.
 static void test_clause_tree(void) {
@@ -6434,6 +6561,7 @@ int main(void) {
   KboConfig skbo = { .weights = SW, .precedence = SP, .n_labels = 16, .var_weight = 1u };
 
   test_rewrite_root();
+  test_sorted_saturation();
   test_bdem_shared_key(&skbo);
   test_discount_forward();
   test_vgen_indexed_subterms();

@@ -15,7 +15,7 @@
 //   (the constants quotiented by its equations, each predicate read at
 //   the representatives) makes every ORIGINAL record true (epr_eval,
 //   quantifiers ranging over the classes), under the claim refusals of
-//   the one-element and finite-model claims (fof_claim_refusal).
+//   the one-element and finite-model claims (fof_model_refusal).
 
 #define EPR_GROUND_LITS 1e7
 #define EPR_LIT_BUDGET  2e7
@@ -653,7 +653,7 @@ static int epr_run(FolClause **cls, int ncl, const char *text, int mode) {
     u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));
     const char *why = (skind == NULL || sarity == NULL) ? "out of memory"
                       : (text == NULL) ? "no problem text"
-                      : fof_claim_refusal(text, skind, sarity);
+                      : fof_model_refusal(text, skind, sarity);
     int ck = (why == NULL) ? epr_check(g) : 1;
     if (ck == 0) {
       why = "a record is not true in the model";
