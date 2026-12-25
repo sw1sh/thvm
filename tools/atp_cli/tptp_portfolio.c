@@ -3077,7 +3077,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(vpp.ins),  TPTP_CFG_FIELD(vpp.erd),     TPTP_CFG_FIELD(vpp.gsp),
   TPTP_CFG_FIELD(vpp.tgt),
   TPTP_CFG_FIELD(gtg),
-  TPTP_CFG_FIELD(thi),      TPTP_CFG_FIELD(thitd),
+  TPTP_CFG_FIELD(thi),      TPTP_CFG_FIELD(thitd),    TPTP_CFG_FIELD(sstl),
   TPTP_CFG_FIELD(smt),
   TPTP_CFG_FIELD(smt_pred),
   TPTP_CFG_FIELD(smt_fun),
@@ -3253,6 +3253,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "lrs_admission") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "thi") == 0 && (v < 0 || v > 4)) ||
       (strcmp(key, "thitd") == 0 && (v < 0 || v > 1)) ||
+      (strcmp(key, "sstl") == 0 && (v < 0 || v > 255)) ||
       (strcmp(key, "smt") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "smt_pred") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "smt_fun") == 0 && (v < 0 || v > 8)) ||
@@ -3360,7 +3361,7 @@ static int tptp_cfg_edit(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
   return !(c->s2pl && c->lcm) && !(c->erd_off && c->vpp.erd) &&
          !((c->fdi || c->er) && !(c->vgen_explicit ? c->vgen : c->vorder)) &&
          !(c->fdi && !c->sup) &&
-         !(c->thitd && !c->thi) && !(c->ev_keep && c->ev) && !(c->urr_sym && c->urr != 3u) &&
+         !(c->thitd && !c->thi) && !(c->sstl && c->sos) && !(c->ev_keep && c->ev) && !(c->urr_sym && c->urr != 3u) &&
          !(c->tfa_descent && c->tfa_fsine.tolerance) &&
          !(c->tf0_projection && (c->tfa_descent || c->tfa_fsine.tolerance)) &&
          !((c->tfa_descent || c->tf0_projection || c->tfa_fsine.tolerance) &&

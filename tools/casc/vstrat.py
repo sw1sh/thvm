@@ -465,6 +465,11 @@ def h_sosts(v, c):
     return "ok", ""
 
 
+def h_sstl(v, c):
+    c["_sstl"] = int(v)
+    return "ok", ""
+
+
 def h_sine_param(i, cast):
     def h(v, c):
         f = list(c.get("fsine") or (1.0, 0, 0, 0))
@@ -723,7 +728,7 @@ HANDLERS = {
     "br": h_bool("no_br", 0, 1), "bsr": h_bsr, "fd": h_fdbd("fd_mode"), "bd": h_fdbd("bd_mode"),
     "bs": h_bs, "drc": h_drc, "doe": h_bool("doe"), "cond": h_cond, "bce": h_bool("bce"),
     "ep": h_ep, "etr": h_etr,
-    "fde": h_fde, "updr": h_updr, "erd": h_erd, "tgt": h_tgt, "ss": h_ss, "ssat": h_ssat, "sosts": h_sosts,
+    "fde": h_fde, "updr": h_updr, "erd": h_erd, "tgt": h_tgt, "ss": h_ss, "ssat": h_ssat, "sosts": h_sosts, "sstl": h_sstl,
     "gsp": h_bool("vpp.gsp"), "ins": h_ins, "kmz": h_bool("kmz"), "gtg": h_gtg, "gtgl": h_gtgl,
     "st": h_sine_param(0, float), "sd": h_sine_param(1, int), "sgt": h_sine_param(2, int),
     "s2a": h_s2a, "s2pl": h_s2pl, "s2at": h_s2at, "s2agt": h_s2agt,
@@ -982,6 +987,12 @@ def to_cfg(st, opts):
         else:
             c.pop("_fsine_params")
         c.pop("fsine_param", None)
+    limit = c.pop("_sstl", 0)
+    if limit and c["sos"] == 4:
+        # SaturationAlgorithm.cpp:611: under a limit the theory axioms wait in
+        # passive as any other, and sosts selects for none.
+        c["sos"], c["sstl"] = 0, limit
+        c.pop("_sosts", 0)
     if c.pop("_sosts", 0) and c["sos"] in (2, 4):
         c["sos"] += 1
     return c, rows
@@ -1012,7 +1023,7 @@ def spec(c):
             "otter_fsr", "split_entry", "lcm", "drc", "prc", "doe", "bs_off",
             "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "cn", "aac_none", "amm_off", "anc", "acc", "add",
             "vpp.tgt", "vpp.gsp", "vpp.ins", "vpp.fde", "vpp.updr", "vpp.erd", "vpp.ss", "vpp.sd", "vpp.sgt",
-            "gtg", "gtgl", "nicw", "thi", "thitd", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"]
+            "gtg", "gtgl", "nicw", "thi", "thitd", "sstl", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"]
     sq = c.get("sq", {})
     parts = []
     for k in keys:
@@ -1319,7 +1330,7 @@ def cinit(name, c):
               "fd_mode", "bd_mode", "fgj", "ep", "etr", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
               "hyp_assume", "otter_fd", "otter_fsr", "split_entry",
               "lcm", "drc", "prc", "doe", "bs_off", "bs_unit", "fs_off", "cts_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "cn", "aac_none",
-              "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "thitd", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
+              "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "thitd", "sstl", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))
     if c.get("nwc10"):

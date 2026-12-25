@@ -127,6 +127,11 @@ class Follow(unittest.TestCase):
         self.assertIn("ev=1", keys("ev=force"))
         self.assertIn("sos=4", keys("sos=theory"))
         self.assertIn("sos=5", keys("sos=theory:sosts=on"))
+        for options in ("sos=theory:sosts=on:sstl=2", "sstl=2:sos=theory"):
+            self.assertIn("sstl=2", keys(options))
+            self.assertIn("sos=0", keys(options))
+        self.assertIn("sos=4", keys("sos=theory:sstl=0"))
+        self.assertFalse([k for k in keys("sos=on:sstl=2") if k.startswith("sstl")])
         self.assertNotIn("smt=2", vstrat.spec(decode("dis+10_1_sas=z3_10")).split(","))
 
     def test_no_literal_limit(self):

@@ -2898,7 +2898,7 @@ static void cnf_vg_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClause *
     for (u32 h = 0; h < nh && cnf_scan_running(s); h++) {
       u32 p = hits[h].id, pj = hits[h].lit;
       const FolClause *pc = cnf_vg_partner(s, vg, p);
-      if (pc == NULL || (s->sos_on && !cnf_goal(s, g) && !cnf_goal(s, p))) {
+      if (pc == NULL || (s->sos_on == 1u && !cnf_goal(s, g) && !cnf_goal(s, p))) {
         continue;
       }
       CnfVgMark m = cnf_vg_mark(s);
@@ -2930,7 +2930,7 @@ static void cnf_vg_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClause *
 // j after i; the factor keeps literal i and drops j.
 static void cnf_vg_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause *gc) {
   u32 n = gc->n_lits, ns = vg->nsel[g];
-  if (n <= 1u || (s->sos_on && !cnf_goal(s, g))) {
+  if (n <= 1u || (s->sos_on == 1u && !cnf_goal(s, g))) {
     return;
   }
   if (ns == 1u && cnf_sel_sign(s, gc->lits[vg->ord[g][0]]) != 0u) {
@@ -3059,7 +3059,7 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
                            u32 rw, const FolClause *rc, u32 rli, Term rw_term,
                            u32 eq, const FolClause *ec, u32 eli, u32 es, u8 eq_res) {
   u32 rw_off = eq_res ? 0u : CNF_VG_OFF, eq_off = eq_res ? CNF_VG_OFF : 0u;
-  if (s->sos_on && !cnf_goal(s, rw) && !cnf_goal(s, eq)) {
+  if (s->sos_on == 1u && !cnf_goal(s, rw) && !cnf_goal(s, eq)) {
     return;
   }
   Term eq_atom = ec->lits[eli].atom;
@@ -3259,7 +3259,7 @@ static void cnf_vg_superposition(CnfState *s, CnfVgen *vg, u32 g, const FolClaus
 
 // EqualityResolution (Inferences/EqualityResolution.cpp:40-130).
 static void cnf_vg_eq_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClause *gc) {
-  if (s->sos_on && !cnf_goal(s, g)) {
+  if (s->sos_on == 1u && !cnf_goal(s, g)) {
     return;
   }
   for (u32 q = 0; q < vg->nsel[g] && s->status == ATP_RUNNING; q++) {
@@ -3287,7 +3287,7 @@ static void cnf_vg_eq_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClaus
 // selected positive equation's usable side against each side of every
 // other positive equation.
 static void cnf_vg_eq_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause *gc) {
-  if (s->sos_on && !cnf_goal(s, g)) {
+  if (s->sos_on == 1u && !cnf_goal(s, g)) {
     return;
   }
   u32 n = gc->n_lits;
@@ -4273,7 +4273,7 @@ static void cnf_vg_follow_units(CnfState *s, u32 first) {
       const FolClause *a = s->clauses[p];
       if (!a || p >= first || !(s->cindexed[p] & 2u) || s->cstale[p] || s->cassume[p] ||
           li >= a->n_lits || a->n_lits > 2u || s->cnvars[p] > FOL_RENAME_OFFSET ||
-          (s->sos_on && !cnf_goal(s, id) && !cnf_goal(s, p)) ||
+          (s->sos_on == 1u && !cnf_goal(s, id) && !cnf_goal(s, p)) ||
           cnf_urr_arg0_clash(lit.atom, a->lits[li].atom)) {
         continue;
       }

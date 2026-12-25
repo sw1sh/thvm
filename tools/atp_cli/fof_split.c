@@ -3288,6 +3288,7 @@ typedef struct {
   u8     gtgl_explicit; // an explicit zero disables symbol-based guesses
   u8     thi;         // 0 off, 1 all, 2 strong, 3 neg_eq, 4 overlap
   u8     thitd;       // a clause that thi finds true in arithmetic leaves
+  u8     sstl;        // age limit of what theory axioms alone give, 0 none
   u8     smt;         // model-level arithmetic in AVATAR
   u8     smt_pred;
   u8     smt_fun;
@@ -4734,7 +4735,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   long sos_mode = fof_env_long("THVM_FOL_SOS", 0);
   if (cfg->sos != 0 && (g_embedded_active || getenv("THVM_FOL_SOS") == NULL)) {
     sos_mode = cfg->sos;
-    s->sos_on = sos_mode > 0;
+    s->sos_on = sos_mode == FOF_SOS_ACTIVE_THEORY || sos_mode == FOF_SOS_ACTIVE_THEORY_ALL ? 2u : sos_mode > 0;
   }
   long fsr = !g_embedded_active && getenv("THVM_FOL_FSR") != NULL
                ? fof_env_long("THVM_FOL_FSR", 0) : cfg->fsr;
@@ -5050,7 +5051,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   // Whether the state holds the whole clause set, every atom read as
   // the calculus reads it: the condition for a saturation to answer
   // for the problem (fof_sat_claim).
-  s->sos_all = s->sos_on && (sos_mode == FOF_SOS_ACTIVE_ALL || sos_mode == FOF_SOS_ACTIVE_THEORY_ALL);
+  s->sos_all = !s->sos_on ? 0u : sos_mode == FOF_SOS_ACTIVE_ALL ? 1u : sos_mode == FOF_SOS_ACTIVE_THEORY_ALL ? 2u : 0u;
+  s->theory_age = s->ev_exact ? cfg->sstl : 0u;
   int active_theory = s->sos_on && (sos_mode == FOF_SOS_ACTIVE_THEORY || sos_mode == FOF_SOS_ACTIVE_THEORY_ALL);
   int active_axioms = s->sos_on && (sos_mode == FOF_SOS_ACTIVE_AXIOMS || sos_mode == FOF_SOS_ACTIVE_ALL);
   u8 whole = 1u;

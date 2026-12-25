@@ -3616,6 +3616,50 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/set-of-support-theory");
+  // sos=theory: a theory axiom starts active with all its literals selected
+  // (sosts=on), and clauses of the problem combine without a goal.
+  for (u8 mode = 1u; mode <= 2u; mode++) {
+    for (u8 vgen = 0u; vgen < 2u; vgen++) {
+      CnfState *s = cnf_init(32);
+      s->sos_on = s->sos_all = mode;
+      cnf_set_vgen(s, vgen);
+      cnf_set_select(s, CNF_SELECT_NEGATIVE);
+      Term p = pred1(P_P, k(L_a)), q = pred1(P_Q, k(L_a)), r = pred1(P_P, k(L_b));
+      CHECK_EQ(cnf_add_active_axiom(s, ar_clause(2u, (Term[]){q, r}, (u8[]){1u, 0u})), 0);
+      CHECK_EQ(cnf_add_clause(s, ar_clause(2u, (Term[]){p, q}, (u8[]){1u, 0u})), 1);
+      CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &p, (u8[]){0u})), 2);
+      CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &r, (u8[]){1u})), 3);
+      CHECK(cnf_total_sos(s, 0u));
+      CHECK_EQ(cnf_total_sos(s, 1u), mode == 1u);
+      CHECK_EQ(cnf_run(s), mode == 2u ? ATP_PROVED : ATP_QUEUE_EMPTY);
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/theory-age-limit");
+  for (u32 limit = 0u; limit < 3u; limit++) {
+    // p0, p0 => p1, p1 => p2 from the theory: p1 has age 1, p2 age 2.
+    CnfState *s = cnf_init(32);
+    s->theory_age = limit;
+    cnf_set_select(s, CNF_SELECT_NEGATIVE);
+    Term at[] = {pred1(P_P, k(L_a)), pred1(P_P, k(L_b)), pred1(P_P, k(L_c))};
+    CHECK_EQ(cnf_add_clause_goal(s, ar_clause(1u, &at[0], (u8[]){0u}), CNF_THEORY_AXIOM), 0);
+    CHECK_EQ(cnf_add_clause_goal(s, ar_clause(2u, (Term[]){at[0], at[1]}, (u8[]){1u, 0u}), CNF_THEORY_AXIOM), 1);
+    CHECK_EQ(cnf_add_clause_goal(s, ar_clause(2u, (Term[]){at[1], at[2]}, (u8[]){1u, 0u}), CNF_THEORY_AXIOM), 2);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    u32 found = 0u;
+    for (u32 i = 3u; i < s->n; i++) {
+      for (u32 j = 1u; j < 3u; j++) {
+        found |= (u32)(s->clauses[i] != NULL && s->clauses[i]->n_lits == 1u &&
+                       kbo_eq(s->clauses[i]->lits[0].atom, at[j])) << j;
+      }
+    }
+    CHECK_EQ(found, limit == 1u ? 2u : 6u);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/set-of-support-normalized-background");
   ar_setup();
   for (u8 all = 0u; all < 2u; all++) {

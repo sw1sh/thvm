@@ -88,7 +88,7 @@ static void cnf_vg_ext_pair(CnfState *s, u32 e, u32 d, u32 neg) {
   CnfVgen *vg = s->vgen;
   const FolClause *ec = cnf_vg_partner(s, vg, e);
   const FolClause *dc = cnf_vg_partner(s, vg, d);
-  if (!ec || !dc || (s->sos_on && !cnf_goal(s, e) && !cnf_goal(s, d))) {
+  if (!ec || !dc || (s->sos_on == 1u && !cnf_goal(s, e) && !cnf_goal(s, d))) {
     return;
   }
   u32 pos = vg->ext[e].pivot - 1u;

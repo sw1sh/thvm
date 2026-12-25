@@ -6252,7 +6252,7 @@ static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask);
 
 static u8 cnf_total_sos(const CnfState *s, u32 id) {
   return s->sos_all && !cnf_goal(s, id) &&
-         (s->trace[id].rule == FOL_INF_INPUT || (s->cindexed[id] & CNF_SOS_TOTAL));
+         ((s->sos_all == 1u && s->trace[id].rule == FOL_INF_INPUT) || (s->cindexed[id] & CNF_SOS_TOTAL));
 }
 
 // Fill the per-clause eligibility cache: selected literal +
@@ -9738,6 +9738,15 @@ static void cnf_consider_ready(CnfState *s, FolClause *c, FolInference rule,
     fol_clause_canon_vars(c);
   }
   if (cnf_reject_vars(s, c)) goto discard;
+  if (s->theory_age != 0u && parent_a != FOL_NO_PARENT && cnf_theory_only(s, parent_a) &&
+      (parent_b == FOL_NO_PARENT || cnf_theory_only(s, parent_b)) &&
+      cnf_inference_age(s, rule, parent_a, parent_b, age_of) > s->theory_age) {
+    // doImmediateSimplification, SaturationAlgorithm.cpp:745.
+    if (vgen_raw) {
+      cnf_vgen_gone(s, c);
+    }
+    goto discard;
+  }
   if (!vgen_raw) {
     cnf_trace_new(s, c, rule, parent_a, parent_b, FOL_NO_PARENT);
   }
@@ -10188,7 +10197,7 @@ static void cnf_gen_resolution(CnfState *s, u32 a_id, u32 b_id) {
   if (s->no_br) return;
   // Set of support: a generating inference needs a conjecture-
   // descended parent -- axiom-axiom pairs are skipped wholesale.
-  if (s->sos_on && !cnf_goal(s, a_id) && !cnf_goal(s, b_id)) return;
+  if (s->sos_on == 1u && !cnf_goal(s, a_id) && !cnf_goal(s, b_id)) return;
   const FolClause *a = s->clauses[a_id];
   const FolClause *b = s->clauses[b_id];
   if (a == NULL || b == NULL) return;
@@ -10215,7 +10224,7 @@ static void cnf_gen_resolution(CnfState *s, u32 a_id, u32 b_id) {
 
 // All same-polarity factor pairs within a single clause.
 static void cnf_gen_factoring(CnfState *s, u32 c_id) {
-  if (s->sos_on && !cnf_goal(s, c_id)) return;   // set of support
+  if (s->sos_on == 1u && !cnf_goal(s, c_id)) return;   // set of support
   const FolClause *c = s->clauses[c_id];
   if (c == NULL) return;
   // Superposition: positive factoring on a maximal literal of a clause
@@ -10249,7 +10258,7 @@ static void cnf_consider_reflex(CnfState *s, const FolClause *c, u32 c_id, u32 l
 
 // Reflex-resolve on eligible negative-equality literals.
 static void cnf_gen_reflex(CnfState *s, u32 c_id) {
-  if (s->sos_on && !cnf_goal(s, c_id)) return;   // set of support
+  if (s->sos_on == 1u && !cnf_goal(s, c_id)) return;   // set of support
   const FolClause *c = s->clauses[c_id];
   if (c == NULL) return;
   u8 sup = s->sup_on && cnf_has_ordering(s);
@@ -10437,7 +10446,7 @@ static void cnf_walk_positions(Term t, u32 *path, u32 depth, CnfParamodCtx *ctx)
 // equality literal itself must be maximal.
 static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
   // Set of support: see cnf_gen_resolution.
-  if (s->sos_on && !cnf_goal(s, eq_id) && !cnf_goal(s, target_id)) return;
+  if (s->sos_on == 1u && !cnf_goal(s, eq_id) && !cnf_goal(s, target_id)) return;
   const FolClause *eqc = s->clauses[eq_id];
   const FolClause *tgt = s->clauses[target_id];
   if (eqc == NULL || tgt == NULL) return;
@@ -10490,7 +10499,7 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
 // than its partner, as in the calculus (stable: the skip holds for
 // every instance).
 static void cnf_gen_eq_factoring(CnfState *s, u32 c_id) {
-  if (s->sos_on && !cnf_goal(s, c_id)) return;   // set of support
+  if (s->sos_on == 1u && !cnf_goal(s, c_id)) return;   // set of support
   const FolClause *c = s->clauses[c_id];
   if (c == NULL) return;
   // Superposition: the factored equation is maximal in a clause with no
@@ -10816,7 +10825,7 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
     .epoch = epoch,
     .n_touched = 0u,
     .sparse = (u8)(!res_all && active_snapshot > 16u),
-    .sos_skip = (u8)(s->sos_on && !cnf_goal(s, given_id)),
+    .sos_skip = (u8)(s->sos_on == 1u && !cnf_goal(s, given_id)),
     .n_seen_lab = 0u,
   };
   // 1. Resolution partners (bit 1).
@@ -12977,7 +12986,7 @@ static i32 cnf_add_active_from(CnfState *s, FolClause *c, FolInference rule, u32
     }
     cnf_idx_sub_insert(s, uid);
   }
-  if (s->sos_all && (s->la_delay || rule == FOL_INF_NORM_INEQ ||
+  if (s->sos_all && (s->sos_all == 2u || s->la_delay || rule == FOL_INF_NORM_INEQ ||
                      rule == FOL_INF_THEORY_FLATTENING || cnf_folded_input(s, rule, parent))) {
     // Normalization replaces the input record even without lookahead.
     s->cindexed[uid] |= CNF_SOS_TOTAL;
@@ -13936,7 +13945,7 @@ static i32 cnf_urr_parent(CnfState *s, const FolClause *c, FolInference rule, u3
 
 static u8 cnf_urr_emit(CnfState *s, u32 base_id, FolClause **chain,
                        const CnfUrrUnit *units, u32 depth, u8 has_goal) {
-  if (s->sos_on && !has_goal) return 0u;
+  if (s->sos_on == 1u && !has_goal) return 0u;
   if (s->proxy_only && (g_cnf_late || cnf_wall_fired())) {
     s->status = ATP_ABORTED;
     return 1u;
@@ -14134,7 +14143,7 @@ static void cnf_gen_uwa_unit(CnfState *s, u32 g) {
     FolLit gl = s->clauses[g]->lits[0];
     const FolClause *pc = s->clauses[p];
     if (!pc || pc->n_lits != 1u || gl.sign == pc->lits[0].sign || s->cstale[p] ||
-        !cnf_is_active(s, p) || (s->sos_on && !cnf_goal(s, p) && !cnf_goal(s, g)) ||
+        !cnf_is_active(s, p) || (s->sos_on == 1u && !cnf_goal(s, p) && !cnf_goal(s, g)) ||
         (s->cnvars[g] && s->cnvars[p])) {
       continue;
     }
@@ -14267,7 +14276,7 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
         if (uid == given_id) continue;
         const FolClause *uc = s->clauses[uid];
         if (uc == NULL || uc->n_lits != 1u || !cnf_is_active(s, uid)) continue;
-        if (s->sos_on && !cnf_goal(s, given_id) && !cnf_goal(s, uid)) continue;
+        if (s->sos_on == 1u && !cnf_goal(s, given_id) && !cnf_goal(s, uid)) continue;
         if (cnf_urr_arg0_clash(g->lits[0].atom, uc->lits[0].atom)) continue;
         try_budget--;
         if (cnf_late_tick()) {
@@ -15040,7 +15049,7 @@ static const char *cnf_saturation_gap(const CnfState *s) {
   if (s->vgen && s->vgen->er && !s->sup_on) {
     return "extensionality without superposition";
   }
-  if (s->sos_on || s->no_br) {
+  if (s->sos_on || s->no_br || s->theory_age != 0u) {
     return "a restricted inference rule";
   }
   if (s->lrs_dropped != 0u) {

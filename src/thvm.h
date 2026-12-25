@@ -3498,9 +3498,13 @@ typedef struct {
   // Set of support (THVM_FOL_SOS): generating inferences require at
   // least one conjecture-descended (cgoal) parent; self-inferences a
   // cgoal clause.  The Vampire sos=on restriction -- axiom-axiom
-  // saturation is skipped entirely.
+  // saturation is skipped entirely.  2 is sos=theory: the theory
+  // axioms start active, so they never take a turn, and nothing else is
+  // restricted.
   u8  sos_on;
-  u8  sos_all;   // every literal of a background input loaded active is eligible
+  u8  sos_all;   // every literal of a background input is eligible: 1 of each input
+                 // that is no goal, 2 of the ones loaded active
+  u32 theory_age; // a clause that theory axioms alone gave leaves past this age, 0 never
   // Fixed-point non-goal weight coefficient in hundredths. Zero keeps
   // the engine default for the selected queue.
   u32 nwc100;
