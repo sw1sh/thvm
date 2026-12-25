@@ -896,6 +896,13 @@ wall after the first-order table and 0.08 after the effectively propositional
 one when it can go on from where it stopped. The strategies' choice of split
 models by Z3 (`sas=z3`) is not reproduced.
 
+A lane that asks for another reading of the input (its clausifier, naming
+threshold, arithmetic axioms or input passes) loads the problem again, unless
+it makes [its own clauses](vampire_trace.md#the-lanes-own-clauses). A slot
+does not pay for that load, and the next slot takes the input as it stands. A
+load that would not end in the slot's time is skipped with its lane, judged by
+the time of the last one.
+
 The decision to use the schedule, its starting points and the lanes in front
 of it were chosen on the CASC sample that the comparison with Vampire uses, so
 counts on that sample are not held out.
