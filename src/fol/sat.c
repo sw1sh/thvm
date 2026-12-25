@@ -6256,8 +6256,8 @@ static u8 cnf_total_sos(const CnfState *s, u32 id) {
 }
 
 // Fill the per-clause eligibility cache: selected literal +
-// maximal-literal bitmask for the first 64 literals. Complete selectors
-// 3 and 4 check later literals on demand.
+// maximal-literal bitmask for the first 64 literals. Under Vampire's
+// literal order cnf_elig compares the later ones on demand.
 // Static per clause for a fixed config, so the O(lits^2) ordering
 // scan runs once per clause, not once per candidate pair.
 static void cnf_elig_ensure(CnfState *s, u32 id) {
@@ -8115,8 +8115,15 @@ static FolClause *cnf_arith_eval(const CnfState *s, const FolClause *c, u8 *taut
       return normalized;
     }
   }
+  // Vampire's forced evaluation is one step: what it reads and writes comes
+  // before the literals it decides.
+  FolClause *d = s->ev_exact && s->ev_mode == 1u ? fol_arith_polyeval(c) : NULL;
+  if (d != NULL) {
+    *rule = FOL_INF_POLYEVAL;
+    return d;
+  }
   *rule = FOL_INF_EVAL;
-  FolClause *d = fol_arith_simplify(c, taut);
+  d = fol_arith_simplify(c, taut);
   // A derived polynomial identity can rewrite inside an uninterpreted
   // application, e.g. -(X + -Y) = -X + Y in a difference under a sum.
   if (*taut && s->ev_keep && c->n_lits == 1u && !c->lits[0].sign) {
@@ -8132,7 +8139,7 @@ static FolClause *cnf_arith_eval(const CnfState *s, const FolClause *c, u8 *taut
       *taut = c->lits[0].sign;
       return *taut ? NULL : fol_clause_new(0u);
     }
-    d = fol_arith_polyeval(c);
+    d = s->ev_exact ? NULL : fol_arith_polyeval(c);
     if (d == NULL && s->ev_offset) {
       d = fol_ar_offset(c, s->ev_offset);
     }
@@ -15160,7 +15167,7 @@ static void cnf_trace_term(Term t, FILE *out) {
       fputs(nm, out);
       u32 n = term_ctr_n(t);
       if (n > 0u) {
-        fputc('(', out);
+        fputc(strchr(nm, '(') != NULL ? ',' : '(', out);   // "product(k" is a symbol
         for (u32 i = 0; i < n; i++) {
           if (i > 0u) {
             fputc(',', out);

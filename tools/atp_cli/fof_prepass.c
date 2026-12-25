@@ -276,6 +276,12 @@ static void fof_ser_emit(char *buf, size_t cap, size_t *o, const char *s) {
   *o += l;
 }
 
+// What stands before the first argument. The name of "k times" opens the
+// product itself (tff_arith_scale).
+static const char *prov_open(const char *name) {
+  return strchr(name, '(') != NULL ? "," : "(";
+}
+
 static void fof_ser_term(Term t, FofVarScope *sc, char *buf, size_t cap, size_t *o) {
   if (term_tag(t) == TAG_FVR) {
     u32 vid = term_ext(t);
@@ -310,7 +316,7 @@ static void fof_ser_term(Term t, FofVarScope *sc, char *buf, size_t cap, size_t 
   fof_ser_emit(buf, cap, o, nm);
   u32 n = term_ctr_n(t);
   if (n == 0u) return;
-  fof_ser_emit(buf, cap, o, "(");
+  fof_ser_emit(buf, cap, o, prov_open(nm));
   for (u32 i = 0; i < n; i++) {
     if (i > 0) fof_ser_emit(buf, cap, o, ",");
     fof_ser_term(term_ctr_at(t, i), sc, buf, cap, o);

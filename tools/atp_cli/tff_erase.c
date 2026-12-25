@@ -3078,6 +3078,26 @@ static u32 tff_arith_operation(FolArOp op, int s) {
   return lab;
 }
 
+// The label of "k times": named "product(k", so that a term under it is
+// printed as the product k * t (prov_open).
+static u32 tff_arith_scale(const FolArNum *k) {
+  if (k->s < 0 || k->s >= TA_NSORTS) {
+    return 0u;
+  }
+  if (setjmp(g_i10_jb) != 0) {
+    return 0u;
+  }
+  TaNum t = {.s = k->s, .n = k->n, .d = k->d};
+  const char *num = te_fofname(ta_num_name(&t));
+  const char *name = i10_fmt("%s(%s", te_fofname(ta_op_name(k->s, TA_PROD)), num);
+  u32 lab = strlen(name) > TP_NAME_LEN ? PC_NOT_FOUND : pc_intern(name);
+  if (lab == PC_NOT_FOUND) {
+    return 0u;
+  }
+  fol_arith_scale(lab, k);
+  return lab;
+}
+
 // The declaration behind a label, found through the reader's stand-in for a
 // quoted or over-long name (tp_unquote_names, tp_shorten_names).
 static const TeSym *tff_arith_decl(u32 lab) {
@@ -3166,6 +3186,11 @@ static void tff_native_sorts(FolClause **cls, int ncl) {
     const TeSym *f = w.theory[i] ? NULL : tff_arith_decl(pc_lab_of(i));
     if (f != NULL) {
       w.syms[i] = f;
+      u64 args = 0u;
+      for (int j = 0; j < f->nargs && j < 63; j++) {
+        args |= (u64)(te_sort_eq(f->args[j]) == FOL_LAB_EQ) << j;
+      }
+      fol_set_number_args(pc_lab_of(i), args);
       if (strcmp(f->res, "$o") != 0) {
         fol_set_head_sort(pc_lab_of(i), te_sort_eq(f->res));
       }
@@ -3285,6 +3310,7 @@ static void tff_arith_attach(void) {
     .truth     = tff_arith_truth,
     .numeral   = tff_arith_numeral,
     .operation = tff_arith_operation,
+    .scale     = tff_arith_scale,
     .int_constant = !g_cli_tf1 && !g_cli_thf ? tff_arith_int_constant : NULL,
     .int_unary = !g_cli_tf1 && !g_cli_thf ? tff_arith_int_unary : NULL,
     .int_result = !g_cli_tf1 && !g_cli_thf ? tff_arith_int_result : NULL,

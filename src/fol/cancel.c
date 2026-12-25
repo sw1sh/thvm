@@ -12,6 +12,65 @@ static u8 fol_cancel_precedes(FolArNum a, FolArNum b) {
   return x != y ? x < y : a.n > b.n;
 }
 
+static int fol_cancel_mono_cmp(const FolArMono *a, const FolArMono *b) {
+  if (a->deg != b->deg) {
+    return (a->deg < b->deg) ? -1 : 1;
+  }
+  for (u32 i = 0; i < a->deg; i++) {
+    int c = fol_ar_tcmp(a->at[i], b->at[i], 0u);
+    if (c != 0) {
+      return c;
+    }
+  }
+  return 0;
+}
+
+// p as a right-nested sum, the constant first, then by degree and atoms (its
+// monomials sorted in place); 0 when a label is missing.
+static Term fol_cancel_term(FolArPoly *p) {
+  for (u32 i = 1u; i < p->n; i++) {
+    FolArMono m = p->m[i];
+    u32 j = i;
+    while (j > 0u && fol_cancel_mono_cmp(&p->m[j - 1u], &m) > 0) {
+      p->m[j] = p->m[j - 1u];
+      j--;
+    }
+    p->m[j] = m;
+  }
+  if (p->n == 0u) {
+    FolArNum zero = {p->s, 0, 1};
+    return fol_ar_num_term(&zero);
+  }
+  Term t = 0;
+  for (u32 i = p->n; i-- > 0u;) {
+    const FolArMono *m = &p->m[i];
+    Term f = 0;
+    for (u32 j = m->deg; j-- > 0u;) {
+      f = (f == 0) ? m->at[j] : fol_ar_app(FOL_AR_PROD, p->s, m->at[j], f);
+      if (f == 0) {
+        return 0;
+      }
+    }
+    FolArNum c = m->c;
+    c.s = p->s;
+    if (f == 0) {
+      f = fol_ar_num_term(&c);
+    } else if (c.n == -1 && c.d == 1) {
+      f = fol_ar_app(FOL_AR_NEG, p->s, f, 0);
+    } else if (c.n != 1 || c.d != 1) {
+      f = fol_ar_app(FOL_AR_PROD, p->s, fol_ar_num_term(&c), f);
+    }
+    if (f == 0) {
+      return 0;
+    }
+    t = (t == 0) ? f : fol_ar_app(FOL_AR_SUM, p->s, f, t);
+    if (t == 0) {
+      return 0;
+    }
+  }
+  return t;
+}
+
 // Kernel/PolynomialNormalizer.cpp:83-165,267-327. A sum inside a
 // product stays one factor. Keep nested sums and applications opaque.
 static u8 fol_cancel_factor(FolArMono *m, Term t, u32 depth) {
@@ -35,6 +94,9 @@ static u8 fol_cancel_factor(FolArMono *m, Term t, u32 depth) {
       case FOL_AR_NEG:
         m->c.n = -m->c.n;
         return term_ctr_n(t) == 1u && fol_cancel_factor(m, term_ctr_at(t, 0u), depth + 1u);
+      case FOL_AR_SCALE:
+        return fol_ar_mul(&m->c, &g_fol_ar_scale[op->num], &m->c) &&
+               fol_cancel_factor(m, term_ctr_at(t, 0u), depth + 1u);
       case FOL_AR_SUM:
         if (term_ctr_n(t) != 2u) {
           return 0u;
@@ -75,7 +137,7 @@ static u8 fol_cancel_read(FolArPoly *p, Term t, u32 depth) {
   u32 j = p->n++;
   while (j) {
     const FolArMono *last = &p->m[j - 1u];
-    int cmp = fol_ar_ev_mono_cmp(&m, last);
+    int cmp = fol_cancel_mono_cmp(&m, last);
     if (!cmp) {
       fol_ar_i128 a, b;
       if (!fol_ar_mul_ok(m.c.n, last->c.d, &a) || !fol_ar_mul_ok(last->c.n, m.c.d, &b)) {
@@ -97,7 +159,7 @@ static u8 fol_cancel_merge(FolArPoly *l, FolArPoly *r) {
   u32 i = 0u, j = 0u, nl = 0u, nr = 0u;
   u8 changed = 0u;
   while (i < l->n && j < r->n) {
-    int cmp = fol_ar_ev_mono_cmp(&l->m[i], &r->m[j]);
+    int cmp = fol_cancel_mono_cmp(&l->m[i], &r->m[j]);
     if (cmp < 0) {
       l->m[nl++] = l->m[i++];
     } else if (cmp > 0) {
@@ -163,8 +225,8 @@ static Term fol_cancel_atom(Term atom) {
   if (!fol_cancel_read(&l, a, 0u) || !fol_cancel_read(&r, b, 0u) || !fol_cancel_merge(&l, &r)) {
     return 0;
   }
-  Term x = fol_ar_ev_render(&l);
-  Term y = fol_ar_ev_render(&r);
+  Term x = fol_ar_written(fol_cancel_term(&l));
+  Term y = fol_ar_written(fol_cancel_term(&r));
   if (!x || !y || g_fol_ar_fail || (kbo_eq(x, a) && kbo_eq(y, b))) {
     return 0;
   }

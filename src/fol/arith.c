@@ -32,7 +32,7 @@ typedef struct {
   u8  kind;
   u8  s;     // the operand sort (a numeral's own sort)
   u8  op;
-  u32 num;   // index into g_fol_ar_num
+  u32 num;   // index into g_fol_ar_num, or into g_fol_ar_scale
 } FolArSym;
 
 static FolArSym  *g_fol_ar_sym      = NULL;
@@ -44,6 +44,10 @@ static u32        g_fol_ar_nnum     = 0u;
 static u32        g_fol_ar_numcap   = 0u;
 static u32       *g_fol_ar_numht    = NULL;   // slot = numeral index + 1
 static u32        g_fol_ar_numht_n  = 0u;
+static FolArNum  *g_fol_ar_scale     = NULL;   // the numeral c of each "c times"
+static u32       *g_fol_ar_scale_lab = NULL;
+static u32        g_fol_ar_nscale    = 0u;
+static u32        g_fol_ar_scalecap  = 0u;
 static u32        g_fol_ar_op_lab[FOL_AR_NSORTS][FOL_AR_NOPS];
 static FolArHooks g_fol_ar_hooks;
 static u8         g_fol_ar_fail     = 0u;
@@ -56,15 +60,21 @@ static u8         g_fol_ar_fail     = 0u;
 // The precedence table of the running saturation (fol_arith_order).
 #define FOL_AR_PREC_BAND (1u << 20)
 // Under exact: the numerals by value below NUMS, those out of its range
-// from there, the operations from OPS and every other symbol from REST.
+// from there, the operations from OPS and every other symbol from REST. A
+// symbol "c times" is no interpreted one to Vampire, and newer than the rest.
 #define FOL_AR_PREC_NUMS (1u << 29)
 #define FOL_AR_PREC_OPS  (3u << 28)
 #define FOL_AR_PREC_REST (1u << 30)
+#define FOL_AR_PREC_SCALE (3u << 30)
 static u8   g_fol_ar_prec_exact = 0u;
 static u32 *g_fol_ar_prec     = NULL;
 static u32  g_fol_ar_prec_n   = 0u;
 static u32  g_fol_ar_prec_num = 0u;   // next numeral precedence, counting up
 static u32  g_fol_ar_prec_op  = 0u;   // next operation precedence, counting down
+
+static u8 g_pn_aged;   // whether polynomials are written as Vampire does (polynf.c)
+static void pn_reset(u8 aged);
+static Term fol_ar_written(Term t);
 
 // The tables are persistent scratch (fol_scratch_realloc): a reset clears
 // them, since the in-process solver releases its own allocations between
@@ -80,6 +90,8 @@ fn void fol_arith_reset(void) {
   }
   g_fol_ar_nreg = 0u;
   g_fol_ar_nnum = 0u;
+  g_fol_ar_nscale = 0u;
+  pn_reset(0u);
   memset(g_fol_ar_op_lab, 0, sizeof g_fol_ar_op_lab);
   memset(&g_fol_ar_hooks, 0, sizeof g_fol_ar_hooks);
 }
@@ -154,7 +166,9 @@ static void fol_ar_num_index(u32 k) {
 static void fol_ar_prec_exact(u32 lab, u8 kind) {
   const FolArSym *op = &g_fol_ar_sym[lab];
   if (kind != FOL_AR_K_NUM) {
-    if (op->op == FOL_AR_NEG) {
+    if (op->op == FOL_AR_SCALE) {
+      g_fol_ar_prec[lab] = FOL_AR_PREC_SCALE + op->num;
+    } else if (op->op == FOL_AR_NEG) {
       g_fol_ar_prec[lab] = ~0u - 1u - (u32)op->s;
     } else if (op->op < FOL_AR_LESS) {
       g_fol_ar_prec[lab] = g_fol_ar_prec_op++;
@@ -189,6 +203,7 @@ static void fol_ar_prec_place(u32 lab, u8 kind) {
 fn void fol_arith_order(u32 *prec, u32 n_labels, u8 exact) {
   g_fol_ar_prec   = NULL;
   g_fol_ar_prec_n = 0u;
+  pn_reset(prec != NULL && exact);
   if (prec == NULL || !fol_arith_on()) {
     return;
   }
@@ -267,6 +282,11 @@ fn void fol_arith_truncate(u32 end) {
     g_fol_ar_num_lab[n] = lab;
     g_fol_ar_sym[lab].num = n++;
   }
+  pn_reset(g_pn_aged);
+  while (g_fol_ar_nscale > 0u && g_fol_ar_scale_lab[g_fol_ar_nscale - 1u] >= end) {
+    g_fol_ar_sym[g_fol_ar_scale_lab[--g_fol_ar_nscale]].kind = FOL_AR_K_NONE;
+    g_fol_ar_nreg--;
+  }
   if (n < g_fol_ar_nnum) {
     g_fol_ar_nnum = n;
     memset(g_fol_ar_numht, 0, (size_t)g_fol_ar_numht_n * sizeof *g_fol_ar_numht);
@@ -295,6 +315,37 @@ fn void fol_arith_op(u32 lab, int s, FolArOp op) {
   y->s = (u8)s;
   y->op = (u8)op;
   g_fol_ar_op_lab[s][op] = lab;
+  g_fol_ar_nreg++;
+  fol_ar_prec_place(lab, FOL_AR_K_OP);
+}
+
+// Gives lab the meaning "k times", the one-place symbol a lane that follows
+// Vampire writes in front of a monomial.
+fn void fol_arith_scale(u32 lab, const FolArNum *k) {
+  FolArSym *y = fol_ar_slot(lab);
+  if (y == NULL || y->kind != FOL_AR_K_NONE) {
+    return;
+  }
+  if (g_fol_ar_nscale == g_fol_ar_scalecap) {
+    u32 cap = g_fol_ar_scalecap == 0u ? 64u : 2u * g_fol_ar_scalecap;
+    FolArNum *nv = (FolArNum *)fol_scratch_realloc(g_fol_ar_scale, (size_t)cap * sizeof *nv);
+    if (nv == NULL) {
+      return;
+    }
+    g_fol_ar_scale = nv;
+    u32 *nl = (u32 *)fol_scratch_realloc(g_fol_ar_scale_lab, (size_t)cap * sizeof *nl);
+    if (nl == NULL) {
+      return;
+    }
+    g_fol_ar_scale_lab = nl;
+    g_fol_ar_scalecap = cap;
+  }
+  g_fol_ar_scale[g_fol_ar_nscale] = *k;
+  g_fol_ar_scale_lab[g_fol_ar_nscale] = lab;
+  y->kind = FOL_AR_K_OP;
+  y->s = (u8)k->s;
+  y->op = FOL_AR_SCALE;
+  y->num = g_fol_ar_nscale++;
   g_fol_ar_nreg++;
   fol_ar_prec_place(lab, FOL_AR_K_OP);
 }
@@ -582,6 +633,13 @@ static void fol_ar_acc(FolArPoly *p, Term t, const FolArMono *mul, u32 depth) {
         m.c.n = -m.c.n;
         fol_ar_acc(p, term_ctr_at(t, 0u), &m, depth + 1u);
         return;
+      case FOL_AR_SCALE:
+        fol_ar_sort(p, y->s);
+        m = *mul;
+        if (fol_ar_mul(&mul->c, &g_fol_ar_scale[y->num], &m.c)) {
+          fol_ar_acc(p, term_ctr_at(t, 0u), &m, depth + 1u);
+        }
+        return;
       case FOL_AR_PROD: {
         fol_ar_sort(p, y->s);
         Term a = term_ctr_at(t, 0u), b = term_ctr_at(t, 1u);
@@ -748,6 +806,11 @@ static u32 fol_ar_op_lab(FolArOp op, int s) {
   return lab;
 }
 
+static int fol_ar_op_value(const FolArSym *y, const FolArNum *a, FolArNum *v) {
+  return y->op == FOL_AR_SCALE ? fol_ar_mul(&g_fol_ar_scale[y->num], a, v)
+                               : g_fol_ar_hooks.value((FolArOp)y->op, y->s, a, v);
+}
+
 static Term fol_ar_eval(Term t, u32 depth) {
   if (term_tag(t) != TAG_CTR || depth > FOL_AR_DEPTH) {
     return t;
@@ -781,7 +844,7 @@ static Term fol_ar_eval(Term t, u32 depth) {
       a[i] = *k;
     }
     FolArNum v;
-    if (ground && g_fol_ar_hooks.value((FolArOp)y->op, y->s, a, &v)) {
+    if (ground && fol_ar_op_value(y, a, &v)) {
       Term e = fol_ar_num_term(&v);
       if (e != 0) {
         r = e;
@@ -1109,7 +1172,7 @@ static Term fol_ar_evaluate(Term t, u32 depth) {
     Term e = 0;
     if (a != NULL && (n == 1u || b != NULL)) {
       FolArNum v, args[2] = {*a, (n == 2u) ? *b : *a};
-      if (g_fol_ar_hooks.value((FolArOp)y->op, y->s, args, &v)) {
+      if (fol_ar_op_value(y, args, &v)) {
         e = fol_ar_num_term(&v);
       }
     } else if (n == 1u && y->op == FOL_AR_NEG) {
@@ -1355,7 +1418,7 @@ static Term fol_ar_solve(const FolArPoly *p, u32 j) {
       q->m[q->n++] = m;
     }
     if (!g_fol_ar_fail) {
-      sol = fol_ar_poly_term(q);
+      sol = fol_ar_written(fol_ar_poly_term(q));
     }
   }
   free(q);
@@ -1414,363 +1477,7 @@ fn FolClause *fol_arith_gve(const FolClause *c) {
   return fol_arith_gve_step(c, NULL);
 }
 
-// --- polynomial evaluation (Vampire's ev=force and ev=cautious) --------------
-//
-// Vampire's PolynomialEvaluationRule (Inferences/PolynomialEvaluation.cpp:
-// 52-80) puts each argument of a literal in a normal form: the term is read
-// bottom-up as a polynomial (Kernel/PolynomialNormalizer.cpp:83-343), like
-// monomials are collected and numerals folded (PolynomialEvaluation.cpp:
-// 235-380), and the polynomial is written back (Kernel/Polynomial.hpp:
-// 1138-1372). A sum spreads, a numeral times a sum distributes, a product
-// of two monomials is one monomial, and any other product keeps each sum of
-// two or more monomials, itself in normal form, as one factor
-// (normalizeMul). A term whose head is not arithmetic keeps its head, its
-// arguments in normal form, and an operation on numerals is evaluated. The
-// monomials are written as a right-nested sum, the constant first, then by
-// degree and atoms (fol_ar_tcmp); the atoms of a monomial as a right-nested
-// product, a coefficient c as c * m, and -m when c is -1.
-
-static Term fol_ar_ev_term(Term t, u32 depth, u8 *reduced);
-static void fol_ar_ev_acc(FolArPoly *p, Term t, const FolArNum *k, u32 depth, u8 *reduced);
-
-static int fol_ar_ev_mono_cmp(const FolArMono *a, const FolArMono *b) {
-  if (a->deg != b->deg) {
-    return (a->deg < b->deg) ? -1 : 1;
-  }
-  for (u32 i = 0; i < a->deg; i++) {
-    int c = fol_ar_tcmp(a->at[i], b->at[i], 0u);
-    if (c != 0) {
-      return c;
-    }
-  }
-  return 0;
-}
-
-// p written back (its monomials sorted in place); 0 when a label is missing.
-static Term fol_ar_ev_render(FolArPoly *p) {
-  for (u32 i = 1u; i < p->n; i++) {
-    FolArMono m = p->m[i];
-    u32 j = i;
-    while (j > 0u && fol_ar_ev_mono_cmp(&p->m[j - 1u], &m) > 0) {
-      p->m[j] = p->m[j - 1u];
-      j--;
-    }
-    p->m[j] = m;
-  }
-  if (p->n == 0u) {
-    FolArNum zero = {p->s, 0, 1};
-    return fol_ar_num_term(&zero);
-  }
-  Term t = 0;
-  for (u32 i = p->n; i-- > 0u;) {
-    const FolArMono *m = &p->m[i];
-    Term f = 0;
-    for (u32 j = m->deg; j-- > 0u;) {
-      f = (f == 0) ? m->at[j] : fol_ar_app(FOL_AR_PROD, p->s, m->at[j], f);
-      if (f == 0) {
-        return 0;
-      }
-    }
-    FolArNum c = m->c;
-    c.s = p->s;
-    if (f == 0) {
-      f = fol_ar_num_term(&c);
-    } else if (c.n == -1 && c.d == 1) {
-      f = fol_ar_app(FOL_AR_NEG, p->s, f, 0);
-    } else if (c.n != 1 || c.d != 1) {
-      f = fol_ar_app(FOL_AR_PROD, p->s, fol_ar_num_term(&c), f);
-    }
-    if (f == 0) {
-      return 0;
-    }
-    t = (t == 0) ? f : fol_ar_app(FOL_AR_SUM, p->s, f, t);
-    if (t == 0) {
-      return 0;
-    }
-  }
-  return t;
-}
-
-// The polynomial of t over sort s, allocated; NULL on failure.
-static FolArPoly *fol_ar_ev_read(Term t, int s, u32 depth, u8 *reduced) {
-  FolArPoly *q = (FolArPoly *)malloc(sizeof *q);
-  if (q == NULL) {
-    g_fol_ar_fail = 1u;
-    return NULL;
-  }
-  q->s = s;
-  q->n = 0u;
-  FolArNum one = {s, 1, 1};
-  fol_ar_ev_acc(q, t, &one, depth, reduced);
-  return q;
-}
-
-// m times q: q's one monomial, or q written back as one atom.
-static int fol_ar_ev_factor(FolArMono *m, FolArPoly *q) {
-  FolArMono f;
-  if (q->n == 1u) {
-    f = q->m[0];
-  } else {
-    f.at[0] = fol_ar_ev_render(q);
-    if (f.at[0] == 0) {
-      g_fol_ar_fail = 1u;
-      return 0;
-    }
-    f.c = (FolArNum){q->s, 1, 1};
-    f.deg = 1u;
-  }
-  FolArMono r;
-  if (!fol_ar_mono_mul(m, &f, &r)) {
-    return 0;
-  }
-  *m = r;
-  return 1;
-}
-
-// Sorting alone does not count as a simplification (PolynomialEvaluation.cpp:57-78).
-static void fol_ar_ev_add(FolArPoly *p, const FolArMono *m, u8 *reduced) {
-  u32 before = p->n;
-  fol_ar_add_mono(p, m);
-  *reduced |= p->n <= before;
-}
-
-// p += k a b, a and b nonzero: a numeral factor distributes over the other
-// (simplifyPoly, PolynomialEvaluation.cpp:300-320), otherwise one monomial.
-static void fol_ar_ev_prod(FolArPoly *p, FolArPoly *a, FolArPoly *b, const FolArNum *k,
-                           u8 *reduced) {
-  const FolArPoly *num = (a->n == 1u && a->m[0].deg == 0u) ? a
-                       : (b->n == 1u && b->m[0].deg == 0u) ? b : NULL;
-  FolArMono m;
-  if (num != NULL) {
-    const FolArPoly *o = (num == a) ? b : a;
-    *reduced |= o->n != 1u || o->m[0].deg == 0u || o->m[0].c.n != o->m[0].c.d ||
-                num->m[0].c.n == num->m[0].c.d;
-    FolArNum kk;
-    if (!fol_ar_mul(k, &num->m[0].c, &kk)) {
-      return;
-    }
-    for (u32 i = 0; i < o->n; i++) {
-      m = o->m[i];
-      if (!fol_ar_mul(&kk, &o->m[i].c, &m.c)) {
-        return;
-      }
-      fol_ar_ev_add(p, &m, reduced);
-    }
-    return;
-  }
-  if (a->n == 1u && b->n == 1u && a->m[0].c.n != a->m[0].c.d && b->m[0].c.n != b->m[0].c.d) {
-    *reduced = 1u;
-  }
-  m.c = *k;
-  m.deg = 0u;
-  if (fol_ar_ev_factor(&m, a) && fol_ar_ev_factor(&m, b)) {
-    fol_ar_ev_add(p, &m, reduced);
-  }
-}
-
-// Whether t's head is an operation the polynomial reading takes apart:
-// sum, minus, product, and division by a nonzero numeral over $rat and
-// $real (normalizeDiv).
-static int fol_ar_ev_poly_head(const FolArSym *y, Term t) {
-  if (y == NULL || y->kind != FOL_AR_K_OP) {
-    return 0;
-  }
-  switch ((FolArOp)y->op) {
-    case FOL_AR_SUM:
-    case FOL_AR_NEG:
-    case FOL_AR_PROD:
-      return 1;
-    case FOL_AR_QUOT: {
-      const FolArNum *kb = fol_ar_num_in(term_ctr_at(t, 1u), y->s);
-      return y->s != FOL_AR_INT && kb != NULL && kb->n != 0;
-    }
-    default:
-      return 0;
-  }
-}
-
-// p += k t.
-static void fol_ar_ev_acc(FolArPoly *p, Term t, const FolArNum *k, u32 depth, u8 *reduced) {
-  if (g_fol_ar_fail) {
-    return;
-  }
-  if (depth > FOL_AR_DEPTH) {
-    g_fol_ar_fail = 1u;
-    return;
-  }
-  const FolArSym *y = fol_ar_sym_of(t);
-  FolArNum kk;
-  FolArMono m;
-  if (fol_ar_ev_poly_head(y, t)) {
-    int sort = y->s;
-    fol_ar_sort(p, sort);
-    Term a = term_ctr_at(t, 0u);
-    switch ((FolArOp)y->op) {
-      case FOL_AR_SUM:
-        fol_ar_ev_acc(p, a, k, depth + 1u, reduced);
-        fol_ar_ev_acc(p, term_ctr_at(t, 1u), k, depth + 1u, reduced);
-        return;
-      case FOL_AR_NEG:
-        *reduced |= k->n != k->d || fol_ar_num_of(a) != NULL;
-        kk = *k;
-        kk.n = -kk.n;
-        fol_ar_ev_acc(p, a, &kk, depth + 1u, reduced);
-        return;
-      case FOL_AR_PROD: {
-        FolArPoly *qa = fol_ar_ev_read(a, sort, depth + 1u, reduced);
-        FolArPoly *qb = (qa != NULL) ? fol_ar_ev_read(term_ctr_at(t, 1u), sort, depth + 1u, reduced) : NULL;
-        if (qb != NULL && !g_fol_ar_fail && qa->n > 0u && qb->n > 0u) {
-          fol_ar_ev_prod(p, qa, qb, k, reduced);
-        } else {
-          *reduced = 1u;
-        }
-        free(qa);
-        free(qb);
-        return;
-      }
-      default: {
-        const FolArNum *kb = fol_ar_num_of(term_ctr_at(t, 1u));
-        *reduced = 1u;
-        FolArNum inv;
-        if (fol_ar_make(kb->s, kb->d, kb->n, &inv) && fol_ar_mul(k, &inv, &kk)) {
-          fol_ar_ev_acc(p, a, &kk, depth + 1u, reduced);
-        }
-        return;
-      }
-    }
-  }
-  Term e = fol_ar_ev_term(t, depth + 1u, reduced);
-  if (g_fol_ar_fail) {
-    return;
-  }
-  const FolArNum *ke = fol_ar_num_of(e);
-  if (ke != NULL) {
-    fol_ar_sort(p, ke->s);
-    m.deg = 0u;
-    if (fol_ar_mul(k, ke, &m.c)) {
-      fol_ar_ev_add(p, &m, reduced);
-    }
-    return;
-  }
-  m.c = *k;
-  m.deg = 1u;
-  m.at[0] = e;
-  fol_ar_ev_add(p, &m, reduced);
-}
-
-// t in normal form, t itself when that is t.
-static Term fol_ar_ev_term(Term t, u32 depth, u8 *reduced) {
-  if (g_fol_ar_fail || term_tag(t) != TAG_CTR) {
-    return t;
-  }
-  if (depth > FOL_AR_DEPTH) {
-    g_fol_ar_fail = 1u;
-    return t;
-  }
-  u32 n = term_ctr_n(t);
-  if (n == 0u) {
-    return t;
-  }
-  const FolArSym *y = fol_ar_sym_of(t);
-  if (fol_ar_ev_poly_head(y, t)) {
-    FolArPoly *p = fol_ar_ev_read(t, y->s, depth, reduced);
-    Term r = (p != NULL && !g_fol_ar_fail) ? fol_ar_ev_render(p) : 0;
-    free(p);
-    if (r == 0) {
-      g_fol_ar_fail = 1u;
-      return t;
-    }
-    return (fol_ar_tcmp(r, t, 0u) == 0) ? t : r;
-  }
-  Term  stk[REWRITE_MAX_ARITY];
-  Term *kids = (n <= REWRITE_MAX_ARITY) ? stk : (Term *)malloc((size_t)n * sizeof(Term));
-  if (kids == NULL) {
-    g_fol_ar_fail = 1u;
-    return t;
-  }
-  u8 changed = 0u;
-  for (u32 i = 0; i < n; i++) {
-    Term k = term_ctr_at(t, i);
-    kids[i] = fol_ar_ev_term(k, depth + 1u, reduced);
-    changed |= (kids[i] != k);
-  }
-  Term r = changed ? term_new_ctr(term_ext(t), kids, n) : t;
-  y = fol_ar_sym_of(t);
-  if (y != NULL && y->kind == FOL_AR_K_OP && fol_ar_is_fun((FolArOp)y->op) && n <= 2u) {
-    FolArNum a[2];
-    u8 ground = 1u;
-    for (u32 i = 0; i < n && ground; i++) {
-      const FolArNum *k = fol_ar_num_in(kids[i], y->s);
-      ground = (k != NULL);
-      if (ground) {
-        a[i] = *k;
-      }
-    }
-    FolArNum v;
-    if (ground && g_fol_ar_hooks.value((FolArOp)y->op, y->s, a, &v)) {
-      Term e = fol_ar_num_term(&v);
-      if (e != 0) {
-        *reduced = 1u;
-        r = e;
-      }
-    }
-  }
-  if (kids != stk) {
-    free(kids);
-  }
-  return r;
-}
-
-static FolClause *fol_ar_polyeval(const FolClause *c, u8 require_reduction) {
-  if (c == NULL || !fol_arith_on()) {
-    return NULL;
-  }
-  FolClause *r = NULL;
-  for (u32 i = 0; i < c->n_lits; i++) {
-    Term atom = c->lits[i].atom;
-    if (term_tag(atom) != TAG_CTR || term_ctr_n(atom) == 0u) {
-      continue;
-    }
-    u32   n = term_ctr_n(atom);
-    Term  stk[REWRITE_MAX_ARITY];
-    Term *kids = (n <= REWRITE_MAX_ARITY) ? stk : (Term *)malloc((size_t)n * sizeof(Term));
-    if (kids == NULL) {
-      continue;
-    }
-    u8 changed = 0u, reduced = 0u;
-    for (u32 j = 0; j < n; j++) {
-      Term k = term_ctr_at(atom, j);
-      g_fol_ar_fail = 0u;
-      u8 folded = 0u;
-      kids[j] = fol_ar_ev_term(k, 0u, &folded);
-      if (g_fol_ar_fail) {
-        kids[j] = k;
-      }
-      changed |= (kids[j] != k);
-      reduced |= folded && kids[j] != k;
-    }
-    changed &= !require_reduction || reduced;
-    if (changed && r == NULL) {
-      r = fol_clause_new(c->n_lits);
-      if (r != NULL) {
-        memcpy(r->lits, c->lits, (size_t)c->n_lits * sizeof(FolLit));
-      }
-    }
-    if (changed && r != NULL) {
-      r->lits[i].atom = term_new_ctr(term_ext(atom), kids, n);
-    }
-    if (kids != stk) {
-      free(kids);
-    }
-  }
-  g_fol_ar_fail = 0u;
-  return r;
-}
-
-fn FolClause *fol_arith_polyeval(const FolClause *c) {
-  return fol_ar_polyeval(c, 0u);
-}
-
+#include "polynf.c"
 #include "cancel.c"
 
 // Orient 1 + x = y as -1 + y = x so a recurrence on the predecessor
@@ -3146,10 +2853,10 @@ static Term fol_thi_xeq(FolLit l) {
 // not trivial (selectTheoryLiterals) and that the mode lets through
 // (filterLiterals). Their number.
 static u32 fol_thi_select(const FolClause *c, u8 mode, const u8 *pure, u8 *sel) {
-  // TheoryInstAndSimp::selectTrivialLiterals: X != t stays out unless X
-  // occurs in a non-trivial pure literal, transitively.
   u32 n = c->n_lits;
   u8  triv[FOL_MAX_LITS], check[FOL_MAX_LITS];
+  // TheoryInstAndSimp::selectTrivialLiterals: X != t stays out unless X
+  // occurs in a non-trivial pure literal, transitively.
   for (u32 i = 0; i < n; i++) {
     triv[i] = pure[i] && fol_thi_xeq(c->lits[i]) != 0;
     check[i] = pure[i] && !triv[i];

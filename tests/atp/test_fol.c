@@ -77,6 +77,16 @@ static u32 ar_operation(FolArOp op, int s) {
   return 0u;
 }
 
+static u32 ar_times_lab(int n) { return (u32)(240 + n); }
+static u32 ar_scale(const FolArNum *k) {
+  if (k->d != 1 || k->n < -10 || k->n > 10) {
+    return 0u;
+  }
+  u32 lab = ar_times_lab((int)k->n);
+  fol_arith_scale(lab, k);
+  return lab;
+}
+
 // Registers the operations and the numerals 0, 1, 2, 3, 5 and 7; the
 // hook names the rest when evaluation reaches them.
 static void ar_setup(void) {
@@ -91,7 +101,7 @@ static void ar_setup(void) {
     fol_arith_num(ar_lab(nums[i]), &x);
   }
   FolArHooks hooks = {.value = ar_value, .truth = ar_truth,
-                      .numeral = ar_numeral, .operation = ar_operation};
+                      .numeral = ar_numeral, .operation = ar_operation, .scale = ar_scale};
   fol_arith_set_hooks(&hooks);
 }
 
@@ -12030,7 +12040,6 @@ int main(void) {
     cnf_set_kbo(s, &skbo);
     cnf_set_sup(s, 1u);
     cnf_set_discount(s, 0u);
-    cnf_set_flr(s, 1u);
     s->otter_fd = 2u;
     FolClause *eq = fol_clause_new(1u);
     eq->lits[0] = (FolLit){pred2(FOL_LAB_EQ, pred1(L_f, pred1(L_f, v(0u))), k(L_a)), 0u};
@@ -13881,6 +13890,111 @@ int main(void) {
     CHECK(prec[ar_lab(-1)] < prec[ar_lab(2)] && prec[ar_lab(2)] < prec[ar_lab(7)]);
     CHECK(prec[ar_lab(7)] < prec[AR_SUM] && prec[AR_SUM] < prec[P_Q] && prec[P_Q] < prec[L_a]);
     CHECK(prec[AR_LESS] > prec[AR_SUM] && prec[200] < prec[AR_NEG]);
+    fol_arith_order(NULL, 0u, 0u);
+  }
+
+  TEST_BEGIN("fol/arith-polynomials-by-age");
+  {
+    // A lane that follows Vampire writes a sum by the age of its monomials
+    // and c * m with the symbol "c times".
+    ar_setup();
+    u32 prec[256];
+    Term a = k(L_a), b = k(L_b), c = k(L_c), fa = pred1(L_f, a);
+    // NEW starts a lane; out 0: the term stands as it is.
+    enum { NEW = 1 };
+    const struct { u8 fresh; Term in, out; } step[] = {
+      {NEW, b, 0},
+      {0, ar_sum(a, b), ar_sum(b, a)},
+      {0, ar_sum(b, a), 0},
+      // The value f(a) is made after c, though f(a) was read before it.
+      {0, ar_sum(fa, c), ar_sum(c, fa)},
+      // The inner sum's monomials are made first, then the one added to it.
+      {NEW, ar_sum(a, ar_sum(b, c)), ar_sum(b, ar_sum(c, a))},
+      {0, ar_sum(ar_sum(a, b), c), ar_sum(b, ar_sum(c, a))},
+      // A numeral is a monomial like any other.
+      {NEW, ar_sum(a, ar_num(1)), 0},
+      {0, ar_sum(ar_num(1), a), ar_sum(a, ar_num(1))},
+      {NEW, ar_sum(ar_num(1), a), 0},
+      {0, ar_sum(ar_sum(a, ar_num(1)), ar_num(1)), ar_sum(ar_num(2), a)},
+      // Factors by age too, applications before variables.
+      {NEW, ar_prod(b, a), 0},
+      {0, ar_prod(a, b), ar_prod(b, a)},
+      {0, ar_prod(v(0u), a), ar_prod(a, v(0u))},
+      {NEW, ar_prod(ar_num(2), a), pred1(ar_times_lab(2), a)},
+      {0, pred1(ar_times_lab(2), a), 0},
+      {0, ar_prod(ar_num(3), pred1(ar_times_lab(2), a)), pred1(ar_times_lab(6), a)},
+      {0, ar_prod(ar_num(2), ar_sum(b, a)),
+       ar_sum(pred1(ar_times_lab(2), a), pred1(ar_times_lab(2), b))},
+      {0, pred1(AR_NEG, a), pred1(ar_times_lab(-1), a)},
+      {0, ar_sum(a, pred1(AR_NEG, a)), ar_num(0)},
+      {0, ar_prod(ar_sum(a, b), ar_sum(a, b)), 0},
+    };
+    for (u32 i = 0u; i < sizeof step / sizeof step[0]; i++) {
+      if (step[i].fresh) {
+        for (u32 l = 0u; l < 256u; l++) {
+          prec[l] = l;
+        }
+        fol_arith_order(prec, 256u, 1u);
+      }
+      FolClause *cl = ar_clause(1u, (Term[]){pred1(P_P, step[i].in)}, (u8[]){0u});
+      FolClause *d = fol_arith_polyeval(cl);
+      if ((d == NULL) != (step[i].out == 0) ||
+          (d != NULL && !term_eq_struct(d->lits[0].atom, pred1(P_P, step[i].out)))) {
+        fprintf(stderr, "  step %u: ", i);
+        cnf_trace_term(d == NULL ? cl->lits[0].atom : d->lits[0].atom, stderr);
+        fputc('\n', stderr);
+      }
+      CHECK(step[i].out == 0 ? d == NULL
+                             : d != NULL && term_eq_struct(d->lits[0].atom, pred1(P_P, step[i].out)));
+      fol_clause_free(d);
+      fol_clause_free(cl);
+    }
+    // "c times" is newer than every other symbol, below the negation.
+    CHECK(prec[ar_times_lab(2)] > prec[L_f] && prec[ar_times_lab(6)] > prec[ar_times_lab(2)] &&
+          prec[ar_times_lab(6)] < prec[AR_NEG]);
+    // The other rules read it: 2 (3) is 6 and 2 (X) = 6 solves to 3.
+    u8         taut = 0u;
+    FolClause *cl = ar_clause(1u, (Term[]){pred1(P_P, pred1(ar_times_lab(2), ar_num(3)))}, (u8[]){0u});
+    FolClause *d = fol_arith_simplify(cl, &taut);
+    CHECK(d != NULL && term_eq_struct(d->lits[0].atom, pred1(P_P, ar_num(6))));
+    fol_clause_free(d);
+    fol_clause_free(cl);
+    cl = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, pred1(ar_times_lab(2), v(0u)), ar_num(6)), pred1(P_P, v(0u))},
+                   (u8[]){1u, 0u});
+    d = fol_arith_gve(cl);
+    CHECK(d != NULL && d->n_lits == 1u && term_eq_struct(d->lits[0].atom, pred1(P_P, ar_num(3))));
+    fol_clause_free(d);
+    fol_clause_free(cl);
+    // An order alone is no change, but a lone number beside it is one
+    // (PolynomialEvaluation.cpp:57-78).
+    fol_arith_order(prec, 256u, 1u);
+    cl = ar_clause(1u, (Term[]){pred1(P_P, b)}, (u8[]){0u});
+    CHECK(fol_arith_polyeval(cl) == NULL);
+    fol_clause_free(cl);
+    cl = ar_clause(1u, (Term[]){pred1(P_P, ar_sum(a, b))}, (u8[]){0u});
+    CHECK(fol_ar_polyeval(cl, 1u) == NULL);
+    fol_clause_free(cl);
+    cl = ar_clause(1u, (Term[]){pred2(P_R, a, ar_sum(a, b))}, (u8[]){0u});
+    d = fol_ar_polyeval(cl, 1u);
+    CHECK(d != NULL && term_eq_struct(d->lits[0].atom, pred2(P_R, a, ar_sum(b, a))));
+    fol_clause_free(d);
+    fol_clause_free(cl);
+    // A variable is a monomial only where a number stands.
+    for (u64 number = 0u; number < 2u; number++) {
+      fol_set_tyeq_range(20u, 22u);
+      fol_set_number_args(P_P, number);
+      fol_set_number_args(P_Q, 1u);
+      fol_arith_order(prec, 256u, 1u);
+      cl = ar_clause(2u, (Term[]){pred1(P_P, v(0u)), pred1(P_Q, ar_sum(v(1u), v(2u)))}, (u8[]){0u, 0u});
+      CHECK(fol_arith_polyeval(cl) == NULL);
+      fol_clause_free(cl);
+      cl = ar_clause(1u, (Term[]){pred1(P_Q, ar_sum(v(1u), v(0u)))}, (u8[]){0u});
+      d = fol_arith_polyeval(cl);
+      CHECK(number ? d != NULL && term_eq_struct(d->lits[0].atom, pred1(P_Q, ar_sum(v(0u), v(1u)))) : d == NULL);
+      fol_clause_free(d);
+      fol_clause_free(cl);
+    }
+    fol_set_tyeq_range(0u, 0u);
     fol_arith_order(NULL, 0u, 0u);
   }
 

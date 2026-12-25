@@ -302,7 +302,7 @@ static void prov_ser_term(Term root, const ProvRec *pr,
     prov_emit_s(buf, cap, o, nm);
     u32 n = term_ctr_n(t);
     if (n == 0u) continue;
-    prov_emit_s(buf, cap, o, "(");
+    prov_emit_s(buf, cap, o, prov_open(nm));
     prov_tser_push(&sp, 1u, 0, ")");
     for (u32 i = n; i > 0u; i--) {
       prov_tser_push(&sp, 0u, term_ctr_at(t, i - 1u), NULL);

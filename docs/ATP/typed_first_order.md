@@ -926,6 +926,30 @@ AVATAR hands to an SMT solver, a decision procedure):
    later resolution produces `marked($sum(a,1))`. Mode 0 (`simple`) is
    the default.
 
+   A lane that follows Vampire (`vorder=2`) writes the result as Vampire
+   does, because the order of the summands decides which rewrites apply
+   (`src/fol/polynf.c`):
+
+   - Summands and factors stand by age: the monomial built first in the
+     lane stands first, so `a + b` becomes `b + a` once `b` was read
+     before `a`. Factors that are applications come before variables, and
+     variables before sums. A numeral has no place of its own: in
+     `$sum(X,-1)` it stands last when `X` was seen first.
+   - A monomial with the coefficient `c` is the one-place symbol
+     "c times" applied to it (Vampire's `linMul`). Commutativity of the
+     product cannot turn it round, which kept SWW676_1 in an endless
+     exchange of evaluation and rewriting. The symbol ranks above every
+     symbol of the problem and below negation. Proofs print it as the
+     product `$product(c,t)`.
+   - Under `ev=1` the normal form comes before the literals it decides.
+     The results of `canc` and `gve` are written the same way.
+   - A lone number next to a changed argument counts as a change, so
+     `ev=2` also rewrites `r(a, a + b)` when only the order differs, as
+     Vampire's rule does.
+
+   Every other lane keeps the fixed order: the constant first, then by
+   degree and atoms, and a coefficient as `$product(c,t)`.
+
    The isolated lane setting `canc=1` cancels equal factors across both
    sides of a comparison after evaluation. It keeps separate summands,
    pairs like monomials by coefficient, and chooses the residual side

@@ -2826,6 +2826,7 @@ fn Term       fol_demodulate_atom(Term s, Term t, Term atom);
 fn void       fol_set_tyeq_range(u32 lo, u32 hi);
 fn u8         fol_sorted(void);
 fn void       fol_set_head_sort(u32 lab, u32 eq_lab);
+fn void       fol_set_number_args(u32 lab, u64 args);
 fn u32        fol_head_sort(u32 lab);
 fn u8         fol_arith_symbol(u32 lab);
 fn u8         fol_label_is_eq(u32 lab);
@@ -2861,6 +2862,7 @@ typedef enum {
   FOL_AR_QE, FOL_AR_QT, FOL_AR_QF, FOL_AR_RE, FOL_AR_RT, FOL_AR_RF,
   FOL_AR_ABS, FOL_AR_FLOOR, FOL_AR_CEIL, FOL_AR_TRUNC, FOL_AR_ROUND,
   FOL_AR_TOINT, FOL_AR_TORAT, FOL_AR_TOREAL,
+  FOL_AR_SCALE,   // "c times" for one numeral c (fol_arith_scale)
   FOL_AR_LESS, FOL_AR_ISINT, FOL_AR_ISRAT,
   FOL_AR_NOPS
 } FolArOp;
@@ -2880,6 +2882,7 @@ typedef struct {
   int (*truth)(FolArOp op, int s, const FolArNum *args);
   u32 (*numeral)(const FolArNum *x);
   u32 (*operation)(FolArOp op, int s);
+  u32 (*scale)(const FolArNum *c);
   u8 integer_only;
   u8 real_only;
   int (*int_constant)(u32 lab);
@@ -2894,6 +2897,7 @@ fn void       fol_arith_reset(void);
 fn void       fol_arith_truncate(u32 end);
 fn void       fol_arith_num(u32 lab, const FolArNum *x);
 fn void       fol_arith_op(u32 lab, int s, FolArOp op);
+fn void       fol_arith_scale(u32 lab, const FolArNum *k);
 fn void       fol_arith_set_hooks(const FolArHooks *hooks);
 fn void       fol_arith_order(u32 *prec, u32 n_labels, u8 exact);
 fn u8         fol_arith_pred(Term atom);

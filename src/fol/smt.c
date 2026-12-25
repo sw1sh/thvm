@@ -1882,7 +1882,7 @@ static u8 fol_smt_opaque(const FolSmtTerm *t) {
     return fol_ar_num_of(term_ctr_at(t->t, 1u)) == NULL &&
            (y->op == FOL_AR_QUOT || fol_ar_num_of(term_ctr_at(t->t, 0u)) == NULL);
   }
-  return y->op != FOL_AR_SUM && y->op != FOL_AR_NEG;
+  return y->op != FOL_AR_SUM && y->op != FOL_AR_NEG && y->op != FOL_AR_SCALE;
 }
 
 static void fol_smt_use(FolSmt *z, u32 t) {
