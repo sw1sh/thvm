@@ -572,14 +572,39 @@ static int test_theory_axioms(const char *input, int mode, int print_proof) {
   tptp_sys_free(reference_pre);
   tptp_sys_free(g_tptp_raw_pre);
   g_tptp_raw_pre = NULL;
+  vpp_declare(pc_intern("declared"), 0u);
+  ok &= check(g_vpp_declared != NULL && g_vpp_ndeclared > 0u, "a declared symbol is noted");
   tptp_reset();
+  ok &= check(g_vpp_declared == NULL && g_vpp_declared_cap == 0u && g_te_order == NULL,
+              "a reset lets go of the declared symbols, whose memory the reload frees");
   embedded_alloc_reset();
   return ok ? 0 : 1;
 }
 
+// Every slot of the portfolio names a lane the solver knows, and none asks for no time.
+static int test_slot_tables(void) {
+  const TptpSlots tables[] = {
+    TPTP_SLOTS(TPTP_SMALL_SLOTS),    TPTP_SLOTS(TPTP_LARGE_SLOTS),     TPTP_SLOTS(TPTP_OPEN_SLOTS),
+    TPTP_SLOTS(TPTP_NET_SLOTS),      TPTP_SLOTS(TPTP_CNF_SMALL_SLOTS), TPTP_SLOTS(TPTP_CNF_SLOTS),
+    TPTP_SLOTS(TPTP_CNF_LARGE_SLOTS), TPTP_SLOTS(TPTP_TFA_SLOTS),      TPTP_SLOTS(TPTP_TFA_LARGE_SLOTS),
+    TPTP_SLOTS(TPTP_TF0_SLOTS),      TPTP_SLOTS(TPTP_FOF_SCHEDULE),    TPTP_SLOTS(TPTP_CNF_SCHEDULE),
+    TPTP_SLOTS(TPTP_EPR_SCHEDULE),   TPTP_SLOTS(TPTP_TFA_SCHEDULE),
+  };
+  int ok = 1;
+  for (size_t t = 0u; t < sizeof tables / sizeof tables[0]; t++) {
+    for (size_t i = 0u; i < tables[t].n; i++) {
+      const char *lane = tables[t].v[i].lane;
+      int known = strcmp(lane, "herbrand") == 0 || strcmp(lane, "ueq-wm") == 0 ||
+                  strcmp(lane, "ueq-tgt-fold") == 0 || tptp_lane_by_name(lane) != NULL;
+      ok &= check(known && tables[t].v[i].sec > 0.0f, lane);
+    }
+  }
+  return !ok;
+}
+
 int main(int argc, char **argv) {
   thvm_init();
-  if (test_cnf_restart() != 0 || test_lane_generator() != 0 || test_portfolio_text() != 0 ||
+  if (test_cnf_restart() != 0 || test_slot_tables() != 0 || test_lane_generator() != 0 || test_portfolio_text() != 0 ||
       test_ueq_slots() != 0 || test_fresh_reload() != 0) {
     return 1;
   }

@@ -153,6 +153,24 @@ class Follow(unittest.TestCase):
         self.assertIn("vpp.st=1.5", spec.split(","))
         self.assertIn(".st = 1.5f", vstrat.cinit("check", vstrat.from_spec(spec)))
 
+    def test_slot(self):
+        def fields(lane):
+            return dict(f.split("=", 1) for f in lane.split(","))
+
+        for strategy in ("dis+10_1", "lrs+1011_4:1_tgt=full:ss=axioms:sd=2", "ott-21_1024_sac=on:plsq=on:plsqr=32,1",
+                         "dis+1002_16_av=off:fde=none:si=on:rtra=on"):
+            with self.subTest(strategy=strategy):
+                lane = vstrat.slot(strategy, 700)
+                base, _, edits = lane.partition(",")
+                self.assertEqual(base, "v-" + strategy[:3])
+                got = fields(vstrat.spec(vstrat.follow(decode(vstrat.SLOT_BASES[base] + "_i=700")))[4:])
+                got.update(fields(edits) if edits else {})
+                text = strategy + (":" if "=" in strategy else "_") + "i=700"
+                want = fields(vstrat.spec(vstrat.follow(decode(text)))[4:])
+                self.assertEqual({k: v for k, v in got.items() if k in want}, want)
+                self.assertEqual({v for k, v in got.items() if k not in want} - {"0"}, set())
+        self.assertIsNone(vstrat.slot("fmb+10_1_sil=2000", 700))
+
     def test_model_finder_unchanged(self):
         cfg = decode("fmb+10_1_fmbas=function_10")
         self.assertEqual(vstrat.follow(cfg), cfg)

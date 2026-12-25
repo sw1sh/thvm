@@ -60,31 +60,20 @@ arithmetic loads the problem again. The next slot takes that load as it is,
 so the table orders slots to share loads. The load's time does not count
 against the slot. After the table the phase's own load comes back.
 
-The problem is then clausified four times in turn, by three encodings of its
-arithmetic (item 5 of [Arithmetic (TFA)](#arithmetic-tfa)):
+From a fifth of the wall on, the lanes of
+[Vampire's schedule](casc_strategy.md#vampires-schedule) for arithmetic run
+to the deadline (`TPTP_TFA_SCHEDULE`). They have an equality per sort and no
+sort tags ([Many-sorted search](#many-sorted-search)).
 
-| Encoding | Attempts, in order (share of the wall) |
-| --- | --- |
-| all theory axioms (`--tfa-axioms=0`) | `FOF_SUP_VAMP` (30%), `TPTP_TFA_VCASC_LANES` (6%), `sup-unfold` (3%), the pre-pass (3%) |
-| order and successor axioms (`--tfa-axioms=1`) | `vamp-pre`, `vamp-lpo`, `vamp-sos`, `vamp-lpo-sac` (10%) |
-| no axioms (`--tfa-axioms=2`, Vampire's `tha=off`) | `FOF_SUP_TFA_NOAX` (18%), `sup-noax` (8%), `FOF_SUP_TFA_AX2` (10%) |
-| order and successor axioms (`--tfa-axioms=1`) | `FOF_SUP_TFA_NAT` (10%), `FOF_SUP_VAMP` (the rest) |
-
-`TPTP_TFA_VCASC_LANES` (`tools/atp_cli/tptp_portfolio.c`) holds two of
-Vampire's casc strategies for TFA, without the z3 calls (`sas=z3`) the engine
-lacks. Alone they prove ITP359_1 and SWW577_2.
-
-All four have an equality per sort and no sort tags
-([Many-sorted search](#many-sorted-search)).
+A typed problem without arithmetic goes from the clausal lanes to the
+[model searches](finite_models.md) at a fifth of the wall, and then to the
+first-order schedule on the many-sorted clauses. The first slot there,
+`TPTP_TF0_SLOTS`, is a strategy that saturates small sets in under 0.1 s.
 
 Set `THVM_TPTP_LANE=vc-tfa-lrs+1002_1` to run the TFA strategy in isolation.
 The lane uses the Otter given-clause loop with a lexicographic path ordering,
 formula SInE and set of support on the axioms. It loads no theory axioms and
 uses the engine's ground arithmetic checks for AVATAR components.
-
-The second row is the early slot of the ground arithmetic check (item 6):
-the attempts in which it closes its proofs within a few thousand steps,
-which the last row reaches only past 10 s.
 
 `FOF_SUP_TFA_AX2` and `FOF_SUP_TFA_NAT` (`tools/atp_cli/fof_split.c`) name
 the attempts of the longer lists that a per-attempt sweep of the TFA

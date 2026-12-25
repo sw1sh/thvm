@@ -802,32 +802,26 @@ with `THVM_TPTP_LANE`.
 | `focus-ground` | Name compound ground terms in the goal and combine splitting with partial redundancy checks. |
 | `focus-lrs` | Limit clause weights using an estimate of the selections that fit in the remaining time. |
 | `focus-arity`, `focus-prune` | Order symbols by arity. The second search first filters premises by relevance. |
-| `focus-new` | Repeat the arity search with NewCNF clausification. |
 
 The [opening probes](finite_models.md#where-it-runs) reuse the loaded
 clauses. Above 2,000 clauses they come after the slots of
 `TPTP_LARGE_SLOTS`: the model search takes up to 0.9 s of 15 there, and most
-proofs need less than 0.1 s. Below 512 clauses the slots of `TPTP_SMALL_SLOTS` follow (next
-section). From 512 clauses up the slots of `TPTP_LARGE_SLOTS` run first,
-then the later `focus-support`, `focus-active`,
-`focus-sos`, `focus-age` and `focus-queue` searches run between the
-clausal lists, and at 4,000 clauses and above the schedule moves two
-short relevance searches earlier for large inputs. A failed selection
-leaves the full problem available. Saturating a subset cannot establish satisfiability. The
-NewCNF search reloads the input only after the finite-model builder
-has finished using its saved grounding. It requires the default naming
-threshold and a wall budget of at least two seconds.
+proofs need less than 0.1 s. Below 512 clauses the slots of
+`TPTP_SMALL_SLOTS` follow, from 512 up those of `TPTP_LARGE_SLOTS` (next
+section). A failed selection leaves the full problem available. Saturating a
+subset cannot establish satisfiability.
 
 `tests/atp/atp_inproc_fof_focus.sh` checks each lane on an included
 axiom set, replays its proof and changes the conjecture to an open goal.
 
 #### First-order inputs: fitted slots
 
-First-order inputs of 12 to 511 clauses outside the effectively
-propositional fragment take their lanes and slots from one table,
-`TPTP_SMALL_SLOTS` (`tools/atp_cli/tptp_portfolio.c`), in seconds of a
-15 s wall. The slots add up to 17.7 s, so the last ones run only when
-earlier ones end before their time; the model search keeps 1.8 s after them.
+First-order inputs of 12 clauses or more outside the effectively
+propositional fragment open with lanes and slots from a table in
+`tools/atp_cli/tptp_portfolio.c`, in seconds of a 15 s wall:
+`TPTP_SMALL_SLOTS` below 512 clauses and `TPTP_LARGE_SLOTS` above. They run
+for the first fifth of the wall. [Vampire's schedule](#vampires-schedule)
+has the rest.
 
 Two slots open every first-order input of up to 2,000 clauses outside the
 effectively propositional fragment, right after the first probe of the model
@@ -837,11 +831,11 @@ in 3 ms at the median. Clausal input takes this slot too. When a proof is
 asked for, the model search then gets up to a quarter of the wall to replace
 the saturation by a finite model, which can be checked.
 `vamp-x-tgt-net` (0.25 s) runs under a
-[learned clause priority](clause_net.md) and has a longer slot in both tables,
-followed by five more lanes under the same priority, 0.6 s each. Those five were not
-part of the fit below.
+[learned clause priority](clause_net.md) and has a longer slot later. In the
+table for large inputs five more lanes under the same priority follow, 0.6 s
+each. Those five were not part of the fit below.
 
-The table was fitted. 87 lanes of the portfolio and 74 of Vampire's casc
+The tables were fitted. 87 lanes of the portfolio and 74 of Vampire's casc
 strategies (`TPTP_VS_LANES`, the `vs-` lanes, which make their own
 clauses as Vampire does) each ran alone for 1.5 s on 354 problems that the
 portfolio missed or proved late. `tools/casc/fit_slots.c` then picks the
@@ -865,16 +859,9 @@ Against the net lane for 3 s in front of the earlier tables, one core at 15 s:
 | 1,084 satisfiable or open problems, which chose the first slot | 756 | 763 | 0.44 to 0.19 s |
 | 251 large inputs, 240 of them in the fit | 111 | 121 (12 gained, 2 lost) | 2.96 to 1.44 s |
 
-On held-out theorems the count is a draw; what the tables buy is time.
-
-On inputs of 512 clauses or more the same fit proves fewer problems than
-the clausal lists (219 against 233 of 267, held out), so those stay. About
-7 s of fitted lanes and the 3 s of the five under the priority,
-`TPTP_LARGE_SLOTS`, run before them, and the lists share what is left. An earlier table, of 4 s, was measured on inputs outside
-its fit. On 653 large inputs these slots leave
-the number of proofs where it was (306 against 304); they are there for
-speed: the proofs found either way take 973 s instead of 1,309 s, and 45
-of them under a second instead of 4.
+On held-out theorems the count is a draw; what the tables buy is time. These
+runs gave the tables the whole wall. Their ends have since made room for
+Vampire's schedule, which the numbers do not include.
 
 A slot counts the lane's search. The clauses a lane makes for itself take
 from 0.02 to 0.5 s on such inputs, as long as many slots, so each lane also
@@ -885,6 +872,33 @@ the same way.
 
 A lane that infers only with the clauses of the goal (`sos=2` and `sos=3`)
 is left out where the input has no goal.
+
+#### Vampire's schedule
+
+After the fitted slots the portfolio runs the strategies of Vampire 5.1.2 in
+the order and with the time of its one-core CASC mode, each as the lane that
+[follows it](vampire_trace.md). `tools/atp_cli/tptp_schedule.c` holds one
+table for each kind of problem, written by
+`tools/casc/vstrat.py slots SCHEDULE`:
+
+| Table | Problems | Lanes | Starts at (share of the wall) |
+| --- | --- | --- | --- |
+| `TPTP_FOF_SCHEDULE` | first-order, and typed without arithmetic after the model searches | 268 | 0.2 |
+| `TPTP_CNF_SCHEDULE` | clausal | 164 | 0.2 |
+| `TPTP_EPR_SCHEDULE` | [effectively propositional](epr.md) | 36 | 0.3 |
+| `TPTP_TFA_SCHEDULE` | typed with arithmetic | 135 | 0.2 |
+
+A slot is the time of Vampire's at 5,500 million instructions a second and a
+wall of 15 s, and scales with the wall. The first two to five lanes of each
+table are our own. Runs of Vampire's model finder are left out, since the
+portfolio has its own [model search](finite_models.md). It keeps 0.12 of the
+wall after the first-order table and 0.08 after the effectively propositional
+one when it can go on from where it stopped. The strategies' choice of split
+models by Z3 (`sas=z3`) is not reproduced.
+
+The decision to use the schedule, its starting points and the lanes in front
+of it were chosen on the CASC sample that the comparison with Vampire uses, so
+counts on that sample are not held out.
 
 #### Clausal search
 
@@ -914,27 +928,21 @@ that search alone.
 | `cnf-ext` | Combine [extensionality resolution](vampire_trace.md#extensionality-resolution) with partial redundancy and splitting. |
 
 On most inputs, [opening probes](finite_models.md#where-it-runs)
-can refute the clauses before the first model search resumes. The
-next searches depend on the input. For instance, a short Horn problem
-without equality can try unit-resulting resolution, while a mixed
-problem with equality can try extensionality. A set of at most 2,000
-clauses with equality and no more than two non-unit clauses first gets
-two short saturations with complete strategies (`vamp-x-s10` and
+can refute the clauses before the first model search resumes. A set of at
+most 2,000 clauses with equality and no more than two non-unit clauses first
+gets two short saturations with complete strategies (`vamp-x-s10` and
 `vamp-lpo-av`), because a set that saturates has a model and the later
 lanes are mostly incomplete. All slices share the original deadline.
 
-The remaining clausal lanes and their slots come from three tables in
+The next lanes and their slots come from three tables in
 `tools/atp_cli/tptp_portfolio.c`: `TPTP_CNF_SMALL_SLOTS` up to 64
-clauses, `TPTP_CNF_SLOTS` up to 512 and `TPTP_CNF_LARGE_SLOTS` above.
+clauses, `TPTP_CNF_SLOTS` up to 512 and `TPTP_CNF_LARGE_SLOTS` above. They run
+for the first fifth of the wall, before
+[Vampire's schedule](#vampires-schedule).
 They were fitted as the [first-order slots](#first-order-inputs-fitted-slots)
 were: 90 of Vampire's casc strategies and 87 lanes of the portfolio each
 ran alone on 406 problems that the portfolio missed or proved late, none
-of them in the comparison sample. On that sample (CNF problems outside
-the unit equality division, one core, 15 s) the tables prove 866 of
-1,009 where the earlier clausal lists prove 846. On its 279 satisfiable
-problems they find 266 models against 268, in two thirds of the time.
-Typed problems, effectively propositional ones and large first-order ones
-keep the clausal lists.
+of them in the comparison sample.
 
 [Effectively propositional problems](epr.md) skip these additional
 queues except for a short `cnf-age` attempt before grounding when

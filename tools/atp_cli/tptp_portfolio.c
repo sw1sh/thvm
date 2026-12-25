@@ -82,6 +82,8 @@ static void tptp_reset(void) {
   g_thf_has_ho_var = 0;
   tff_native_reset();
   tv_reset();
+  g_vpp_declared = NULL;
+  g_vpp_ndeclared = g_vpp_declared_cap = 0u;
   g_te_out = (TpBuf){0};
   g_tff_proof_out = (TpBuf){0};
   g_th_out = (TpBuf){0};
@@ -972,7 +974,6 @@ static const AtpSineOptions TPTP_SINE_TGT  = {1.0f, 1u, 0u,  0u, 0u};
 static const AtpSineOptions TPTP_SINE_REV  = {1.0f, 2u, 10u, 0u, 0u};
 static const AtpSineOptions TPTP_SINE_NSOS = {1.5f, 2u, 0u,  0u, 0u};
 static const AtpSineOptions TPTP_SINE_S2A  = {1.0f, 0u, 8u,  0u, 0u};
-static const AtpSineOptions TPTP_SINE_VS   = {1.0f, 20u, 8u, 0u, 0u};
 
 static const FofPpCfg TPTP_CFG_NEWCNF = {
   .name = "sup-newcnf", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .lrs = 1,
@@ -1012,23 +1013,6 @@ static const FofPpCfg TPTP_CFG_LPO_SOS = {
   .name = "sup-lpo-sos", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
   .discount = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_ALL,
   .rev_pol = 1u, .fsr = 1, .awr_age = 5, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 1.0,
-};
-// Four lanes of FOF_SUP_EPR for FOF problems outside EPR, which that list
-// never reaches: alone they prove problems in 0.02 to 0.1 s that the rest
-// of the non-EPR schedule proves late or not at all.
-static const FofPpCfg TPTP_EPR_LANES[] = {
-  {.name = "epr-lpo", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
-   .discount = 1, .lrs = 1, .lpo = 1, .fsr = 0, .der = 1, .awr_age = 1, .awr_wt = 16,
-   .goal_tier = -1, .sine = -1, .share = 0.30},
-  {.name = "epr-prec", .select = CNF_SELECT_VAMP_2, .avatar = 1, .sup = 1,
-   .discount = 1, .lrs = 1, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.20},
-  {.name = "epr-dis-sac", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sac = 1, .sup = 1,
-   .discount = 1, .fsr = 1, .bsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = -1, .share = 0.25},
-  {.name = "epr-ott-21", .select = CNF_SELECT_NEG_LARGEST, .avatar = 0, .sup = 1,
-   .discount = 0, .fsr = 0, .der = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = -1, .share = 0.25},
 };
 // FOF_SUP_SCHEDULE's sup-av alone, the one lane of that list with wins here.
 static const FofPpCfg TPTP_CFG_AV = {
@@ -2277,8 +2261,10 @@ static const FofPpCfg TPTP_VT_LANES[] = {
    .updr = 1, .erd = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
 };
 
-// Lanes and slots, in seconds of a 15 s wall, that tools/casc/fit_slots.c fitted to runs of each
-// lane alone (docs/ATP/casc_strategy.md).
+// Lanes and slots, in seconds of a 15 s wall. A portfolio of a first-order, clausal or arithmetic
+// problem opens with the ones that tools/casc/fit_slots.c fitted to runs of each lane alone, for
+// TPTP_SCHEDULE_FROM of the wall, and goes on with Vampire's schedule for its class
+// (tptp_schedule.c, docs/ATP/casc_strategy.md).
 typedef struct {
   const char *lane;
   float       sec;
@@ -2291,6 +2277,9 @@ typedef struct {
 
 #define TPTP_SLOTS(a) ((TptpSlots){(a), sizeof(a) / sizeof((a)[0])})
 
+#define TPTP_SCHEDULE_FROM     0.2
+#define TPTP_SCHEDULE_FROM_EPR 0.3
+
 // Five more lanes under the learned clause priority, after vamp-x-tgt-net's slot on every FOF
 // input outside EPR (docs/ATP/clause_net.md).
 #define TPTP_UNDER_NET(lane) {lane ",net=1,awr=1:10,avsq=0,plsq=0,thsq=0,gusq=0,lrs=0", 0.60f}
@@ -2298,7 +2287,7 @@ typedef struct {
   TPTP_UNDER_NET("vamp-pre0"), TPTP_UNDER_NET("vamp-lpo-n10"), TPTP_UNDER_NET("vs-ott+1002_10"), \
   TPTP_UNDER_NET("vt-ott+1011_4:1"), TPTP_UNDER_NET("vc-dis+1011_93")
 
-// All the clausal lanes of FOF inputs below 512 clauses.
+// The first clausal lanes of FOF inputs below 512 clauses.
 static const TptpSlot TPTP_SMALL_SLOTS[] = {
   {"vamp-x-urrs2a", 0.08f}, {"vs-lrs+10_16:1", 0.25f}, {"vs-lrs-1010_1c", 0.03f},
   {"vc-lrs+34_16:1", 0.05f}, {"vc-dis+1010_3", 0.12f}, {"vs-dis-1010_1", 0.18f}, {"herbrand", 0.15f},
@@ -2307,29 +2296,16 @@ static const TptpSlot TPTP_SMALL_SLOTS[] = {
   {"vs-lrs+1002_1", 0.12f}, {"vs-dis+1011_93b", 0.18f}, {"vs-lrs+2_64", 0.08f},
   {"vs-lrs+11_1", 0.08f}, {"focus-active", 0.12f}, {"vs-dis+1010_1024", 0.12f},
   {"vs-dis+10_3:10", 0.03f}, {"vs-dis+1011_1024", 0.03f}, {"vs-lrs-1011_1", 0.12f},
-  {"vamp-sx-lrsrev", 0.05f}, {"vs-ott+1002_10", 2.00f}, {"vs-dis-1011_128", 0.03f},
-  {"vs-dis+10_1b", 0.08f}, {"vs-lrs+1002_16:1", 0.03f}, {"vs-lrs+1011_8:1", 0.08f},
-  {"vamp-sos", 0.05f}, {"vs-lrs+1011_3:1", 0.08f}, {"focus-wide", 0.03f}, {"vamp-x-tgt-net", 3.00f},
-  TPTP_MORE_NET_SLOTS,
-  {"vs-lrs+1002_1c", 0.35f}, {"vs-dis+10_1d", 0.03f}, {"vamp-sx-thf", 0.12f},
-  {"vamp-s-urr", 0.05f}, {"vs-dis+10_1c", 0.03f}, {"vs-lrs+4_1", 0.03f}, {"focus-near", 0.08f},
-  {"vs-lrs+11_128", 0.08f}, {"vamp-sos-sac", 0.35f}, {"vs-lrs+10_1", 0.50f},
-  {"vs-lrs+1011_32c", 0.08f}, {"vs-dis+1011_12:1", 0.05f}, {"vs-ott+10_1", 0.70f},
-  {"vs-dis+1011_32", 0.08f}, {"vs-dis+1010_3", 0.50f}, {"vs-lrs+34_16:1", 0.12f},
-  {"focus-order", 0.18f}, {"vamp-lpo-av", 0.18f}, {"vc-dis-1010_2:3", 0.70f},
-  {"focus-arity", 0.25f}, {"vs-ott+1010_1", 0.35f}, {"focus-sos", 0.25f}, {"vs-lrs+2_1", 1.00f},
-  {"focus-prune", 0.70f},
+  {"vamp-sx-lrsrev", 0.05f}, {"vs-dis-1011_128", 0.03f}, {"vs-dis+10_1b", 0.08f},
+  {"vs-lrs+1002_16:1", 0.03f}, {"vs-lrs+1011_8:1", 0.08f}, {"vamp-sos", 0.05f},
+  {"vs-lrs+1011_3:1", 0.08f}, {"focus-wide", 0.03f},
 };
 
-
-// Before the clausal phases of larger FOF inputs.
+// The same from 512 clauses up.
 static const TptpSlot TPTP_LARGE_SLOTS[] = {
   {"vc-dis-1010_1", 0.03f}, {"vs-lrs+10_1b", 0.05f}, {"vs-dis-1010_1", 0.08f},
   {"vs-lrs+10_3", 0.12f}, {"vamp-x-urrs2a", 0.25f}, {"vs-ott+10_1b", 0.03f},
-  {"vs-lrs-1010_1", 0.05f}, {"vamp-x-tgt-net", 2.00f}, TPTP_MORE_NET_SLOTS, {"sup-sine-rev", 0.12f},
-  {"vs-lrs-1010_1b", 0.70f}, {"vs-lrs+10_1", 0.50f}, {"vamp-sx-thf", 0.25f}, {"vs-lrs-1011_1b", 0.03f},
-  {"vs-dis+1010_6", 0.08f}, {"vs-ott+10_1", 0.50f}, {"vs-lrs+1002_16:1", 1.00f},
-  {"vamp-sx-sos", 0.25f}, {"vs-lrs-1010_5:4", 0.18f}, {"vs-lrs+1002_1", 1.00f},
+  {"vs-lrs-1010_1", 0.05f}, {"vamp-x-tgt-net", 2.00f}, TPTP_MORE_NET_SLOTS,
 };
 
 // The first lanes on typed arithmetic, up to 2000 clauses and above. A lane loads the problem
@@ -2348,12 +2324,12 @@ static const TptpSlot TPTP_TFA_LARGE_SLOTS[] = {
 
 // Right after the model search's first probe, up to 2000 clauses outside EPR: a saturation
 // without splitting, whose median finite saturation takes 3 ms, and on FOF inputs the lane
-// under the learned clause priority (docs/ATP/clause_net.md). That lane has a longer slot in
-// both FOF tables, and one after the model search where the input has no table.
+// under the learned clause priority (docs/ATP/clause_net.md). That lane has a longer slot later,
+// and one after the model search where the input has no table.
 static const TptpSlot TPTP_OPEN_SLOTS[] = {{"vs-ott+10_1c", 0.05f}, {"vamp-x-tgt-net", 0.25f}};
 static const TptpSlot TPTP_NET_SLOTS[] = {{"vamp-x-tgt-net", 3.00f}, TPTP_MORE_NET_SLOTS};
 
-// All the clausal lanes of CNF inputs outside EPR: up to 64 clauses, up to 512, and above.
+// The first clausal lanes of CNF inputs outside EPR: up to 64 clauses, up to 512, and above.
 static const TptpSlot TPTP_CNF_SMALL_SLOTS[] = {
   {"vamp-lrg", 0.12f}, {"vs-lrs+0_1", 0.05f}, {"vs-ott+10_1b", 0.12f}, {"vs-dis+21_1024", 0.05f},
   {"vc-dis+1010_3", 0.12f}, {"vs-lrs+1010_4", 0.05f}, {"vs-ott+1002_1", 0.08f},
@@ -2362,11 +2338,6 @@ static const TptpSlot TPTP_CNF_SMALL_SLOTS[] = {
   {"vamp-x-urrs2a", 0.04f}, {"vs-lrs+10_4", 0.25f}, {"cnf-reverse", 0.70f},
   {"vs-dis+10_2:3", 0.05f}, {"vs-dis+3_3", 0.05f}, {"cnf-ground", 0.12f}, {"cnf-target", 0.70f},
   {"vs-dis+1011_2:3", 0.35f}, {"vamp-lpo-n10", 0.18f}, {"vs-lrs-1011_3", 0.25f}, {"cnf-age", 0.70f},
-  {"sup-lpo-sos", 0.35f}, {"vamp-lpo-rev", 0.35f}, {"cnf-unit", 0.50f}, {"cnf-ext", 1.40f},
-  {"vs-lrs+10_2", 1.40f}, {"vs-lrs+10_7", 2.00f}, {"vs-lrs+3_11:1", 0.08f},
-  {"vs-lrs+1011_1", 0.12f}, {"vs-lrs+21_16:1", 0.08f}, {"vs-lrs-1011_7:8", 0.12f},
-  {"vs-dis-1003_64", 0.50f}, {"vs-lrs+10_1c", 0.08f}, {"vs-lrs+10_1d", 0.04f},
-  {"sup-newcnf", 0.04f},
 };
 
 static const TptpSlot TPTP_CNF_SLOTS[] = {
@@ -2378,14 +2349,7 @@ static const TptpSlot TPTP_CNF_SLOTS[] = {
   {"vc-ott+10_1", 0.05f}, {"herbrand", 0.15f}, {"cnf-ext", 0.70f}, {"vamp-lpo-sac", 0.04f},
   {"vs-dis+1010_2", 0.04f},
   {"vs-lrs+10_128", 0.04f}, {"cnf-ground", 0.05f}, {"vs-lrs+1011_1", 0.05f},
-  {"vs-dis+1011_93b", 0.70f}, {"vs-lrs-1011_7:8", 0.70f}, {"cnf-reverse", 0.25f},
-  {"vs-lrs+21_16:1", 0.25f}, {"cnf-queue", 0.70f}, {"vamp-s-urr", 0.18f}, {"vs-ott+10_1b", 0.18f},
-  {"vamp-sx-sossac", 0.05f}, {"cnf-goal", 0.70f}, {"vamp-lpo", 0.25f}, {"vs-dis-1011_32", 1.40f},
-  {"vs-lrs-1011_3", 0.35f}, {"vamp-x-tgt", 1.00f}, {"vc-dis+1011_93", 0.35f},
-  {"vs-lrs+10_1e", 0.50f}, {"vs-dis+1010_4b", 0.08f}, {"vs-dis-1011_10b", 0.08f},
-  {"sup-sine-rev-sos", 0.08f}, {"vs-lrs+10_32", 0.04f}, {"vs-lrs+11_8", 0.04f},
-  {"vc-lrs-1002_1", 0.04f}, {"vamp-n10w", 0.08f}, {"vs-dis+1011_4:1", 0.12f},
-  {"vs-dis+1011_7", 0.25f}, {"vs-dis+1003_16", 0.04f},
+  {"vs-dis+1011_93b", 0.70f},
 };
 
 static const TptpSlot TPTP_CNF_LARGE_SLOTS[] = {
@@ -2396,16 +2360,16 @@ static const TptpSlot TPTP_CNF_LARGE_SLOTS[] = {
   {"vc-dis+1010_3", 0.70f}, {"vs-lrs+10_1c", 0.25f}, {"vamp-sat", 0.04f}, {"vs-dis+1003_16", 0.04f},
   {"cnf-positive", 0.04f}, {"vs-lrs+10_1f", 0.04f}, {"vs-dis+10_1024", 0.25f},
   {"vs-lrs+1011_3:1b", 0.05f}, {"vs-dis+11_16:1", 0.05f}, {"vs-lrs+1011_32b", 0.05f},
-  {"vamp-sos", 0.35f}, {"vs-dis+1010_6", 0.08f}, {"vs-lrs+1011_1", 0.25f},
-  {"vs-lrs-1010_5:4", 0.25f}, {"cnf-ground", 0.25f}, {"vs-lrs-1011_128", 0.12f},
-  {"vs-lrs+10_32", 0.12f}, {"vamp-n10", 0.12f}, {"vs-dis+22_1", 0.12f}, {"vs-lrs-1011_1c", 0.35f},
-  {"vs-dis-2_16", 0.50f}, {"vs-ott+10_1b", 0.35f}, {"cnf-ext", 0.18f}, {"vamp-sx-sossac", 0.18f},
-  {"vs-dis+1011_1b", 0.18f}, {"vamp-s-sos", 0.25f}, {"vs-lrs+10_3", 0.70f},
-  {"vs-dis-1010_5:1", 0.35f}, {"vamp-sx-sos", 0.04f}, {"vs-dis-1011_10b", 1.00f},
-  {"vs-lrs+10_1g", 1.40f}, {"vs-dis+1002_3:1", 0.04f}, {"vs-lrs-1010_1b", 0.18f},
-  {"vs-dis+1011_1c", 0.25f}, {"vs-lrs+1002_1b", 0.04f},
+  {"vamp-sos", 0.35f},
 };
 
+// Typed problems without arithmetic, on the many-sorted input: Vampire's
+// dis+10_4_bsr=on:sp=reverse_arity:cn=on:sac=on:bd=all, whose finite saturations take under 0.1 s.
+static const TptpSlot TPTP_TF0_SLOTS[] = {
+  {"v-dis,sac=1,cn=1,sp=4,bsr=1,bd_mode=0,awr=1:4,split_entry=0", 0.30f},
+};
+
+#include "tptp_schedule.c"
 
 // Two of Vampire's casc strategies for TFA problems, run after FOF_SUP_VAMP
 // on the first load.  Vampire's runs add z3 (sas=z3), which the engine
@@ -3025,6 +2989,13 @@ static int tptp_status_decided(const char *st) {
                         strcmp(st, "Satisfiable") == 0 || strcmp(st, "CounterSatisfiable") == 0);
 }
 
+// 1 a proof, 2 a model, 0 neither.
+static int tptp_status_result(const char *st) {
+  return !tptp_status_decided(st)                                                   ? 0
+         : strcmp(st, "Satisfiable") == 0 || strcmp(st, "CounterSatisfiable") == 0 ? 2
+                                                                                    : 1;
+}
+
 // A completion lane on the clausal input after the clausal phases, traced
 // (THVM_TPTP_TRACE) as ueq-<name> like the clausal lanes: r=1 a proof, 2 a model.
 static const char *tptp_ueq_tail_lane(FolClause **clauses, const u8 *goals, int count,
@@ -3032,11 +3003,8 @@ static const char *tptp_ueq_tail_lane(FolClause **clauses, const u8 *goals, int 
   double now = cli_wall_now();
   const char *st = tptp_ueq_run_lane(0, clauses, goals, count, end, lane);
   if (g_tptp_trace) {
-    int r = !tptp_status_decided(st)                                                  ? 0
-            : strcmp(st, "Satisfiable") == 0 || strcmp(st, "CounterSatisfiable") == 0 ? 2
-                                                                                       : 1;
     fprintf(stderr, "tptp lane ueq-%-16s %7.3f..%7.3f r=%d\n", lane->name, now - g_tptp_t0,
-            cli_wall_now() - g_tptp_t0, r);
+            cli_wall_now() - g_tptp_t0, tptp_status_result(st));
   }
   return st;
 }
@@ -3459,6 +3427,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
     {TPTP_VS_LANES, sizeof TPTP_VS_LANES / sizeof TPTP_VS_LANES[0]},
     {TPTP_VT_LANES, sizeof TPTP_VT_LANES / sizeof TPTP_VT_LANES[0]},
+    {TPTP_V_LANES, sizeof TPTP_V_LANES / sizeof TPTP_V_LANES[0]},
     {TPTP_VORDER_DUAL_LANES, sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0]},
     {TPTP_TFA_VCASC_LANES, sizeof TPTP_TFA_VCASC_LANES / sizeof TPTP_TFA_VCASC_LANES[0]},
     {&TPTP_TFA_VCASC_LRS, 1u},
@@ -3480,7 +3449,8 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
 // clausal pass. Let a short refutation preempt the full domain climb, but
 // return the unused time to model search if the refutation fails.
 static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, TptpSlots slots,
-                          double wall, double deadline, TptpSolveOptions options, u64 heap_base);
+                          double wall, double until, double deadline, TptpSolveOptions options,
+                          u64 heap_base);
 
 // The main model search, from its suspended grounding when there is one. An interruption
 // while building a partial grounding needs a clean restart. At a size or SAT checkpoint the
@@ -3519,7 +3489,7 @@ static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count
   if (!epr) {
     double t0 = cli_wall_now();
     int    r  = tptp_run_slots(clauses, goals, count, (TptpSlots){TPTP_OPEN_SLOTS, cnf ? 1u : 2u},
-                               wall, deadline, options, heap_base);
+                               wall, deadline, deadline, options, heap_base);
     if (r == 1 || embedded_abort_requested()) {
       return r;
     }
@@ -3647,18 +3617,27 @@ static int tptp_herbrand(FolClause **clauses, const u8 *goals, int count, double
   return r;
 }
 
+// The slots in order until the time `until`.
 static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, TptpSlots slots,
-                          double wall, double deadline, TptpSolveOptions options, u64 heap_base) {
-  for (size_t i = 0; i < slots.n; i++) {
+                          double wall, double until, double deadline, TptpSolveOptions options,
+                          u64 heap_base) {
+  for (size_t i = 0; i < slots.n && cli_wall_now() < until && !embedded_abort_requested(); i++) {
     const char *lane = slots.v[i].lane;
-    double      end  = cli_wall_now() + slots.v[i].sec * wall / 15.0;
+    double      end  = fmin(until, cli_wall_now() + slots.v[i].sec * wall / 15.0);
     int         r;
+    if (g_tptp_trace) {
+      fprintf(stderr, "tptp slot %s\n", lane);
+    }
     if (strcmp(lane, "herbrand") == 0) {
       tptp_phase_load(deadline);
       r = tptp_herbrand(clauses, goals, count, end, deadline, heap_base);
+    } else if (strncmp(lane, "ueq-", 4) == 0) {
+      tptp_phase_load(deadline);
+      r = tptp_status_result(tptp_ueq_tail_lane(
+          clauses, goals, count, end, strcmp(lane, "ueq-wm") == 0 ? &TPTP_UEQ_WM : &TPTP_UEQ_TGT_FOLD));
     } else {
       g_tptp_slot_setup = 0.01 * wall;
-      r = tptp_run_cfg(clauses, goals, count, tptp_lane_by_name(lane), end, deadline, options, heap_base);
+      r = tptp_run_cfg(clauses, goals, count, tptp_lane_by_name(lane), end, until, options, heap_base);
       g_tptp_slot_setup = 0.0;
     }
     if (r != 0) {
@@ -3693,7 +3672,8 @@ static int tptp_cnf_focus(FolClause **clauses, const u8 *goals, int count, int e
   int near_unit = info.eq && count <= 2000 && info.nonunit <= 2;
   if (near_unit) {
     static const TptpSlot complete[] = {{"vamp-x-s10", 0.06f}, {"vamp-lpo-av", 0.15f}};
-    int r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(complete), wall, deadline, options, heap_base);
+    int r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(complete), wall, deadline, deadline,
+                           options, heap_base);
     if (r != 0) {
       return r;
     }
@@ -3779,180 +3759,6 @@ static int tptp_thf_project(TptpSolveOptions options, double end) {
   return 0;
 }
 
-// The clausal phases of CNF inputs, tiny FOF inputs and those of 512 clauses or more.
-static int tptp_clausal_phases(FolClause **clauses, const u8 *goals, int count, int is_fof, int focus,
-                               int large_in, int huge_in, int has_inc, TptpCnfInfo info,
-                               double wall, double deadline, TptpSolveOptions options, u64 heap_base) {
-  int r;
-  double rem = deadline - cli_wall_now();
-  int fof_sine_first = (is_fof && count >= 4000) ? 1 : 0;
-  int broad = focus && fof_sine_first;
-  double initial = rem;
-  if (fof_sine_first) {
-    if (has_inc) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
-                       cli_wall_now() + 0.16 * rem, deadline, options, heap_base);
-      if (r != 0) {
-        return r;
-      }
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
-                          sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
-                          (broad ? 0.06 : 0.07) * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return r;
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
-                          sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
-                          (broad ? 0.19 : 0.24) * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return r;
-    }
-  }
-  r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                        sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                        (broad ? 0.13 : fof_sine_first ? 0.16 : focus ? 0.233 :
-                         !is_fof && count <= 64 && !info.eq && info.nonhorn ? 0.32 : 0.26) * rem,
-                        deadline, options, heap_base);
-  if (r != 0) {
-    return r;
-  }
-  // A clausal opening can consume a quarter of the budget. Preserve
-  // both discount groups when the early queues use their full slices.
-  double base = is_fof ? rem : fmax(rem, fmin(24.0, wall));
-  r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC_LANES,
-                        sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0],
-                        0.11 * base, deadline, options, heap_base);
-  if (r != 0) {
-    return r;
-  }
-  r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC2_LANES,
-                        sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0],
-                        0.05 * base, deadline, options, heap_base);
-  if (r != 0) {
-    return r;
-  }
-  if (focus) {
-    // Reserve both short premise selections on large libraries. Even
-    // when the early queues run to their limits, these must still run.
-    const struct {
-      const FofPpCfg *lane;
-      double share;
-    } passes[] = {
-      {&TPTP_CFG_SINE_TGT, broad && large_in ? 0.035 : 0.0},
-      {&TPTP_CFG_SINE_REV, broad && large_in ? 0.035 : 0.0},
-      {&TPTP_FOF_FOCUS[FOCUS_SUPPORT], broad ? 0.030 : 0.014},
-      {&TPTP_FOF_FOCUS[FOCUS_ACTIVE],  0.019},
-      {&TPTP_FOF_FOCUS[FOCUS_SOS],     0.018},
-      {&TPTP_FOF_FOCUS[FOCUS_LRS],     broad ? 0.011 : 0.0},
-      {&TPTP_FOF_FOCUS[FOCUS_AGE],     broad ? 0.0 : 0.040},
-      {&TPTP_FOF_FOCUS[FOCUS_QUEUE],   broad ? 0.058 : 0.078},
-    };
-    double before = cli_wall_now();
-    for (size_t j = 0; j < sizeof passes / sizeof passes[0]; j++) {
-      if (passes[j].share > 0) {
-        r = tptp_run_loaded(clauses, goals, count, passes[j].lane,
-                            cli_wall_now() + passes[j].share * rem, deadline, options, heap_base);
-        if (r != 0) {
-          return r;
-        }
-      }
-    }
-    if (!broad) {
-      rem = fmax(0.0, rem - (cli_wall_now() - before));
-    }
-  }
-  // Keep the short alternative-order passes at their original length.
-  r = tptp_run_cfg_list(clauses, goals, count, TPTP_VORDER_DUAL_LANES,
-                        sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0],
-                        0.022 * initial, deadline, options, heap_base);
-  if (r != 0) {
-    return r;
-  }
-  r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
-                        sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
-                        0.08 * rem, deadline, options, heap_base);
-  if (r != 0) {
-    return r;
-  }
-  // Paid from TPTP_CFG_LPO_SOS, which proved no FOF problem in a traced run
-  // of 3557 FOF/MIX problems, and on large FOF from SINE_TGT and SINE_REV.
-  if (is_fof) {
-    r = tptp_run_cfg_list(clauses, goals, count, TPTP_EPR_LANES,
-                          sizeof TPTP_EPR_LANES / sizeof TPTP_EPR_LANES[0],
-                          0.03 * initial, deadline, options, heap_base);
-    if (r != 0) {
-      return r;
-    }
-  }
-  if (!fof_sine_first) {
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
-                          sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
-                          0.04 * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return r;
-    }
-  }
-  if (!broad && large_in && is_fof) {
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_TGT,
-                     cli_wall_now() + 0.035 * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return r;
-    }
-  }
-  if (!fof_sine_first && has_inc && is_fof) {
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
-                     cli_wall_now() + (focus ? 0.055 : 0.10) * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return r;
-    }
-  }
-  if (!fof_sine_first && (large_in || (is_fof && count > 20))) {
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
-                          sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
-                          (focus ? 0.15 : 0.12) * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return r;
-    }
-  }
-  if (!huge_in && is_fof) {
-    double budget = focus ? 0.032 * wall : 0.04 * rem;
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_UNFOLD,
-                     cli_wall_now() + budget, deadline, options, heap_base);
-    if (r != 0) {
-      return r;
-    }
-  }
-  if (!is_fof) {
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_LPO_SOS,
-                     cli_wall_now() + 0.035 * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return r;
-    }
-  }
-  if (!broad && large_in) {
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV,
-                     cli_wall_now() + (is_fof ? 0.035 : 0.05) * rem, deadline, options,
-                     heap_base);
-    if (r != 0) {
-      return r;
-    }
-  }
-  r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV_SOS,
-                   cli_wall_now() + 0.06 * rem, deadline, options, heap_base);
-  if (r != 0) {
-    return r;
-  }
-  r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
-                        sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
-                        (large_in ? 0.02 : 0.035) * rem, deadline, options, heap_base);
-  if (r != 0) {
-    return r;
-  }
-  return tptp_run_cfg(clauses, goals, count, &TPTP_CFG_AV,
-                      cli_wall_now() + 0.015 * rem, deadline, options, heap_base);
-}
-
 static const char *tptp_solve(const char *text, double deadline, TptpSolveOptions options) {
   strcpy(g_tptp_winner, "preprocessing");
   g_tptp_load  = (TptpLoad){0};
@@ -3973,9 +3779,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     raw_pre = tp_preprocess(g_cli_probpath, text);
   }
   cli_fe_check("TPTP preprocessing");
-  int has_inc  = g_tp_has_inc;
   size_t rlen  = strlen(raw_pre);
-  int huge_in  = (rlen >= 262144u) ? 1 : 0;
   int is_thf   = ueq == NULL && thf_has_record(raw_pre);
   int is_tff   = ueq == NULL && !is_thf && tff_has_record(raw_pre);
   if (is_tff) {
@@ -5006,7 +4810,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
                           sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                          0.18 * wall, deadline, options, heap_base);
+                          g_tptp_t0 + TPTP_SCHEDULE_FROM * wall - cli_wall_now(), deadline, options,
+                          heap_base);
     if (r != 0) {
       embedded_free(pre);
       return tptp_status_from_r(r);
@@ -5018,176 +4823,50 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
-    embedded_free(pre);
-    // Phase 2a: native sort-indexed equality + formula SInE (sup-native-sine)
-    if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      const char *early = NULL;
-      FofRelevance vs_rel = {.sine = &TPTP_SINE_VS};
-      if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 0, 2, 0, vs_rel, deadline,
-                          &pre, &clauses, &goals, &count, &early)) {
-        heap_base = HEAP_NEXT;
-        embedded_free(pre);
-        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
-                              sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
-                              0.20 * wall, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-      } else if (tptp_status_decided(early)) {
-        return early;
-      }
+    // The same search with a size for each declared sort.
+    if (tptp_run_fmb_slice_ex(clauses, count, pre, 1,
+                              cli_wall_now() + (g_cli_fof_conjecture ? 0.07 : 0.1) * wall, deadline,
+                              heap_base, 0, (FmbOptions){.start_n = 1u, .declared = 1u})) {
+      embedded_free(pre);
+      strcpy(g_tptp_winner, "fmb:as=group");
+      return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
-    // Phase 2b: native sort-indexed equality (full clauses + SInE extra)
+    embedded_free(pre);
+    // The clausal search is many-sorted.
     if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
       const char *early = NULL;
       FofRelevance no_rel = {0};
-      if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 0, 2, 0, no_rel, deadline,
-                          &pre, &clauses, &goals, &count, &early)) {
-        heap_base = HEAP_NEXT;
-        embedded_free(pre);
-        if (huge_in) {
-          r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_NATIVE_SOS,
-                           cli_wall_now() + 0.10 * wall, deadline, options, heap_base);
-          if (r != 0) {
-            return tptp_status_from_r(r);
-          }
-        }
-        r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_NATIVE_S2A,
-                         cli_wall_now() + 0.08 * wall, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
-                              sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
-                              0.10 * wall, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                              sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                              deadline - cli_wall_now(), deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-      } else if (tptp_status_decided(early)) {
-        return early;
+      if (!tptp_load_phase(g_tptp_raw_pre, 0, 1, 0, 2, 0, no_rel, deadline,
+                           &pre, &clauses, &goals, &count, &early)) {
+        return tptp_status_decided(early) ? early : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+      }
+      heap_base = HEAP_NEXT;
+      embedded_free(pre);
+      r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(TPTP_TF0_SLOTS), wall, deadline, deadline,
+                         options, heap_base);
+      if (r == 0) {
+        r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(TPTP_FOF_SCHEDULE), wall, deadline,
+                           deadline, options, heap_base);
+      }
+      if (r != 0) {
+        return tptp_status_from_r(r);
       }
     }
     return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
   }
 
-  // --- 3. TFA portfolio (CDCL(T) already ran; full axioms -> tha=off -> order-only+native) ---
+  // --- 3. TFA portfolio (CDCL(T) already ran) ---
   if (is_tfa && use_portfolio) {
     embedded_free(pre);
-    FofPpCfg picks[4];
-    size_t n_picks;
     r = tptp_run_slots(clauses, goals, count,
                        count > 2000 ? TPTP_SLOTS(TPTP_TFA_LARGE_SLOTS) : TPTP_SLOTS(TPTP_TFA_SLOTS),
-                       wall, deadline, options, heap_base);
+                       wall, g_tptp_t0 + TPTP_SCHEDULE_FROM * wall, deadline, options, heap_base);
+    if (r == 0) {
+      r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(TPTP_TFA_SCHEDULE), wall, deadline,
+                         deadline, options, heap_base);
+    }
     if (r != 0) {
       return tptp_status_from_r(r);
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                          sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                          0.30 * wall, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, TPTP_TFA_VCASC_LANES,
-                          sizeof TPTP_TFA_VCASC_LANES / sizeof TPTP_TFA_VCASC_LANES[0],
-                          0.06 * wall, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_UNFOLD,
-                     cli_wall_now() + 0.03 * wall, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
-    r = tptp_run_cfg(clauses, goals, count, &FOF_PREPASS,
-                     cli_wall_now() + 0.03 * wall, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
-    // The tfa workstream's slot: order-only axioms and native arithmetic,
-    // early, for the proofs the ground arithmetic check (fol_arith_refute)
-    // closes within a few thousand steps.
-    static const FofPick FOF_SUP_TFA_TH[] = {
-      {"vamp-pre", 0.3}, {"vamp-lpo", 0.25}, {"vamp-sos", 0.25}, {"vamp-lpo-sac", 0.2},
-    };
-    if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      const char *early = NULL;
-      FofRelevance no_rel = {0};
-#ifdef THVM_TPTP_EMBEDDED
-      tv_emb_memo_reset(decide_sec);
-#endif
-      if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 1, 2, 0, no_rel, deadline,
-                          &pre, &clauses, &goals, &count, &early)) {
-        heap_base = HEAP_NEXT;
-        embedded_free(pre);
-        n_picks = fof_sup_picks(FOF_SUP_TFA_TH, sizeof FOF_SUP_TFA_TH / sizeof FOF_SUP_TFA_TH[0],
-                                picks);
-        r = tptp_run_cfg_list(clauses, goals, count, picks, n_picks,
-                              0.10 * wall, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-      } else if (tptp_status_decided(early)) {
-        return early;
-      }
-    }
-    if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      const char *early = NULL;
-      FofRelevance no_rel = {0};
-      if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 2, 2, 0, no_rel, deadline,
-                          &pre, &clauses, &goals, &count, &early)) {
-        heap_base = HEAP_NEXT;
-        embedded_free(pre);
-        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_TFA_NOAX,
-                              sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0],
-                              0.18 * wall, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-        r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_NOAX,
-                         cli_wall_now() + 0.08 * wall, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-        n_picks = fof_sup_picks(FOF_SUP_TFA_AX2, sizeof FOF_SUP_TFA_AX2 / sizeof FOF_SUP_TFA_AX2[0],
-                                picks);
-        r = tptp_run_cfg_list(clauses, goals, count, picks, n_picks,
-                              0.10 * wall, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-      } else if (tptp_status_decided(early)) {
-        return early;
-      }
-    }
-    if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      const char *early = NULL;
-      FofRelevance no_rel = {0};
-      if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 1, 2, 0, no_rel, deadline,
-                          &pre, &clauses, &goals, &count, &early)) {
-        heap_base = HEAP_NEXT;
-        embedded_free(pre);
-        n_picks = fof_sup_picks(FOF_SUP_TFA_NAT, sizeof FOF_SUP_TFA_NAT / sizeof FOF_SUP_TFA_NAT[0],
-                                picks);
-        r = tptp_run_cfg_list(clauses, goals, count, picks, n_picks,
-                              0.10 * wall, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                              sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                              deadline - cli_wall_now(), deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-      } else if (tptp_status_decided(early)) {
-        return early;
-      }
     }
     return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
   }
@@ -5501,7 +5180,6 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
 
   // --- 6. FOF / General CNF / explicit-flag default portfolio (CASC) ---
   int is_epr   = !is_tff && !is_thf && tptp_is_epr(clauses, count);
-  int large_in = (rlen >= 65536u || (has_inc && count >= 40)) ? 1 : 0;
   int focus = use_portfolio && is_fof && !is_epr && !options.fsr && !options.sos &&
               options.order == NULL && count >= 12;
   TptpCnfInfo info = {0};
@@ -5513,8 +5191,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
                     : count <= 64          ? TPTP_SLOTS(TPTP_CNF_SMALL_SLOTS)
                     : count <= 512         ? TPTP_SLOTS(TPTP_CNF_SLOTS)
                                            : TPTP_SLOTS(TPTP_CNF_LARGE_SLOTS);
-  int fitted = cnf || (focus && count < 512);
   int phases = slots.n == 0;
+  TptpSlots schedule = is_epr ? TPTP_SLOTS(TPTP_EPR_SCHEDULE)
+                       : cnf  ? TPTP_SLOTS(TPTP_CNF_SCHEDULE)
+                              : TPTP_SLOTS(TPTP_FOF_SCHEDULE);
+  double from = g_tptp_t0 + (is_epr ? TPTP_SCHEDULE_FROM_EPR : TPTP_SCHEDULE_FROM) * wall;
   if (!is_tff && !is_thf && options.fsr == 0 && options.sos == 0 && options.order == NULL) {
     if (fof_one_elt_sat(clauses, count) == 1 && fof_one_elt_claim_embedded(pre)) {
       embedded_free(pre);
@@ -5523,7 +5204,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     // The model search below takes up to 0.9 s of 15 on formulas this large,
     // and most of their proofs need less than 0.1 s.
     if (count > 2000 && focus) {
-      r = tptp_run_slots(clauses, goals, count, slots, wall, deadline, options, heap_base);
+      r = tptp_run_slots(clauses, goals, count, slots, wall, from, deadline, options, heap_base);
       if (r != 0) {
         embedded_free(pre);
         return tptp_status_from_r(r);
@@ -5534,7 +5215,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     r = tptp_first_order_open(clauses, goals, count, pre, is_epr, focus, cnf && !is_epr,
                               wall, deadline, options, heap_base);
     if (r == 0 && phases && is_fof && !is_epr) {
-      r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(TPTP_NET_SLOTS), wall, deadline, options, heap_base);
+      r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(TPTP_NET_SLOTS), wall, from, deadline,
+                         options, heap_base);
     }
     if (r != 0) {
       embedded_free(pre);
@@ -5575,9 +5257,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     // refutes 13 gap problems by Inst-Gen, 10 of them within 1.3 s.
     if (is_epr) {
       double rem = deadline - cli_wall_now();
-      r = epr_slice(clauses, count, pre, EPR_GROUND, cli_wall_now() + fmin(40.0, 0.45 * rem),
+      r = epr_slice(clauses, count, pre, EPR_GROUND, fmin(from, cli_wall_now() + 0.45 * rem),
                     deadline, heap_base);
-      if (r == 0) {
+      if (r == 0 && cli_wall_now() < from) {
         double share = cnf && count >= 256 ? 0.15 : 0.10;
         r = epr_slice(clauses, count, pre, EPR_INSTGEN, cli_wall_now() + fmin(20.0, share * rem),
                       deadline, heap_base);
@@ -5601,103 +5283,49 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     pre = NULL;
   }
 
+  // Whether the model search can go on, and how much of the wall it keeps for the end.
+  int    parked = pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped);
+  double keep   = is_epr ? (!parked ? 0.0 : g_fmb_deep ? 0.032 : 0.08)
+                  : cnf  ? 0.0
+                         : parked && !g_fmb_deep ? 0.12 : 0.048;
+  double until  = deadline - keep * wall;
   if (is_epr) {
-    double rem = deadline - cli_wall_now();
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_EPR,
-                          sizeof FOF_SUP_EPR / sizeof FOF_SUP_EPR[0],
-                          0.50 * rem, deadline, options, heap_base);
+    r = tptp_run_slots(clauses, goals, count, schedule, wall, until, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                          sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                          0.16 * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
-    if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      double fmb_end = cli_wall_now() + fmin(14.0, 0.18 * rem);
+    if (parked && cli_wall_now() < deadline && !embedded_abort_requested()) {
       int ok = g_fmb.resumable
-                 ? tptp_resume_fmb_slice(pre, 0, fmb_end, deadline, heap_base)
-                 : tptp_run_fmb_slice(clauses, count, pre, 0, fmb_end, deadline, heap_base);
+                 ? tptp_resume_fmb_slice(pre, 0, deadline, deadline, heap_base)
+                 : tptp_run_fmb_slice(clauses, count, pre, 0, deadline, deadline, heap_base);
       if (ok) {
         return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
       }
     }
-    if (is_fof && g_tptp_raw_pre != NULL && options.naming_threshold < 0 &&
-        cli_wall_now() < deadline && !embedded_abort_requested()) {
-      const char *early = NULL;
-      FofRelevance no_rel = {0};
-      char *pre2 = NULL;
-      if (tptp_load_phase_nm(g_tptp_raw_pre, 0, 0, 0, 0, 0, 2, no_rel, deadline,
-                             &pre2, &clauses, &goals, &count, &early)) {
-        heap_base = HEAP_NEXT;
-        embedded_free(pre2);
-        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_EPR,
-                              sizeof FOF_SUP_EPR / sizeof FOF_SUP_EPR[0],
-                              0.65 * (deadline - cli_wall_now()), deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
-                              sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
-                              deadline - cli_wall_now(), deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-      } else if (tptp_status_decided(early)) {
-        return early;
-      }
-      return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
-                          sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
-                          deadline - cli_wall_now(), deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
-    }
     return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
   }
 
-  // Non-EPR FOF / CNF: the clausal phases, then resumable FMB, the UEQ lanes and a reload.
+  // Non-EPR FOF / CNF: the clausal lanes, then resumable FMB, the UEQ lanes and a reload.
   {
-    // The model search's last slot keeps its time: the table ends before it.
-    int    parked   = pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep;
-    double fmb_slot = is_fof && fitted && parked ? 0.12 * wall : 0.0;
-    r = tptp_run_slots(clauses, goals, count, slots, wall, deadline - fmb_slot, options, heap_base);
+    r = tptp_run_slots(clauses, goals, count, slots, wall, fmin(from, until), deadline, options,
+                       heap_base);
     if (r == 0 && phases) {
       r = tptp_herbrand(clauses, goals, count, cli_wall_now() + 0.01 * wall, deadline, heap_base);
     }
-    if (r == 0 && !fitted) {
-      r = tptp_clausal_phases(clauses, goals, count, is_fof, focus, large_in, huge_in, has_inc,
-                              info, wall, deadline, options, heap_base);
+    if (r == 0) {
+      r = tptp_run_slots(clauses, goals, count, schedule, wall, until, deadline, options, heap_base);
     }
     if (r != 0) {
       return tptp_status_from_r(r);
     }
     // Not for a climb that refuted its sizes deep past its constants (fmb_deep).
-    if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep && cli_wall_now() < deadline &&
-        !embedded_abort_requested()) {
-      double fmb_cap = !g_cli_fof_conjecture ? 24.0 : 18.0;
-      double fmb_frac = cnf && count <= 32 && info.eq ? 0.11 : 0.20;
-      double fmb_rem_frac = !g_cli_fof_conjecture ? 0.75 : 0.55;
-      double fmb_more = fmin(fmb_cap, fmin(fmb_frac * wall,
-                                           fmax(fmb_slot, fmb_rem_frac * (deadline - cli_wall_now()))));
-      double fmb_end = cli_wall_now() + fmb_more;
+    if (parked && !g_fmb_deep && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      double now = cli_wall_now(), end = now + fmax(keep * wall, 0.75 * (deadline - now));
       int ok = g_fmb.resumable
-                 ? tptp_resume_fmb_slice(pre, 0, fmb_end, deadline, heap_base)
-                 : tptp_run_fmb_slice(clauses, count, pre, 0, fmb_end, deadline, heap_base);
+                 ? tptp_resume_fmb_slice(pre, 0, end, deadline, heap_base)
+                 : tptp_run_fmb_slice(clauses, count, pre, 0, end, deadline, heap_base);
       if (ok) {
         return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
-      }
-    }
-    // Reload for NewCNF only after the last model search has
-    // consumed its saved grounding.
-    if (focus && g_tptp_load.on && options.naming_threshold < 0 && wall >= 2.0) {
-      r = tptp_run_cfg(clauses, goals, count, &TPTP_FOF_FOCUS[FOCUS_NEW],
-                       cli_wall_now() + fmin(1.0, 0.055 * wall), deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
       }
     }
     if (cli_wall_now() < deadline && !embedded_abort_requested()) {
@@ -5727,28 +5355,13 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         heap_base = HEAP_NEXT;
         double rem2 = deadline - cli_wall_now();
         if (tptp_run_fmb_slice(clauses, count, pre2, 0,
-                               cli_wall_now() + fmin(12.0, 0.55 * rem2), deadline, heap_base)) {
+                               cli_wall_now() + 0.95 * rem2, deadline, heap_base)) {
           embedded_free(pre2);
           return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
         }
         embedded_free(pre2);
-        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                              sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                              deadline - cli_wall_now(), deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
       } else if (tptp_status_decided(early)) {
         return early;
-      }
-      return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
-    }
-    if (cli_wall_now() < deadline && !embedded_abort_requested()) {
-      r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                            sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                            deadline - cli_wall_now(), deadline, options, heap_base);
-      if (r != 0) {
-        return tptp_status_from_r(r);
       }
     }
   }
