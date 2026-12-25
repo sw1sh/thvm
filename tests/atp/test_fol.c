@@ -2970,7 +2970,7 @@ static void test_discount_bdem(void) {
     CHECK_EQ(s->vgen->n_pend, 1u);
     CHECK_EQ(cnf_activate_clause(s, 3u), ATP_RUNNING);
     CHECK(s->vgen->in_simp[3]);
-    CHECK_EQ(cnf_skip_generation(s), ATP_RUNNING);
+    CHECK_EQ(cnf_end_step(s), ATP_RUNNING);
     CHECK_EQ(s->vgen->n_pend, 0u);
     CHECK_EQ(s->n, 5u);
     CHECK(s->clauses[1] && s->clauses[2]);
@@ -8350,7 +8350,9 @@ int main(void) {
           CHECK_EQ(cnf_add_active_axiom(s, given_eq ? pa : eq), 0);
           // LookaheadLiteralSelector.cpp:80-98 filters the active LHS
           // index but still estimates both sides of a candidate equation.
-          CHECK_EQ(cnf_la_count(s, given->lits[0]), given_eq || !off);
+          u32 partners = s->vgen != NULL ? cnf_vg_inferences(s, given->lits[0], UINT32_MAX)
+                                         : cnf_la_scan(s, given->lits[0]);
+          CHECK_EQ(partners, given_eq || !off);
           CHECK_EQ(cnf_add_clause(s, given), 1);
           CHECK_EQ(cnf_step(s), ATP_RUNNING);
           if (s->idx_on) {
@@ -11651,6 +11653,38 @@ int main(void) {
     }
     CHECK_EQ(differ, 0u);
     CHECK(sat > 5u && unsat > 50u && tried > 100u);
+  }
+
+  TEST_BEGIN("fol/a-step-ends-with-an-empty-queue");
+  {
+    // The branch model may change between two steps, and only with nothing
+    // in the queue.  A cut of the given can leave the empty clause there.
+    u32 left = 0u, models = 0u, closed = 0u;
+    for (u32 round = 0u; round < 400u; round++) {
+      CnfState *s = cnf_init(300);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_sup(s, 1u);
+      cnf_set_discount(s, 1u);
+      cnf_set_vgen(s, 1u);
+      cnf_set_fsr(s, 1u);
+      cnf_set_bsr(s, 1u);
+      cnf_set_fd(s, 2u);
+      cnf_set_avatar(s, 1u);
+      cnf_set_sac(s, round % 2u);
+      cnf_set_vavatar(s, round / 2u % 2u ? "1:amm=on" : "1:amm=off");
+      s->vav_queue = s->vav_fsr = s->flr = 1u;
+      for (u32 i = 0u; i < 9u; i++) {
+        cnf_add_clause(s, rnd_clause(1u + rnd(4u), rnd(4u)));
+      }
+      while (cnf_step(s) == ATP_RUNNING) {
+        left += s->vgen->n_pend != 0u;
+      }
+      models += s->n_models > 1u;
+      closed += s->status == ATP_PROVED;
+      cnf_free(s);
+    }
+    CHECK_EQ(left, 0u);
+    CHECK(models > 50u && closed > 50u);
   }
 
   TEST_BEGIN("fol/reversed-polarity-keeps-the-verdict");

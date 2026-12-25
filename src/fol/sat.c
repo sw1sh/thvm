@@ -14424,8 +14424,10 @@ static u8 cnf_given_split(CnfState *s, u32 given_id) {
   return 1u;
 }
 
-// A split can skip generation after Discount built backward replacements.
-static AtpStatus cnf_skip_generation(CnfState *s) {
+// A step can end before its generation with clauses in the queue: the
+// backward replacements Discount built, or the empty clause that a cut of
+// the given left.  A new model is only ever taken with the queue empty.
+static AtpStatus cnf_end_step(CnfState *s) {
   if (s->vgen != NULL && s->vgen->n_pend) {
     cnf_vg_flush(s, s->vgen);
   }
@@ -14511,14 +14513,10 @@ fn AtpStatus cnf_step(CnfState *s) {
             given_id, s->cweight[given_id], guards, s->cpri[given_id], cnf_selection_key(s, given_id));
   }
   if (s->vav_pick_fs && cnf_vav_pick_subsumed(s, given_id)) {
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_end_step(s);
   }
   if (cnf_arith_given(s, given_id)) {
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_end_step(s);
   }
 
   if (s->discount) {
@@ -14528,31 +14526,23 @@ fn AtpStatus cnf_step(CnfState *s) {
     u32 selected = given_id;
     if ((s->vgen != NULL && (!s->avatar_on || s->vav_on)) ? cnf_vgen_select(s, given_id)
                                                           : cnf_discount_pop_demod(s, &given_id)) {
-      s->step++;
-      cnf_flush_deferred(s);
-      return s->status;
+      return cnf_end_step(s);
     }
     // Discount can expose new arithmetic after the input simplification.
     // In force mode trace the evaluation against the final rewrite.
     if ((s->ev_mode == 1u || s->canc == 1u) && given_id != selected &&
         cnf_demod_arith(s, given_id)) {
-      s->step++;
-      cnf_flush_deferred(s);
-      return s->status;
+      return cnf_end_step(s);
     }
     if ((s->context_subsumption && fol_fgj_context(s, s->clauses[given_id], given_id)) ||
         (s->fgj_on && (s->vgen != NULL
                          ? fol_fgj(s, s->clauses[given_id], given_id, s->cassume[given_id])
                          : cnf_fgj_tautology(s, s->clauses[given_id], s->cassume[given_id])))) {
       cnf_retire(s, given_id);
-      s->step++;
-      cnf_flush_deferred(s);
-      return s->status;
+      return cnf_end_step(s);
     }
     if (s->der && cnf_der_stored(s, &given_id, 1u)) {
-      s->step++;
-      cnf_flush_deferred(s);
-      return s->status;
+      return cnf_end_step(s);
     }
     // Clear cpicked for the subsumption check so the unindexed scan path
     // does not find the clause subsuming itself.
@@ -14571,14 +14561,10 @@ fn AtpStatus cnf_step(CnfState *s) {
     if (sub) {
       if (sub_by == FOL_NO_PARENT) {
         cnf_retire(s, given_id);
-        s->step++;
-        cnf_flush_deferred(s);
-        return s->status;
+        return cnf_end_step(s);
       }
       if (cnf_park_by(s, given_id, sub_by)) {
-        s->step++;
-        cnf_flush_deferred(s);
-        return s->status;
+        return cnf_end_step(s);
       }
     }
   } else if (s->vgen != NULL && s->fgj_on &&
@@ -14586,16 +14572,12 @@ fn AtpStatus cnf_step(CnfState *s) {
     // Vampire tests ground joinability on the clause it selected, in every
     // saturation algorithm (Saturation/SaturationAlgorithm.cpp:1300-1313).
     cnf_retire(s, given_id);
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_end_step(s);
   }
   if (((s->fsr || s->fsd || (s->flr && s->discount)) && cnf_forward_subresolve(s, &given_id)) ||
       (s->gs_on && cnf_gs_selected(s, &given_id)) ||
       (s->irw && cnf_irw_selected(s, &given_id))) {
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_end_step(s);
   }
   if (g_cnf_late) {
     s->status = ATP_ABORTED;
@@ -14606,23 +14588,17 @@ fn AtpStatus cnf_step(CnfState *s) {
   // waited in passive while its component was named goes to the SAT solver.
   if (s->discount && s->vgen != NULL && s->avatar_on && s->vav_on && !s->sac &&
       cnf_given_split(s, given_id)) {
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_end_step(s);
   }
   // Vampire's Discount simplifies backward with the given before it
   // activates and splits it (Saturation/Discount.cpp:30-41,
   // SaturationAlgorithm.cpp:1097-1114).
   u8 split_late = (s->vav_on && s->discount) ? 1u : 0u;
   if (s->avatar_on && s->sac && !split_late && cnf_given_split(s, given_id)) {
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_end_step(s);
   }
   if (s->avatar_on && !s->vav_on && cnf_avatar_unit_link(s, given_id)) {
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_end_step(s);
   }
   if (s->discount) {
     if (!split_late) {
@@ -14645,12 +14621,12 @@ fn AtpStatus cnf_step(CnfState *s) {
     cnf_backward_demod(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
     if (s->avatar_on && (s->cstale[given_id] || (!cnf_is_active(s, given_id) && cnf_park(s, given_id)))) {
-      return cnf_skip_generation(s);
+      return cnf_end_step(s);
     }
   }
   if (split_late) {
     if (s->avatar_on && s->sac && cnf_given_split(s, given_id)) {
-      return cnf_skip_generation(s);
+      return cnf_end_step(s);
     }
     cnf_idx_sub_insert(s, given_id);
   }
@@ -14669,7 +14645,7 @@ fn AtpStatus cnf_step(CnfState *s) {
     return s->status;
   }
   if (evaluated_away) {
-    return cnf_skip_generation(s);
+    return cnf_end_step(s);
   }
   if (cnf_arith_checks(s)) {
     cnf_arith_theory(s, given_id);
@@ -14708,9 +14684,7 @@ fn AtpStatus cnf_step(CnfState *s) {
     if (s->status != ATP_RUNNING) return s->status;
     cnf_gen_thi(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_end_step(s);
   }
 
   // Self-inferences first.
@@ -14735,9 +14709,7 @@ fn AtpStatus cnf_step(CnfState *s) {
     // Backward subsumption clobbered the given clause; skip its
     // cross-inferences.  Continue stepping (another passive will
     // pop next iteration).
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_end_step(s);
   }
   if (!(s->idx_on && cnf_idx_partners(s, given_id, active_snapshot))) {
     for (u32 k = 0; k < active_snapshot; k++) {
@@ -14764,9 +14736,7 @@ fn AtpStatus cnf_step(CnfState *s) {
   cnf_gen_thi(s, given_id);
   if (s->status != ATP_RUNNING) return s->status;
 
-  s->step++;
-  cnf_flush_deferred(s);
-  return s->status;
+  return cnf_end_step(s);
 }
 
 // Run the loop to a terminal status (or step_cap).  Returns the
