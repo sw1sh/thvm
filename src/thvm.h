@@ -3614,6 +3614,7 @@ typedef struct {
   u32         cap_vav_seen;
   u32        *refut_mask;    // SAT refutation clauses ~(/\A), set ids,
   u32        *refut_id;      //   one per conditional empty clause (its id)
+  u64        *refut_sig;     //   (cnf_aset_sig)
   u32         n_refut, cap_refut;
   struct CdclS *sat;         // the guard theory, one var per guard
   u8            sat_chrono;  // chronological backtracking in the guard CDCL solver

@@ -573,6 +573,7 @@ fn void cnf_free(CnfState *s) {
   free(s->split_slot);
   free(s->refut_mask);
   free(s->refut_id);
+  free(s->refut_sig);
   free(s->ar_units);
   free(s->smt_units);
   free(s->guard_comp);
@@ -3281,16 +3282,71 @@ static u8 cnf_split_reserve(CnfState *s) {
   return 1u;
 }
 
-static u8 cnf_refut_reserve(CnfState *s) {
-  if (s->n_refut < s->cap_refut) return 1u;
-  u32 nc = (s->cap_refut == 0u) ? 8u : s->cap_refut * 2u;
-  void *p = realloc(s->refut_mask, (size_t)nc * sizeof(u32));
-  if (p != NULL) s->refut_mask = (u32 *)p;
-  void *q = realloc(s->refut_id,   (size_t)nc * sizeof(u32));
-  if (q != NULL) s->refut_id   = (u32 *)q;
-  if (p == NULL || q == NULL) return 0u;
+// A bit for each guard of the set, so a subset's bits are a subset too.
+static u64 cnf_aset_sig(const CnfState *s, u32 x) {
+  u32        n;
+  const u32 *g   = cnf_aset_list(s, x, &n);
+  u64        sig = 0u;
+  for (u32 i = 0u; i < n; i++) {
+    sig |= 1ull << (cnf_mix64(g[i]) >> 58);
+  }
+  return sig;
+}
+
+// Room for a refutation under asum. The recorded sets stay an antichain:
+// 0 when one of them lies within asum, whose SAT clause is then
+// propositionally subsumed, and the ones that asum lies within go (their
+// clause records stay in the store).  Deep runs otherwise gather tens of
+// thousands of wide sets, each paying a store, a sweep and a solve.
+static u8 cnf_refut_open(CnfState *s, u32 asum) {
+  u64 sig  = cnf_aset_sig(s, asum);
+  u8  wide = 0u;
+  for (u32 r = 0u; r < s->n_refut; r++) {
+    u64 other = s->refut_sig[r];
+    if ((other & ~sig) == 0u && cnf_aset_subset(s, s->refut_mask[r], asum)) {
+      return 0u;
+    }
+    wide |= (sig & ~other) == 0u;
+  }
+  u32 w = 0u;
+  for (u32 r = 0u; wide && r < s->n_refut; r++) {
+    if ((sig & ~s->refut_sig[r]) == 0u && cnf_aset_subset(s, asum, s->refut_mask[r])) {
+      continue;
+    }
+    s->refut_mask[w]  = s->refut_mask[r];
+    s->refut_sig[w]   = s->refut_sig[r];
+    s->refut_id[w++]  = s->refut_id[r];
+  }
+  s->n_refut = wide ? w : s->n_refut;
+  if (s->n_refut < s->cap_refut) {
+    return 1u;
+  }
+  u32   nc = s->cap_refut == 0u ? 8u : 2u * s->cap_refut;
+  void *p  = realloc(s->refut_mask, (size_t)nc * sizeof(u32));
+  if (p != NULL) {
+    s->refut_mask = (u32 *)p;
+  }
+  void *q = realloc(s->refut_id, (size_t)nc * sizeof(u32));
+  if (q != NULL) {
+    s->refut_id = (u32 *)q;
+  }
+  void *z = realloc(s->refut_sig, (size_t)nc * sizeof(u64));
+  if (z != NULL) {
+    s->refut_sig = (u64 *)z;
+  }
+  if (p == NULL || q == NULL || z == NULL) {
+    return 0u;
+  }
   s->cap_refut = nc;
   return 1u;
+}
+
+// Records the empty clause id under asum, for which cnf_refut_open made room.
+static void cnf_refut_add(CnfState *s, u32 asum, u32 id) {
+  s->cpicked[id] = 1u;   // provenance alone: never given
+  s->refut_mask[s->n_refut] = asum;
+  s->refut_sig[s->n_refut]  = cnf_aset_sig(s, asum);
+  s->refut_id[s->n_refut++] = id;
 }
 
 // The recorded split event (pos, neg), or ~0u.  With insert, record e
@@ -3734,32 +3790,13 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     if (id_opp >= s->n || s->clauses[id_opp] == NULL) continue;
     u32 pair_asum = cnf_aset_union(s, comp_set[k], s->cassume[id_opp]);
     if (pair_asum == ~0u) continue;
-    u8 subsumed = 0u;
-    for (u32 r = 0; r < s->n_refut; r++) {
-      if (cnf_aset_subset(s, s->refut_mask[r], pair_asum)) {
-        subsumed = 1u;
-        break;
-      }
-    }
-    if (subsumed) continue;
-    u32 w = 0u;
-    for (u32 r = 0; r < s->n_refut; r++) {
-      if (cnf_aset_subset(s, pair_asum, s->refut_mask[r])) continue;
-      s->refut_mask[w] = s->refut_mask[r];
-      s->refut_id[w]   = s->refut_id[r];
-      w++;
-    }
-    s->n_refut = w;
-    if (!cnf_refut_reserve(s)) continue;
+    if (!cnf_refut_open(s, pair_asum)) continue;
     FolClause *emp = fol_clause_new(0u);
     if (emp == NULL) continue;
     i32 eid = cnf_add_clause_traced(s, emp, FOL_INF_RESOLVE,
                                     (u32)comp_id[k], id_opp);
     if (eid < 0) continue;
-    s->cpicked[(u32)eid] = 1u;
-    s->refut_mask[s->n_refut] = pair_asum;
-    s->refut_id[s->n_refut]   = (u32)eid;
-    s->n_refut++;
+    cnf_refut_add(s, pair_asum, (u32)eid);
     if (!cnf_sat_add(s, 0u, pair_asum)) {
       s->n_sat_unknown++;
     } else if (!s->sat->ok) {
@@ -8764,33 +8801,13 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
     // Splitter::handleEmptyClause (Splitter.cpp:1500-1541) adds every one.
     cnf_vav_add(s, "proved", asum, NULL, 0u);
   }
-  // The recorded refutation masks stay an ANTICHAIN: a new empty
-  // whose assumptions contain a recorded mask adds nothing (its SAT
-  // clause is propositionally subsumed) -- drop it; and a new
-  // narrower mask retires every recorded superset (their clause
-  // records stay in the store; the SAT theory only strengthens).
-  // Deep flood runs otherwise accumulate tens of thousands of wide
-  // masks, each paying a store + sweep + solve.
-  for (u32 r = 0; r < s->n_refut; r++) {
-    if (cnf_aset_subset(s, s->refut_mask[r], asum)) { fol_clause_free(c); return; }
+  if (!cnf_refut_open(s, asum)) {
+    fol_clause_free(c);
+    return;
   }
-  {
-    u32 w = 0u;
-    for (u32 r = 0; r < s->n_refut; r++) {
-      if (cnf_aset_subset(s, asum, s->refut_mask[r])) continue;  // superset: retire
-      s->refut_mask[w] = s->refut_mask[r];
-      s->refut_id[w]   = s->refut_id[r];
-      w++;
-    }
-    s->n_refut = w;
-  }
-  if (!cnf_refut_reserve(s)) { fol_clause_free(c); return; }
   i32 id = cnf_add_provenance(s, c, rule, parent_a, parent_b);
   if (id < 0) return;   // OOM: c stays unfreed by the traced add's contract
-  s->cpicked[(u32)id] = 1u;   // provenance-only: never given
-  s->refut_mask[s->n_refut] = asum;
-  s->refut_id[s->n_refut]   = (u32)id;
-  s->n_refut++;
+  cnf_refut_add(s, asum, (u32)id);
   if (!cnf_sat_add(s, 0u, asum)) {
     s->n_sat_unknown++;   // OOM: the theory stays as it was (sound)
   } else if (!s->sat->ok) {

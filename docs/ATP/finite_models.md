@@ -932,6 +932,48 @@ still stop at the label bound. `THVM_ATP_FMB=0` drops the slot from the
 concurrent order and makes the lane give up at once
 ([env_knobs.md](env_knobs.md)).
 
+## Infinite models on number lines
+
+No finite domain ends the search where every model is infinite: a strict
+order in which everything has something above it, a dense order, an
+injection that misses an element. `linear_model`
+(`tools/atp_cli/linear_model.c`, the `linear-model` slot) looks for models of
+one shape instead. The domain is one or two lines, each a copy of the
+naturals, the integers or the rationals, with up to three points beside them.
+`LM_DOMAINS` lists the seventeen kinds in the order they are tried; each gets
+a share of the time that doubles from round to round, and a kind without a
+model is left out from then on.
+
+For each choice of a line or a point per argument, a slot, a function gives a
+line or a point, and on a line a linear polynomial of small coefficients. A
+predicate is true, false or a linear comparison. `lm_tries_function` and
+`lm_tries_predicate` list the choices, simple ones first. A clause becomes one
+instance for each choice of its variables' lines and points. An instance waits
+for one slot that it lacks (`lm_place`), the search takes a slot that an
+instance with few open slots waits for (`lm_pick`), and a slot without a value
+that fits sends it back to the last slot that had a part in the failures.
+
+An instance is tested once its slots have values, first at 32 sample points
+and then everywhere: its negation is a conjunction of linear constraints that
+Fourier-Motzkin elimination has to refute (`lm_refuted`), rounding the
+constants on discrete lines and splitting disequations into two sides. An
+elimination that ends without a refutation, or that outgrows 96 rows or 2^40,
+counts as a failure, so an instance passes only when it is shown to hold.
+Before a claim every instance is tested once more (`lm_verify`). The claim
+needs clauses that a saturation could answer for (`g_fof_claim_why`), at most
+400 of them over 64 symbols, and a function of at least one argument, without
+which a finite model can do. The printed model defines the domain by
+functions `line1`, .. from `$int` or `$rat` and constants `point1`, ..; typed
+input gets the status alone.
+
+The first phase of the untyped portfolio gives the search 0.01 s of 15, and
+the slot tables 0.2 s. On the training problems without a refutation
+(FOF, CNF and typed ones without arithmetic, outside every sample) it finds
+298 models, 231 of them within 0.01 s and 54 for FOF problems of rating 1.00;
+on 1,500 theorems it claims nothing. `THVM_TPTP_LANE=linear-model` runs it
+alone and `THVM_FMB_TRACE=1` prints a line for each kind of domain.
+`tests/atp/atp_inproc_linear_model.sh` covers it.
+
 ## What it does not do yet
 
 * Sort-aware single-sorted climbing: past the multi-sorted search's
