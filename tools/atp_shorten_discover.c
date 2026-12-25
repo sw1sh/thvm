@@ -452,7 +452,8 @@ static void parts(Chain *r, int direct) {
     }
   }
 }
-enum { SPACE = 150000, HASHES = 262144 };
+enum { SPACE = 150000, BOUNDED_SPACE = 50000, HASHES = 262144 };
+static int space = SPACE;
 typedef struct {
   Term mid;
   int r;
@@ -512,7 +513,7 @@ static int sibling_edits(const Term *t, Edit *v, int n, int old) {
 static int doubles(Term *t, int offset, Edit *v, Half *a, int old, uint64_t usedrows, int limit) {
   static int slots[HASHES];
   memset(slots, 0, sizeof(slots));
-  int n = collect_side(t, offset, v, old, usedrows, 0, SPACE);
+  int n = collect_side(t, offset, v, old, usedrows, 0, space);
   if (finish == JOIN_SIBLING) {
     n = sibling_edits(t, v, n, old);
   }
@@ -576,7 +577,7 @@ static int doubles(Term *t, int offset, Edit *v, Half *a, int old, uint64_t used
         if (u->s[pos]) {
           // A contraction can expose a rigid leaf shared by the old copies.
           int exposed = u->s[pos] < FRESH && u->n < t->n && p->n == 1;
-          if (limit == SPACE || (!exposed && copies[u->s[pos]] < 2)) {
+          if (limit == space || (!exposed && copies[u->s[pos]] < 2)) {
             continue;
           }
         }
@@ -749,7 +750,7 @@ static void meetlaws(int front, int old, uint64_t usedrows, int limit, int ceili
         }
       }
     }
-    if (limit == SPACE) {
+    if (limit == space) {
       fprintf(stderr, "goal %d %d/%d => %d\n", h + 1, nl, nr, bestcost);
     }
     if (bestcost < ceiling) {
@@ -1036,7 +1037,7 @@ static int sibling_join(Chain *tail, uint64_t allowed) {
     }
     Sibling *s = candidates + i;
     goalpart[0] = (Chain){.n = 2, .t = {s->src, {0}, s->dst}};
-    meetlaws(count - 1, count, allowed, SPACE, TERMS);
+    meetlaws(count - 1, count, allowed, space, TERMS);
     Chain c = goalpart[0];
     if (!c.rule[1]) {
       continue;
@@ -1079,7 +1080,7 @@ static void prove_part(Chain *c, uint64_t allowed, int reuse) {
   nlaws = pool_size;
   finish = JOIN_PART;
   if (!goalpart[0].rule[1]) {
-    meetlaws(count - 1, count, allowed, SPACE, TERMS);
+    meetlaws(count - 1, count, allowed, space, TERMS);
   }
   *c = goalpart[0];
   goalpart[0] = first;
@@ -1185,7 +1186,7 @@ static void assemble(int front, int old, uint64_t usedrows, int retain) {
   finish = JOIN_FINAL;
   nlaws = 0;
   if (!goalpart[0].rule[1]) {
-    meetlaws(count - 1, count, usedrows, SPACE, TERMS);
+    meetlaws(count - 1, count, usedrows, space, TERMS);
   }
   if (retain && !goalpart[0].rule[1]) {
     window_five(count, usedrows);
@@ -1462,7 +1463,7 @@ static void develop(int deep, int prefix) {
   if (prefix) {
     parts(proof + front + 1, 1);
   } else {
-    meetlaws(front, old, use, SPACE, TERMS);
+    meetlaws(front, old, use, space, TERMS);
   }
   assemble(front, old, use, prefix != 0);
 }
@@ -1512,7 +1513,7 @@ static void derive_sheffer(void) {
       goalpart[1] = proof[h];
       goalpart[1].t[0] = proof[h].t[2];
       goalpart[1].t[2] = proof[h].t[0];
-      meetlaws(h - 1, count, (UINT64_C(1) << h) - 1, SPACE, TERMS);
+      meetlaws(h - 1, count, (UINT64_C(1) << h) - 1, space, TERMS);
       Chain c = goalpart[0];
       if (!c.rule[1] && goalpart[1].rule[1]) {
         Chain *v = goalpart + 1;

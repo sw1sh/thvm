@@ -3022,7 +3022,8 @@ int main(int argc, char **argv) {
   int escape = argc > 1 && !strcmp(argv[1], "--escape");
   int lower = argc > 1 && !strcmp(argv[1], "--auto-peak");
   int exchange = argc > 1 && !strcmp(argv[1], "--exchange");
-  int bounded = (exchange || escape) && argc == 3 && !strcmp(argv[2], "--bounded");
+  int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
+  int bounded = (exchange || escape || derive) && argc == 3 && !strcmp(argv[2], "--bounded");
   int prefer_peak = argc > 1 && !strcmp(argv[1], "--refine-peak");
   int refine = prefer_peak || (argc > 1 && !strcmp(argv[1], "--refine"));
   int automatic = lower || exchange || refine || escape || (argc > 1 && !strcmp(argv[1], "--auto"));
@@ -3039,8 +3040,7 @@ int main(int argc, char **argv) {
   int vary = argc == 2 && !strcmp(argv[1], "--vary");
   require(vary || argc < 2 || strcmp(argv[1], "--vary"));
   int choose = vary || (argc > 1 && !strcmp(argv[1], "--choose"));
-  int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
-  require(!derive || (commute && argc == 2));
+  require(!derive || (commute && (argc == 2 || bounded)));
 #ifdef ATP_SHORTEN_DISCOVER
   automatic |= discovery || boolean || swaps || windows || derive || lift || choose;
   lower |= boolean;
@@ -3101,6 +3101,7 @@ int main(int argc, char **argv) {
         joint_search(lift_share(score));
       }
     } else {
+      space = bounded ? BOUNDED_SPACE : SPACE;
       derive_sheffer();
     }
     check_problem();

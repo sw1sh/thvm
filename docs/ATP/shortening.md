@@ -1505,7 +1505,7 @@ in addition.
 | Arguments | Pass |
 | --- | --- |
 | `--discover [--escape]`, `--discover-seed` | [find a different proof](#discovering-a-different-proof) |
-| `--sheffer` | derive T1, T2 and T3 from the rows of a commutativity proof. It needs one of the two commutativity problems |
+| `--sheffer [--bounded]` | derive T1, T2 and T3 from the rows of a commutativity proof. It needs one of the two commutativity problems. The bounded form is faster and can fail to find T3 |
 | `--swaps [--windows]` | [move commutativity between rows](#moving-commutativity-between-rows) |
 | `--swaps --joint` | [choose citations and argument orders together](#choosing-citations-and-argument-orders-together) |
 | `--swaps --paths`, `--escape --paths` | [select paths and argument orders together](#selecting-paths-and-argument-orders-together) |
