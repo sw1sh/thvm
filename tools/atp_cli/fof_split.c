@@ -5176,6 +5176,15 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     ? fof_formula_theory_sources(theory_ncl) : NULL;
   if (vm != NULL && cfg->vorder == FOF_VORDER_INPUT) {
     cnf_vgen_take_ids(s, &vm->v->ids, &vm->v->lits);
+    // Preprocessing and search name symbols after the Skolem symbols.
+    if (g_lemma_orig_nsyms > 0) {
+      cnf_set_late_symbols(s, pc_lab_of(g_lemma_orig_nsyms), FOL_LAB_SKOLEM_BASE);
+    }
+  }
+  // The clauses that start active come in list order (vpp_order_for_engine).
+  u32 last_number = 0u;
+  for (int i = 0; s->ev_exact && vm != NULL && (active_axioms || active_theory) && i < ncl; i++) {
+    last_number = vm->num[i] > last_number ? vm->num[i] : last_number;
   }
   for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {
@@ -5287,6 +5296,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     u8 active = (active_axioms && !goal) || (active_theory && theory_axiom);
     i32 cid, original;
     u32 before = s->n;
+    if (last_number != 0u) {
+      cnf_set_input_number(s, vm->num[i], last_number);
+    }
     if ((s->theory_flattening || (s->norm_ineq && s->ev_mode == 0u && !s->ev_exact) ||
          (s->ev_exact && active && !theory_axiom)) && fol_arith_on()) {
       cid = cnf_add_normalized_input(s, c, marks, active, &original);
@@ -5305,6 +5317,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       if (pos < (u32)ncl) {
         entry_ids[pos] = (u32)cid;
       }
+    }
+    if (last_number != 0u) {
+      cnf_set_input_number(s, 0u, last_number);
     }
     cnf_set_input_age(s, 0u);
     cnf_set_queue_sine(s, UINT8_MAX);

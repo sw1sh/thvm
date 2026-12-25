@@ -10007,6 +10007,27 @@ int main(void) {
     CHECK_EQ(g.n, 1u);
     CHECK_EQ(g.got[0], 3u);
     fol_vt_free(vt);
+    // More than three children stand in the order of their symbols' ages.
+    for (u32 late = 0u; late < 2u; late++) {
+      vt = (FolVt *)calloc(1, sizeof(FolVt));
+      tr = (VtTree){ VT_NONE, 0u };
+      if (late) {
+        vt->late_lo = 70u;
+        vt->late_hi = 90u;
+      }
+      const u32 lab[] = {92u, 71u, 60u, 91u, 72u};
+      for (u32 i = 0; i < 5u; i++) {
+        fol_vt_insert_term(vt, &tr, pred1(L_f, k(lab[i])), (VtEnt){ .num = lab[i], .id = i });
+      }
+      g.n = 0u;
+      fol_vt_unify_term(vt, &tr, pred1(L_f, v(7)), vt_got_hit, &g);
+      const u32 want[2][5] = {{60u, 71u, 72u, 91u, 92u}, {60u, 91u, 92u, 71u, 72u}};
+      CHECK_EQ(g.n, 5u);
+      for (u32 i = 0; i < g.n; i++) {
+        CHECK_EQ(g.got[i], want[late][i]);
+      }
+      fol_vt_free(vt);
+    }
   }
 
   test_vtree_instance_paths();

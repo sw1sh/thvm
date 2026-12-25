@@ -455,7 +455,8 @@ static u8 cnf_vgen_older(const CnfState *s, u32 a, u32 b) {
 // order matters here, so a number is the key
 //   (activation, kind, index): kind 0 a conclusion, index its place in
 //   the activation; kind 1 any other clause, index a running count;
-// an input is numbered before any activation.
+// an input is numbered before any activation: by its entry, or as
+// cnf_set_input_number says where that is not the order of the numbers.
 #define CNF_VG_ACT(a)   ((u64)(a) << 40)
 #define CNF_VG_KIND(k)  ((u64)(k) << 32)
 
@@ -539,6 +540,25 @@ fn void cnf_vgen_take_ids(CnfState *s, CnfTermIds *ids, CnfTermIds *lits) {
   cnf_term_ids_free(&vg->lit_ids);
   vg->lit_ids = *lits;
   memset(lits, 0, sizeof *lits);
+}
+
+fn void cnf_set_input_number(CnfState *s, u32 num, u32 last) {
+  CnfVgen *vg = s->vgen;
+  if (vg == NULL || vg->act != 0u) {
+    return;
+  }
+  vg->cur = num;
+  vg->snap_ok = 0u;
+  if (vg->next < last) {
+    vg->next = last;
+  }
+}
+
+fn void cnf_set_late_symbols(CnfState *s, u32 from, u32 to) {
+  if (s->vgen != NULL) {
+    s->vgen->vt->late_lo = from;
+    s->vgen->vt->late_hi = to;
+  }
 }
 
 // A newly built term carries its complete hash and age. An external

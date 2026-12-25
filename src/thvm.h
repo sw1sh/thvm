@@ -3802,6 +3802,12 @@ fn void      cnf_set_vq(CnfState *s, u8 on);
 fn void      cnf_set_s2pl(CnfState *s, const u8 *levels, u32 n_labels, u8 bound, u8 mode);
 fn void      cnf_set_lcm(CnfState *s, u8 mode);
 fn void      cnf_set_vgen(CnfState *s, u8 on);
+// The labels in [from, to) are younger than those above them. The indexes of
+// cnf_set_vgen order symbols by age, a label's number otherwise.
+fn void      cnf_set_late_symbols(CnfState *s, u32 from, u32 to);
+// The next input's place in the order of clause numbers, instead of the next
+// one; a clause without one goes after number last.
+fn void      cnf_set_input_number(CnfState *s, u32 num, u32 last);
 // Vampire's fdi=threshold under the generation order (cnf_set_vgen):
 // fresh(ctx, arity) names a new symbol above every other in the
 // precedence, 0 when none is left.

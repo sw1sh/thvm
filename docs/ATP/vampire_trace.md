@@ -226,6 +226,8 @@ then models the clauses' entry into saturation
 - The engine receives the clauses in clause number order, the order
   Vampire's passive container breaks ties in, except that under `sos=on`
   the axioms come first, in list order, the order Vampire activates them.
+  They keep their clause numbers (`cnf_set_input_number`), by which a large
+  leaf of an index lists them (`tests/atp/atp_inproc_sos_order.sh`).
 
 A lane whose configuration sets one of these steps (`FofPpCfg.vpp`, the
 `vpp.*` fields of a `THVM_TPTP_LANE=cfg:...` lane) runs the whole
@@ -426,6 +428,10 @@ preprocessing on clauses runs:
   formula in it. A problem without arithmetic has these labels in every
   lane, one with arithmetic under `vorder=2`. See
   `tests/atp/atp_inproc_declared_order.sh`.
+- **Later symbols.** What preprocessing and search name, as `sF0` or a
+  numeral, is younger than the Skolem symbols, though its label is smaller.
+  A node of an index with more than three children keeps them by age
+  (`cnf_set_late_symbols`, `vt_top_cmp`).
 - **Arithmetic.** Typed input keeps its formulas and gets Vampire's theory
   clauses, see [typed_first_order.md](typed_first_order.md#arithmetic-as-vampire-reads-it-vorder2).
 - **Goal affinity.** Ties of weight and age go to the clause nearer the

@@ -110,6 +110,7 @@ typedef struct FolVtS {
   u8      mutation_failed; // an incomplete update may have left unlinked children
   u8      rigid;   // retrieval: variables of this kind stay (VT_VAR: instances of the query, VT_QVAR: generalizations)
   u8      stop;    // retrieval: set by the callback that wants no more entries
+  u32     late_lo, late_hi; // the symbols in [late_lo, late_hi) are younger than all others
 } FolVt;
 
 static u32 vt_grow_cap(u32 nc, u32 need, size_t sz) {
@@ -364,11 +365,17 @@ static u8 vt_same_top(const FolVt *x, u32 a, u32 b) {
 }
 
 // TermList::Top::compare (Kernel/Term.hpp:233-254): variables before
-// function symbols; variables by (number, special); functions by symbol.
-static int vt_top_cmp(u8 ka, u32 sa, u8 kb, u32 sb) {
+// function symbols; variables by (number, special); functions by age.
+static int vt_top_cmp(const FolVt *x, u8 ka, u32 sa, u8 kb, u32 sb) {
   u8 fa = (ka == VT_FUN), fb = (kb == VT_FUN);
   if (fa != fb) {
     return fa ? 1 : -1;
+  }
+  if (fa) {
+    u8 la = sa >= x->late_lo && sa < x->late_hi, lb = sb >= x->late_lo && sb < x->late_hi;
+    if (la != lb) {
+      return la ? 1 : -1;
+    }
   }
   if (sa != sb) {
     return (sa < sb) ? -1 : 1;
@@ -467,7 +474,7 @@ static void vt_ref_set(FolVt *x, VtTree *t, VtRef r, u32 v) {
 
 static int vt_kid_cmp(const FolVt *x, u32 a, u32 b) {
   const VtNode *na = &x->node[a], *nb = &x->node[b];
-  return vt_top_cmp(na->tkind, na->tsym, nb->tkind, nb->tsym);
+  return vt_top_cmp(x, na->tkind, na->tsym, nb->tkind, nb->tsym);
 }
 
 // IntermediateNode::childByTop: the position of the child with top
@@ -492,7 +499,7 @@ static u32 vt_child_by_top(FolVt *x, u32 node, u8 kind, u32 sym, u8 create) {
   while (lo < hi) {
     u32 mid = (lo + hi) / 2u;
     const VtNode *c = &x->node[nd->kid[mid]];
-    int r = vt_top_cmp(c->tkind, c->tsym, kind, sym);
+    int r = vt_top_cmp(x, c->tkind, c->tsym, kind, sym);
     if (r == 0) {
       return mid;
     }
