@@ -275,6 +275,7 @@ static u8 tptp_lane_vorder(const char *name) {
 typedef struct {
   u8 erd_off;
   u8 updr_off;
+  u8 whole;     // clauses of up to FOL_MAX_LITS literals stay whole
 } TptpInputPasses;
 
 // The loaded problem and the load phase's settings. A lane can
@@ -291,6 +292,7 @@ typedef struct {
   int           cur_nm, cur_cnf, cur_tfa_axioms;
   TptpInputPasses passes;
   u8            on;
+  u8            wide;             // the input has a clause of more than FOL_WIDE_LITS literals
   u8            unit_input;
   u8            thf_projection;
   u8            model_attempted;
@@ -322,6 +324,10 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
                            const FofPpCfg *base, double lane_end, double deadline,
                            TptpSolveOptions options, u64 heap_base);
 
+static u8 tptp_loaded_whole(void) {
+  return g_fol_wide_cut > FOL_WIDE_LITS;
+}
+
 // The phase's input again, where a lane left another load.
 static void tptp_phase_load(double deadline) {
   const TptpLoad *L = &g_tptp_load;
@@ -330,7 +336,8 @@ static void tptp_phase_load(double deadline) {
   }
   int nm = (int)fof_naming_threshold_of(L->nm), cnf = fof_cnf_mode_of(L->cnf);
   if (nm != L->cur_nm || cnf != L->cur_cnf || L->tfa_axioms != L->cur_tfa_axioms ||
-      L->passes.erd_off != g_fof_erd_off || L->passes.updr_off != g_fof_updr_off) {
+      L->passes.erd_off != g_fof_erd_off || L->passes.updr_off != g_fof_updr_off ||
+      (L->wide && L->passes.whole != tptp_loaded_whole())) {
     tptp_lane_load(nm, cnf, L->tfa_axioms, L->passes, deadline, deadline);
   }
 }
@@ -359,11 +366,14 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   // A lane that resolves X != t at Vampire's place, after it unfolds the
   // definitions, needs the clauses before the load's own pass.
   u8 late_erd = base->vpp.erd && (g_fof_erd_off || (g_fof_n_erd > 0 && g_tptp_load.on));
-  TptpInputPasses passes = {base->erd_off || late_erd, base->updr_off};
+  TptpInputPasses passes = {base->erd_off || late_erd, base->updr_off, tptp_loaded_whole()};
   if (own) {
-    passes = (TptpInputPasses){g_fof_erd_off, g_fof_updr_off};
+    passes = (TptpInputPasses){g_fof_erd_off, g_fof_updr_off, tptp_loaded_whole()};
+  } else if (g_tptp_load.on && g_tptp_load.wide) {
+    passes.whole = base->max_lits > FOL_WIDE_LITS;
   }
-  int reload_passes = passes.erd_off != g_fof_erd_off || passes.updr_off != g_fof_updr_off;
+  int reload_passes = passes.erd_off != g_fof_erd_off || passes.updr_off != g_fof_updr_off ||
+                      passes.whole != tptp_loaded_whole();
   if (!g_tptp_load.on) {
     if (reload_passes) {
       return 0;
@@ -456,8 +466,8 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
   double saved_fe = g_cli_fe_deadline;
   g_cli_fe_deadline = lane_end;
   FolLoss lost = g_fol_loss;
-  u32 saved_lit_limit = g_fol_lit_limit;
-  g_fol_lit_limit = cfg.max_lits == 0u ? FOL_WIDE_LITS : cfg.max_lits;
+  u32 saved_lit_limit = g_fol_lit_limit, saved_wide_cut = g_fol_wide_cut;
+  g_fol_wide_cut = g_fol_lit_limit = cfg.max_lits == 0u ? FOL_WIDE_LITS : cfg.max_lits;
   jmp_buf lane_jb;
   g_tp_giveup_trap = thvm_heap_exhaust_jmp = &lane_jb;
   thvm_heap_exhausted = 0;
@@ -505,6 +515,7 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
   }
   g_fol_loss = lost;
   g_fol_lit_limit = saved_lit_limit;
+  g_fol_wide_cut = saved_wide_cut;
   if ((result == 1 && g_cli_prepass_proof != NULL) || result == 2) {
     snprintf(g_tptp_winner, sizeof g_tptp_winner, "%s", cfg.name);
     return result;
@@ -780,6 +791,8 @@ static int tptp_load_problem(const char *raw_pre, int is_thf, int is_tff,
   g_fof_cnf_override = cnf_override;
   g_fof_erd_off = passes.erd_off;
   g_fof_updr_off = passes.updr_off;
+  g_fol_wide_cut = g_fol_lit_limit = passes.whole ? FOL_MAX_LITS : FOL_WIDE_LITS;
+  g_fol_wide_clauses = 0u;
   *early_out = NULL;
   char *pre = embedded_strdup(raw_pre);
   if (pre == NULL) {
@@ -844,7 +857,8 @@ static void tptp_load_note(FolClause ***clauses, u8 **goals, int *count, char **
     .is_tff = is_tff, .is_tfa = g_cli_tfa, .tfa_axioms = tfa_axioms, .tff_guards = tff_guards,
     .relevance = relevance, .nm = nm, .cnf = cnf,
     .cur_nm = (int)fof_naming_threshold_of(nm), .cur_cnf = fof_cnf_mode_of(cnf),
-    .cur_tfa_axioms = g_tfa_axiom_mode, .passes = {g_fof_erd_off, g_fof_updr_off},
+    .cur_tfa_axioms = g_tfa_axiom_mode, .passes = {g_fof_erd_off, g_fof_updr_off, tptp_loaded_whole()},
+    .wide = g_fol_wide_clauses != 0u,
     .on = !is_thf && g_tptp_raw_pre != NULL && heap_base != NULL,
   };
 }
@@ -895,6 +909,7 @@ static int tptp_lane_load(int nm, int cnf, int tfa_axioms, TptpInputPasses passe
   int trace_axioms = tfa_axioms != L.cur_tfa_axioms;
   int trace_erd = passes.erd_off != g_fof_erd_off;
   int trace_updr = passes.updr_off != g_fof_updr_off;
+  int trace_whole = passes.whole != tptp_loaded_whole();
   int fmb_pending = g_fmb.resumable || g_fmb_wall_stopped;
   int fmb_deep = g_fmb_deep;
   double t0 = cli_wall_now();
@@ -916,6 +931,10 @@ static int tptp_lane_load(int nm, int cnf, int tfa_axioms, TptpInputPasses passe
   g_tptp_load.cur_nm = nm;
   g_tptp_load.cur_cnf = cnf;
   g_tptp_load.cur_tfa_axioms = tfa_axioms;
+  g_tptp_load.wide = g_fol_wide_clauses != 0u;
+  if (ok) {
+    g_tptp_load.seconds = cli_wall_now() - t0;
+  }
   g_fmb_wall_stopped = fmb_pending;
   g_fmb_deep = fmb_deep;
   if (g_tptp_trace) {
@@ -929,6 +948,9 @@ static int tptp_lane_load(int nm, int cnf, int tfa_axioms, TptpInputPasses passe
     }
     if (trace_updr) {
       fprintf(stderr, "tptp load updr_off=%u, %d clause(s)\n", g_fof_updr_off, *L.count);
+    }
+    if (trace_whole) {
+      fprintf(stderr, "tptp load whole=%u, %d clause(s)\n", tptp_loaded_whole(), *L.count);
     }
   }
   return ok;
@@ -4923,9 +4945,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     embedded_free(pre);
     pre = NULL;
     // A domain closure over the 200 states of a bound stays one clause.
-    g_fol_wide_cut = g_fol_lit_limit = FOL_MAX_LITS;
-    int loaded = tptp_load_phase(g_tptp_raw_pre, 0, 1, is_tfa ? 2 : axioms, 1, 0, no_rel, deadline,
-                                 &pre, &clauses, &goals, &count, &early);
+    int loaded = tptp_load_problem(g_tptp_raw_pre, 0, 1, is_tfa ? 2 : axioms, 1, 0, -1, -1,
+                                   (TptpInputPasses){.whole = 1u}, no_rel, deadline,
+                                   &pre, &clauses, &goals, &count, &early);
     if (loaded) {
       heap_base = HEAP_NEXT;
       r = epr_slice(clauses, count, pre, EPR_GROUND, cli_wall_now() + 0.25 * wall, deadline, heap_base);
@@ -4933,9 +4955,6 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         r = epr_slice(clauses, count, pre, EPR_INSTGEN, cli_wall_now() + 0.05 * wall, deadline, heap_base);
       }
       embedded_free(pre);
-    }
-    g_fol_wide_cut = g_fol_lit_limit = FOL_WIDE_LITS;
-    if (loaded) {
       if (r == 1) {
         return tptp_status_from_r(r);
       }
