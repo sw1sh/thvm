@@ -2938,6 +2938,9 @@ static void cnf_vav_trace(const CnfState *s, const char *event, u32 set, const u
 static void cnf_vav_bind(CnfState *s, u32 g, u32 level) {
   s->vav_name[g]   = level;
   s->vav_lvl[level] = g;
+  if (s->vsat != NULL && s->vsat->amm) {
+    vsat_push(s->vsat, &s->vsat->touched, 1u + level / 2u);
+  }
 }
 
 // Splitter.cpp:1182,1218 advises only the requested component, including
@@ -4217,14 +4220,18 @@ static void cnf_vav_recompute(CnfState *s) {
       changed |= s->model[g] ^ now;
       s->model[g] = now;
     }
+    s->vsat->touched.n = 0u;
     if (changed) {
       cnf_model_changed(s, 1u);
     }
     return;
   }
-  u32 *add = (u32 *)malloc(((size_t)s->n_guards + 1u) * 2u * sizeof(u32));
+  const u32 *moved = NULL;
   u32 nadd = 0u, nrem = 0u;
-  for (u32 v = 1; v <= s->vav_nvars; v++) {
+  u32 n_moved = s->vsat->amm ? vsat_changes(s->vsat, &moved) : s->vav_nvars;
+  u32 *add = (u32 *)malloc(((size_t)s->n_guards + 1u) * 2u * sizeof(u32));
+  for (u32 i = 0u; i < n_moved; i++) {
+    u32 v = moved != NULL ? moved[i] : i + 1u;
     int a = vsat_value(s->vsat, v);
     u32 lv[2] = { 2u * (v - 1u), 2u * (v - 1u) + 1u };
     for (u32 k = 0; k < 2u; k++) {
@@ -4242,6 +4249,10 @@ static void cnf_vav_recompute(CnfState *s) {
   if (add != NULL) {
     cnf_vav_trace(s, "recomputeModel: +", 0u, add, nadd);
     cnf_vav_trace(s, "recomputeModel: -", 0u, add + s->n_guards + 1u, nrem);
+  }
+  if (back && add != NULL && (nadd | nrem) == 0u) {
+    free(add);
+    return;
   }
   signed char *m = (signed char *)malloc((size_t)s->n_guards + 1u);
   if (m != NULL) {

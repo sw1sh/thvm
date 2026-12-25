@@ -104,6 +104,9 @@ static void vsat_put_index(Vsat *s, u32 cl) {
 
 static void vsat_select(Vsat *s, u32 var) {
   VsatStack *sat = &s->clidx[var];
+  if (s->watcher[var].n == 0u) {
+    vsat_push(s, &s->touched, var);
+  }
   while (sat->n > 0u) {
     u32 cl = sat->a[--sat->n];
     if (s->scl_sat[cl]) {
@@ -124,19 +127,19 @@ static void vsat_select(Vsat *s, u32 var) {
   }
 }
 
-// MinimizingSolver::updateAssignment.
+// MinimizingSolver::updateAssignment.  A new clause seldom moves more than
+// a few of the vars, so the scans skip eight unmoved ones at a time.
 static void vsat_min_update(Vsat *s) {
-  for (u32 v = 1; v <= s->mvars; v++) {
-    int va = vsat_inner_value(s, v);
-    u8 changed = 0u;
-    if (va == 1) {
-      changed = !s->asgn[v];
-      s->asgn[v] = 1u;
-    } else if (va == 0) {
-      changed = s->asgn[v];
-      s->asgn[v] = 0u;
+  u32 nv = s->model_n < s->mvars ? s->model_n : s->mvars;
+  for (u32 v = 1; v <= nv; v++) {
+    if (v + 7u <= nv && memcmp(s->model + v - 1u, s->asgn + v, 8u) == 0) {
+      v += 7u;
+      continue;
     }
-    if (changed) {
+    u8 now = s->model[v - 1u] != 0;
+    if (now != s->asgn[v]) {
+      s->asgn[v] = now;
+      vsat_push(s, &s->touched, v);
       VsatStack *w = &s->watcher[v];
       for (u32 k = w->n; k > 0u; k--) {
         vsat_push(s, &s->unprocessed, w->a[k - 1u]);
@@ -152,6 +155,11 @@ static void vsat_min_update(Vsat *s) {
     }
   }
   for (u32 v = 1; v <= s->mvars; v++) {
+    const u32 *u = s->unscnt + v;
+    if (v + 7u <= s->mvars && (u[0] | u[1] | u[2] | u[3] | u[4] | u[5] | u[6] | u[7]) == 0u) {
+      v += 7u;
+      continue;
+    }
     if (s->unscnt[v] > 0u) {
       s->mheap[++s->mheap_n] = v;
       s->mheap_pos[v] = s->mheap_n;
@@ -168,7 +176,36 @@ static void vsat_min_update(Vsat *s) {
       s->clidx[best].n = 0u;
     }
   }
+  for (; s->fixed_seen < s->trail_n; s->fixed_seen++) {
+    vsat_push(s, &s->touched, (s->trail[s->fixed_seen] >> 1) + 1u);
+  }
   s->mvalid = 1u;
+}
+
+static int vsat_u32_cmp(const void *a, const void *b) {
+  u32 x = *(const u32 *)a, y = *(const u32 *)b;
+  return (x > y) - (x < y);
+}
+
+// The vars, in increasing order, that hold every one whose value changed
+// since the last call; a new var counts as a don't care.  Valid until the
+// next solve, and only with the minimizer.
+static u32 vsat_changes(Vsat *s, const u32 **vars) {
+  if (!s->mvalid) {
+    vsat_min_update(s);
+  }
+  u32 n = 0u;
+  if (s->touched.n > 1u) {
+    qsort(s->touched.a, s->touched.n, sizeof(u32), vsat_u32_cmp);
+  }
+  for (u32 i = 0u; i < s->touched.n; i++) {
+    if (n == 0u || s->touched.a[n - 1u] != s->touched.a[i]) {
+      s->touched.a[n++] = s->touched.a[i];
+    }
+  }
+  s->touched.n = 0u;
+  *vars = s->touched.a;
+  return n;
 }
 
 static int vsat_value(Vsat *s, u32 var) {

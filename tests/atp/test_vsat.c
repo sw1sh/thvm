@@ -228,9 +228,57 @@ static void test_replays(int argc, char **argv) {
   }
 }
 
+// vsat_changes names every var whose value moved since it was last read,
+// whatever the clause did: a flipped var, one the minimizer now keeps or
+// drops, or one fixed at level 0.
+static void test_changes(void) {
+  TEST_BEGIN("vsat/changes");
+  enum { NV = 90 };
+  u32 seed = 7u, missed = 0u, moves = 0u, listed = 0u, solves = 0u;
+  for (u32 round = 0u; round < 20u; round++) {
+    Vsat *s = vsat_new();
+    int   last[NV + 1];
+    for (u32 v = 0u; v <= NV; v++) {
+      last[v] = 2;
+    }
+    for (u32 step = 0u; step < 200u; step++) {
+      u32 nv = 10u + step * (NV - 10u) / 199u;
+      vsat_ensure_vars(s, nv);
+      i32 cl[4];
+      u32 n = 1u + (step % 23u != 0u) * (1u + step % 3u);
+      for (u32 k = 0u; k < n; k++) {
+        seed  = seed * 1103515245u + 12345u;
+        cl[k] = (i32)(1u + (seed >> 16) % nv) * (((seed >> 9) & 1u) ? 1 : -1);
+      }
+      vsat_add_clause(s, cl, n);
+      if (vsat_solve(s) != 1) {
+        break;
+      }
+      const u32 *vars;
+      u32 n_vars = vsat_changes(s, &vars), at = 0u;
+      solves++;
+      listed += n_vars;
+      for (u32 v = 1u; v <= nv; v++) {
+        u8  named = at < n_vars && vars[at] == v;
+        int now   = vsat_value(s, v);
+        at     += named;
+        moves  += now != last[v];
+        missed += now != last[v] && !named;
+        last[v] = now;
+      }
+      missed += at != n_vars;
+    }
+    vsat_free(s);
+  }
+  CHECK_EQ(missed, 0u);
+  CHECK(solves > 1000u && moves > solves / 2u);
+  CHECK(listed < solves * (NV / 4u));
+}
+
 int main(int argc, char **argv) {
   test_decision_order();
   test_negative_names();
+  test_changes();
   test_replays(argc, argv);
   TEST_REPORT();
 }

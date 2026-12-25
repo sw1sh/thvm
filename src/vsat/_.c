@@ -87,6 +87,8 @@ typedef struct VsatS {
   u32         *mheap;           // the DynamicHeap, one-based
   u32         *mheap_pos;       // 0: not in the heap
   u32          mheap_n;
+  VsatStack    touched;         // vars whose value may differ from the last vsat_changes
+  u32          fixed_seen;      // the level 0 trail that touched covers
 } Vsat;
 
 static int vsat_grow(void **p, u32 *cap, u64 need, size_t sz) {
@@ -268,6 +270,7 @@ static void vsat_free(Vsat *s) {
   free(s->unscnt);
   free(s->mheap);
   free(s->mheap_pos);
+  free(s->touched.a);
   free(s);
 }
 
