@@ -348,6 +348,10 @@ static int fol_ar_mul_ok(fol_ar_i128 a, fol_ar_i128 b, fol_ar_i128 *out) {
     *out = 0;
     return 1;
   }
+  if (a == (i64)a && b == (i64)b) {
+    *out = a * b;
+    return fol_ar_abs(*out) <= ((fol_ar_i128)1) << 124;
+  }
   if (fol_ar_abs(a) > (((fol_ar_i128)1) << 124) / fol_ar_abs(b)) {
     return 0;
   }
@@ -358,12 +362,33 @@ static int fol_ar_mul_ok(fol_ar_i128 a, fol_ar_i128 b, fol_ar_i128 *out) {
 static fol_ar_i128 fol_ar_gcd(fol_ar_i128 a, fol_ar_i128 b) {
   a = fol_ar_abs(a);
   b = fol_ar_abs(b);
-  while (b != 0) {
+  while (b != 0 && ((a | b) >> 64) != 0) {
     fol_ar_i128 t = a % b;
     a = b;
     b = t;
   }
-  return a;
+  if (a == 0 || b == 0) {
+    return a | b;
+  }
+  // Two words: halving and subtracting is much cheaper than a remainder.
+  u64 x = (u64)a, y = (u64)b;
+  u32 twos = (u32)__builtin_ctzll(x | y);
+  x >>= __builtin_ctzll(x);
+  while (y != 0u && x != 1u) {
+    y >>= __builtin_ctzll(y);
+    u64 least = x < y ? x : y;
+    y = (x < y ? y : x) - least;
+    x = least;
+  }
+  return (fol_ar_i128)x << twos;
+}
+
+// a / b, in one word when both fit.
+static fol_ar_i128 fol_ar_quot(fol_ar_i128 a, fol_ar_i128 b) {
+  if (a == (i64)a && b == (i64)b && b != -1) {
+    return (i64)a / (i64)b;
+  }
+  return a / b;
 }
 
 static int fol_ar_make(int s, fol_ar_i128 n, fol_ar_i128 d, FolArNum *r) {
@@ -376,8 +401,8 @@ static int fol_ar_make(int s, fol_ar_i128 n, fol_ar_i128 d, FolArNum *r) {
   }
   fol_ar_i128 g = fol_ar_gcd(n, d);
   if (g > 1) {
-    n /= g;
-    d /= g;
+    n = fol_ar_quot(n, g);
+    d = fol_ar_quot(d, g);
   }
   if (fol_ar_abs(n) > FOL_AR_LIM || d > FOL_AR_LIM) {
     g_fol_ar_fail = 1u;

@@ -334,7 +334,7 @@ static void fol_smt_combine(FolSmt *z, u32 r, fol_ar_i128 x, const FolSmtRow *p,
     }
   }
   for (u32 k = 0u; g > 1 && k < n; k++) {
-    c[k].a /= g;
+    c[k].a = fol_ar_quot(c[k].a, g);
   }
   free(q->c);
   q->c = c;
@@ -348,11 +348,13 @@ static void fol_smt_eliminate(FolSmt *z, u32 r, u32 v, u32 p) {
     return;
   }
   fol_ar_i128 a = z->row[r].c[i].a, b = z->row[p].c[j].a, g = fol_ar_gcd(a, b);
-  if (fol_ar_abs(a / g) > ((fol_ar_i128)1 << 34) || fol_ar_abs(b / g) > ((fol_ar_i128)1 << 34)) {
+  a = fol_ar_quot(a, g);
+  b = fol_ar_quot(b, g);
+  if (fol_ar_abs(a) > ((fol_ar_i128)1 << 34) || fol_ar_abs(b) > ((fol_ar_i128)1 << 34)) {
     z->fail = 1u;
     return;
   }
-  fol_smt_combine(z, r, b / g, &z->row[p], -(a / g));
+  fol_smt_combine(z, r, b, &z->row[p], -a);
 }
 
 static u32 fol_smt_var(FolSmt *z) {

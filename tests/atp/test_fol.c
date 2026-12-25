@@ -12951,6 +12951,41 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("fol/arith-wide-numbers");
+  {
+    // One word or two, the gcd is Euclid's, the quotient C's and the product
+    // refused past 2^124 only.
+    u32 differ = 0u, wide = 0u, refused = 0u;
+    for (u32 i = 0u; i < 20000u; i++) {
+      fol_ar_i128 x[2];
+      for (u32 k = 0u; k < 2u; k++) {
+        u64 hi = ((u64)rnd(1u << 31) << 32) ^ rnd(1u << 31), lo = ((u64)rnd(1u << 31) << 33) ^ rnd(1u << 31);
+        x[k] = (fol_ar_i128)(((unsigned __int128)hi << 64 | lo) >> (4u + rnd(124u)));
+        x[k] = rnd(2u) ? -x[k] : x[k];
+      }
+      fol_ar_i128 a = fol_ar_abs(x[0]), b = fol_ar_abs(x[1]), m;
+      while (b != 0) {
+        fol_ar_i128 t = a % b;
+        a = b;
+        b = t;
+      }
+      differ += fol_ar_gcd(x[0], x[1]) != a;
+      differ += x[1] != 0 && fol_ar_quot(x[0], x[1]) != x[0] / x[1];
+      u8 fits = x[0] == 0 || x[1] == 0 ||
+                fol_ar_abs(x[0]) <= (((fol_ar_i128)1) << 124) / fol_ar_abs(x[1]);
+      int ok = fol_ar_mul_ok(x[0], x[1], &m);
+      differ += ok != fits || (ok && m != x[0] * x[1]);
+      wide += fol_ar_abs(x[0]) >> 64 != 0;
+      refused += !ok;
+    }
+    i64 low = INT64_MIN;
+    fol_ar_i128 m;
+    CHECK(fol_ar_quot(low, -1) == -(fol_ar_i128)low);
+    CHECK(!fol_ar_mul_ok(low, low, &m));
+    CHECK_EQ(differ, 0u);
+    CHECK(wide > 1000u && refused > 1000u);
+  }
+
   TEST_BEGIN("fol/arith-evaluate");
   {
     ar_setup();
