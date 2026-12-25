@@ -5,7 +5,7 @@
 #ifndef ORDER_JOINS
 #define ORDER_JOINS 4
 #endif
-enum { ORDER_STATES = 1 << 16, ORDER_PASSES = 17, ORDER_JOIN = ORDER_PASSES - 1 };
+enum { ORDER_STATES = 1 << 16, ORDER_PASSES = 18, ORDER_JOIN = ORDER_PASSES - 1, ORDER_VARY = ORDER_JOIN - 1 };
 
 // Where a child finds the second proof.
 static char order_mate[24];
@@ -16,7 +16,7 @@ static const char *const order_passes[ORDER_PASSES][2] = {
   {"--auto", NULL},            {"--auto-peak", NULL},   {"--exchange", NULL},
   {"--swaps", NULL},           {"--swaps", "--windows"}, {"--choose", NULL},
   {"--escape", "--paths"},     {"--escape", "--bounded"}, {"--escape", NULL},
-  {"--boolean", NULL},         {"--choose", order_mate},
+  {"--boolean", NULL},         {"--vary", NULL},         {"--choose", order_mate},
 };
 
 typedef struct {
@@ -48,7 +48,7 @@ static void order_bound(const char *arg) {
 // only pays off when the Boolean score matters.
 static int order_uses(int pass) {
   const char *name = order_passes[pass][0];
-  if (pass == ORDER_JOIN) {
+  if (pass == ORDER_JOIN || pass == ORDER_VARY) {
     return 0;
   }
   if (!strcmp(name, "--boolean")) {

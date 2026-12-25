@@ -1514,6 +1514,9 @@ in addition.
 | `--lift [--joint]` | [recompute substitutions](#recomputing-substitutions-along-a-chain) |
 | `--choose [FILE]` | [choose lemmas and paths together](#choosing-lemmas-and-paths-together), also from two proofs |
 | `--passes ROUNDS [JOBS [WIDTH [LIMIT]]]` | [search over the order of the passes](#searching-over-the-order-of-the-passes) |
+| `--part=CUT,BEHIND,SEED` in front of a pass | [work on one part of the proof](#searching-one-part-of-a-proof) |
+| `--vary` | [look for other laws](#searching-one-part-of-a-proof) at up to two more rewrites |
+| `--explore SECONDS [JOBS [LIMIT]]` | [random passes on random parts](#growing-a-set-of-proofs) of a growing set of proofs |
 | `--boolean [PEAK]` | [smallest Boolean peak](#lowering-the-boolean-peak) |
 
 ### Results
@@ -2634,6 +2637,71 @@ A good order often passes through longer proofs, which a search of width
 one rarely expands. A small change to one pass can lead the same search
 to a different result. Compile with `-DORDER_JOINS=0` to search without
 joins.
+
+### Searching one part of a proof
+
+A pass sees the whole proof at once, and most passes return only a proof
+that is at least as short. So a search settles where no single pass
+helps. Two options change what a pass sees.
+
+`--part=CUT,BEHIND,SEED` in front of a pass restricts it to
+[one side of a cut](../../tools/atp_shorten_parts.c). SEED first puts the
+rows in a random order in which every law still stands before its use.
+Zero keeps their order. The cut comes after row CUT, where the axiom is
+row 1. A CUT of zero works on the whole proof.
+
+- With BEHIND 1 the pass works on the rows behind the cut. Each law in
+  front of it is a single step that the checks take as given. Only that
+  exact statement is given. An instance has to cite the row.
+- With BEHIND 0 it works on the rows in front. They must prove the laws
+  that the rows behind them cite. A goal behind the cut stays as a given
+  step, because every proof needs its goals. The given goals come last,
+  so a law in front cannot cite one of them.
+
+Afterward the other rows return, and the whole proof replays from the
+axiom before it is printed. A short part leaves more room in the pool of
+`--choose` and in the bounded searches of the other passes, and it takes
+less time.
+
+`--vary` looks for other laws instead of a shorter proof. It builds the
+same pool as [`--choose`](#choosing-lemmas-and-paths-together) and asks the
+solver for a set of laws that leaves out at least one lemma or adds a new
+one. The result may have up to two more rewrites. SEED sets that allowance
+and the solver's first guesses. The pass keeps the best of three answers.
+
+### Growing a set of proofs
+
+`--explore SECONDS JOBS LIMIT` applies
+[random passes to random parts](../../tools/atp_shorten_explore.c) of a
+growing set of proofs. Standard input holds one or more proofs of the same
+problem, one after the other. Each step draws 24 proofs of the set and
+takes the best by its number of rewrites, with a penalty that grows with
+the number of times its set of laws was expanded. One step in ten joins
+two proofs, and one in twenty applies a pass to a whole proof. All others
+apply a pass to a part. About two passes in five are `--vary`. A result
+enters the set if it is new and has at most four more rewrites than the
+best one. Only SECONDS is required. LIMIT must be a time such as `10s`. It
+bounds the processor time of all passes on the way to a proof, as in
+[`--passes`](#searching-over-the-order-of-the-passes).
+
+~~~sh
+cat first.md second.md | ./discover --explore 60 8 > shorter.md
+~~~
+
+Every proof remembers how it was made. At the end the search prints the
+passes that lead to its result, one per line:
+
+~~~text
+NUMBER. --part=CUT,BEHIND,SEED PASS of INPUT REWRITES/SYMBOLS SECONDS s
+~~~
+
+INPUT is the number of the pass whose result this one took. It is left out
+if that is the line before. A join prints `--choose` and the number of the
+second proof. SYMBOLS is the total prefix size and SECONDS the time of the
+pass. Pass 0 is the first input proof, and further ones count down from
+it. Repeating the passes one by one gives the same bytes. The search
+itself depends on the order in which its children finish, so a second run
+can take another way.
 
 ### Reusing failed reroutes
 

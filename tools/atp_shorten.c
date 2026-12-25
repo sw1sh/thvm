@@ -153,7 +153,27 @@ static int match(const Byte *p, const Byte *s, const Byte **env) {
   return match_at(p, s, env, NULL, NULL);
 }
 
+#ifdef ATP_SHORTEN_DISCOVER
+// Laws taken as given while a pass works on one part of a proof.
+static Term given[MAX][2];
+static int  givens;
+
+static int is_given(const Term *a, const Term *b) {
+  for (int k = 0; k < givens; k++) {
+    if ((same(a, given[k]) && same(b, given[k] + 1)) || (same(b, given[k]) && same(a, given[k] + 1))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+#endif
+
 static int rewrite_site(const Term *a, const Term *b, int rule) {
+#ifdef ATP_SHORTEN_DISCOVER
+  if (givens && abs(rule) == 1 && is_given(a, b)) {
+    return 0;
+  }
+#endif
   const Chain *r = &proof[abs(rule)];
   const Term *p = r->t + (rule > 0 ? 0 : r->n);
   const Term *q = r->t + (rule > 0 ? r->n : 0);
@@ -287,7 +307,17 @@ static void check_problem(void) {
   }
 }
 
+#ifdef ATP_SHORTEN_DISCOVER
+static int  part_on, part_behind;
+static void part_restore(void);
+#endif
+
 static void emit(void) {
+#ifdef ATP_SHORTEN_DISCOVER
+  if (part_on) {
+    part_restore();
+  }
+#endif
   check_chains();
   puts("# Algorithmic search\n\n## Axiom\n\n```text");
   for (int i = 1; i < count; i++) {
@@ -814,6 +844,18 @@ static void copy_walk(Chain *dst, const Chain *src, int rows) {
   }
 }
 
+#ifdef ATP_SHORTEN_DISCOVER
+// Targets behind the cut come last, so no law in front can cite them.
+static int part_last(const Chain *c) {
+  return part_on && !part_behind && c->n == 1 && abs(c->rule[1]) == 1 && is_given(c->t, c->t + 1);
+}
+#else
+static int part_last(const Chain *c) {
+  (void)c;
+  return 0;
+}
+#endif
+
 static void shuffle(void) {
   if (count < 4) {
     return;
@@ -826,7 +868,7 @@ static void shuffle(void) {
   for (int k = 0; k < count * 4; k++) {
     int i = 2 + draw() % (count - 3);
     const Chain *b = proof + at[i + 1];
-    int dep = 0;
+    int dep = part_last(b) && !part_last(proof + at[i]);
     for (int j = 1; j <= b->n; j++) {
       dep |= abs(b->rule[j]) == at[i];
     }
@@ -2650,7 +2692,9 @@ static int joint_search(int score) {
 #include "atp_shorten_paths.c"
 #include "atp_shorten_pivots.c"
 #include "atp_shorten_choose.c"
+#include "atp_shorten_parts.c"
 #include "atp_shorten_order.c"
+#include "atp_shorten_explore.c"
 #endif
 
 // A zero pass limit means to stop at the first plateau.
@@ -2951,15 +2995,22 @@ int main(int argc, char **argv) {
     argc--;
   }
 #ifdef ATP_SHORTEN_DISCOVER
+  if (argc > 1 && !strncmp(argv[1], "--part=", 7)) {
+    part_options(argv[1]);
+    argv++;
+    argc--;
+  }
   char *order[4] = {argv[0]};
-  if (argc > 1 && !strcmp(argv[1], "--passes")) {
-    int jobs = argc > 3 ? atoi(argv[3]) : 1, width = argc > 4 ? atoi(argv[4]) : 1;
-    require(argc >= 3 && argc <= 6 && atoi(argv[2]) > 0 && jobs > 0);
+  int explore = argc > 1 && !strcmp(argv[1], "--explore");
+  if (explore || (argc > 1 && !strcmp(argv[1], "--passes"))) {
+    int jobs = argc > 3 ? atoi(argv[3]) : 1, width = argc > 4 && !explore ? atoi(argv[4]) : 1;
+    require(argc >= 3 && argc <= 6 - explore && atoi(argv[2]) > 0 && jobs > 0 && !part_cut && !part_seed);
     require(width > 0 && width <= ORDER_STATES);
-    if (argc > 5) {
-      order_bound(argv[5]);
+    if (argc > 5 - explore) {
+      order_bound(argv[argc - 1]);
+      require(!explore || order_cost == ORDER_SECONDS);
     }
-    int pass = order_search(atoi(argv[2]), jobs, width);
+    int pass = explore ? explore_search(atoi(argv[2]), jobs) : order_search(atoi(argv[2]), jobs, width);
     order[1] = (char *)order_passes[pass][0];
     order[2] = (char *)order_passes[pass][1];
     argc = 2 + (order[2] != NULL);
@@ -2985,14 +3036,16 @@ int main(int argc, char **argv) {
   int paths = (swaps || escape) && argc == 3 && !strcmp(argv[2], "--paths");
   int pivot = swaps && argc == 3 && !strcmp(argv[2], "--pivot");
   int windows = argc > 1 + swaps && !strcmp(argv[1 + swaps], "--windows");
-  int choose = argc > 1 && !strcmp(argv[1], "--choose");
+  int vary = argc == 2 && !strcmp(argv[1], "--vary");
+  require(vary || argc < 2 || strcmp(argv[1], "--vary"));
+  int choose = vary || (argc > 1 && !strcmp(argv[1], "--choose"));
   int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
   require(!derive || (commute && argc == 2));
 #ifdef ATP_SHORTEN_DISCOVER
   automatic |= discovery || boolean || swaps || windows || derive || lift || choose;
   lower |= boolean;
 #else
-  require(argc < 2 || strcmp(argv[1], "--passes"));
+  require(argc < 2 || (strcmp(argv[1], "--passes") && strcmp(argv[1], "--explore") && strncmp(argv[1], "--part=", 7)));
   require(!discovery && !boolean && !swaps && !windows && !derive && !lift && !paths && !choose);
 #endif
   require(!automatic || argc == 2 || extend || bounded || joint || paths || pivot ||
@@ -3016,6 +3069,13 @@ int main(int argc, char **argv) {
   seed = automatic ? 1 : (uint32_t)atoi(argv[2]);
   read_proof();
   check_problem();
+#ifdef ATP_SHORTEN_DISCOVER
+  if (vary) {
+    seed = part_seed ? part_seed : 1;
+    choose_vary = 1 + draw() % 3;
+  }
+  part_begin();
+#endif
   require(count > 2);
   for (int i = 2; i < count; i++) {
     score += proof[i].n;

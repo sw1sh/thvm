@@ -257,6 +257,13 @@ static void swap_step(SwapPlan *p, int h, int j) {
   int i = rewrite_site(a, b, signed_id);
   require(i >= 0);
   const CdclLit *x = p->term[h][j - 1].out, *y = p->term[h][j].in;
+  if (givens && id == 1 && is_given(a, b)) {
+    // A law taken as given has to keep both of its terms.
+    for (int k = 0; k < a->n + b->n; k++) {
+      swap_equal(p, k < a->n ? x[k] : y[k - a->n], 0u, 0);
+    }
+    return;
+  }
   int u = i + span(a->s + i), v = i + span(b->s + i);
   if (p->option && id != p->comm) {
     swap_choose(p, h, j, i, u, v);

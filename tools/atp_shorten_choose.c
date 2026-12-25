@@ -843,6 +843,42 @@ static void choose_solve(ChoosePlan *g) {
   free(limit);
 }
 
+// Propose random sets of laws that differ from the input and cost at most
+// choose_vary - 1 more rewrites, and keep the best of three.
+static int choose_vary;
+
+static void choose_random(ChoosePlan *g) {
+  enum { TRIES = 3, CONFLICTS = 8000 };
+  SwapPlan *p = &g->plan;
+  int       old = g->score, top = old + choose_vary, n = 0;
+  CdclLit  *limit = calloc(top + 1, sizeof(*limit)), clause[MAX];
+  if (limit && p->ok && p->n * old <= 4 * SWAP_COUNTER) {
+    limit[0] = 1u;
+    swap_counter(p, limit, top);
+    for (int h = 2; h < g->laws; h++) {
+      if (g->on[h] != 1u) {
+        clause[n++] = g->on[h] ^ (CdclLit)(h < g->rows);
+      }
+    }
+    p->ok = p->ok && cdcl_add_clause(p->sat, clause, (u32)n);
+    g->score = top;
+    for (int k = 0; k < TRIES && p->ok; k++) {
+      CdclLit bound = limit[top] ^ 1u;
+      for (u32 v = 0; v < p->sat->nvars; v++) {
+        p->sat->phase[v] = !(draw() & 3u);
+      }
+      if (cdcl_solve(p->sat, &bound, 1u, CONFLICTS) != 1) {
+        break;
+      }
+      const Byte *model = (const Byte *)p->sat->model;
+      choose_keep(g, model);
+      choose_other(g, model);
+    }
+    g->score = g->score == top ? old : g->score;
+  }
+  free(limit);
+}
+
 static int choose_once(int score) {
   ChoosePlan *g = calloc(1, sizeof(*g));
   if (!g || count + 1 >= MAX) {
@@ -869,7 +905,11 @@ static int choose_once(int score) {
     g->laws = count;
     copy_walk(g->pool, proof, count);
     choose_build(g);
-    choose_solve(g);
+    if (choose_vary) {
+      choose_random(g);
+    } else {
+      choose_solve(g);
+    }
   }
   score = g->score;
   count = g->rows;
@@ -880,6 +920,10 @@ static int choose_once(int score) {
 }
 
 static int choose_search(int score) {
+  if (choose_vary) {
+    choose_wide = draw() & 1;
+    return choose_once(score);
+  }
   int next = choose_once(score);
   if (!mate_rows && next == score) {
     choose_wide = 1;
