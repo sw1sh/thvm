@@ -505,7 +505,6 @@ static const TptpSlot TPTP_EPR_SCHEDULE[] = {
 // Problems with arithmetic. Slots with the same theory axioms stand together, since a change of
 // them loads the input again.
 static const TptpSlot TPTP_TFA_SCHEDULE[] = {
-  {"tfa-lpo", 0.10f}, {"vamp-sos-sac", 0.20f},
   {"v-dis,select=11,lpo=1,input_eq_resolution=1,doe=1,vpp.ss=1,vpp.sd=0,vpp.sgt=0,gtg=2,smt=2,gve=1,norm_ineq=1,awr=16:1,vpp.st=1", 0.005f},
   {"v-dis,s2agt=20,lpo=1,input_eq_resolution=1,vpp.ss=1,vpp.sd=0,vpp.sgt=16,gtg=1,thi=2,awr=1:3,vpp.st=1,slsq=on,slsqc=1,slsql=off,slsqr=1/4", 0.037f},
   {"v-lrs,select=11,s2a_formula=1,lpo=1,no_br=1,awr=4:1,lrs_horizon=9142.8571", 0.005f},

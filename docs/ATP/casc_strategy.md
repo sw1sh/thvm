@@ -886,11 +886,11 @@ table for each kind of problem, written by
 | `TPTP_FOF_SCHEDULE` | first-order, and typed without arithmetic after the model searches | 268 | 0.2 |
 | `TPTP_CNF_SCHEDULE` | clausal | 164 | 0.2 |
 | `TPTP_EPR_SCHEDULE` | [effectively propositional](epr.md) | 36 | 0.3 |
-| `TPTP_TFA_SCHEDULE` | typed with arithmetic | 135 | 0.2 |
+| `TPTP_TFA_SCHEDULE` | typed with arithmetic | 133 | 0.2 |
 
 A slot is the time of Vampire's at 5,500 million instructions a second and a
-wall of 15 s, and scales with the wall. The first two to five lanes of each
-table are our own. Runs of Vampire's model finder are left out, since the
+wall of 15 s, and scales with the wall. The first lanes of the first-order,
+clausal and effectively propositional tables, two to five, are our own. Runs of Vampire's model finder are left out, since the
 portfolio has its own [model search](finite_models.md). It keeps 0.12 of the
 wall after the first-order table and 0.08 after the effectively propositional
 one when it can go on from where it stopped. The strategies' choice of split
@@ -902,6 +902,13 @@ it makes [its own clauses](vampire_trace.md#the-lanes-own-clauses). A slot
 does not pay for that load, and the next slot takes the input as it stands. A
 load that would not end in the slot's time is skipped with its lane, judged by
 the time of the last one.
+
+Among the typed strategies the theory axioms change most often. Where a load
+takes more than 0.02 s, one with every theory axiom serves all the lanes that
+follow Vampire, and a lane under `tha=1` (`theory_axioms=off`) or `tha=2`
+(`some`) leaves its axioms out itself (`fof_lane_theory_open`). Its symbols
+are then numbered with those of the axioms present, which Vampire does not do.
+`HWV090_2`, with 40,000 formulas, spent 6 of 15 s on loads before.
 
 The decision to use the schedule, its starting points and the lanes in front
 of it were chosen on the CASC sample that the comparison with Vampire uses, so

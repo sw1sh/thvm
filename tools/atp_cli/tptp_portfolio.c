@@ -351,6 +351,11 @@ static void tptp_phase_load(double deadline) {
 // counted. The next slot takes the load as it is.
 static double g_tptp_slot_setup = 0.0;
 
+// From this many seconds a load, one with every theory axiom serves all the lanes that follow
+// Vampire, and each leaves out what its own theory_axioms does (fof_lane_theory_open). A lane
+// that loads for itself numbers its symbols exactly as Vampire does.
+#define TPTP_SLOW_LOAD 0.02
+
 static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
                         const FofPpCfg *base, double lane_end, double deadline,
                         TptpSolveOptions options, u64 heap_base) {
@@ -396,11 +401,16 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   nm = as_loaded ? g_tptp_load.cur_nm : (int)fof_naming_threshold_of(nm);
   cnf = as_loaded ? g_tptp_load.cur_cnf : fof_cnf_mode_of(cnf);
   int tfa_axioms = tptp_lane_tfa_axioms(base, g_tptp_load.is_tfa, g_tptp_load.tfa_axioms);
+  int shared = own && tfa_axioms >= TFA_AS_WRITTEN && g_tptp_load.seconds > TPTP_SLOW_LOAD &&
+               tfa_axioms != g_tptp_load.cur_tfa_axioms;
+  if (shared) {
+    tfa_axioms = TFA_AS_WRITTEN;
+  }
   int in_slot = g_tptp_slot_setup > 0.0;
   double now = cli_wall_now();
   int changed = nm != g_tptp_load.cur_nm || cnf != g_tptp_load.cur_cnf ||
                 tfa_axioms != g_tptp_load.cur_tfa_axioms || reload_passes;
-  double load_end = fmin(in_slot ? lane_end + 0.05 * (deadline - now) : lane_end, deadline);
+  double load_end = fmin(in_slot ? lane_end + (shared ? 0.3 : 0.05) * (deadline - now) : lane_end, deadline);
   // A load that would not end in time costs its time and another one, for the phase's input.
   if (changed && (load_end <= now + g_tptp_load.seconds || embedded_abort_requested() ||
                   !tptp_lane_load(nm, cnf, tfa_axioms, passes, load_end, deadline))) {
@@ -2316,7 +2326,8 @@ static const TptpSlot TPTP_LARGE_SLOTS[] = {
 // The first lanes on typed arithmetic, up to 2000 clauses and above. A lane loads the problem
 // again when it wants other theory axioms, so those that want the same stand together.
 static const TptpSlot TPTP_TFA_SLOTS[] = {
-  {"vamp-urr", 0.04f}, {"vt-lrs+1011_16:1", 0.05f}, {"vt-dis+1010_1", 0.25f},
+  {"vamp-urr", 0.04f}, {"tfa-lpo", 0.10f}, {"vamp-sos-sac", 0.20f},
+  {"vt-lrs+1011_16:1", 0.05f}, {"vt-dis+1010_1", 0.25f},
   {"vt-dis+11_1", 0.05f}, {"vt-dis+1011_1", 0.04f}, {"vt-ott+1010_3:1", 0.08f},
   {"vamp-n10,tha=1", 0.04f}, {"vamp-lpo-n10,tha=1", 0.05f}, {"sup-sine-rev", 0.12f},
   {"vamp-n10w", 0.04f}, {"vamp-pre0", 0.08f}, {"vt-ott+21_1", 0.25f}, {"vt-lrs-1011_1", 0.04f},
@@ -2324,6 +2335,7 @@ static const TptpSlot TPTP_TFA_SLOTS[] = {
   {"vs-lrs+1002_16:1", 0.12f}, {"vs-ott+10_1", 0.12f}, {"vamp-lpo-sac", 0.18f},
 };
 static const TptpSlot TPTP_TFA_LARGE_SLOTS[] = {
+  {"tfa-lpo", 0.10f}, {"vamp-sos-sac", 0.20f},
   {"vt-dis+10_3", 0.25f}, {"vt-dis+11_1", 1.00f}, {"vt-dis+1010_1", 0.25f}, {"vt-dis+10_1", 0.50f},
 };
 
@@ -3648,10 +3660,10 @@ static int tptp_herbrand(FolClause **clauses, const u8 *goals, int count, double
   return r;
 }
 
-// The slots in order until the time `until`.
-static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, TptpSlots slots,
-                          double wall, double until, double deadline, TptpSolveOptions options,
-                          u64 heap_base) {
+// The slots in order until the time `until`. The last lane's load stays.
+static int tptp_run_slots_on(FolClause **clauses, const u8 *goals, int count, TptpSlots slots,
+                             double wall, double until, double deadline, TptpSolveOptions options,
+                             u64 heap_base) {
   for (size_t i = 0; i < slots.n && cli_wall_now() < until && !embedded_abort_requested(); i++) {
     const char *lane = slots.v[i].lane;
     double      end  = fmin(until, cli_wall_now() + slots.v[i].sec * wall / 15.0);
@@ -3679,8 +3691,18 @@ static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, TptpS
       return r;
     }
   }
-  tptp_phase_load(deadline);
   return 0;
+}
+
+// The same, with the phase's input loaded again at the end.
+static int tptp_run_slots(FolClause **clauses, const u8 *goals, int count, TptpSlots slots,
+                          double wall, double until, double deadline, TptpSolveOptions options,
+                          u64 heap_base) {
+  int r = tptp_run_slots_on(clauses, goals, count, slots, wall, until, deadline, options, heap_base);
+  if (r == 0) {
+    tptp_phase_load(deadline);
+  }
+  return r;
 }
 
 // A large EPR grounding can use most of the budget before superposition.
@@ -4897,12 +4919,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   // --- 3. TFA portfolio (CDCL(T) already ran) ---
   if (is_tfa && use_portfolio) {
     embedded_free(pre);
-    r = tptp_run_slots(clauses, goals, count,
-                       count > 2000 ? TPTP_SLOTS(TPTP_TFA_LARGE_SLOTS) : TPTP_SLOTS(TPTP_TFA_SLOTS),
-                       wall, g_tptp_t0 + TPTP_SCHEDULE_FROM * wall, deadline, options, heap_base);
+    r = tptp_run_slots_on(clauses, goals, count,
+                          count > 2000 ? TPTP_SLOTS(TPTP_TFA_LARGE_SLOTS) : TPTP_SLOTS(TPTP_TFA_SLOTS),
+                          wall, g_tptp_t0 + TPTP_SCHEDULE_FROM * wall, deadline, options, heap_base);
     if (r == 0) {
-      r = tptp_run_slots(clauses, goals, count, TPTP_SLOTS(TPTP_TFA_SCHEDULE), wall, deadline,
-                         deadline, options, heap_base);
+      r = tptp_run_slots_on(clauses, goals, count, TPTP_SLOTS(TPTP_TFA_SCHEDULE), wall, deadline,
+                            deadline, options, heap_base);
     }
     if (r != 0) {
       return tptp_status_from_r(r);

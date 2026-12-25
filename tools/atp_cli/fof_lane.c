@@ -1002,8 +1002,73 @@ static int fof_lane_build(Vpp *v, FolClause **cls, const u8 *ccnj, const u8 *can
   return ok;
 }
 
+static u8 fof_lane_names_function(Term f) {
+  if (term_tag(f) != TAG_CTR) {
+    return 0u;
+  }
+  u8 inner = fol_is_connective(term_ext(f));
+  for (u32 i = 0u; i < term_ctr_n(f); i++) {
+    Term k = term_ctr_at(f, i);
+    if (inner ? fof_lane_names_function(k) : term_tag(k) == TAG_CTR) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
+// The input's formulas while a lane runs that does without some of Vampire's
+// theory axioms: without all of them (tha=1), or without those that name a
+// function (tha=2), which are the ones Vampire does not count as cheap.
+typedef struct {
+  FofInputRecord *form0, *form;
+  u8             *guessed;
+  int             nform0;
+} FofLaneTheory;
+
+static int fof_lane_theory_open(FofLaneTheory *t, const FofPpCfg *cfg, const u8 **guessed) {
+  *t = (FofLaneTheory){.form0 = g_oe_form, .nform0 = g_oe_nform};
+  int n = 0;
+  for (int r = 0; r < g_oe_nform && cfg->tha != 0u; r++) {
+    n += fof_vampire_axiom((u32)r) && (cfg->tha == 1u || fof_lane_names_function(g_oe_form[r].formula));
+  }
+  if (n == 0) {
+    return 1;
+  }
+  t->form    = (FofInputRecord *)malloc(sizeof(FofInputRecord) * (size_t)(g_oe_nform - n + 1));
+  t->guessed = *guessed != NULL ? (u8 *)malloc((size_t)(g_oe_nform - n) + 1u) : NULL;
+  if (t->form == NULL || (*guessed != NULL && t->guessed == NULL)) {
+    return 0;
+  }
+  n = 0;
+  for (int r = 0; r < g_oe_nform; r++) {
+    if (fof_vampire_axiom((u32)r) && (cfg->tha == 1u || fof_lane_names_function(g_oe_form[r].formula))) {
+      continue;
+    }
+    if (t->guessed != NULL) {
+      t->guessed[n] = (*guessed)[r];
+    }
+    t->form[n++] = g_oe_form[r];
+  }
+  g_oe_form  = t->form;
+  g_oe_nform = n;
+  g_fof_sine_gen++;
+  *guessed = t->guessed;
+  return 1;
+}
+
+static void fof_lane_theory_close(FofLaneTheory *t) {
+  if (t->form != NULL) {
+    g_oe_form  = t->form0;
+    g_oe_nform = t->nform0;
+    g_fof_sine_gen++;
+  }
+  free(t->form);
+  free(t->guessed);
+}
+
 static int fof_lane_prepass(const FofPpCfg *cfg, u32 budget, const u8 *guessed) {
-  FofLane   L = {0};
+  FofLane       L = {0};
+  FofLaneTheory theory;
   FofPpCfg  own = *cfg;
   AtpStatus st = ATP_RUNNING;
   u64       heap_mark = HEAP_NEXT;
@@ -1016,7 +1081,8 @@ static int fof_lane_prepass(const FofPpCfg *cfg, u32 budget, const u8 *guessed) 
     own.s2a_formula = 1u;
     own.s2a_naming = own.s2a_source = 0u;
   }
-  int open = fof_lane_open(&L, cfg, guessed);
+  int told = fof_lane_theory_open(&theory, cfg, &guessed);
+  int open = told && fof_lane_open(&L, cfg, guessed);
   if (getenv("THVM_TPTP_TRACE") != NULL) {
     fprintf(stderr, "tptp lane clauses: %u of %d formula(s), %d clause(s), %.3f s%s\n", L.n_taken,
             g_oe_nform, L.ncl, cli_wall_now() - t0, open ? "" : ", given up");
@@ -1024,7 +1090,10 @@ static int fof_lane_prepass(const FofPpCfg *cfg, u32 budget, const u8 *guessed) 
   if (open) {
     r = fof_clausal_prepass_once(L.cls, L.ccnj, L.ncl, NULL, budget, &own, &st, guessed);
   }
-  fof_lane_close(&L, r == 1);
+  if (told) {
+    fof_lane_close(&L, r == 1);
+  }
+  fof_lane_theory_close(&theory);
   HEAP_NEXT = heap_mark;
   return r;
 }
