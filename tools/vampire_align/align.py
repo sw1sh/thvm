@@ -28,6 +28,8 @@ import json
 import re
 import sys
 
+sys.setrecursionlimit(20000)
+
 LINE = re.compile(r"^\[(SA|TG)\] active: (\d+)\. (.*)$")
 FINAL = re.compile(r"^\[(PP|TP)\] final: (\d+)\. (.*)$")
 
