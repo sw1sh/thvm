@@ -1,5 +1,5 @@
 (* ::Package:: *)
-(* AOT.wl -- WL surface for ahead-of-time compilation.
+(* AOT.wl - WL surface for ahead-of-time compilation.
 
    The Bend2-style fork-emitting AOT lives in src/aot/: the runtime
    (Task / Result / cont / worker) and the emitter that translates a
@@ -17,11 +17,11 @@
          TLam[ig, TEra[]]][n]]];
 
        src = TAOTEmit["count"];
-       (* `src` is the C source string -- inspect, save, or compile
+       (* `src` is the C source string - inspect, save, or compile
           via tests/test_aot_e2e.c-style harness.  See docs/core/aot.md. *)
 
    TAOTCompile (compile + dlopen + run in-process) lands once the
-   runtime-OPS ABI is in place -- without it, the dylib's #include
+   runtime-OPS ABI is in place - without it, the dylib's #include
    "thvm.c" gets its own copy of every global (HEAP, DEFS, ...) and
    the host can't share heap state.  For now TAOTEmit returns the
    source and tests can verify it via the standalone-binary path
@@ -73,7 +73,7 @@ Amortizes Metal kernel-launch overhead across many independent OP2 folds. Build 
 Begin["`Private`"];
 
 (* Lazy-loaded library functions (matches the pattern used by every
-   other Kernel/*.wl file -- `load` is shared from THVMLink.wl via
+   other Kernel/*.wl file - `load` is shared from THVMLink.wl via
    the WolframInstitute`THVMLink`Private namespace). *)
 $aotEmitFn := $aotEmitFn = load["thvm_wl_aot_emit_program", {Integer, "UTF8String"}, "UTF8String"]
 $aotCompileFn := $aotCompileFn = load["thvm_wl_aot_compile", {Integer, "UTF8String"}, "UTF8String"]
@@ -166,11 +166,11 @@ TAOTRun::noterm = "The run of `1` returned no term: it failed, or its backend is
    above (the default CPU/dlopen path).
 
    Method spec shapes:
-     "Metal"                          -- GPU path: emit MSL,
+     "Metal"                          - GPU path: emit MSL,
                                           xcrun metallib, dispatch.
-     "CPU"                            -- single-thread native (current
+     "CPU"                            - single-thread native (current
                                           dlopen'd C path).
-     {"CPU", "NumThreads" -> n}       -- worker-pool parallel CPU.
+     {"CPU", "NumThreads" -> n}       - worker-pool parallel CPU.
 *)
 
 $aotMetalRun4Fn := $aotMetalRun4Fn = load["thvm_wl_aot_metal_run4", {Integer, "UTF8String", Integer, Integer, Integer, Integer}, Integer];
@@ -271,7 +271,7 @@ aotMetalRunImpl[name_String, input_TTerm] := aotMetalRunImpl[name, {input}]
 aotMetalRunImpl[name_String, input_Integer] := aotMetalRunImpl[name, {TNum[input]}]
 
 (* Generic per-def runner via the static aot_ic_def_run PSO.  No
-   per-def MSL emit / xcrun roundtrip -- one PSO across all defs.
+   per-def MSL emit / xcrun roundtrip - one PSO across all defs.
    Used when Method spec is {"Metal", "Generic" -> True} or as the
    fallback when the per-def emit would be too large to compile (the
    threshold is set at the WL surface for now). *)

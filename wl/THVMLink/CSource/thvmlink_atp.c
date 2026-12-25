@@ -82,7 +82,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_sine_select(WolframLibraryData libData,
   bits[nunits - 1u] = 1u;
   u8 *selected = bits + nunits;
   AtpSineInput data = {rows, rows + nunits + 1u, bits, nunits, nsyms};
-  AtpSineOptions opts = {(float)tol, (u32)depth, (u32)gen};
+  AtpSineOptions opts = {(float)tol, (u32)depth, (u32)gen, 0u, 0u};
   int ok = atp_sine_select(&data, opts, selected, atp_sine_abort, libData);
   free(rows);
   int err = LIBRARY_FUNCTION_ERROR;
