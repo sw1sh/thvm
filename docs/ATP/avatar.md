@@ -83,7 +83,10 @@ may claim `Satisfiable` or `CounterSatisfiable` once
 invariant on the final guard model: no unknown CDCL solve, every TRUE
 guard owns a component clause, every recorded split and refutation clause
 is satisfied by the model, no live parked clause is active under the
-model, and every live active clause has been processed. A clause parked
+model, and every live active clause has been processed. The split that
+only says "a ground atom or its complement" is not asked for: the minimized
+model leaves both out when no clause needs either, and it holds in every
+model (`cnf_split_trivial`). A clause parked
 by another clause's conditional simplification (subsumed, rewritten or cut
 by a clause whose assumptions it lacks; `cnf_park_by` records that clause)
 is exempt from the last two when that clause is in the final saturated
@@ -94,7 +97,10 @@ records the clauses it is redundant by (`cnf_retired_by`: the subsumer, or
 the simplifier and the simplified clause, under a subset of its
 assumptions) at backward subsumption, demodulation and subsumption
 resolution and at the given clause's forward demodulation and
-subsumption resolution; a clause retired elsewhere is not followed. Under
+subsumption resolution; a clause retired elsewhere is not followed. A
+clause without such a record, as one that split or was simplified on its
+own, is exempt when the final set reduces it: rewritten by that set it is a
+tautology or subsumed by one of its clauses (`cnf_final_reduces`). Under
 `THVM_FOL_VGEN` the clause that parks the hypothesis of
 `tests/atp/data/saturation/avatar_parked.p` is rewritten away later, and
 the claim holds through the rewriting unit and the rewritten clause.

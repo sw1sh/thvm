@@ -14796,12 +14796,51 @@ static u8 cnf_final_covered(const CnfState *s, u32 c, u32 *budget) {
   return (s->cindexed[c] & 2u) != 0u;
 }
 
-// A clause parked by clause b's conditional simplification (subsumed,
-// rewritten or cut) is redundant in the final branch when b belongs to the
-// final saturated set (cnf_final_covered).
+// Whether clause id, its assumptions true, is a tautology or subsumed by a
+// clause of the final saturated set once that set has rewritten it.  The
+// rewrites are those of the search, each redundant by smaller clauses, so
+// the clause itself is redundant.
+static u8 cnf_final_reduces(CnfState *s, u32 id) {
+  FolClause *c = cnf_clause_copy(s->clauses[id]);
+  u32 asum = s->cassume[id];
+  u64 lost = g_fol_loss.total;
+  u8  done = 0u, open = c != NULL;
+  for (u32 step = 0u; open && step < 256u; step++) {
+    if (fol_is_tautology(c)) {
+      done = 1u;
+      break;
+    }
+    u32 by = FOL_NO_PARENT, conditional = FOL_NO_PARENT, budget = 256u, slot = 0u;
+    if (cnf_fsub_find(s, c, asum, 1u, &conditional, NULL, &by)) {
+      by   = by != FOL_NO_PARENT ? by : conditional;
+      done = by != FOL_NO_PARENT && by != id && cnf_final_covered(s, by, &budget);
+      break;
+    }
+    FolInference rule;
+    FolClause   *d = cnf_early_simp(s, c, 1u, &done, &rule);
+    if (d == NULL && !done) {
+      d = cnf_vstep_ex(s, c, asum, &slot, 1u);
+    }
+    open = d != NULL;
+    if (open) {
+      fol_clause_free(c);
+      c = d;
+    }
+  }
+  fol_clause_free(c);
+  return done && g_fol_loss.total == lost && !g_cnf_late;
+}
+
+// A clause out of the search is redundant in the final branch when what
+// parked it (subsumed, rewritten or cut it on a condition) belongs to the
+// final saturated set (cnf_final_covered), or when that set reduces it.  Only
+// the second holds for one that split or was simplified on its own, which
+// waits by itself (cnf_vgen_shelve).
 static u8 cnf_parked_redundant(const CnfState *s, u32 id) {
   u32 budget = 256u;
-  return s->cstale[id] && s->cpark_by[id] != ~0u && cnf_final_covered(s, s->cpark_by[id], &budget);
+  return (s->cstale[id] && s->cpark_by[id] != ~0u && s->cpark_by[id] != id &&
+          cnf_final_covered(s, s->cpark_by[id], &budget)) ||
+         cnf_final_reduces((CnfState *)s, id);
 }
 
 // The selections that take a negative literal, or else every maximal one.

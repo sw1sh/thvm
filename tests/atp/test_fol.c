@@ -11867,6 +11867,34 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("fol/a-parked-clause-the-final-set-reduces");
+  for (u32 form = 0u; form < 4u; form++) {
+    // d(c) = a and p(a) make p(d(c)) | q(c) redundant, not r(a, d(c)) | q(c),
+    // and p(X) | ~p(X) needs neither.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_sup(s, 1u);
+    cnf_set_discount(s, form & 1u);
+    cnf_set_vgen(s, form >> 1u);
+    Term dc = pred1(L_d, k(L_c)), eq = pred2(FOL_LAB_EQ, dc, k(L_a)), pa = pred1(P_P, k(L_a));
+    cnf_add_clause(s, ar_clause(1u, &eq, (u8[]){0u}));
+    cnf_add_clause(s, ar_clause(1u, &pa, (u8[]){0u}));
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    CHECK(cnf_saturation_complete(s));
+    Term atoms[3][2] = {{pred1(P_P, dc), pred1(P_Q, k(L_c))},
+                        {pred2(P_R, k(L_a), dc), pred1(P_Q, k(L_c))},
+                        {pred1(P_P, v(0)), pred1(P_P, v(0))}};
+    for (u32 i = 0u; i < 3u; i++) {
+      FolClause *c = ar_clause(2u, atoms[i], (u8[]){0u, i == 2u});
+      i32 id = cnf_add_provenance(s, c, FOL_INF_RESOLVE, 0u, 1u);
+      CHECK(id >= 0);
+      s->cstale[(u32)id]   = 1u;
+      s->cpark_by[(u32)id] = (u32)id;
+      CHECK_EQ(cnf_parked_redundant(s, (u32)id), i != 1u);
+    }
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/a-step-ends-with-an-empty-queue");
   {
     // The branch model may change between two steps, and only with nothing
