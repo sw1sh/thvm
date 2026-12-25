@@ -13,7 +13,8 @@
      in a loop over n       "kstmRun"["program"[n, q]][m][zeros][output][i 16 + y] == spec]
                           16 being the sizes' upper bound, which buffers are sized at
 
-   the spec being an expression in the reads m[b][k] and in "sumBelow"[n, f].
+   the spec being an expression in the reads m[b][k], in "sumBelow"[n, f] and in
+   "maximumBelow"[n, f].
 
    A loop of n turns is no computation, so the loops rest on "runBelowElement", proved by
    induction on n: where turn i leaves x in an element whatever the memory it starts from,
@@ -21,7 +22,8 @@
    loop leaves x there.  "kstmFrame" gives that a statement leaves every buffer it does not
    store to as it was, "rowApart" and "columnApart" that i w + j is another element than
    v w + k, "runBelowFrameWithin" that the inner loop of another row never comes to it.  A
-   sum over a size is compared term by term, "sumBelowCongruence".
+   sum or a maximum over a size is compared term by term, "sumBelowCongruence" and
+   "maximumBelowCongruence".
 
    A case's "Element" gives the program's value at an output index as a formula in the
    sizes.  It is checked against the Wolfram Language's value of the program on symbolic
@@ -42,7 +44,7 @@ BeginPackage["KernelValueSizes`", {"WolframInstitute`TypeTheory`", "WolframInsti
 KernelValueSizeEnvironment::usage = "KernelValueSizeEnvironment[] is KernelValueEnvironment[] with the theorems about loops of any length."
 $KernelValueSizeCases::usage = "$KernelValueSizeCases is the list of tensor programs with symbolic sizes whose kernels KernelValueSizeCases proves."
 KernelValueSizeCases::usage = "KernelValueSizeCases[env] proves the kernel of every case of $KernelValueSizeCases for every size and gives one row per case."
-KernelValueSizeMutants::usage = "KernelValueSizeMutants[env] breaks the kernels of thirteen cases (an operation, a load's address, a comparison, a sum over the wrong size) and gives, for each, its row and whether its proof is refused."
+KernelValueSizeMutants::usage = "KernelValueSizeMutants[env] breaks the kernels of fourteen cases (an operation, a load's address, a comparison, a sum over the wrong size) and gives, for each, its row and whether its proof is refused."
 
 Begin["`Private`"]
 
@@ -105,6 +107,11 @@ $declarations = ReleaseHold[Hold[{
 					"Exact"[writes["runBelow"[i, step, m], Function[{Typed[c, N0], Typed[k, N0], Typed[hc, Not[c == o]]},
 						"runBelowFrame"[i, step, m, c, k, Function[{Typed[v, N0], Typed[acc, memoryType]}, inputs[v, acc, c, k, hc]]]]]],
 				"Introduce"[c2], "Have"[ne, Not[p == i]], "Introduce"[q], "LinearArithmetic", "Rewrite"[others[p, "runBelow"[p, step, m], ne]], "Exact"[ih[c2]]}],
+	lemma["maximumBelowCongruence",
+		ForAll[{Typed[n, N0], Typed[f, N0 -> Rationals], Typed[g, N0 -> Rationals]}, Implies[ForAll[{Typed[v, N0]}, Implies[v < n, f[v] == g[v]]], "maximumBelow"[n, f] == "maximumBelow"[n, g]]],
+		{"Introduce"[n, f, g], "Induction"[n], "Introduce"[h], "Reflexivity", "Introduce"[p, ih, h],
+			"Change"[choose["rationalMaximum"["maximumBelow"[p, f], f[p]], f[p], "equal"[p, 0]] == choose["rationalMaximum"["maximumBelow"[p, g], g[p]], g[p], "equal"[p, 0]]],
+			"Rewrite"[ih[Function[{Typed[v, N0], Typed[l, v < p]}, h[v, "belowNext"[v, p, l]]]]], "Rewrite"[h[p, "belowItself"[p]]]}],
 	lemma["sumBelowCongruence",
 		ForAll[{Typed[n, N0], Typed[f, N0 -> Rationals], Typed[g, N0 -> Rationals]}, Implies[ForAll[{Typed[v, N0]}, Implies[v < n, f[v] == g[v]]], "sumBelow"[n, f] == "sumBelow"[n, g]]],
 		{"Introduce"[n, f, g], "Induction"[n], "Introduce"[h], "Reflexivity", "Introduce"[p, ih, h],
@@ -166,14 +173,9 @@ typeOf[_] := NonNegativeIntegers
 typed[variables_] := Typed[#, typeOf[#]] & /@ variables
 $memory = NonNegativeIntegers -> NonNegativeIntegers -> Rationals;
 
-(* a natural number linear in its variables, written v w + u + j, the larger coefficients first *)
-naturalTerm[a_Integer] := a
-naturalTerm[a_] := With[{variables = SortBy[Variables[a], - Coefficient[a, #] &]}, With[{rest = a /. Thread[variables -> 0]},
-	Fold["naturalPlus"[#1, #2] &, Join[Replace[Coefficient[a, #], {1 -> #, w_ :> "naturalTimes"[#, w]}] & /@ variables, If[rest === 0, {}, {rest}]]]]]
-
 (* a sum's variable, one no sum around it has, and the name of the proof that it is below the size *)
-sumVariable[used_] := First[DeleteCases[{u1, u2}, Alternatives @@ used]]
-insideOf = <|y -> inside, u1 -> l1, u2 -> l2|>;
+sumVariable[used_] := First[DeleteCases[{u1, u2, u3}, Alternatives @@ used]]
+insideOf = <|y -> inside, u1 -> l1, u2 -> l2, u3 -> l3|>;
 boundOf = <|n -> nBound, q -> qBound|>;
 
 (* the form a uop address computes to, its variables' values given by env, numbers or the size's variables *)
@@ -184,7 +186,6 @@ addressTerm[i_, env_] := Replace[i, {
 	"uopMultiply"[a_, b_] :> Replace[{addressTerm[a, env], addressTerm[b, env]}, {{x_Integer, y_Integer} :> x y, {_, 0} :> 0, {x_, y_} :> "naturalTimes"[x, y]}],
 	_ :> Throw[Failure["Address", <|"Message" -> "No natural number for the address `Term` at a symbolic size.", "Term" -> ToString[Short[i, 3], InputForm]|>], unproved]
 }]
-polynomial[t_] := Expand[t /. {"naturalPlus" -> Plus, "naturalTimes" -> Times}]
 
 (* the value of a kval term in the memory m, its variables' values given by env *)
 valueAt[e_, env_, m_] := Replace[e, {
@@ -194,7 +195,8 @@ valueAt[e_, env_, m_] := Replace[e, {
 	"kvalMultiply"[x_, y_] :> "rationalMultiplication"[valueAt[x, env, m], valueAt[y, env, m]],
 	"kvalReduce"[r_, k_Integer, x_] :> Fold["rationalAddition"[#1, #2] &, KernelValue`Private`literal[0], Table[valueAt[x, Append[env, r -> t], m], {t, 0, k - 1}]],
 	"kvalReduce"[r_, size_, x_] :> With[{u = sumVariable[Values[env]]}, "sumBelow"[size, Function @@ {typed[{u}], valueAt[x, Append[env, r -> u], m]}]],
-	"kvalReduceMaximum"[r_, k_Integer, x_] :> Fold["rationalMaximum"[#1, #2] &, Table[valueAt[x, Append[env, r -> t], m], {t, 0, k}]],
+	"kvalReduceMaximum"[r_, k_Integer, x_] :> KernelValue`Private`maximumOf[Table[valueAt[x, Append[env, r -> t], m], {t, 0, k - 1}]],
+	"kvalReduceMaximum"[r_, size_, x_] :> With[{u = sumVariable[Values[env]]}, "maximumBelow"[size, Function @@ {typed[{u}], valueAt[x, Append[env, r -> u], m]}]],
 	"kvalLess"[x_, y_] :> "rationalLessValue"[valueAt[x, env, m], valueAt[y, env, m]],
 	"kvalSelect"[c_, x_, y_] :> "rationalSelect"[valueAt[c, env, m], valueAt[x, env, m], valueAt[y, env, m]],
 	"kvalApply"[f_, x_] :> f[valueAt[x, env, m]],
@@ -209,8 +211,16 @@ storesOf[s_, _] := Throw[Failure["Loop", <|"Message" -> "The size is no outermos
 (* a spec entry as an integer term, in the form KernelValue.wl's equationTactics bring a kernel's value to; its reads'
    elements may depend on the theorem's variables *)
 specAt[e_, m_, used_ : {}] := KernelValue`Private`argumentTerm[e /. {
-	KernelValueRead[b_, k_] /; ! IntegerQ[k] :> KernelValue`Private`atom[m[b][naturalTerm[Expand[k]]]],
-	sizeSum[size_, f_] :> With[{u = sumVariable[used]}, KernelValue`Private`atom["sumBelow"[size, Function @@ {typed[{u}], specAt[f[u], m, Append[used, u]]}]]]}, m]
+	KernelValueRead[b_, k_] /; ! IntegerQ[k] :> KernelValue`Private`atom[m[b][KernelValue`Private`naturalTerm[Expand[k]]]],
+	(over : sizeSum | sizeMaximum)[size_, f_] :> With[{u = sumVariable[used]}, KernelValue`Private`atom[
+		If[over === sizeSum, "sumBelow", "maximumBelow"][size, Function @@ {typed[{u}], specAt[f[u], m, Append[used, u]]}]]]}, m]
+
+(* t with the variables of its sums and maxima named by their depth, as specAt names them, none of them one of used.  A
+   variable has its place's name until the names inside its sum are chosen *)
+placeOf = <|u1 -> p1, u2 -> p2, u3 -> p3|>;
+renamed[(f : "sumBelow" | "maximumBelow")[size_, HoldPattern[Function[{Typed[u_, _]}, a_]]], used_] := With[{v = sumVariable[used]},
+	f[size, Function @@ {typed[{v}], renamed[a /. u -> placeOf[v], Append[used, v]] /. placeOf[v] -> v}]]
+renamed[t_, used_] := If[AtomQ[t] || FreeQ[t, "sumBelow" | "maximumBelow"], t, renamed[#, used] & /@ t]
 
 zeros = Function[{Typed[k, NonNegativeIntegers]}, "integerOfNatural"[0]]
 holds = "equalityReflexivity"["true"]
@@ -253,12 +263,12 @@ elementVariables[{_, None}] := {i}
 elementVariables[{_, _}] := {i, y}
 
 (* t with every read of the memory from replaced by to[b, k], {term, proof of the equality} each, as a list of steps.  A sum
-   that reads it is replaced whole, term by term, so its variable is one that is known to be below the size *)
-unitsOf[t_, from_] := Which[FreeQ[t, from], {}, MatchQ[t, "sumBelow"[__] | from[_][_]], {t}, AtomQ[t], {}, True, Union @@ (unitsOf[#, from] & /@ List @@ t)]
+   or a maximum over a size that reads it is replaced whole, term by term, so its variable is one that is known to be below the size *)
+unitsOf[t_, from_] := Which[FreeQ[t, from], {}, MatchQ[t, ("sumBelow" | "maximumBelow")[__] | from[_][_]], {t}, AtomQ[t], {}, True, Union @@ (unitsOf[#, from] & /@ List @@ t)]
 exchanged[unit_, from_, to_] := Replace[unit, {
 	from[buffer_][element_] :> to[buffer, element],
-	"sumBelow"[size_, HoldPattern[f : Function[{Typed[u_, _]}, a_]]] :> With[{steps = exchange[a, from, to]}, With[{g = Function @@ {typed[{u}], steps[[-1, 1]]}},
-		{"sumBelow"[size, g], "sumBelowCongruence"[size, f, g, Function @@ {{Typed[u, NonNegativeIntegers], Typed[insideOf[u], u < size]}, transitive[steps[[All, 2]]]}]}]]}]
+	(over : "sumBelow" | "maximumBelow")[size_, HoldPattern[f : Function[{Typed[u_, _]}, a_]]] :> With[{steps = exchange[a, from, to]}, With[{g = Function @@ {typed[{u}], steps[[-1, 1]]}},
+		{over[size, g], (over <> "Congruence")[size, f, g, Function @@ {{Typed[u, NonNegativeIntegers], Typed[insideOf[u], u < size]}, transitive[steps[[All, 2]]]}]}]]}]
 exchange[t_, from_, to_] := FoldPairList[Function[{term, unit}, With[{new = exchanged[unit, from, to]}, With[{hole = term /. unit -> z, next = term /. unit -> new[[1]]},
 	{{next, "equalityCongruence"[Function[{Typed[z, Rationals]}, hole], new[[2]]]}, next}]]], t, unitsOf[t, from]]
 inputsOnly[value_, m_, o_] := If[MemberQ[reads[value, m][[All, 1]], o], Throw[Failure["Reads", <|"Message" -> "The kernel reads the buffer it writes."|>], unproved]]
@@ -271,7 +281,7 @@ loopProof[env_, l_, sizes_, o_, statement : "kstmLoop"[r_, rows_, body_], j_Inte
 	(* the memory before each store of turn t, and after the last *)
 	memories[t_] := FoldList["memoryUpdate"[#1, o, #2[[1]], #2[[2]]] &, acc, Transpose[{at[t], stored[t]}]];
 	{w, columns} = columnsOf[at[i]];
-	turn = First @ FirstPosition[columns, j]; element = naturalTerm[w i + j];
+	turn = First @ FirstPosition[columns, j]; element = KernelValue`Private`naturalTerm[w i + j];
 	(* turn v is not turn i: each store of it is to another row *)
 	apart[k_] := If[w === 1, "notEqualSymmetry"[v, i, hv], "rowApart"[i, v, w, j, k, "lessEqualTrue"[j + 1, w, holds], "lessEqualTrue"[k + 1, w, holds], hv]];
 	elsewhere = transitive[Append[
@@ -299,7 +309,7 @@ kernelClaim[env_, l_, sizes_, o_, loops_, element_, value_, proof_] := claimProo
    loop leaves the element's value there, by "runBelowElement" again; another turn's never comes to it, both columns being below the
    width of a row *)
 loopProof[env_, l_, sizes_, o_, statement : "kstmLoop"[r_, rows_, row : "kstmLoop"[r2_, columns_, store : "kstmStore"[_, a_, x_]]], y] := Module[
-		{at, stored, element = naturalTerm[$bound i + y], written, apart, elsewhere},
+		{at, stored, element = KernelValue`Private`naturalTerm[$bound i + y], written, apart, elsewhere},
 	at[t_, c_] := addressTerm[a, <|r -> t, r2 -> c|>];
 	stored[t_, c_, memory_] := valueAt[x, <|r -> t, r2 -> c|>, memory];
 	inputsOnly[stored[i, y, acc], acc, o];
@@ -330,37 +340,37 @@ loopProof[env_, l_, sizes_, o_, statement : "kstmLoop"[r_, rows_, row : "kstmLoo
 ]
 
 (* the width w of the rows i w + 0, ..., i w + w - 1 that one turn's stores fill, with their columns in order *)
-columnsOf[at_] := With[{w = Length[at]}, With[{columns = polynomial[#] - w i & /@ at},
-	If[Sort[columns] =!= Range[0, w - 1] || at =!= (naturalTerm[w i + #] & /@ columns),
+columnsOf[at_] := With[{w = Length[at]}, With[{columns = KernelValue`Private`polynomial[#] - w i & /@ at},
+	If[Sort[columns] =!= Range[0, w - 1] || at =!= (KernelValue`Private`naturalTerm[w i + #] & /@ columns),
 		Throw[Failure["Address", <|"Message" -> "One turn's stores are to `Elements`, not to a row.", "Elements" -> at|>], unproved]];
 	{w, columns}]]
 
 (* the rows of a kernel that loops over the sizes: {width, columns}, the columns being numbers or y *)
 rowsOf[statement : "kstmLoop"[r_, _, body_]] := Replace[loopsOf[statement], {
 	{_, None} :> columnsOf[addressTerm[#[[1]], #[[3]]] & /@ storesOf[body, <|r -> i|>]],
-	_ :> With[{at = addressTerm[body[[3, 2]], <|r -> i, body[[1]] -> y|>]}, If[at === naturalTerm[$bound i + y], {$bound, {y}},
+	_ :> With[{at = addressTerm[body[[3, 2]], <|r -> i, body[[1]] -> y|>]}, If[at === KernelValue`Private`naturalTerm[$bound i + y], {$bound, {y}},
 		Throw[Failure["Address", <|"Message" -> "The store is to `Element`, not to a row's element.", "Element" -> at|>], unproved]]]}]
 
 (* the theorem of kernel l, <|"Output" -> o, "Loops" -> {rows, columns}, "Width" -> w, "Values" -> <|column -> value|>|>, for the
    element at the address k it leaves: {value, proof}, the kernel starting with the given memory *)
-kernelElement[l_, kernel_, sizes_, memory_, k_] := With[{column = Expand[polynomial[k] - kernel["Width"] i], symbolic = kernel["Loops"][[2]] =!= None},
+kernelElement[l_, kernel_, sizes_, memory_, k_] := With[{column = Expand[KernelValue`Private`polynomial[k] - kernel["Width"] i], symbolic = kernel["Loops"][[2]] =!= None},
 	If[! If[symbolic, KeyExistsQ[insideOf, column], KeyExistsQ[kernel["Values"], column]],
 		Throw[Failure["Row", <|"Message" -> "A kernel reads element `Element` of an earlier one's output, not of its own row.", "Element" -> k|>], unproved]];
 	If[symbolic,
-		{kernel["Values"][y] /. {y -> column, m -> memory}, elementName[l, y] @@ Join[{memory}, sizes, {i, column}, hypothesisNames[kernel["Loops"]] /. inside -> insideOf[column]]},
+		{renamed[kernel["Values"][y], {column}] /. {y -> column, m -> memory}, elementName[l, y] @@ Join[{memory}, sizes, {i, column}, hypothesisNames[kernel["Loops"]] /. inside -> insideOf[column]]},
 		{kernel["Values"][column] /. m -> memory, elementName[l, column] @@ Join[{memory}, sizes, {i, below}]}]]
 
 (* the program, every kernel a loop over the same size: element i w + j of the last kernel's output, its value traced back through
    the kernels before *)
 programProof[env_, sizes_, kernels_, j_, spec_] := Module[{count = Length[kernels], memory, value, step, steps, traced, s, last = Last[kernels], bounds, element},
 	memory[0] = m; memory[l_] := memory[l] = "kstmRun"[kernelName[l] @@ sizes][memory[l - 1]][zeros];
-	element = naturalTerm[last["Width"] i + j];
+	element = KernelValue`Private`naturalTerm[last["Width"] i + j];
 	{value, step} = kernelElement[count, last, sizes, memory[count - 1], element];
 	steps = {step};
 	Do[
 		traced = exchange[value, memory[l], Function[{b, k}, If[b === kernels[[l]]["Output"], kernelElement[l, kernels[[l]], sizes, memory[l - 1], k],
 			{memory[l - 1][b][k], "kstmFrame"[kernels[[l]]["Output"], b, k, kernelName[l] @@ sizes, "equalFalse"[b, kernels[[l]]["Output"], fails], holds, memory[l - 1], zeros]}]]];
-		If[traced =!= {}, value = traced[[-1, 1]]]; steps = Join[steps, traced[[All, 2]]],
+		If[traced =!= {}, value = renamed[traced[[-1, 1]], {}]]; steps = Join[steps, traced[[All, 2]]],
 		{l, count - 1, 1, -1}];
 	s = specAt[spec, m];
 	(* the sizes that are an inner loop's: the storage's rows are $bound wide *)
@@ -368,24 +378,9 @@ programProof[env_, sizes_, kernels_, j_, spec_] := Module[{count = Length[kernel
 	claimProof[env, Join[sizes, elementVariables[last["Loops"]]], Join[# <= $bound & /@ bounds, hypothesesOf[last["Loops"]]],
 		"kstmRun"["program" @@ sizes][m][zeros][last["Output"]][element], s,
 		Join[{"Introduce" @@ Join[{m}, sizes, elementVariables[last["Loops"]], boundOf /@ bounds, hypothesisNames[last["Loops"]]]},
-			If[value === s, {}, Prepend[agreement[value, s, m], "Have"[agrees, value == s]]],
+			If[value === s, {}, Prepend[KernelValue`Private`equationTactics[value, s, m], "Have"[agrees, value == s]]],
 			{"Exact"[transitive[Append[steps, If[value === s, "equalityReflexivity"[s], agrees]]]]}]]
 ]
-
-(* the tactics that rewrite an address c + a, as a kernel adds a numbered row to a symbolic column, to its form v w + j *)
-addressTactics[t_, m_] := Join @@ MapIndexed[With[{a = #1, b = naturalTerm[polynomial[#1]], h = Symbol["KernelValueSizes`Private`place" <> ToString[First[#2]]]},
-	Replace[a, {
-		"naturalPlus"[0, y_] /; y === b :> {"Have"[h, a == b], "Exact"["naturalAdditionZeroLeft"[y]], "Rewrite"[h]},
-		"naturalPlus"[c_Integer, y_] /; "naturalPlus"[y, c] === b :> {"Have"[h, a == b], "Exact"["naturalAdditionCommutes"[c, y]], "Rewrite"[h]},
-		_ :> Throw[Failure["Address", <|"Message" -> "The address `Address` has no proof of its form `Form`.", "Address" -> a, "Form" -> b|>], unproved]}]] &,
-	Select[Union[reads[t, m][[All, 2]]], # =!= naturalTerm[polynomial[#]] &]]
-
-(* the tactics that take value == s to no goal: sums over a size are compared term by term *)
-agreement[s_, s_, _] := {"Reflexivity"}
-agreement["sumBelow"[size_, HoldPattern[Function[{Typed[u_, _]}, a_]]], "sumBelow"[size_, HoldPattern[Function[{Typed[u_, _]}, b_]]], m_] /; a =!= b :=
-	Join[{"Apply"["sumBelowCongruence"], "Introduce"[u, insideOf[u]], "Change"[a == b]}, agreement[a, b, m]]
-agreement[value_, s_, m_] := With[{canonical = value /. m[b_][k_] :> With[{at = naturalTerm[polynomial[k]]}, m[b][at] /; True]},
-	Join[addressTactics[value, m], If[canonical === s, {}, KernelValue`Private`equationTactics[canonical, s, m]]]]
 
 (* the sizes are only summed over: element j of an output of numbered extents *)
 sumProof[env_, sizes_, o_, statement_, j_, spec_] := Module[{stores = storesOf[statement, <||>], at, x, s},
@@ -393,12 +388,13 @@ sumProof[env_, sizes_, o_, statement_, j_, spec_] := Module[{stores = storesOf[s
 	If[Length[at] =!= 1, Throw[Failure["Element", <|"Message" -> "Element `Column` is stored `Times` times.", "Column" -> j, "Times" -> Length[at]|>], unproved]];
 	x = valueAt[#[[2]], #[[3]], m] & @ stores[[at[[1, 1]]]]; s = specAt[spec, m];
 	claimProof[env, sizes, {}, "kstmRun"["program" @@ sizes][m][zeros][o][j], s,
-		Join[{"Introduce" @@ Prepend[sizes, m]}, If[x === s, {}, {"Change"[x == s]}], agreement[x, s, m]]]
+		Prepend[KernelValue`Private`equationTactics[x, s, m], "Introduce" @@ Prepend[sizes, m]]]
 ]
 
 (* === cases === *)
 
-(* "Element"[read, index] is the program's value at an output index, sizeSum[n, f] being f[0] + ... + f[n - 1] *)
+(* "Element"[read, index] is the program's value at an output index, sizeSum[n, f] being f[0] + ... + f[n - 1] and
+   sizeMaximum[n, f] the largest of them *)
 $KernelValueSizeCases = {
 	<|"Name" -> "scale and shift", "Program" -> (2 # + 1 &), "Shapes" -> {{n, 4}}, "Output" -> {n, 4}, "Element" -> (2 #1[1][#2] + 1 &)|>,
 	<|"Name" -> "row sums", "Program" -> (Total[#, {2}] &), "Shapes" -> {{n, 4}}, "Output" -> {n}, "Element" -> Function[{read, at}, Sum[read[1][{at[[1]], k}], {k, 0, 3}]]|>,
@@ -439,8 +435,17 @@ $KernelValueSizeCases = {
 		"Element" -> Function[{read, at}, KernelValueCases`Private`softmax[Table[read[1][{at[[1]], k}], {k, 0, 3}]][[at[[2]] + 1]]]|>,
 	<|"Name" -> "attention, n queries", "Program" -> (TSoftmax[#1 . Transpose[#2] / 2] . #3 &), "Spec" -> ((KernelValueCases`Private`softmax /@ (#1 . Transpose[#2] / 2)) . #3 &),
 		"Shapes" -> {{n, 4}, {2, 4}, {2, 2}}, "Output" -> {n, 2}, "Kernels" -> 5,
-		"Element" -> Function[{read, at}, KernelValueCases`Private`softmax[Table[Sum[read[1][{at[[1]], k}] read[2][{h, k}], {k, 0, 3}] / 2, {h, 0, 1}]] . Table[read[3][{h, at[[2]]}], {h, 0, 1}]]|>
+		"Element" -> Function[{read, at}, KernelValueCases`Private`softmax[Table[Sum[read[1][{at[[1]], k}] read[2][{h, k}], {k, 0, 3}] / 2, {h, 0, 1}]] . Table[read[3][{h, at[[2]]}], {h, 0, 1}]]|>,
+	<|"Name" -> "row maxima, n x k", "Program" -> (TUOpReduce[#, 1, "MAX"] &), "Spec" -> Map[Max], "Shapes" -> {{n, q}}, "Output" -> {n}, "Element" -> Function[{read, at}, sizeMaximum[q, read[1][{at[[1]], #}] &]]|>,
+	<|"Name" -> "softmax, n x k", "Program" -> TSoftmax, "Spec" -> Map[KernelValueCases`Private`softmax], "Shapes" -> {{n, q}}, "Output" -> {n, q}, "Kernels" -> 3,
+		"Element" -> Function[{read, at}, softmaxOver[q, read[1][{at[[1]], #}] &, at[[2]]]]|>,
+	<|"Name" -> "attention, n queries, k keys", "Program" -> (TSoftmax[#1 . Transpose[#2] / 2] . #3 &), "Spec" -> ((KernelValueCases`Private`softmax /@ (#1 . Transpose[#2] / 2)) . #3 &),
+		"Shapes" -> {{n, 4}, {q, 4}, {q, 2}}, "Output" -> {n, 2}, "Kernels" -> 5,
+		"Element" -> Function[{read, at}, With[{score = Function[h, Sum[read[1][{at[[1]], k}] read[2][{h, k}], {k, 0, 3}] / 2]},
+			sizeSum[q, Function[h, softmaxOver[q, score, h] read[3][{h, at[[2]]}]]]]]|>
 };
+(* element at of the softmax of f[0], ..., f[size - 1] *)
+softmaxOver[size_, f_, at_] := Exp[f[at] - sizeMaximum[size, f]] / sizeSum[size, Function[h, Exp[f[h] - sizeMaximum[size, f]]]]
 
 atBound[x_] := x /. {n -> $bound, q -> $bound}
 sizesOf[case_] := Select[{n, q}, ! FreeQ[case["Shapes"], #] &]
@@ -452,7 +457,7 @@ readOf[shapes_] := Function[b, Function[index, KernelValueRead[b, Expand[element
 (* the case's formula is the Wolfram Language's value of its program where every size is 1, 2 or 3 *)
 formulaQ[case_] := AllTrue[Thread[sizesOf[case] -> #] & /@ Tuples[{1, 2, 3}, Length[sizesOf[case]]], Function[values, With[{
 		arrays = MapIndexed[Function[{shape, at}, Array[readOf[case["Shapes"]][First[at]][{##} - 1] &, shape /. values]], case["Shapes"]],
-		formula = Array[case["Element"][readOf[case["Shapes"]], {##} - 1] &, case["Output"] /. values] //. sizeSum[size_, f_] :> Sum[f[k], {k, 0, (size /. values) - 1}]},
+		formula = Array[case["Element"][readOf[case["Shapes"]], {##} - 1] &, case["Output"] /. values] //. {sizeSum[size_, f_] :> Sum[f[k], {k, 0, (size /. values) - 1}], sizeMaximum[size_, f_] :> Max[f /@ Range[0, (size /. values) - 1]]}},
 	Expand[Flatten[{Lookup[case, "Spec", case["Program"]] @@ arrays}]] === Expand[Flatten[{formula}]]]]]
 
 (* the index of element j of an array of the extents dims *)
@@ -512,7 +517,7 @@ runCase[env_, case_, mutate_ : Identity] := Catch[Module[{t0 = AbsoluteTime[], s
 	<|"Kernels" -> Length[kids], "Elements" -> Length[columns], "Proved" -> Count[proofs, _?finishedQ], "InBounds" -> AllTrue[accesses, 0 <= #[[2]] < Lookup[numels, #[[1]], 0] &], "Checked" -> Head[checked] === TypeTheoryEnvironment, "Data" -> data,
 		"Axes" -> (StringReplace[KernelValueCases`Private`axesOf[#], KeyValueMap[ToString[15 * 2^28 + #2] -> $names[#1] &, ids]] & /@ kids),
 		"Seconds" -> Round[AbsoluteTime[] - t0, 0.01], "Open" -> Select[proofs, ! finishedQ[#] &]|>
-], unproved]
+], unproved | KernelValue`Private`kernelValue]
 
 named[name_, row_] := If[FailureQ[row], <|"Name" -> name, "Failure" -> row|>, Prepend[row, "Name" -> name]]
 
@@ -532,7 +537,8 @@ $mutants = {
 	{"broadcast sum, n x k", "the vector read by rows", ReplaceAll["UOP"["INDEX_E", b_, "UOP"["RANGE", "NUM"[1], k_, _]] :> "UOP"["INDEX_E", b, "UOP"["RANGE", "NUM"[0], k, "NUM"[n]]]]},
 	{"network, k hidden units", "the first kernel's * made +", MapAt[ReplaceAll["UOP"["MUL", a_, b_] :> "UOP"["ADD", a, b]], 1]},
 	{"sigmoid, n x k", "+ made *", ReplaceAll["UOP"["ADD", a_, b_] :> "UOP"["MUL", a, b]]},
-	{"softmax, n x 4", "the sum's kernel without its maximum", MapAt[ReplaceAll["UOP"["NEG", _] :> "UOP"["CONST", "NUM"["f32", 0]]], 2]}
+	{"softmax, n x 4", "the sum's kernel without its maximum", MapAt[ReplaceAll["UOP"["NEG", _] :> "UOP"["CONST", "NUM"["f32", 0]]], 2]},
+	{"softmax, n x k", "the maximum over the other size", MapAt[ReplaceAll["UOP"["RANGE", a_, k_, "NUM"[q]] :> "UOP"["RANGE", a, k, "NUM"[n]]], 1]}
 };
 
 KernelValueSizeMutants[env_] := (SetEnvironment["THVM_WL_TENSOR_VIEW_DEBUG" -> "1"];

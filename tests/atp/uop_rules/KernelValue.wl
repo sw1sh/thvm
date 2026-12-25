@@ -74,7 +74,6 @@ KernelValueDeclarations = ReleaseHold[Hold[{
 		"kvalReduce" -> ForAll[{Typed[r, N0], Typed[n, N0], Typed[a, "kval"]}, "kval"],
 		"kvalLess" -> ForAll[{Typed[a, "kval"], Typed[b, "kval"]}, "kval"],
 		"kvalSelect" -> ForAll[{Typed[c, "kval"], Typed[a, "kval"], Typed[b, "kval"]}, "kval"],
-		(* over r = 0, ..., n: a maximum has no value over an empty range *)
 		"kvalReduceMaximum" -> ForAll[{Typed[r, N0], Typed[n, N0], Typed[a, "kval"]}, "kval"],
 		"kvalApply" -> ForAll[{Typed[f, Q -> Q], Typed[a, "kval"]}, "kval"]
 	}],
@@ -89,11 +88,12 @@ KernelValueDeclarations = ReleaseHold[Hold[{
 			InductiveRecursor[N0][Function[{Typed[j, N0]}, Q], "rationalOfInteger"["integerOfNatural"[0]],
 				Function[{Typed[j, N0], Typed[acc, Q]}, "rationalAddition"[acc, f[j]]], n]],
 		N0 -> (N0 -> Q) -> Q]],
-	(* the maximum of f[0], f[1], ..., f[n], taken left to right *)
+	(* the maximum of f[0], f[1], ..., f[n - 1], taken left to right; 0 where n is *)
 	TypeTheoryDefinition["maximumBelow", Typed[
 		Function[{Typed[n, N0], Typed[f, N0 -> Q]},
-			InductiveRecursor[N0][Function[{Typed[j, N0]}, Q], f[0],
-				Function[{Typed[j, N0], Typed[acc, Q]}, "rationalMaximum"[acc, f[j + 1]]], n]],
+			InductiveRecursor[N0][Function[{Typed[j, N0]}, Q], "rationalOfInteger"["integerOfNatural"[0]],
+				Function[{Typed[j, N0], Typed[acc, Q]},
+					InductiveRecursor[Booleans][Function[{Typed[s, Booleans]}, Q], "rationalMaximum"[acc, f[j]], f[j], "equal"[j, 0]]], n]],
 		N0 -> (N0 -> Q) -> Q]],
 	TypeTheoryDefinition["kvalValue", Typed[
 		Function[{Typed[memory, N0 -> N0 -> Q], Typed[e, "kval"]},
@@ -296,7 +296,7 @@ valueTerm[node_, binders_] := Replace[node, {
 	"UOP"["INVALID", ___] :> "kvalConstant"[literal[0]],
 	"UOP"["OPT", x_, __] :> valueTerm[x, binders],
 	r : "UOP"["REDUCE", body_, "NUM"[0], __] :> Fold["kvalReduce"[#2[[1]], #2[[2]], #1] &, valueTerm[body, binders], Reverse @ binders[r]],
-	r : "UOP"["REDUCE", body_, "NUM"[1], __] :> Fold["kvalReduceMaximum"[#2[[1]], #2[[2]] - 1, #1] &, valueTerm[body, binders], Reverse @ binders[r]],
+	r : "UOP"["REDUCE", body_, "NUM"[1], __] :> Fold["kvalReduceMaximum"[#2[[1]], #2[[2]], #1] &, valueTerm[body, binders], Reverse @ binders[r]],
 	_ :> untranslated[node]
 }]
 
@@ -345,7 +345,7 @@ computed[e_, env_, memory_, m_] := Replace[e, {
 	"kvalReduce"[r_, n_, x_] :> Fold["rationalAddition"[#1, #2] &, literal[0], Table[computed[x, Append[env, r -> v], memory, m], {v, 0, n - 1}]],
 	"kvalLess"[x_, y_] :> "rationalLessValue"[computed[x, env, memory, m], computed[y, env, memory, m]],
 	"kvalSelect"[c_, x_, y_] :> "rationalSelect"[computed[c, env, memory, m], computed[x, env, memory, m], computed[y, env, memory, m]],
-	"kvalReduceMaximum"[r_, n_, x_] :> Fold["rationalMaximum"[#1, #2] &, Table[computed[x, Append[env, r -> v], memory, m], {v, 0, n}]],
+	"kvalReduceMaximum"[r_, n_, x_] :> maximumOf[Table[computed[x, Append[env, r -> v], memory, m], {v, 0, n - 1}]],
 	"kvalApply"[f_, x_] :> f[computed[x, env, memory, m]]
 }]
 
@@ -404,20 +404,31 @@ maximumOf[terms_List] := Fold["rationalMaximum"[#1, #2] &, terms]
 maximumTerms["rationalMaximum"[x_, y_]] := Join[maximumTerms[x], maximumTerms[y]]
 maximumTerms[t_] := {t}
 
-(* t with the polynomials inside its functions, maxima, selects and comparisons canonical, and its maxima taken left to right
-   in the Wolfram Language's order of their terms; Sow's each {term, its form}, the inner ones first *)
+(* a natural number linear in its variables, written v w + u + j, the larger coefficients first, and the polynomial of one *)
+naturalTerm[a_Integer] := a
+naturalTerm[a_] := With[{variables = SortBy[Variables[a], - Coefficient[a, #] &]}, With[{rest = a /. Thread[variables -> 0]},
+	Fold["naturalPlus"[#1, #2] &, Join[Replace[Coefficient[a, #], {1 -> #, w_ :> "naturalTimes"[#, w]}] & /@ variables, If[rest === 0, {}, {rest}]]]]]
+polynomial[t_] := Expand[t /. {"naturalPlus" -> Plus, "naturalTimes" -> Times}]
+
+(* t with the polynomials inside its functions, maxima, selects, comparisons, sums and maxima over a size canonical, its
+   addresses in naturalTerm's form and its maxima taken left to right in the Wolfram Language's order of their terms; Sow's
+   each {term, its form}, the inner ones first, those inside a sum or a maximum over a size being left to its own proof *)
 normalized[t_, m_] := Replace[t, {
 	(f : "rationalAddition" | "rationalMultiplication")[x_, y_] :> f[normalized[x, m], normalized[y, m]],
 	"rationalMaximum"[__] :> formSown[maximumNormalized[t, m], maximumOf[Sort[maximumTerms[#]]] &],
-	(f : "rationalSelect" | "rationalLessValue" | "rationalInverse" | exp2 | log2 | sqrt)[x__] :> f @@ (normalizedArgument[#, m] & /@ {x})
+	(f : "rationalSelect" | "rationalLessValue" | "rationalInverse" | exp2 | log2 | sqrt)[x__] :> f @@ (normalizedArgument[#, m] & /@ {x}),
+	(f : "sumBelow" | "maximumBelow")[size_, HoldPattern[Function[{u_}, x_]]] :>
+		formSown[t, With[{form = First @ Reap[canonical[normalized[x, m], m], normal]}, f[size, Function @@ {{u}, form}]] &],
+	m[b_][k_] /; ! IntegerQ[k] :> formSown[t, m[b][naturalTerm[polynomial[k]]] &]
 }]
 maximumNormalized["rationalMaximum"[x_, y_], m_] := "rationalMaximum"[maximumNormalized[x, m], maximumNormalized[y, m]]
 maximumNormalized[t_, m_] := normalizedArgument[t, m]
 normalizedArgument[t_, m_] := formSown[normalized[t, m], canonical[#, m] &]
 formSown[t_, form_] := With[{c = form[t]}, If[c =!= t, Sow[{t, c}, normal]]; c]
 
-(* the tactics that prove that t is equal to its form: for a maximum, its terms taken left to right, then sorted by exchanges of neighbors *)
-formTactics[t : "rationalMaximum"[__]] := Module[{terms = maximumTerms[t], tactics = {}},
+(* the tactics that prove that t is equal to its form: a maximum's terms are taken left to right, then sorted by exchanges of
+   neighbors; a sum or a maximum over a size is compared term by term *)
+formTactics[t : "rationalMaximum"[__], _, _] := Module[{terms = maximumTerms[t], tactics = {}},
 	If[maximumOf[terms] =!= t, AppendTo[tactics, "RewriteRepeated"["rationalMaximumAssociativity"]]];
 	Do[If[Order[terms[[k]], terms[[k + 1]]] === -1,
 			AppendTo[tactics, "Rewrite"[If[k === 1, "rationalMaximumCommutativity"[terms[[1]], terms[[2]]],
@@ -426,14 +437,23 @@ formTactics[t : "rationalMaximum"[__]] := Module[{terms = maximumTerms[t], tacti
 		{pass, Length[terms] - 1}, {k, Length[terms] - pass}];
 	tactics
 ]
-formTactics[_] := {"Ring"}
+formTactics[(f : "sumBelow" | "maximumBelow")[_, HoldPattern[Function[{Typed[u_, _]}, x_]]], _[_, HoldPattern[Function[_, y_]]], m_] :=
+	Join[{"Apply"[f <> "Congruence"], "Introduce"[u, hypothesisName[]]}, rewriteTactics[x, y, m]]
+formTactics[m_[b_][k_], m_[b_][form_], m_] := {"Exact"["equalityCongruence"[Function[{Typed[z, NonNegativeIntegers]}, m[b][z]], Replace[k, {
+	"naturalPlus"[0, form] :> "naturalAdditionZeroLeft"[form],
+	"naturalPlus"[c_Integer, x_] /; form === "naturalPlus"[x, c] :> "naturalAdditionCommutes"[c, x],
+	_ :> Throw[Failure["Address", <|"Message" -> "The address `Address` has no proof of its form `Form`.", "Address" -> k, "Form" -> form|>], kernelValue]}]]]}
+formTactics[_, _, _] := {"Ring"}
 
 (* the tactics that take u == s to no goal.  A "Rewrite" changes every instance of a term, in the goal and so in the
    terms still to be rewritten, and closes a goal whose sides it makes the same *)
-equationTactics[u_, s_, m_] := Module[{rewrites = Flatten[Reap[normalized[u, m], normal][[2]], 1], goal = {u, s}, done = {}, tactics = {"Change"[u == s]}},
-	Do[With[{a = Fold[ReplaceAll, rewrite[[1]], done], b = rewrite[[2]], h = Symbol["h" <> ToString[Length[done] + 1]]},
-		If[a =!= b && ! FreeQ[goal, a] && ! SameQ @@ goal,
-			tactics = Join[tactics, {"Have"[h, a == b]}, formTactics[a], {"Rewrite"[h]}]; AppendTo[done, a -> b]; goal = goal /. a -> b]],
+equationTactics[s_, s_, _] := {"Reflexivity"}
+equationTactics[u_, s_, m_] := Block[{$hypotheses = 0}, rewriteTactics[u, s, m]]
+hypothesisName[] := Symbol["h" <> ToString[++$hypotheses]]
+rewriteTactics[u_, s_, m_] := Module[{rewrites = Flatten[Reap[normalized[u, m], normal][[2]], 1], goal = {u, s}, done = {}, tactics = {"Change"[u == s]}},
+	Do[With[{a = Fold[ReplaceAll, rewrite[[1]], done], b = rewrite[[2]]},
+		If[a =!= b && ! FreeQ[goal, a] && ! SameQ @@ goal, With[{h = hypothesisName[]},
+			tactics = Join[tactics, {"Have"[h, a == b]}, formTactics[a, b, m], {"Rewrite"[h]}]; AppendTo[done, a -> b]; goal = goal /. a -> b]]],
 		{rewrite, rewrites}];
 	If[SameQ @@ goal && done =!= {}, tactics, Append[tactics, "Ring"]]
 ]
@@ -445,7 +465,7 @@ functionTypes[functions_] := Typed[#, Rationals -> Rationals] & /@ functions
 
 elementProof[env_, functions_, output_, k_, u_, s_] := With[{binders = Append[functionTypes[functions], Typed[m, NonNegativeIntegers -> NonNegativeIntegers -> Rationals]],
 		claim = "kstmRun"[applied["program", functions]][m][zeroEnvironment][output][k] == s,
-		tactics = Prepend[If[u === s, {"Reflexivity"}, equationTactics[u, s, m]], "Introduce" @@ Append[functions, m]]},
+		tactics = Prepend[equationTactics[u, s, m], "Introduce" @@ Append[functions, m]]},
 	TypeTheoryProof[ForAll[binders, claim], env, tactics]]
 
 KernelValueProve[env_, kernels_List, output_, spec_List, numels_Association] := Catch[Module[

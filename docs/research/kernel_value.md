@@ -24,10 +24,11 @@ sum dropped, two kernels in the wrong order, a comparison turned round, a loop
 one short, a quotient turned round, the last bit of a constant changed, a
 softmax whose sum leaves out the maximum) are refused.
 
-Twenty-three more programs have one or two axes of symbolic size, which one
+Twenty-six more programs have one or two axes of symbolic size, which one
 kernel runs at any length ([symbolic_shapes.md](../NN/symbolic_shapes.md)). Each
-is proved once, for every size: see "Every size at once". The whole run
-takes about eight minutes.
+is proved once, for every size: see "Every size at once". Softmax over n rows
+of length k and attention for n queries and k keys are among them. The whole
+run takes about nine minutes.
 
 ## The semantics
 
@@ -42,7 +43,7 @@ expressions with `"kval"`, an inductive type of a kernel's values:
 | `kvalAdd[x, y]`, `kvalMultiply[x, y]` | x + y, x y |
 | `kvalWhere[c, x, y]` | x where the index condition c is not 0, else y |
 | `kvalReduce[r, n, x]` | the sum of x over the environments g with r set to 0, ..., n - 1 |
-| `kvalReduceMaximum[r, n, x]` | the maximum of x over the environments g with r set to 0, ..., n |
+| `kvalReduceMaximum[r, n, x]` | the maximum of x over the environments g with r set to 0, ..., n - 1, and 0 where n is 0 |
 | `kvalLess[x, y]` | 1 where x < y, else 0 |
 | `kvalSelect[c, x, y]` | x where the value c is not 0, else y |
 | `kvalApply[f, x]` | f(x), f a function from rationals to rationals |
@@ -50,8 +51,8 @@ expressions with `"kval"`, an inductive type of a kernel's values:
 `"kvalValue"[m, e][g]` is that value, a rational number, by recursion on e. m
 gives each buffer's elements by natural-number address. A sum is
 `"sumBelow"` (left to right from 0) over `"envUpdate"[g, r, v]`. A maximum
-is `"maximumBelow"`, left to right from its first term: it has no value over
-an empty range, so its bound is the last index and not the extent.
+is `"maximumBelow"`, left to right from its first term. Over an empty range
+it is 0 in the model, where a kernel leaves minus infinity.
 `"rationalMaximum"` picks one of two numbers by TypeTheory's Boolean test of
 x <= y.
 
@@ -242,11 +243,13 @@ element, since its columns are below k and k is at most the distance between
 rows (`"runBelowFrameWithin"`). Without the hypothesis k <= 16 the theorem is
 false: rows would overlap.
 
-A sum over a size is compared term by term (`"sumBelowCongruence"`). Where a
+A sum over a size is compared term by term (`"sumBelowCongruence"`), and so is
+a maximum (`"maximumBelowCongruence"`): the two sides take the same terms in the
+same order, so neither proof needs a law of maxima. Where a
 program has several kernels that loop over the same size, each has its theorem
 for the value its own graph gives, and the last kernel's reads of an earlier
 output are replaced by what that kernel's theorem says is stored there. In a
-sum over k, that theorem is used at every column below k.
+sum or a maximum over k, that theorem is used at every column below k.
 
 | Program | Inputs | Loops of each kernel | Theorems |
 | --- | --- | --- | --- |
@@ -273,12 +276,16 @@ sum over k, that theorem is used at every column below k.
 | each row over its sum | n x k | LOOP n, REDUCE k; LOOP n, LOOP k | 1 |
 | `TSoftmax[x]` | n x 4 | LOOP n, REDUCE 1, UNROLL 4; LOOP n, REDUCE 1, UNROLL 4; LOOP n, LOOP 1, UPCAST 4 | 4 |
 | `TSoftmax[q . Transpose[k] / 2] . v` | n x 4, 2 x 4, 2 x 2 | LOOP n, LOOP 2, REDUCE 1, UNROLL 4; LOOP n, REDUCE 1, UNROLL 2; LOOP n, REDUCE 1, UNROLL 2; LOOP n, LOOP 2; LOOP n, LOOP 2, REDUCE 1, UNROLL 2 | 2 |
+| `TUOpReduce[x, 1, "MAX"]`, spec `Max /@ x` | n x k | LOOP n, REDUCE k | 1 |
+| `TSoftmax[x]` | n x k | LOOP n, REDUCE k; LOOP n, REDUCE k; LOOP n, LOOP k | 1 |
+| `TSoftmax[q . Transpose[k] / 2] . v` | n x 4, k x 4, k x 2 | LOOP n, LOOP k, REDUCE 1, UNROLL 4; LOOP n, REDUCE k; LOOP n, REDUCE k; LOOP n, LOOP k; LOOP n, LOOP 2, REDUCE k | 2 |
 
 The program's value as a formula in the sizes is written by hand for each
 case. It is compared with the Wolfram Language's value of the program on
-symbolic arrays, every size being 1, 2 or 3, before anything is proved. Thirteen
+symbolic arrays, every size being 1, 2 or 3, before anything is proved. Fourteen
 programs with a kernel broken on purpose are refused, each at a false
-equation, among them a sum over the wrong size, a transpose that exchanges
+equation, among them a sum over the wrong size, a softmax whose maximum runs
+over the number of rows in place of their length, a transpose that exchanges
 nothing, a vector added by rows in place of columns, and a sum that runs to
 the size's upper bound whatever the size, a mistake a backend makes when it
 does not pass the size to the kernel.
@@ -321,7 +328,8 @@ rendered addresses ([machine_code.md](machine_code.md)).
 
 - The values are exact, with +, *, division, maximum, comparison and unknown
   functions of one argument. Casts, POW and SIN have no `"kval"` term, and a
-  PROD REDUCE is not translated.
+  PROD REDUCE is not translated. An infinite constant is no rational number, so
+  a kernel with one, such as the minus infinity of a causal mask, is refused.
 - Two constants are not combined: a kernel that multiplies by 0.25 where the
   program divides by 2 twice would be refused.
 - Division by zero is 0 in the theorem and an infinity in f32, so at an input
@@ -330,9 +338,9 @@ rendered addresses ([machine_code.md](machine_code.md)).
   program proved for every size has one or two symbolic sizes. Its kernels
   all loop over the same size outermost, with the other size as the loop
   directly inside or as a sum; or it is a single kernel that only sums over
-  its sizes. A loop of fixed length around a size's, a maximum over a size, a
-  condition on a size's index (a pad, a causal mask) and a sum over the rows
-  an earlier kernel stored are refused.
+  its sizes. A loop of fixed length around a size's, a condition on a size's
+  index (a pad, a causal mask) and a sum over the rows an earlier kernel stored
+  are refused.
 - A read of an intermediate buffer is expanded to the polynomial stored
   there, so a chain of kernels that each read an element many times grows
   as the product of those counts.
