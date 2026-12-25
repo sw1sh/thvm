@@ -1513,6 +1513,7 @@ in addition.
 | `--windows` | [search inside rows](#searching-inside-rows-with-the-discovery-engine) |
 | `--lift [--joint]` | [recompute substitutions](#recomputing-substitutions-along-a-chain) |
 | `--choose [FILE]` | [choose lemmas and paths together](#choosing-lemmas-and-paths-together), also from two proofs |
+| `--passes ROUNDS [JOBS [WIDTH [LIMIT]]]` | [search over the order of the passes](#searching-over-the-order-of-the-passes) |
 | `--boolean [PEAK]` | [smallest Boolean peak](#lowering-the-boolean-peak) |
 
 ### Results
@@ -2581,6 +2582,58 @@ each other.
 FILE may also be a proof of commutativity alone, from the same axiom. Its
 lemmas and its path to `(ab) = (ba)` join the pool, and the first proof
 stays in front. A join does not try the larger pool.
+
+### Searching over the order of the passes
+
+The passes above depend on each other. One can keep the number of
+rewrites, or make the terms larger, and still open a shorter proof to
+the next. [`--passes ROUNDS JOBS WIDTH LIMIT`](../../tools/atp_shorten_order.c)
+searches over their order. Each round applies every pass to the WIDTH
+best proofs of the previous round. Fewer rewrites come first, then a
+smaller total prefix size. Proofs that agree in both numbers are often
+variants of each other, so a round expands only the first of them. When
+a round has too few new proofs, the best older ones fill the places. Each
+expanded proof is also [joined](#joining-two-proofs) with the best proof
+so far and with the best three of the same round. The result is the best
+proof of all rounds. Only ROUNDS is required. By default the search runs
+one pass at a time, expands one proof per round and has no limit.
+
+~~~sh
+./discover --passes 5 8 20 < proof.md > shorter.md
+~~~
+
+The passes that led to the result go to standard error, each with a
+number. A pass that does not continue from the line before names its
+input, and a join names its second proof.
+
+Each pass runs in a child process through the normal entry point, so it
+gives the same bytes as a separate invocation. JOBS sets how many
+children run at once. It changes only the time. The passes are `--auto`,
+`--auto-peak`, `--choose`, `--exchange` alone and with `--bounded`,
+`--lift` alone and with `--joint`, and `--swaps` alone and with
+`--joint`, `--paths`, `--pivot` or `--windows`. The alternate axiom adds
+`--escape` alone and with `--paths` or `--bounded`. From the original
+axiom these three take up to minutes, so the search leaves them out.
+
+LIMIT is a number with a unit:
+
+- `12s` limits the processor time of all passes on the way to a proof.
+  A pass that both inputs of a join depend on counts once.
+  A proof beyond the limit is neither expanded nor returned. This is how
+  to look for an order that fits a time budget. The measured times differ
+  between runs, so such a search need not repeat exactly.
+- `16nand` limits the number of NANDs in the largest term, and `25bool`
+  limits the peak of the reversible Boolean score. The result has the
+  fewest rewrites among the proofs within the limit. A shorter proof
+  above the limit can still lead to it, so every other place in a round
+  is open to all proofs. A Boolean limit also adds the `--boolean` pass.
+
+If no proof meets the limit, the search fails.
+
+A good order often passes through longer proofs, which a search of width
+one rarely expands. A small change to one pass can lead the same search
+to a different result. Compile with `-DORDER_JOINS=0` to search without
+joins.
 
 ### Reusing failed reroutes
 

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/resource.h>
 // Random walks over explicit NAND rewrite chains. A move changes the
 // interior of a segment, so every later citation remains valid.
 #include <stdio.h>
@@ -247,7 +248,8 @@ static void check_goal(const char *name, const char *lhs, const char *rhs) {
   require(same(&a, proof[i].t) && same(&b, proof[i].t + proof[i].n));
 }
 
-static int wolfram, commute;
+static int         wolfram, commute;
+static const char *axiom[2] = {"((a((ba)a))(b(ca)))", "b"};
 
 static void select_problem(const char *arg) {
   wolfram = !strcmp(arg, "--problem=wolfram") ||
@@ -255,17 +257,18 @@ static void select_problem(const char *arg) {
   commute = !strcmp(arg, "--problem=wolfram-commutativity") ||
             !strcmp(arg, "--problem=alternate-commutativity");
   require(wolfram || commute || !strcmp(arg, "--problem=alternate"));
-}
-
-static void check_axiom(void) {
   if (wolfram) {
-    check_goal("A", "(((ab)c)(a((ac)a)))", "c");
-  } else {
-    check_goal("A", "((a((ba)a))(b(ca)))", "b");
+    axiom[0] = "(((ab)c)(a((ac)a)))";
+    axiom[1] = "c";
   }
 }
 
-static const struct {
+static void check_axiom(void) {
+  check_goal("A", axiom[0], axiom[1]);
+}
+
+// The tests replace the axiom and these targets by a smaller problem.
+static struct {
   const char *name, *lhs, *rhs;
 } sheffer[3] = {
   {"T1", "((aa)(aa))", "a"},
@@ -2647,6 +2650,7 @@ static int joint_search(int score) {
 #include "atp_shorten_paths.c"
 #include "atp_shorten_pivots.c"
 #include "atp_shorten_choose.c"
+#include "atp_shorten_order.c"
 #endif
 
 // A zero pass limit means to stop at the first plateau.
@@ -2946,6 +2950,22 @@ int main(int argc, char **argv) {
     argv++;
     argc--;
   }
+#ifdef ATP_SHORTEN_DISCOVER
+  char *order[4] = {argv[0]};
+  if (argc > 1 && !strcmp(argv[1], "--passes")) {
+    int jobs = argc > 3 ? atoi(argv[3]) : 1, width = argc > 4 ? atoi(argv[4]) : 1;
+    require(argc >= 3 && argc <= 6 && atoi(argv[2]) > 0 && jobs > 0);
+    require(width > 0 && width <= ORDER_STATES);
+    if (argc > 5) {
+      order_bound(argv[5]);
+    }
+    int pass = order_search(atoi(argv[2]), jobs, width);
+    order[1] = (char *)order_passes[pass][0];
+    order[2] = (char *)order_passes[pass][1];
+    argc = 2 + (order[2] != NULL);
+    argv = order;
+  }
+#endif
   int targets = argc == 4 && !strcmp(argv[1], "--combine") && !strcmp(argv[3], "--targets");
   if (targets) { argc--; }
   int escape = argc > 1 && !strcmp(argv[1], "--escape");
@@ -2972,6 +2992,7 @@ int main(int argc, char **argv) {
   automatic |= discovery || boolean || swaps || windows || derive || lift || choose;
   lower |= boolean;
 #else
+  require(argc < 2 || strcmp(argv[1], "--passes"));
   require(!discovery && !boolean && !swaps && !windows && !derive && !lift && !paths && !choose);
 #endif
   require(!automatic || argc == 2 || extend || bounded || joint || paths || pivot ||

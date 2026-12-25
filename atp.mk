@@ -205,7 +205,7 @@ WL_ATP_DEFINES  += -DTHVM_ATPFT_ALLOC -DTHVM_ATPFT_CONVERT \
 ATP_AUTO_PREC ?=
 ATP_DEFINES  += $(if $(filter-out 0,$(ATP_AUTO_PREC)),-DATP_AUTO_PREC,)
 
-ATP_SHORTEN_TESTS := $(addprefix $(BIN)/test_atp_shorten_,bridge choose lift pivot routes shuffle windows)
+ATP_SHORTEN_TESTS := $(addprefix $(BIN)/test_atp_shorten_,bridge choose lift order pivot routes shuffle windows)
 
 ATP_TESTS := \
   $(BIN)/test_kbo \
@@ -642,7 +642,7 @@ $(BIN)/test_atp_ifeq10: tests/atp/test_atp_ifeq10.c tools/atp_cli/ifeq10.c | $(B
 
 # The proof shortener tools/atp_shorten.c with its main renamed. It does not
 # use the engine.
-$(ATP_SHORTEN_TESTS): $(BIN)/%: tests/atp/%.c $(wildcard tools/atp_shorten*.c src/cdcl/*.c) | $(BIN)
+$(ATP_SHORTEN_TESTS): $(BIN)/%: tests/atp/%.c tests/atp/atp_shorten_toy.h $(wildcard tools/atp_shorten*.c src/cdcl/*.c) | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $< -lm
 
 # The wolfram bench with THVM_ATPFT_UNIFY=1 and AC -- the
