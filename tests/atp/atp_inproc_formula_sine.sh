@@ -56,6 +56,18 @@ X
 run several vpp.ss=1,vpp.sgt=2
 proved several
 
+# $false names no symbol: the only formula that holds it has p as its least
+# general one, and p reaches it.
+cat > "$stage/input" <<'X'
+fof(never,axiom,![X] : ((p(X) & m(X)) => $false)).
+fof(all,axiom,![X] : (m(X) | n(X))).
+fof(some,axiom,![X] : (m(X) | o(X))).
+fof(given,axiom,m(a)).
+fof(goal,conjecture,~p(a)).
+X
+run falsum vpp.ss=1
+proved falsum
+
 # Clause input keeps its own numbers and its own selection.
 cat > "$stage/input" <<'X'
 cnf(one,axiom,(~r(X) | q(X))).

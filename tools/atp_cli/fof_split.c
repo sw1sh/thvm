@@ -6298,9 +6298,10 @@ static void fof_vpp_formula_numbers(Vpp *v, int ncl, u8 whole) {
   free(form);
 }
 
-// The atoms of a formula, in reading order.
+// The atoms of a formula, in reading order. $true and $false are none: they
+// name no symbol (SineUtils.cpp:206-208).
 static int fof_formula_atoms(Term t, FolLit **lits, u32 *n, u32 *cap, u32 depth) {
-  if (term_tag(t) != TAG_CTR) {
+  if (term_tag(t) != TAG_CTR || term_ext(t) == PC_LAB_TRUE || term_ext(t) == PC_LAB_FALSE) {
     return 1;
   }
   if (depth > 512u) {

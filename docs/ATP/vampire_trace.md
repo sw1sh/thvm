@@ -185,7 +185,8 @@ clauses to formulas is at hand or a formula is nested past 512 levels.
 `tests/atp/atp_inproc_formula_sine.sh` checks these cases.
 
 The SInE index counts each symbol once per unit. Each symbol has a
-list of its units in reverse input order. For each unit the index
+list of its units in reverse input order. `$true` and `$false` are no
+symbols. For each unit the index
 also stores the count of its least frequent symbol. A breadth-first
 walk from the seeds visits each reached symbol once. At that point it
 tests the generality threshold and tolerance against the stored counts
