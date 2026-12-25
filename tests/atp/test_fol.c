@@ -732,7 +732,7 @@ static void test_vtree_instance_paths(void) {
         CHECK_EQ(got, want);
         CHECK_EQ(g.n, count);
         CHECK_EQ(vt->n_trail, 0u);
-        CHECK_EQ(vt->inst, 0u);
+        CHECK_EQ(vt->rigid, 0u);
       }
     }
     if (!round) {
@@ -9526,6 +9526,48 @@ int main(void) {
       CHECK_EQ(s->n_active, 3u);
       cnf_free(s);
     }
+  }
+
+  TEST_BEGIN("fol/lookahead-counts-within-a-sort");
+  {
+    // Superposition with a variable side reaches the terms of its sort only:
+    // a = X, of a's sort, does not rewrite the c in R(X, c), and X = a not
+    // the one in Q(c).
+    u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi;
+    fol_set_tyeq_range(SORT_EQ, SORT_EQ + 2u);
+    for (u32 l = L_a; l <= L_d; l++) {
+      fol_set_head_sort(l, l == L_a || l == L_b ? SORT_EQ : SORT_EQ + 1u);
+    }
+    for (u32 vgen = 0u; vgen < 2u; vgen++) {
+      for (u32 sort = 0u; sort < 2u; sort++) {
+        CnfState *s = cnf_init(16);
+        cnf_set_kbo(s, &skbo);
+        cnf_set_sup(s, 1u);
+        cnf_set_vgen(s, vgen);
+        cnf_set_select(s, CNF_SELECT_LOOKAHEAD_1011);
+        Term unit = pred2(SORT_EQ + sort, k(sort ? L_c : L_a), v(0));
+        Term atoms[] = {pred1(P_P, v(0)), pred2(P_R, v(0), k(L_c))};
+        CHECK_EQ(cnf_add_active_axiom(s, ar_clause(1u, &unit, (u8[]){0u})), 0);
+        CHECK_EQ(cnf_add_clause(s, ar_clause(2u, atoms, (u8[]){0u, 0u})), 1);
+        cnf_activate_clause(s, 1u);
+        CHECK_EQ(s->csel[1], sort ? 0u : 1u);
+        cnf_free(s);
+
+        s = cnf_init(16);
+        cnf_set_kbo(s, &skbo);
+        cnf_set_sup(s, 1u);
+        cnf_set_vgen(s, vgen);
+        cnf_set_select(s, CNF_SELECT_LOOKAHEAD_1011);
+        Term fact = pred1(P_Q, k(sort ? L_a : L_c));
+        Term pair[] = {pred1(P_Q, v(1)), pred2(SORT_EQ, v(0), k(L_a))};
+        CHECK_EQ(cnf_add_active_axiom(s, ar_clause(1u, &fact, (u8[]){0u})), 0);
+        CHECK_EQ(cnf_add_clause(s, ar_clause(2u, pair, (u8[]){1u, 0u})), 1);
+        cnf_activate_clause(s, 1u);
+        CHECK_EQ(s->csel[1], sort ? 0u : 1u);
+        cnf_free(s);
+      }
+    }
+    fol_set_tyeq_range(lo, hi);
   }
 
   TEST_BEGIN("fol/lookahead-delay-sos");

@@ -1103,9 +1103,9 @@ static u8 vt_bind_args(FolVt *x, VtTree *t, Term atom) {
   return 1u;
 }
 
-// A term's key: S0 the term, S1 its sort (one sort, $i).
-#define VT_SORT_LAB 0xFFFFFFF0u
-static u8 vt_bind_term(FolVt *x, VtTree *t, Term term) {
+// A term's key: S0 the term, S1 its sort, so that a variable meets the terms
+// of its own sort alone.
+static u8 vt_bind_term(FolVt *x, VtTree *t, Term term, u32 sort) {
   if (!vt_sv_init(x, 16u)) {
     return 0u;
   }
@@ -1114,7 +1114,7 @@ static u8 vt_bind_term(FolVt *x, VtTree *t, Term term) {
   if (c == VT_NONE) {
     return 0u;
   }
-  u32 srt = vt_intern(x, VT_FUN, VT_SORT_LAB, 0u, NULL);
+  u32 srt = vt_intern(x, VT_FUN, sort, 0u, NULL);
   if (srt == VT_NONE) {
     return 0u;
   }
@@ -1174,25 +1174,35 @@ static void fol_vt_remove_lit(FolVt *x, VtTree *t, Term atom, u64 num, u32 id, u
   vt_done(x);
 }
 
-static void fol_vt_insert_term(FolVt *x, VtTree *t, Term term, VtEnt e) {
+static void fol_vt_insert_sorted(FolVt *x, VtTree *t, Term term, u32 sort, VtEnt e) {
   if (x->mutation_failed) {
     return;
   }
   x->placed = 0u;
-  if (vt_bind_term(x, t, term)) {
+  if (vt_bind_term(x, t, term, sort)) {
     vt_insert(x, t, e);
   }
   vt_insert_done(x);
 }
 
-static void fol_vt_remove_term(FolVt *x, VtTree *t, Term term, u64 num, u32 id, u32 lit, u32 sub) {
+// The keys of one sort.
+static void fol_vt_insert_term(FolVt *x, VtTree *t, Term term, VtEnt e) {
+  fol_vt_insert_sorted(x, t, term, 0u, e);
+}
+
+static void fol_vt_remove_sorted(FolVt *x, VtTree *t, Term term, u32 sort, u64 num, u32 id,
+                                 u32 lit, u32 sub) {
   if (x->mutation_failed) {
     return;
   }
-  if (vt_bind_term(x, t, term)) {
+  if (vt_bind_term(x, t, term, sort)) {
     vt_remove(x, t, num, id, lit, sub);
   }
   vt_done(x);
+}
+
+static void fol_vt_remove_term(FolVt *x, VtTree *t, Term term, u64 num, u32 id, u32 lit, u32 sub) {
+  fol_vt_remove_sorted(x, t, term, 0u, num, id, lit, sub);
 }
 
 // --- retrieval ------------------------------------------------------
@@ -1452,18 +1462,22 @@ static void fol_vt_instances_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void
   x->rigid = VT_FUN;
 }
 
-static void fol_vt_unify_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *ctx) {
+static void fol_vt_unify_sorted(FolVt *x, VtTree *t, Term term, u32 sort, VtHit hit, void *ctx) {
   if (x->mutation_failed) {
     return;
   }
   u32 a[2];
   vt_ren_reset(x);
   a[0] = vt_from_term(x, term, VT_QVAR, 0u);
-  a[1] = vt_intern(x, VT_FUN, VT_SORT_LAB, 0u, NULL);
+  a[1] = vt_intern(x, VT_FUN, sort, 0u, NULL);
   if (a[0] != VT_NONE && a[1] != VT_NONE) {
     vt_query(x, t, a, 2u, hit, ctx);
   }
   vt_done(x);
+}
+
+static void fol_vt_unify_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *ctx) {
+  fol_vt_unify_sorted(x, t, term, 0u, hit, ctx);
 }
 
 // FastInstancesIterator (SubstitutionTree_FastInst.hpp:369-560): the

@@ -1796,16 +1796,26 @@ static void test_intro_precedence(void) {
   if (ranks != NULL) {
     fof_symbol_precedence(NULL, NULL, 0, NULL, FOF_SP_ARITY, FOF_SPB_INTRO, ranks, size);
     check(ranks[old_ts] < ranks[fresh] && ranks[user] < ranks[fresh] &&
-          ranks[fresh] < ranks[naming] && ranks[naming] < ranks[sk] && ranks[sk] < ranks[tgt],
-          "intro boost", "only fresh labels cross the extended user range, retaining tie order");
+          ranks[naming] < ranks[sk] && ranks[sk] < ranks[tgt] && ranks[tgt] < ranks[fresh],
+          "intro boost", "only fresh labels cross the extended user range, by age");
     fof_symbol_precedence(NULL, NULL, 0, NULL, FOF_SP_ARITY, FOF_SPB_NON_INTRO, ranks, size);
     check(ranks[tgt] < ranks[user] && ranks[naming] < ranks[old_ts] && ranks[fresh] < ranks[user],
           "non-intro boost", "input labels outrank generated functions and predicates");
     for (u32 i = 0u; i < size; i++) {
       ranks[i] = i;
     }
-    fof_symbol_precedence(NULL, NULL, 0, NULL, FOF_SP_OCCURRENCE, FOF_SPB_NON_INTRO, ranks, size);
-    check(ranks[sk] == sk && ranks[user] == user, "occurrence", "bypass the boost");
+    Term       used[] = {term_new_ctr(user, NULL, 0u), term_new_ctr(fresh, NULL, 0u),
+                         term_new_ctr(sk, NULL, 0u), term_new_ctr(tgt, NULL, 0u)};
+    FolClause *unit = fol_clause_new(1u);
+    unit->lits[0] = (FolLit){.atom = term_new_ctr(naming, used, 4u)};
+    fof_symbol_precedence(&unit, NULL, 1, NULL, FOF_SP_OCCURRENCE, FOF_SPB_NON_INTRO, ranks, size);
+    check(ranks[user] < ranks[naming] && ranks[naming] < ranks[sk] && ranks[sk] < ranks[tgt] &&
+          ranks[tgt] < ranks[fresh],
+          "occurrence", "no boost, and preprocessing names its symbols last");
+    fof_symbol_precedence(&unit, NULL, 1, NULL, FOF_SP_FREQUENCY, FOF_SPB_NONE, ranks, size);
+    check(ranks[user] < ranks[sk] && ranks[sk] < ranks[tgt] && ranks[tgt] < ranks[fresh],
+          "frequency", "symbols of one frequency by age");
+    fol_clause_free(unit);
     free(ranks);
   }
   g_fol_lab_tseitin = old_ts;

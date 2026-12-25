@@ -6400,7 +6400,7 @@ static u32 cnf_la_scan(CnfState *s, FolLit l) {
         u32 na = cnf_la_subterms(s, al, asub);
         for (u32 x = 0; x < nls; x++) {
           for (u32 y = 0; y < na; y++) {
-            n += cnf_la_unify(ls[x], asub[y]);
+            n += fol_sort_rewrites(ls[x], term_ext(l.atom), asub[y]) && cnf_la_unify(ls[x], asub[y]);
           }
         }
       }
@@ -6412,7 +6412,8 @@ static u32 cnf_la_scan(CnfState *s, FolLit l) {
           if (s->sup_on && s->sfv_off && term_tag(alhs[y]) == TAG_FVR) {
             continue;
           }
-          n += cnf_la_unify(lsub[x], alhs[y]);
+          n += fol_sort_rewrites(alhs[y], term_ext(al.atom), lsub[x]) &&
+               cnf_la_unify(lsub[x], alhs[y]);
         }
       }
     }

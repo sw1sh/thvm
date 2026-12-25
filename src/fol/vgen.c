@@ -1624,6 +1624,18 @@ static void cnf_vg_order(CnfState *s, u32 id, u8 *ord, u8 *nsel) {
   *nsel = (u8)k;
 }
 
+// The key sort of t, a side or a proper subterm of atom.
+static u32 cnf_vg_sort(Term atom, Term t) {
+  if (!fol_sorted()) {
+    return 0u;
+  }
+  u32 sort = term_tag(t) == TAG_FVR ? term_ext(atom) : fol_head_sort(term_ext(t));
+  if (sort == FOL_SORT_UNKNOWN) {
+    fol_lost(FOL_LOST_SORT);
+  }
+  return sort;
+}
+
 // Insert (add) or remove the clause's selected literals in the three
 // generating indices, in Vampire's handleClause order.
 // A clause leaves with the comparisons it entered with: the ordering can
@@ -1677,10 +1689,11 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
     for (u32 k = 0; k < m; k++) {
       Term t = vg->tbuf[base + k];
       if (add) {
-        fol_vt_insert_term(vt, &vg->sub, t, (VtEnt){ .num = vg->num[id], .id = id, .made = made,
-                                                      .lit = li, .sub = k, .age = cnf_vg_tid(vg, t) });
+        fol_vt_insert_sorted(vt, &vg->sub, t, cnf_vg_sort(l.atom, t),
+                             (VtEnt){ .num = vg->num[id], .id = id, .made = made,
+                                      .lit = li, .sub = k, .age = cnf_vg_tid(vg, t) });
       } else {
-        fol_vt_remove_term(vt, &vg->sub, t, vg->num[id], id, li, k);
+        fol_vt_remove_sorted(vt, &vg->sub, t, cnf_vg_sort(l.atom, t), vg->num[id], id, li, k);
       }
     }
     vg->n_tbuf = base;
@@ -1689,11 +1702,11 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
     for (u32 k = 0; k < ns; k++) {
       Term t = term_ctr_at(l.atom, side[k]);
       if (add) {
-        fol_vt_insert_term(vt, &vg->lhs, t, (VtEnt){ .num = vg->num[id], .id = id, .made = made,
-                                                      .lit = li, .sub = side[k],
-                                                      .age = cnf_vg_tid(vg, t) });
+        fol_vt_insert_sorted(vt, &vg->lhs, t, cnf_vg_sort(l.atom, t),
+                             (VtEnt){ .num = vg->num[id], .id = id, .made = made,
+                                      .lit = li, .sub = side[k], .age = cnf_vg_tid(vg, t) });
       } else {
-        fol_vt_remove_term(vt, &vg->lhs, t, vg->num[id], id, li, side[k]);
+        fol_vt_remove_sorted(vt, &vg->lhs, t, cnf_vg_sort(l.atom, t), vg->num[id], id, li, side[k]);
       }
     }
   }
@@ -3051,8 +3064,7 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
   }
   Term eq_atom = ec->lits[eli].atom;
   Term lhs = term_ctr_at(eq_atom, es), tgt = term_ctr_at(eq_atom, 1u - es);
-  if (term_tag(lhs) == TAG_FVR && (!fol_sort_rewrites(lhs, term_ext(eq_atom), rw_term) ||
-                                   !cnf_vg_sfv_ok(vg, ec, eli, lhs))) {
+  if (term_tag(lhs) == TAG_FVR && !cnf_vg_sfv_ok(vg, ec, eli, lhs)) {
     return;
   }
   CnfVgMark m = cnf_vg_mark(s);
@@ -3205,7 +3217,7 @@ static void cnf_vg_superposition(CnfState *s, CnfVgen *vg, u32 g, const FolClaus
     memcpy(subs, vg->tbuf, (size_t)m * sizeof(Term));
     for (u32 k = 0; k < m && s->status == ATP_RUNNING; k++) {
       vg->n_hit = 0u;
-      fol_vt_unify_term(vg->vt, &vg->lhs, subs[k], cnf_vg_hit, vg);
+      fol_vt_unify_sorted(vg->vt, &vg->lhs, subs[k], cnf_vg_sort(at, subs[k]), cnf_vg_hit, vg);
       u32 nh;
       VtEnt *hits = cnf_vg_snap(vg, &nh);
       for (u32 h = 0; hits != NULL && h < nh && cnf_scan_running(s); h++) {
@@ -3223,9 +3235,9 @@ static void cnf_vg_superposition(CnfState *s, CnfVgen *vg, u32 g, const FolClaus
     u32 side[2];
     u32 ns = cnf_vg_sup_lhs(s, gc->lits[li], side);
     for (u32 k = 0; k < ns && s->status == ATP_RUNNING; k++) {
-      Term lhs = term_ctr_at(gc->lits[li].atom, side[k]);
+      Term at = gc->lits[li].atom, lhs = term_ctr_at(at, side[k]);
       vg->n_hit = 0u;
-      fol_vt_unify_term(vg->vt, &vg->sub, lhs, cnf_vg_hit, vg);
+      fol_vt_unify_sorted(vg->vt, &vg->sub, lhs, cnf_vg_sort(at, lhs), cnf_vg_hit, vg);
       u32 nh;
       VtEnt *hits = cnf_vg_snap(vg, &nh);
       for (u32 h = 0; hits != NULL && h < nh && cnf_scan_running(s); h++) {
