@@ -910,9 +910,16 @@ follow Vampire, and a lane under `tha=1` (`theory_axioms=off`) or `tha=2`
 are then numbered with those of the axioms present, which Vampire does not do.
 `HWV090_2`, with 40,000 formulas, spent 6 of 15 s on loads before.
 
+Typed problems without arithmetic first get 0.2 s for
+[models on number lines](finite_models.md#infinite-models-on-number-lines)
+(`linear-model`), which no finite domain and no saturation would end.
+
 The decision to use the schedule, its starting points and the lanes in front
 of it were chosen on the CASC sample that the comparison with Vampire uses, so
-counts on that sample are not held out.
+counts on that sample are not held out. On the typed arithmetic theorems of
+the TPTP outside that sample the default solved 943 of 1,084 at 3 s; the 114
+lanes run alone solved 18 of the 150 problems it had left open in an earlier
+run, so other slots would win little there.
 
 #### Clausal search
 

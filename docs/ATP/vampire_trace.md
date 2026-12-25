@@ -186,7 +186,7 @@ clauses to formulas is at hand or a formula is nested past 512 levels.
 
 The SInE index counts each symbol once per unit. Each symbol has a
 list of its units in reverse input order. `$true` and `$false` are no
-symbols. For each unit the index
+symbols, and the equalities of all sorts are one. For each unit the index
 also stores the count of its least frequent symbol. A breadth-first
 walk from the seeds visits each reached symbol once. At that point it
 tests the generality threshold and tolerance against the stored counts
@@ -432,6 +432,7 @@ preprocessing on clauses runs:
   `tests/atp/atp_inproc_declared_order.sh`.
 - **Later symbols.** What preprocessing and search name, as `sF0` or a
   numeral, is younger than the Skolem symbols, though its label is smaller.
+  The precedence ranks it so (`fof_symbol_precedence_seeded`).
   A node of an index with more than three children keeps them by age
   (`cnf_set_late_symbols`, `vt_top_cmp`).
 - **Arithmetic.** Typed input keeps its formulas and gets Vampire's theory
