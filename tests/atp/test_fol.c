@@ -1228,8 +1228,8 @@ static void test_clause_tree(void) {
     FolClause *c[STORED];
     u8         in[STORED];
     for (u32 i = 0u; i < STORED; i++) {
-      u32 lit[4] = {0u, 1u, 2u, 3u};
-      c[i]  = rnd_clause(1u + rnd(3u), 3u);
+      u32 lit[6] = {0u, 1u, 2u, 3u, 4u, 5u};
+      c[i]  = rnd_clause(1u + rnd(round % 2u ? 6u : 3u), 3u);
       in[i] = fol_cc_insert(x, c[i]->lits, lit, c[i]->n_lits, i);
       CHECK(in[i]);
     }
@@ -1238,8 +1238,8 @@ static void test_clause_tree(void) {
         fol_cc_remove(x, q - 20u);
         in[q - 20u] = 0u;
       }
-      FolClause *t = rnd_clause(2u + rnd(4u), rnd(2u) * 2u);
-      FolLit     frozen[8];
+      FolClause *t = rnd_clause(2u + rnd(round % 2u ? 9u : 4u), rnd(2u) * 2u);
+      FolLit     frozen[12];
       fol_freeze_lits(t, frozen);
       u8  got[STORED] = {0u}, any = 0u;
       u32 at;

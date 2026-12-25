@@ -14,6 +14,10 @@
 //   complemented; at a literal's end the next level opens there, once per
 //   query.  A match that no earlier level's matches agree with is dropped,
 //   and at a clause's end the matches of all levels must agree.
+// - Vampire compares two matches variable by variable.  Here the query's
+//   subterms are numbered up to equality when the first two matches meet,
+//   only the variables two literals share are read, and the matches of one
+//   literal are looked up by the numbers of their bindings.
 
 typedef struct {
   u64 key;       // of the root: predicate and sign
@@ -41,15 +45,27 @@ typedef struct FolCcS {
   u32      *vars;   u32 n_vars, cap_vars;
   CcForm   *form;   u32 n_form, cap_form;
   CcLevel  *lv;     u32 n_lv, cap_lv;
-  Term     *mb;     u32 n_mb, cap_mb;         // bindings of the query's matches
+  u32      *mb;     u32 n_mb, cap_mb;         // bindings of the query's matches: flat positions
+  u32      *cls;    u32 cap_cls;              // the first position found with an equal subterm
+  u32      *slot;   u32 cap_slot;
+  u32      *both;   u32 cap_both;             // ctc_shared_vars
+  CcGroup  *group;  u32 cap_group;
   u32      *left;   u32 cap_left;             // matchGlobalVars: remaining
   u32      *pick;   u32 cap_pick;
   u32       n_lits;
   u32       cut;                              // the level whose matches are all complemented
-  u8        sres;
+  u8        sres, classed;
 } FolCc;
 
 #define CC_WIDE 64u
+#define CC_MANY (CT_NONE - 1u)
+
+// The matches of a literal with equal bindings of the shared variables: one
+// of them, and the query literal that those as they stand, and those
+// complemented, match (CT_NONE without one, CC_MANY with several).
+typedef struct {
+  u32 match, lit[2];
+} CcGroup;
 
 static u64 ctc_key(Term atom, u8 sign) {
   u64 key = fol_atom_is_eq(atom) ? ct_key(atom) - ((u64)term_ext(atom) << 16) : ct_key(atom);
@@ -266,23 +282,26 @@ static u8 ctc_run(FolCc *x, CcLevel *v) {
   if (v->form < v->n_form) {
     t->ft[x->form[v->form].at].key = x->form[v->form].key;
   }
+  u32 op = v->op, tp = v->tp;
   for (;;) {
     if (back) {
       if (v->n_bt != 0u) {
         v->n_bt--;
-        v->tp = v->bt[v->n_bt].tp;
-        v->op = v->bt[v->n_bt].op;
+        tp = v->bt[v->n_bt].tp;
+        op = v->bt[v->n_bt].op;
       } else {
         v->form++;
         if (cnf_late_tick() || !ctc_prepare(x, v)) {
           return 0u;
         }
+        tp = v->tp;
+        op = v->op;
       }
       back = 0u;
     }
-    const CtOp   *o = &t->op[v->op];
-    const CtFlat *f = &t->ft[v->tp];
-    u32 next = v->op + 1u, pos = v->tp;
+    const CtOp   *o = &t->op[op];
+    const CtFlat *f = &t->ft[tp];
+    u32 next = op + 1u, pos = tp;
     u8  fail = 0u, stop = 0u;
     switch (o->ins) {
       case CT_FAIL: {
@@ -305,7 +324,7 @@ static u8 ctc_run(FolCc *x, CcLevel *v) {
         break;
       }
       case CT_AVAR: {
-        v->bind[(u32)o->arg] = v->tp;
+        v->bind[(u32)o->arg] = tp;
         pos += f->size;
         break;
       }
@@ -324,7 +343,7 @@ static u8 ctc_run(FolCc *x, CcLevel *v) {
     }
     if (fail) {
       if (o->alt != CT_NONE) {
-        v->op = o->alt;
+        op = o->alt;
       } else {
         back = 1u;
       }
@@ -335,13 +354,15 @@ static u8 ctc_run(FolCc *x, CcLevel *v) {
         t->oom = 1u;
         return 0u;
       }
-      v->bt[v->n_bt++] = (CtBt){ v->tp, o->alt };
+      v->bt[v->n_bt++] = (CtBt){ tp, o->alt };
     }
     if (stop) {
+      v->op = op;
+      v->tp = tp;
       return 1u;
     }
-    v->op = next;
-    v->tp = pos;
+    op = next;
+    tp = pos;
   }
 }
 
@@ -364,12 +385,12 @@ static void ctc_record(FolCc *x, const CcLevel *v) {
     e->opposite_only = 1u;
   }
   if (!vt_grow((void **)&e->match, &e->cap, 2u * (e->n + 1u), sizeof(u32)) ||
-      !vt_grow((void **)&x->mb, &x->cap_mb, x->n_mb + e->n_var + 1u, sizeof(Term))) {
+      !vt_grow((void **)&x->mb, &x->cap_mb, x->n_mb + e->n_var + 1u, sizeof(u32))) {
     t->oom = 1u;
     return;
   }
   for (u32 i = 0u; i < e->n_var; i++) {
-    x->mb[x->n_mb + e->var[2u * e->n_var + i]] = t->ft[v->bind[i]].t;
+    x->mb[x->n_mb + e->var[2u * e->n_var + i]] = v->bind[i];
   }
   e->match[2u * e->n]      = v->form;
   e->match[2u * e->n + 1u] = x->n_mb;
@@ -484,24 +505,86 @@ static u8 ctc_level_next(FolCc *x, CcLevel *v) {
   return v->matched;
 }
 
+static u8 ctc_same_term(const FolCc *x, u32 a, u32 b) {
+  const CtFlat *f = &x->t.ft[a], *g = &x->t.ft[b];
+  if (f->key != g->key || f->var != g->var || f->size != g->size) {
+    return 0u;
+  }
+  u32 k = 1u;
+  while (k < f->size && x->cls[a + k] == x->cls[b + k]) {
+    k += x->t.ft[a + k].size;
+  }
+  return k >= f->size;
+}
+
+static u8 ctc_classes(FolCc *x) {
+  const FolCt *t = &x->t;
+  u32 cap = 16u;
+  while (cap < 2u * t->n_ft) {
+    cap *= 2u;
+  }
+  if (!vt_grow((void **)&x->cls, &x->cap_cls, t->n_ft + 1u, sizeof(u32)) ||
+      !vt_grow((void **)&x->slot, &x->cap_slot, cap, sizeof(u32))) {
+    x->t.oom = 1u;
+    return 0u;
+  }
+  memset(x->slot, 0xFF, (size_t)cap * sizeof(u32));
+  for (u32 p = t->n_ft; p-- > 0u;) {
+    const CtFlat *f = &t->ft[p];
+    u64 h = cnf_term_mix(f->key, f->var);
+    for (u32 k = 1u; k < f->size; k += t->ft[p + k].size) {
+      h = cnf_term_mix(h, x->cls[p + k]);
+    }
+    u32 i = (u32)(h ^ (h >> 32)) & (cap - 1u);
+    while (x->slot[i] != CT_NONE && !ctc_same_term(x, x->slot[i], p)) {
+      i = (i + 1u) & (cap - 1u);
+    }
+    x->slot[i] = x->slot[i] == CT_NONE ? p : x->slot[i];
+    x->cls[p]  = x->slot[i];
+  }
+  x->classed = 1u;
+  return 1u;
+}
+
+// The variables that two literals of a clause have in common, as the place
+// of each in either's bindings.
+static u32 ctc_shared_vars(FolCc *x, const CtEnd *a, const CtEnd *b) {
+  u32 n = a->n_var < b->n_var ? a->n_var : b->n_var, m = 0u;
+  if ((!x->classed && !ctc_classes(x)) || !vt_grow((void **)&x->both, &x->cap_both, 2u * n + 1u, sizeof(u32))) {
+    x->t.oom = 1u;
+    return 0u;
+  }
+  const u32 *av = a->var + a->n_var, *bv = b->var + b->n_var;
+  for (u32 p = 0u, q = 0u; p < a->n_var && q < b->n_var;) {
+    if (av[p] == bv[q]) {
+      x->both[2u * m]        = p++;
+      x->both[2u * m++ + 1u] = q++;
+    } else if (av[p] < bv[q]) {
+      p++;
+    } else {
+      q++;
+    }
+  }
+  return m;
+}
+
+// The class of what match m of e gives the k-th shared variable; side 0 for
+// ctc_shared_vars's a.
+fn u32 ctc_bound(const FolCc *x, const CtEnd *e, u32 m, u32 side, u32 k) {
+  return x->cls[x->mb[e->match[2u * m + 1u] + x->both[2u * k + side]]];
+}
+
 // Two literals of the clause may take these matches together.
-static u8 ctc_agree(const FolCc *x, const CtEnd *a, u32 i, const CtEnd *b, u32 j) {
+static u8 ctc_agree(const FolCc *x, const CtEnd *a, u32 i, const CtEnd *b, u32 j, u32 shared) {
   const CcForm *f = &x->form[a->match[2u * i]], *g = &x->form[b->match[2u * j]];
   if (f->lit == g->lit || (f->opposite && g->opposite)) {
     return 0u;
   }
-  const u32  *av = a->var + a->n_var, *bv = b->var + b->n_var;
-  const Term *at = x->mb + a->match[2u * i + 1u], *bt = x->mb + b->match[2u * j + 1u];
-  for (u32 p = 0u, q = 0u; p < a->n_var && q < b->n_var;) {
-    if (av[p] < bv[q]) {
-      p++;
-    } else if (av[p] > bv[q]) {
-      q++;
-    } else if (!ct_term_eq(at[p++], bt[q++])) {
-      return 0u;
-    }
+  u32 k = 0u;
+  while (k < shared && ctc_bound(x, a, i, 0u, k) == ctc_bound(x, b, j, 1u, k)) {
+    k++;
   }
-  return 1u;
+  return k == shared;
 }
 
 static void ctc_swap(CtEnd *e, u32 i, u32 j) {
@@ -509,6 +592,57 @@ static void ctc_swap(CtEnd *e, u32 i, u32 j) {
     u32 m = e->match[2u * i + k];
     e->match[2u * i + k] = e->match[2u * j + k];
     e->match[2u * j + k] = m;
+  }
+}
+
+// The group of p's matches that bind the shared variables as match m of e
+// does, or the free place for it.
+static CcGroup *ctc_group(FolCc *x, const CtEnd *e, u32 m, u32 side, const CtEnd *p, u32 shared, u32 mask) {
+  u64 h = 0ull;
+  for (u32 k = 0u; k < shared; k++) {
+    h = cnf_term_mix(h, ctc_bound(x, e, m, side, k));
+  }
+  for (u32 i = (u32)(h ^ (h >> 32)) & mask;; i = (i + 1u) & mask) {
+    CcGroup *g = &x->group[i];
+    u32      k = 0u;
+    while (g->match != CT_NONE && k < shared &&
+           ctc_bound(x, e, m, side, k) == ctc_bound(x, p, g->match, 1u, k)) {
+      k++;
+    }
+    if (g->match == CT_NONE || k == shared) {
+      return g;
+    }
+  }
+}
+
+// Drops the matches of e that agree with none of p's (existsCompatibleMatch).
+static void ctc_drop_lone(FolCc *x, CtEnd *e, const CtEnd *p) {
+  u32 shared = ctc_shared_vars(x, e, p), cap = 4u;
+  while (cap < 2u * p->n) {
+    cap *= 2u;
+  }
+  if (x->t.oom || !vt_grow((void **)&x->group, &x->cap_group, cap, sizeof(CcGroup))) {
+    x->t.oom = 1u;
+    return;
+  }
+  memset(x->group, 0xFF, (size_t)cap * sizeof(CcGroup));
+  for (u32 i = 0u; i < p->n; i++) {
+    CcGroup      *g = ctc_group(x, p, i, 1u, p, shared, cap - 1u);
+    const CcForm *f = &x->form[p->match[2u * i]];
+    u32          *l = &g->lit[f->opposite];
+    g->match = g->match == CT_NONE ? i : g->match;
+    *l       = *l == CT_NONE || *l == f->lit ? f->lit : CC_MANY;
+  }
+  for (u32 m = e->n; m-- > 0u;) {
+    const CcGroup *g = ctc_group(x, e, m, 0u, p, shared, cap - 1u);
+    const CcForm  *f = &x->form[e->match[2u * m]];
+    u8 some = 0u;
+    for (u32 o = 0u; o < 2u - f->opposite; o++) {
+      some |= g->lit[o] != CT_NONE && g->lit[o] != f->lit;
+    }
+    if (!some) {
+      ctc_swap(e, m, --e->n);
+    }
   }
 }
 
@@ -526,15 +660,7 @@ static u8 ctc_may_enter(FolCc *x) {
     if (p->n_var != 0u && !x->lv[k].eager) {
       ctc_exhaust(x, k);
     }
-    for (u32 m = e->n; m-- > 0u;) {
-      u8 some = 0u;
-      for (u32 i = 0u; i < p->n && !some; i++) {
-        some = ctc_agree(x, e, m, p, i);
-      }
-      if (!some) {
-        ctc_swap(e, m, --e->n);
-      }
-    }
+    ctc_drop_lone(x, e, p);
     if (e->n == 0u) {
       return 0u;
     }
@@ -556,7 +682,7 @@ static u8 ctc_together(FolCc *x, u32 n, u32 *cut) {
   }
   pick[0] = 0u;
   while (i < n) {
-    if (cnf_late_tick()) {
+    if (cnf_late_tick() || x->t.oom) {
       return 0u;
     }
     if (pick[i] == left[i * w + i]) {
@@ -570,9 +696,9 @@ static u8 ctc_together(FolCc *x, u32 n, u32 *cut) {
     u8 open = 1u;
     for (u32 j = i + 1u; j < n && open; j++) {
       CtEnd *o = ctc_end(x, j);
-      u32    rem = left[j * w + i];
-      for (u32 k = 0u; k < rem;) {
-        if (ctc_agree(x, e, pick[i], o, k)) {
+      u32    rem = left[j * w + i], shared = ctc_shared_vars(x, e, o);
+      for (u32 k = 0u; k < rem && !x->t.oom;) {
+        if (ctc_agree(x, e, pick[i], o, k, shared)) {
           k++;
         } else {
           ctc_swap(o, k, --rem);
@@ -665,6 +791,7 @@ static u8 fol_cc_begin(FolCc *x, const FolLit *lits, u32 n, u8 sres) {
   x->n_lits = n;
   x->sres   = sres;
   x->cut    = CT_NONE;
+  x->classed = 0u;
   for (u8 open = 0u; open < 2u; open++) {
     for (u32 i = 0u; i < n; i++) {
       if (cnf_term_is_ground(lits[i].atom, 0u) != open) {
@@ -733,7 +860,7 @@ static void fol_cc_free(FolCc *x) {
     free(x->lv[i].bt); free(x->lv[i].bind); free(x->lv[i].found);
   }
   free(x->order); free(x->local); free(x->vars); free(x->form); free(x->lv); free(x->mb);
-  free(x->left); free(x->pick);
+  free(x->left); free(x->pick); free(x->cls); free(x->slot); free(x->both); free(x->group);
   fol_ct_release(&x->t);
   free(x);
 }
