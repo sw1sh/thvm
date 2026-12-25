@@ -11814,6 +11814,7 @@ int main(void) {
       }
       AtpStatus r[2];
       for (u32 on = 0u; on < 2u; on++) {
+        g_fol_loss = (FolLoss){0};
         CnfState *s = cnf_init(100);
         cnf_set_kbo(s, &skbo);
         cnf_set_sup(s, 1u);
@@ -11840,7 +11841,9 @@ int main(void) {
       }
     }
     CHECK_EQ(differ, 0u);
-    CHECK(sat > 5u && unsat > 50u && tried > 100u);
+    CHECK(sat > 5u);
+    CHECK(unsat > 50u);
+    CHECK(tried > 100u);
   }
 
   TEST_BEGIN("fol/an-atom-the-model-leaves-open");
@@ -11896,6 +11899,49 @@ int main(void) {
       CHECK_EQ(cnf_parked_redundant(s, (u32)id), i != 1u);
     }
     cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/a-rule-outlives-the-turn-that-indexed-it");
+  {
+    // An equation can enter the index of rewrite rules during the turn of a
+    // later clause.  When that clause is dropped, the terms made in its turn
+    // are freed, but not those of the rule.
+    u32 wrong = 0u, rules = 0u;
+    for (u32 round = 0u; round < 400u; round++) {
+      CnfState *s = cnf_init(120);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_sup(s, 1u);
+      cnf_set_vgen(s, 1u);
+      cnf_set_fsr(s, 1u);
+      s->otter_fd = 2u;
+      if (round % 2u) {
+        cnf_set_avatar(s, 1u);
+        cnf_set_vavatar(s, "1");
+        s->vav_queue = s->vav_fsr = (u8)(round / 2u % 2u);
+      }
+      for (u32 i = 0u; i < 8u; i++) {
+        cnf_add_clause(s, rnd_clause(1u + rnd(2u), 1u + rnd(3u)));
+      }
+      do {
+        cnf_step(s);
+        u64 mark = HEAP_NEXT;
+        for (u32 k = 0u; k < s->n_ueq; k++) {
+          const FolClause *c = s->clauses[s->ueq[k]];
+          if (c == NULL) {
+            continue;
+          }
+          Term l = thvm_rename_vars(term_ctr_at(c->lits[0].atom, 0u), FOL_RENAME_OFFSET);
+          Term r = thvm_rename_vars(term_ctr_at(c->lits[0].atom, 1u), FOL_RENAME_OFFSET);
+          wrong += !(kbo_eq(s->ueq_lhs[k], l) && kbo_eq(s->ueq_rhs[k], r)) &&
+                   !(kbo_eq(s->ueq_lhs[k], r) && kbo_eq(s->ueq_rhs[k], l));
+          rules++;
+        }
+        HEAP_NEXT = mark;
+      } while (s->status == ATP_RUNNING);
+      cnf_free(s);
+    }
+    CHECK_EQ(wrong, 0u);
+    CHECK(rules > 5000u);
   }
 
   TEST_BEGIN("fol/a-step-ends-with-an-empty-queue");

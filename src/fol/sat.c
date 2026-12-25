@@ -5162,7 +5162,50 @@ static u8 cnf_lrs_over_weight(const CnfState *s, u32 cap, u32 vw, u8 goal) {
 // window, not just this one, so "no thvm_kbo call in this window"
 // says nothing about whether the collection itself invalidated
 // something live.
+// Where the terms of the rule stored last end. A rule can enter its index
+// while a conclusion is open that is dropped later (cnf_otter_sync): the
+// roll back leaves the rule's terms.
+static u64 g_cnf_keep, g_cnf_keep_gc;
+
+static void cnf_keep_heap(void) {
+  g_cnf_keep    = HEAP_NEXT;
+  g_cnf_keep_gc = gc_count();
+}
+
+#ifdef FOL_HEAP_SELFCHECK
+static const CnfState *g_cnf_self;
+
+// No stored rule and no stored clause may have terms from mark on.
+static void cnf_heap_selfcheck(u64 mark) {
+  const CnfState *s = g_cnf_self;
+  if (s == NULL) {
+    return;
+  }
+  for (u32 k = s->n_ueq > 64u ? s->n_ueq - 64u : 0u; k < s->n_ueq; k++) {
+    Term t[2] = { s->ueq_lhs[k], s->ueq_rhs[k] };
+    for (u32 i = 0u; i < 2u; i++) {
+      if (term_tag(t[i]) == TAG_CTR && term_val(t[i]) >= mark) {
+        fprintf(stderr, "HEAP SELFCHECK rule %u of clause %u step %u n %u\n", k, s->ueq[k], s->step, s->n);
+        abort();
+      }
+    }
+  }
+  for (u32 k = s->n > 64u ? s->n - 64u : 0u; k < s->n; k++) {
+    const FolClause *c = s->clauses[k];
+    for (u32 i = 0u; c != NULL && i < c->n_lits; i++) {
+      if (term_tag(c->lits[i].atom) == TAG_CTR && term_val(c->lits[i].atom) >= mark) {
+        fprintf(stderr, "HEAP SELFCHECK clause %u step %u n %u\n", k, s->step, s->n);
+        abort();
+      }
+    }
+  }
+}
+#endif
+
 static void cnf_reclaim(u64 mark, u64 gc_snap, u64 kbo_snap) {
+  if (g_cnf_keep > mark && g_cnf_keep <= HEAP_NEXT && g_cnf_keep_gc == gc_snap) {
+    mark = g_cnf_keep;
+  }
   if (gc_count() != gc_snap) {
     // A GC compacted the arena since `mark` was taken -- HEAP_NEXT is
     // already re-anchored by the collector, so there's nothing to roll
@@ -5176,6 +5219,9 @@ static void cnf_reclaim(u64 mark, u64 gc_snap, u64 kbo_snap) {
     return;
   }
   if (HEAP_NEXT > mark) {
+#ifdef FOL_HEAP_SELFCHECK
+    cnf_heap_selfcheck(mark);
+#endif
     HEAP_NEXT = mark;
     if (cnf_kbo_call_count() != kbo_snap) {
       thvm_kbo_invalidate();
@@ -9266,6 +9312,7 @@ static void cnf_flr_rule(CnfState *s, u32 r, u32 key, u32 cp) {
   s->flr_cp[i]    = cp;
   s->flr_lhs[i]   = thvm_rename_vars(c->lits[key].atom, FOL_RENAME_OFFSET);
   s->flr_rhs[i]   = thvm_rename_vars(c->lits[1u - key].atom, FOL_RENAME_OFFSET);
+  cnf_keep_heap();
   s->flr_osign[i] = c->lits[1u - key].sign;
   u32 b = cnf_flr_bucket(c->lits[key].atom);
   s->flr_next[i]  = s->flr_head[b];
@@ -11777,6 +11824,7 @@ static void cnf_ueq_push(CnfState *s, u32 id, u32 from, u8 ori) {
   s->ueq_lhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, from), FOL_RENAME_OFFSET);
   s->ueq_rhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - from),
                                       FOL_RENAME_OFFSET);
+  cnf_keep_heap();
   s->ueq_ori[slot] = ori;
   cnf_demod_index_insert(s, slot);
   s->n_ueq++;
@@ -14443,6 +14491,9 @@ static AtpStatus cnf_end_step(CnfState *s) {
 
 fn AtpStatus cnf_step(CnfState *s) {
   if (s == NULL) return ATP_ABORTED;
+#ifdef FOL_HEAP_SELFCHECK
+  g_cnf_self = s;
+#endif
   if (s->status != ATP_RUNNING) return s->status;
   if (s->step >= s->step_cap) {
     s->status = ATP_ABORTED;
