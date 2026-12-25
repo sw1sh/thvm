@@ -1512,6 +1512,7 @@ in addition.
 | `--swaps --pivot` | [prove commutativity through a shared law](#proving-commutativity-through-a-shared-law) |
 | `--windows` | [search inside rows](#searching-inside-rows-with-the-discovery-engine) |
 | `--lift [--joint]` | [recompute substitutions](#recomputing-substitutions-along-a-chain) |
+| `--choose [FILE]` | [choose lemmas and paths together](#choosing-lemmas-and-paths-together), also from two proofs |
 | `--boolean [PEAK]` | [smallest Boolean peak](#lowering-the-boolean-peak) |
 
 ### Results
@@ -2504,6 +2505,82 @@ The new rows cost 11 steps where the earlier four cost 12, which leaves
 86 rewrites.
 On the alternate axiom the pass keeps 57 steps and lowers the total
 prefix size of the timed proof from 1,141 to 1,117 symbols.
+
+### Choosing lemmas and paths together
+
+The passes above change one lemma or one row at a time, or keep the set
+of lemmas fixed. The [`--choose` pass](../../tools/atp_shorten_choose.c)
+picks the lemmas, a path for each of them and their order in a single
+step.
+
+The pool starts with the laws of the proof. It also takes every stretch
+of two or more rewrites from every row and lifts it to its most general
+law. A child that no rewrite of the stretch touches is dropped, as long as
+each step still follows from its rule. A law
+that the proof already has gets the stretch as another path. A new law
+enters the pool if citing it once per row saves at least the cost of its
+own proof and helps two or more rows. The best ones enter first until
+the pool has 62 laws.
+
+Unrelated rewrites can stand between the parts of a shared stretch. So
+the pass first moves each rewrite of a row as far as it goes in both
+directions, past neighbors that work with the same rules in either
+order. It keeps up to 16 orders of a row, looks for stretches in all of
+them, and counts for each law and row the order where the law saves
+most. If that is not the original order, it joins the pool as another
+path. On 400 proofs this made 74 results shorter and none longer.
+
+If the result has as many rewrites as the input, the pass tries once more
+with a larger pool. Two rewrites in a row can often go from the same first
+term to the same last one through a different term in between. Such a path
+is no shorter, but its stretches differ, so it can show a new shared law.
+The second try adds up to four of these paths for each pair, those with
+the smallest middle terms, and keeps up to 64 paths of a row. It saved
+rewrites on 7 of 200 proofs from the original axiom and on none of 200
+from the alternate. No result got longer. With the larger pool from the
+start one of the 400 did.
+
+Any piece of a path up to eight rewrites long may be replaced by one or
+two rewrites with other laws of the pool. The
+[solver](../../src/cdcl/solve.c) gets one variable for each law, for
+each replacement and for the order of each pair of laws. A law that is
+used needs a complete path. A path needs its laws, and they must stand
+before it. The targets are always used. A counter over the rewrites of
+all paths bounds the total, and the pass lowers this bound until the
+solver finds no further proof or reaches 40,000 conflicts. If it
+finishes, nothing in this pool is shorter. That says nothing about laws
+outside the pool.
+
+Many choices have the same number of rewrites. The pass compares up to
+16 more, each with a different set of laws. It rebuilds every proposal
+from its laws and their order. For each row it takes the path with the
+fewest rewrites, then the smallest terms. Lemmas start at their shorter
+side, because the last term of a row does not count toward the total
+prefix size. Every rebuilt proof replays before it can replace the
+input. An equally short proof is returned if its terms are smaller.
+
+The new laws are what makes the pass useful. On 200 proofs from the
+original axiom the exact choice without new laws was shorter than the
+result of every other pass once, and with new laws 13 times.
+
+#### Joining two proofs
+
+`--choose FILE` reads a second proof of the same problem and makes one
+choice from the parts of both. Lemmas of the second proof that the first
+one lacks join the pool. A law is the same if it agrees up to the names
+of its variables and its direction, whatever its lemma is called. A law
+that both proofs have gets both paths. The result never has
+more rewrites than the shorter input.
+
+The solver works on the longer proof with the parts of the shorter one
+added, because that finds a shorter result much sooner. A good partner is
+a different proof, not a short one. Results of searches with different
+peak limits are worth joining, while variants of one proof rarely help
+each other.
+
+FILE may also be a proof of commutativity alone, from the same axiom. Its
+lemmas and its path to `(ab) = (ba)` join the pool, and the first proof
+stays in front. A join does not try the larger pool.
 
 ### Reusing failed reroutes
 

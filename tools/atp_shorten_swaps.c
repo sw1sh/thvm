@@ -322,7 +322,8 @@ static void swap_build(SwapPlan *p, CdclLit *cells) {
 // Sequential counter. A negative assumption on bit k excludes k or
 // more exchanges without rebuilding the formula between solves.
 static void swap_counter(SwapPlan *p, CdclLit *limit, int cap) {
-  CdclLit next[SWAP_LIMIT + 2] = {1u};
+  CdclLit next[cap + 1];
+  memcpy(next, limit, sizeof(next));
   for (int i = 0; i < p->n && p->ok; i++) {
     for (int j = 1; j <= cap && j <= i + 1; j++) {
       next[j] = swap_bit(p);

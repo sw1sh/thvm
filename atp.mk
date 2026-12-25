@@ -205,7 +205,7 @@ WL_ATP_DEFINES  += -DTHVM_ATPFT_ALLOC -DTHVM_ATPFT_CONVERT \
 ATP_AUTO_PREC ?=
 ATP_DEFINES  += $(if $(filter-out 0,$(ATP_AUTO_PREC)),-DATP_AUTO_PREC,)
 
-ATP_SHORTEN_TESTS := $(addprefix $(BIN)/test_atp_shorten_,bridge lift pivot routes shuffle windows)
+ATP_SHORTEN_TESTS := $(addprefix $(BIN)/test_atp_shorten_,bridge choose lift pivot routes shuffle windows)
 
 ATP_TESTS := \
   $(BIN)/test_kbo \
