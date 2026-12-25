@@ -1545,6 +1545,61 @@ static void test_smt_persistent(void) {
   fol_arith_reset();
 }
 
+// Rows of forms that calls stopped using leave the tableau and come back.
+static void test_smt_sweep(void) {
+  TEST_BEGIN("fol/smt-tableau-keeps-the-forms-in-use");
+  ar_setup();
+  for (int i = -4; i <= 4; i++) {
+    fol_arith_num(ar_lab(i), &(FolArNum){FOL_AR_INT, i, 1});
+  }
+  enum { POOL = 300u };
+  Term x[4] = {k(L_a), k(L_b), k(L_c), pred1(L_f, k(L_a))};
+  u32  differ = 0u, bad = 0u, refuted = 0u, consistent = 0u, most = 0u, swept = 0u, back = 0u;
+  for (u32 round = 0u; round < 20u; round++) {
+    FolLit pool[POOL];
+    for (u32 i = 0u; i < POOL; i++) {
+      Term sum = ar_num(0);
+      for (u32 j = 0u; j < 4u; j++) {
+        int c = (int)rnd(5u) - 2;
+        sum = c != 0 ? ar_sum(sum, ar_prod(ar_num(c), x[j])) : sum;
+      }
+      pool[i] = (FolLit){pred2(rnd(4u) == 0u ? FOL_LAB_EQ : AR_LESS, sum, ar_num((int)rnd(7u) - 3)), (u8)rnd(2u)};
+    }
+    FolSmt *z = fol_smt_new();
+    for (u32 call = 0u; call < 60u; call++) {
+      FolLit lits[8];
+      u32    keys[8], n = 3u + rnd(6u), at = rnd(POOL), rows = z->nrow, forms = 0u;
+      for (u32 i = 0u; i < n; i++, at = (at + 1u + rnd(30u)) % POOL) {
+        lits[i] = pool[at];
+        keys[i] = at + 1u;
+      }
+      FolSmt *fresh = fol_smt_new();
+      int     r = fol_smt_check(z, lits, keys, n), one = fol_smt_check(fresh, lits, keys, n);
+      differ     += r >= 0 && one >= 0 && r != one;
+      bad        += r == 0 ? smt_bad_steps(z, lits, n) : 0u;
+      refuted    += r == 0;
+      consistent += r == 1;
+      swept      += z->nrow < rows;
+      most        = z->nrow > most ? z->nrow : most;
+      for (u32 v = 0u; v < z->nvar; v++) {
+        forms += z->var[v].ndef != 0u;
+      }
+      back += swept > 0u && forms > z->nrow;
+      fol_smt_free(fresh);
+      if (z->fail) {
+        fol_smt_free(z);
+        z = fol_smt_new();
+      }
+    }
+    fol_smt_free(z);
+  }
+  CHECK_EQ(differ, 0u);
+  CHECK_EQ(bad, 0u);
+  CHECK(refuted > 100u && consistent > 100u && swept > 20u && back > 100u);
+  CHECK(most < 150u);
+  fol_arith_reset();
+}
+
 // A unit whose component is named after it was active goes to the SAT solver
 // on its next turn.  Its component must be in the search then, and the unit
 // may not simplify it any more.
@@ -9667,6 +9722,7 @@ int main(void) {
   test_component_variants();
   test_smt_check();
   test_smt_combination();
+  test_smt_sweep();
   test_smt_persistent();
   test_unit_hand_over();
   test_lrs_selection();

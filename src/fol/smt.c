@@ -12,8 +12,8 @@
 //
 // A refutation is a tree of ground clauses, each an instance of one theory
 // (FOL_INF_ARITH, FOL_INF_CC) or a resolvent of two, down to a clause of
-// negated input literals.  Terms, rows and values persist between calls;
-// bounds and classes are those of one call.
+// negated input literals.  Terms and values persist between calls, and rows
+// while enough of them are in use; bounds and classes are those of one call.
 
 #define FOL_SMT_NODES 400u      // search nodes of one call
 #define FOL_SMT_PIVOTS 40000u
@@ -50,6 +50,7 @@ typedef struct {
   u32         ndef;
   u32         row;        // its row + 1 while basic
   u8          integral;
+  u8          out;        // a form whose row left the tableau
   int         s;          // its sort
   u32         live;       // the call that used it last
   FolSmtVal   val, bound[2];
@@ -426,6 +427,58 @@ static int fol_smt_cell_cmp(const void *a, const void *b) {
   return (x > y) - (x < y);
 }
 
+// The row of form v, by its definition.
+static void fol_smt_enter(FolSmt *z, u32 v) {
+  u32 n = z->var[v].ndef;
+  FOL_SMT_GROW(z, z->row, z->crow, z->nrow + 1u);
+  FolSmtCell *c = (FolSmtCell *)malloc((size_t)(n + 1u) * sizeof *c);
+  if (z->fail || c == NULL) {
+    free(c);
+    z->fail = 1u;
+    return;
+  }
+  FolSmtVar        *x = &z->var[v];
+  const FolSmtCell *def = x->def;
+  u32               r = z->nrow++;
+  memcpy(c, def, (size_t)n * sizeof *c);
+  c[n] = (FolSmtCell){v, -1};
+  z->row[r] = (FolSmtRow){c, n + 1u, v, 0u};
+  x->row = r + 1u;
+  x->out = 0u;
+  x->val = (FolSmtVal){fol_smt_num(0), fol_smt_num(0)};
+  for (u32 i = 0u; i < n; i++) {
+    x->val = fol_smt_axpy(x->val, fol_smt_num(def[i].a), &z->var[def[i].v].val);
+  }
+  for (u32 i = 0u; i <= n; i++) {
+    fol_smt_occurs(z, i < n ? def[i].v : v, r);
+  }
+  for (u32 i = 0u; i < n && !z->fail; i++) {
+    if (z->var[def[i].v].row != 0u) {
+      fol_smt_eliminate(z, r, def[i].v, z->var[def[i].v].row - 1u);
+    }
+  }
+}
+
+// Every pivot pays for every row.  Once most belong to forms the last call
+// did not use, all go, and a form's row returns with its next use.
+static void fol_smt_sweep(FolSmt *z) {
+  u32 used = 0u;
+  for (u32 v = 0u; v < z->nvar; v++) {
+    used += z->var[v].ndef != 0u && !z->var[v].out && z->var[v].live + 1u >= z->call;
+  }
+  if (z->nrow <= 2u * used + 16u) {
+    return;
+  }
+  for (u32 r = 0u; r < z->nrow; r++) {
+    free(z->row[r].c);
+  }
+  z->nrow = 0u;
+  for (u32 v = 0u; v < z->nvar; v++) {
+    z->var[v].row = z->var[v].nocc = 0u;
+    z->var[v].out = z->var[v].ndef != 0u;
+  }
+}
+
 // p as k * form + c, the form a monomial or a row over coprime integers.
 static u32 fol_smt_form(FolSmt *z, const FolArPoly *p, FolArNum *k, FolArNum *c) {
   FolSmtCell  cell[FOL_AR_MONOS];
@@ -490,40 +543,24 @@ static u32 fol_smt_form(FolSmt *z, const FolArPoly *p, FolArNum *k, FolArNum *c)
         same = z->var[v].def[i].v == cell[i].v && z->var[v].def[i].a == cell[i].a;
       }
       if (same) {
+        if (z->var[v].out) {
+          fol_smt_enter(z, v);
+        }
         return v;
       }
       continue;
     }
     fol_smt_var(z);
-    FOL_SMT_GROW(z, z->row, z->crow, z->nrow + 1u);
     FolSmtCell *def = (FolSmtCell *)malloc((size_t)n * sizeof *def);
-    FolSmtCell *row = (FolSmtCell *)malloc((size_t)(n + 1u) * sizeof *row);
-    if (z->fail || def == NULL || row == NULL) {
+    if (z->fail || def == NULL) {
       free(def);
-      free(row);
       z->fail = 1u;
       return ~0u;
     }
     memcpy(def, cell, (size_t)n * sizeof *def);
-    memcpy(row, cell, (size_t)n * sizeof *row);
-    row[n] = (FolSmtCell){v, -1};
-    u32 r = z->nrow++;
-    z->row[r] = (FolSmtRow){row, n + 1u, v, 0u};
-    FolSmtVar *x = &z->var[v];
-    x->def = def;
-    x->ndef = n;
-    x->row = r + 1u;
-    for (u32 i = 0u; i < n; i++) {
-      x->val = fol_smt_axpy(x->val, fol_smt_num(cell[i].a), &z->var[cell[i].v].val);
-    }
-    for (u32 i = 0u; i <= n; i++) {
-      fol_smt_occurs(z, i < n ? cell[i].v : v, r);
-    }
-    for (u32 i = 0u; i < n && !z->fail; i++) {
-      if (z->var[cell[i].v].row != 0u) {
-        fol_smt_eliminate(z, r, cell[i].v, z->var[cell[i].v].row - 1u);
-      }
-    }
+    z->var[v].def = def;
+    z->var[v].ndef = n;
+    fol_smt_enter(z, v);
     return v;
   }
 }
@@ -686,6 +723,9 @@ static u8 fol_smt_integral(const FolSmt *z, u32 v) {
 }
 
 static void fol_smt_live(FolSmt *z, u32 v) {
+  if (z->var[v].out) {
+    fol_smt_enter(z, v);
+  }
   FolSmtVar *x = &z->var[v];
   x->live = z->call;
   for (u32 i = 0u; i < x->ndef; i++) {
@@ -1738,6 +1778,7 @@ static int fol_smt_check(FolSmt *z, const FolLit *lits, const u32 *keys, u32 n) 
   for (u32 v = 0u; v < z->nvar; v++) {
     z->var[v].why[0] = z->var[v].why[1] = -1;
   }
+  fol_smt_sweep(z);
   for (u32 i = 0u; i < n && !z->fail; i++) {
     const FolSmtAtom *a = fol_smt_atom(z, lits[i].atom, keys[i]);
     for (u32 k = 0u; a != NULL && k < a->n; k++) {
