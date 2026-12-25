@@ -1,8 +1,12 @@
 // A movement op on x and the shape it gives, as Tensor.reshape / permute /
 // expand / pad / shrink / flip compute it (py/thvm/tensor.py).  arg has n entries
 // for RESHAPE, PERMUTE and EXPAND, 2 * ndim (begin, end) pairs for PAD and SHRINK,
-// and FLIP's axes bitmask in arg[0].
+// and FLIP's axes bitmask in arg[0].  An op of a failed one (t == 0) fails, here
+// and in every other builder of src/nn.
 fn Tensor nn_move(u32 op, Tensor x, u32 n, u32 const *arg) {
+  if (x.t == 0) {
+    return x;
+  }
   Tensor r = x;
   switch (op) {
     case UOP_RESHAPE:

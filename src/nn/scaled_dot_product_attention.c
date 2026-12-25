@@ -1,10 +1,11 @@
 // softmax(q k^T / sqrt(d) + mask) v (tinygrad mixin/rand.py:298-327): the mask is
 // additive (mask.t != 0) or, with `causal`, 0 on and below the diagonal and -inf
-// above.  No dropout.
+// above.  No dropout; a symbolic d fails, as tinygrad's math.sqrt of one does.
 fn Tensor nn_scaled_dot_product_attention(Tensor q, Tensor k, Tensor v, Tensor mask,
                                           int causal) {
   u32 nk = k.shape.ndim;
-  if (nk < 2 || q.shape.ndim == 0 || (causal && mask.t != 0)) {
+  if (nk < 2 || q.shape.ndim == 0 || (causal && mask.t != 0)
+      || kvar_extent_is_var(q.shape.dims[q.shape.ndim - 1])) {
     q.t = 0;
     return q;
   }
@@ -23,6 +24,9 @@ fn Tensor nn_scaled_dot_product_attention(Tensor q, Tensor k, Tensor v, Tensor m
     Tensor tri = nn_tri(nn_full(1, qk.dtype, qk.shape), 0, 1);
     Tensor zero = nn_full(0, qk.dtype, qk.shape);
     mask = nn_where(tri, zero, nn_full(-INFINITY, qk.dtype, qk.shape));
+    if (mask.t == 0) {
+      return mask;
+    }
   }
   if (mask.t != 0) {
     qk = nn_binop(UOP_ADD, qk, mask);

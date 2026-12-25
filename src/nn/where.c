@@ -9,7 +9,7 @@ fn Tensor nn_where(Tensor cond, Tensor x, Tensor y) {
     y = nn_cast(y, d);
   }
   Tensor c = cond;
-  int ok = nn_broadcast(&c, &x) && nn_broadcast(&c, &y);
+  int ok = c.t != 0 && x.t != 0 && y.t != 0 && nn_broadcast(&c, &x) && nn_broadcast(&c, &y);
   Tensor dropped = c;
   if (!ok || !nn_broadcast(&x, &dropped)) {
     x.t = 0;

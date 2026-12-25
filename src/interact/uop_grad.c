@@ -1019,6 +1019,9 @@ static Term grad_scatter_last_write(Term g, Term idx, u32 dim) {
     line[d] = d == dim ? is.dims[d] : 1;
   }
   Term at   = nn_reshape(nn_arange(0, is.dims[dim], 1, DT_INT32), is.ndim, line).t;
+  if (at == 0) {
+    return 0;
+  }
   at        = uop_expand(at, is.ndim, is.dims);
   Term last = uop_scatter(grad_full(DT_INT32, &gs, 0), idx, at, dim, SCATTER_REPLACE, 0);
   Term gg   = uop_gather(g, idx, dim);

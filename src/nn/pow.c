@@ -3,7 +3,7 @@
 // xpow_int for an int pair and xpow for a float one, and its gradient is
 // tinygrad's POW rule (interact/uop_grad.c).
 fn Tensor nn_pow(Tensor b, Tensor e) {
-  if (!nn_broadcast(&b, &e)) {
+  if (b.t == 0 || e.t == 0 || !nn_broadcast(&b, &e)) {
     b.t = 0;
     return b;
   }

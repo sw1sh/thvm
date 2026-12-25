@@ -44,6 +44,14 @@ x * sign(x).  One difference stays: softmax's max is not detached, since a
 DETACH under a nested reduce's backward hits an open scheduler bug
 (py/tests/test_detach_reduce_bwd_parity.py); its gradient is zero either way.
 
+`nn_arange` takes a symbolic dimension (a packed `KVAR_BASE | id` extent) as its
+stop with start 0 and step 1, as tinygrad's arange of a Variable does: the ramp
+runs to the variable's upper bound and is shrunk to its value.  So `triu`,
+`tril` and causal attention work over a symbolic length
+([symbolic_shapes.md](symbolic_shapes.md)).  An op that cannot be built
+gives 0, and every op passes an operand of 0 on, so a mask that failed fails
+the attention rather than leaving it unmasked.
+
 ## Flat ABI
 
 Every op goes through one function, `nn_call` (src/nn/call.c), which checks its

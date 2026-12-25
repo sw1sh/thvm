@@ -36,6 +36,13 @@ static Tensor nn_count(u32 n, u32 dt) {
 }
 
 fn Tensor nn_arange(double start, double stop, double step, u32 dtype) {
+  // A symbolic stop (KVAR_BASE | id), as tinygrad's arange of a Variable: the
+  // ramp to its upper bound, cut to its current value.
+  if (start == 0 && step == 1 && stop >= (double)KVAR_BASE && stop <= (double)UINT32_MAX
+      && kvar_extent_static((u32)stop) != 0) {
+    u32 cut[2] = {0, (u32)stop};
+    return nn_move(UOP_SHRINK, nn_arange(0, kvar_extent_static((u32)stop), 1, dtype), 1, cut);
+  }
   // ceil((stop - start) / step) without libm, which libthvm_py does not link.
   double len = step != 0 ? (stop - start) / step : 0;
   Tensor r = {0, dtype, {1, {0}}};
