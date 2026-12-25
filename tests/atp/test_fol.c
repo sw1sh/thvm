@@ -4270,6 +4270,47 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/a-rule-outlives-the-turn-that-indexed-it");
+  {
+    // An equation can enter the index of rewrite rules during the turn of a
+    // later clause.  When that clause is dropped, the terms made in its turn
+    // are freed, but not those of the rule.
+    CnfState *s = cnf_init(16u);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_sup(s, 1u);
+    cnf_set_discount(s, 0u);
+    s->otter_fd = 2u;
+    FolClause *eq = fol_clause_new(1u);
+    eq->lits[0] = (FolLit){pred2(FOL_LAB_EQ, pred1(L_f, pred1(L_f, v(0u))), k(L_a)), 0u};
+    CHECK(cnf_add_clause(s, eq) >= 0);
+    FolClause *two = fol_clause_new(2u);
+    two->lits[0] = (FolLit){pred1(P_P, pred1(L_f, v(0u))), 0u};
+    two->lits[1] = (FolLit){pred2(P_R, v(0u), v(0u)), 1u};
+    CHECK(cnf_add_clause(s, two) >= 0);
+    s->otter_next = 0u;
+    u64 mark = HEAP_NEXT, gc = gc_count(), kbo = cnf_kbo_call_count();
+    cnf_otter_sync(s);
+    CHECK_EQ(s->n_ueq, 1u);
+    u64 rule = HEAP_NEXT;
+    CHECK(rule > mark);
+    pred1(P_P, k(L_b));
+    cnf_reclaim_consider(s, s->n, mark, gc, kbo);
+    CHECK_EQ(HEAP_NEXT, rule);
+    mark = HEAP_NEXT;
+    cnf_flr_rule(s, 1u, 0u, 1u);
+    CHECK_EQ(s->n_flr, 1u);
+    rule = HEAP_NEXT;
+    CHECK(rule > mark);
+    pred1(P_P, k(L_b));
+    cnf_reclaim_consider(s, s->n, mark, gc, kbo);
+    CHECK_EQ(HEAP_NEXT, rule);
+    // Terms no rule holds are freed as before.
+    pred1(P_P, k(L_b));
+    cnf_reclaim_consider(s, s->n, rule, gc, kbo);
+    CHECK_EQ(HEAP_NEXT, rule);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/sat-ueq-register-oriented");
   {
     // A rule the ordering orients when it is registered rewrites every

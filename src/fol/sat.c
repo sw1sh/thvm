@@ -4327,13 +4327,24 @@ static u8 cnf_lrs_over_weight(const CnfState *s, u32 vw, u8 goal) {
   return s->lrs_wcap != ~0u && cnf_vq_wcs(s, vw, goal) > s->lrs_wcap;
 }
 
+// Where the terms of the rule stored last end. A rule can enter its index
+// while a conclusion is open that is dropped later (cnf_otter_sync): the
+// roll back leaves the rule's terms.
+static u64 g_cnf_keep, g_cnf_keep_gc;
+
+static void cnf_keep_heap(void) {
+  g_cnf_keep    = HEAP_NEXT;
+  g_cnf_keep_gc = gc_count();
+}
+
 // --- term-arena junk reclamation ------------------------------------
 // Candidate inference generation allocates renamed copies, failed
 // unifier applications and rewrite intermediates on the bump arena
 // even when the inference fails or the redundancy filters drop the
 // result.  Whenever an operation is known to have retained NO new
 // term (nothing stored in the clause set), everything allocated
-// after its entry mark is unreachable -- roll the bump pointer back.
+// after its entry mark is unreachable -- roll the bump pointer back,
+// though not past the terms of a stored rule (cnf_keep_heap).
 // Guarded against an interleaved GC pass, which compacts the arena
 // and re-anchors HEAP_NEXT below the mark.  The KBO per-term memo
 // keys off cell locs, so bump its epoch: a reused loc must not serve
@@ -4357,6 +4368,9 @@ static u8 cnf_lrs_over_weight(const CnfState *s, u32 vw, u8 goal) {
 // says nothing about whether the collection itself invalidated
 // something live.
 static void cnf_reclaim(u64 mark, u64 gc_snap, u64 kbo_snap) {
+  if (g_cnf_keep > mark && g_cnf_keep <= HEAP_NEXT && g_cnf_keep_gc == gc_snap) {
+    mark = g_cnf_keep;
+  }
   if (gc_count() != gc_snap) {
     // A GC compacted the arena since `mark` was taken -- HEAP_NEXT is
     // already re-anchored by the collector, so there's nothing to roll
@@ -8261,6 +8275,7 @@ static void cnf_flr_rule(CnfState *s, u32 r, u32 key, u32 cp) {
   s->flr_cp[i]    = cp;
   s->flr_lhs[i]   = thvm_rename_vars(c->lits[key].atom, FOL_RENAME_OFFSET);
   s->flr_rhs[i]   = thvm_rename_vars(c->lits[1u - key].atom, FOL_RENAME_OFFSET);
+  cnf_keep_heap();
   s->flr_osign[i] = c->lits[1u - key].sign;
   u32 b = cnf_flr_bucket(c->lits[key].atom);
   s->flr_next[i]  = s->flr_head[b];
@@ -10418,6 +10433,7 @@ static void cnf_ueq_push(CnfState *s, u32 id, u32 from, u8 ori) {
   s->ueq_lhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, from), FOL_RENAME_OFFSET);
   s->ueq_rhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - from),
                                       FOL_RENAME_OFFSET);
+  cnf_keep_heap();
   s->ueq_ori[slot] = ori;
   cnf_demod_index_insert(s, slot);
   s->n_ueq++;
