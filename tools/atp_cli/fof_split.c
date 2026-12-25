@@ -5748,6 +5748,7 @@ static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
   }
   if (ok && cfg->vorder == FOF_VORDER_INPUT) {
     fof_vpp_formula_numbers(&v, ncl);
+    vpp_seat_sides(&v);
   }
   // For a cached selection start from the selected units. The cache
   // itself and the source clauses are shared by all runs of this worker.

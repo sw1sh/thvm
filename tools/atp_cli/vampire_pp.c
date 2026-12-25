@@ -84,6 +84,7 @@ typedef struct {
   VppUnit  *u;
   u32       n, cap;
   u32       num_next;
+  u8        seated;     // every equation stands in Vampire's side order
   u8        affinity;   // the units tell the axioms of the problem file from the included ones
   u32      *vnum;       // label -> Vampire symbol number + 1 (0 unnumbered)
   u8       *vpred;      // label -> 1 if numbered as a predicate
@@ -443,6 +444,32 @@ static void vpp_eq_sides(Vpp *v, Term atom, Term *a0, Term *a1) {
   }
   *a0 = swap ? y : x;
   *a1 = swap ? x : y;
+}
+
+static void vpp_seat_clause(Vpp *v, FolClause *c) {
+  for (u32 j = 0u; j < c->n_lits; j++) {
+    Term at = c->lits[j].atom, side[2];
+    if (!fol_atom_is_eq(at)) {
+      continue;
+    }
+    vpp_eq_sides(v, at, &side[0], &side[1]);
+    if (side[0] != term_ctr_at(at, 0u)) {
+      c->lits[j].atom = term_new_ctr(term_ext(at), side, 2u);
+    }
+  }
+}
+
+// Clause c, which a step has just built by substitution: Vampire builds the
+// left side of an equation first, so it has to stand there (vpp_seat_sides).
+static void vpp_number_built(Vpp *v, FolClause *c) {
+  if (!v->seated) {
+    return;
+  }
+  for (u32 j = 0u; j < c->n_lits; j++) {
+    vpp_number_atom(v, c->lits[j].atom);
+    vpp_number_literal(v, c->lits[j].atom, c->lits[j].sign, NULL, 0u);
+  }
+  vpp_seat_clause(v, c);
 }
 
 // --- the unit list ---------------------------------------------------------
@@ -1456,6 +1483,9 @@ static u8 vpp_fde_all_record(Vpp *v, u8 (*record)(void *, u32, const VppDef *), 
     }
     if (changed) {
       def->rhs = rhs;
+      if (v->seated) {
+        vpp_tid(v, rhs);
+      }
       v->num_next++;
       vpp_unit_refs(v, &def->unit, d.used, d.nused);
     }
@@ -1473,6 +1503,7 @@ static u8 vpp_fde_all_record(Vpp *v, u8 (*record)(void *, u32, const VppDef *), 
     FolClause *r = vpp_unfold_clause(&d, v->u[i].c, &role);
     if (r != NULL) {
       fol_clause_free(v->u[i].c);
+      vpp_number_built(v, r);
       v->u[i] = vpp_unit_new(v, r, i, role, VPP_RULE_FDE);
       vpp_unit_refs(v, &v->u[i], d.used, d.nused);
     }
@@ -1751,6 +1782,7 @@ static u8 vpp_erd(Vpp *v) {
         break;
       }
       fol_clause_free(c);
+      vpp_number_built(v, r);
       v->u[i] = vpp_unit_new(v, r, i, v->u[i].role, VPP_RULE_ERD);
       v->n_erd++;
     }
@@ -2538,24 +2570,15 @@ static u8 vpp_build_ordered(Vpp *v, FolClause **cls, const u8 *role, const u8 *c
   return vpp_add_ordered(v, cls, role, cand, fresh, order, n_order, ncl);
 }
 
-// The terms the steps built, and then every equation in Vampire's side order.
+// Every equation in Vampire's side order, terms a step left unnumbered first.
 static void vpp_seat_sides(Vpp *v) {
   for (u32 i = 0u; i < v->n; i++) {
     vpp_number_clause(v, v->u[i].c);
   }
   for (u32 i = 0u; i < v->n; i++) {
-    FolClause *c = v->u[i].c;
-    for (u32 j = 0u; j < c->n_lits; j++) {
-      Term at = c->lits[j].atom, side[2];
-      if (!fol_atom_is_eq(at)) {
-        continue;
-      }
-      vpp_eq_sides(v, at, &side[0], &side[1]);
-      if (side[0] != term_ctr_at(at, 0u)) {
-        c->lits[j].atom = term_new_ctr(term_ext(at), side, 2u);
-      }
-    }
+    vpp_seat_clause(v, v->u[i].c);
   }
+  v->seated = 1u;
 }
 
 // Preprocess::preprocess's steps on a clause set, in its order.

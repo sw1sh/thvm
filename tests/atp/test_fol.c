@@ -11392,6 +11392,7 @@ int main(void) {
     // AVATAR splits both clauses and saturates a valid model branch;
     // cnf_saturation_complete must accept it, while refusing incomplete
     // modes (no_br, rev_pol, positive selection, n_sat_unknown).
+    g_fol_loss = (FolLoss){0};   // the losses of earlier tests
     CnfState *s = cnf_init(256);
     cnf_set_kbo(s, &skbo);
     cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);

@@ -240,6 +240,27 @@ int main(void) {
     vpp_free(&vp);
   }
 
+  TEST_BEGIN("vpp/erd-builds-the-left-side-first");
+  for (u8 seated = 0u; seated < 2u; seated++) {
+    // f(X) = g(X,a) | X != b with g(X,a) built before f(X): f(b) and g(b,a)
+    // follow in that order, whichever way round the text has the equation.
+    Term fx = f1(L_F, v(0)), gx = f2(L_G, v(0), k(L_A));
+    FolClause *cls[2] = {cl1(pos(f1(P_P, gx))),
+                         cl2(pos(f2(L_EQ, fx, gx)), neg(f2(L_EQ, v(0), k(L_B))))};
+    u8  role[2] = {VPP_AXIOM, VPP_AXIOM};
+    Vpp vp;
+    build(&vp, cls, role, NULL, 2);
+    if (seated) {
+      vpp_seat_sides(&vp);
+    }
+    CHECK(vpp_erd(&vp));
+    CHECK_EQ(vp.n_erd, 1u);
+    vpp_seat_sides(&vp);
+    Term fb = f1(L_F, k(L_B)), gb = f2(L_G, k(L_B), k(L_A));
+    CHECK(same(vp.u[1].c->lits[0].atom, seated ? f2(L_EQ, gb, fb) : f2(L_EQ, fb, gb)));
+    vpp_free(&vp);
+  }
+
   TEST_BEGIN("vpp/erd-retains-literal-on-nested-allocation-failure");
   {
     Term args[18];
