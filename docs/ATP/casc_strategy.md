@@ -926,6 +926,15 @@ the TPTP outside that sample the default solved 943 of 1,084 at 3 s; the 114
 lanes run alone solved 18 of the 150 problems it had left open in an earlier
 run, so other slots would win little there.
 
+The order and lengths of the clausal table were fitted anew, and rejected.
+Every slot and the lanes under the net ran alone on 380 clausal training
+problems, 200 of which the default does not prove within 3 s. One table was
+fitted on each half of the problem families and judged on the other half. By
+the times of the slots alone the fitted tables would prove 100 of the 200 and
+the present one 87. In real runs of 15 s they proved 108 and the present one
+112 (14 gained, 18 lost), so those times do not predict the portfolio well
+enough to order it.
+
 #### Clausal search
 
 For untyped problems in conjunctive normal form (CNF), the default
