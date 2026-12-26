@@ -260,19 +260,9 @@ static Term ru_find_axis_range(Term t, u32 aid) {
   return 0;
 }
 
-static u32 ru_f32_bits(f32 v) {
-  u32 b;
-  memcpy(&b, &v, sizeof b);
-  return b;
-}
-
-// `v` as a CONST of dtype `dt`: a float CONST payload holds the value's f32
-// bits, an int CONST the value (tinygrad's DType.const, dtype.py:79).
+// `v` as a CONST of dtype `dt` (tinygrad's DType.const, dtype.py:79).
 static Term ru_const_of(u32 dt, u64 v) {
-  if (dtype_is_float(dt)) {
-    return uop_const(dt, ru_f32_bits((f32)v));
-  }
-  return uop_const(dt, (u32)v);
+  return dtype_is_float(dt) ? uop_const_of(dt, (f64)v) : uop_const64(dt, v);
 }
 
 // tinygrad's reduce_unparented (codegen/simplify.py:81-91): a reduce range the

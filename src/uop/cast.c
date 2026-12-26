@@ -1,6 +1,5 @@
 // Heap layout: [src, NUM(dst_dtype)].  Float to float, a CONST folds as
-// tinygrad's root.const_like(c.val) (uop/symbolic.py:151-155): the payload
-// keeps v's f32 bits, which uop_const truncates to dst_dtype.
+// tinygrad's root.const_like(c.val) (uop/symbolic.py:151-155).
 
 fn Term uop_cast(Term src, u32 dst_dtype) {
   u32 src_dtype = DT_FP32;
@@ -10,12 +9,9 @@ fn Term uop_cast(Term src, u32 dst_dtype) {
 
   // A CAST of a CONST to or from an int dtype stays a node; the kernel
   // converts it.
-  if (term_tag(src) == TAG_UOP && term_ext(src) == UOP_CONST) {
-    Term num = heap_read(term_val(src));
-    if (term_tag(num) == TAG_NUM
-        && dtype_is_float(term_ext(num)) && dtype_is_float(dst_dtype)) {
-      return uop_const(dst_dtype, (u32)term_val(num));
-    }
+  f64 v;
+  if (dtype_is_float(dst_dtype) && uop_const_float(src, &v)) {
+    return uop_const_of(dst_dtype, v);
   }
 
   u64 loc = heap_alloc(2);

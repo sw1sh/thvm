@@ -95,6 +95,11 @@ The outer combiner for binary ops is `UOP_ADD(BWD_a, BWD_b)`
 it's just `BWD_a`.  `IWHERE` combines its two value branches the same
 way.
 
+A rule's number (`ln 2`, `0.5`, a mask's zero) is a CONST at `y`'s dtype
+(`grad_const`), as tinygrad's rules mix in a Python one: a walk may have
+no single target to take a dtype from, or one of another dtype.  Only a
+zero standing for a whole gradient takes the target's.
+
 A value select, and the masks the `IWHERE` rule builds, go through
 `uop_where` ([`src/uop/where.c`](../../src/uop/where.c)), not
 `uop_iwhere`: `uop_iwhere` runs the index-layer folds, whose

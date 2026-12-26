@@ -87,6 +87,9 @@ int main(void) {
   i64  wv = 0;
   CHECK(uop_const_int(wc, &wv));
   CHECK_EQ(wv, (i64)((5ULL << 32) | 7));
+  Term fc = collect_one(uop_const_of(DT_FP64, 0.1), 0);
+  f64  fv = 0;
+  CHECK(uop_const_float(fc, &fv) && fv == 0.1);
 
   TEST_BEGIN("gc-node-size/index-keeps-every-axis");
   Term irs[2] = { uop_range(0, KAX_LOOP, 3), uop_range(1, KAX_LOOP, 5) };

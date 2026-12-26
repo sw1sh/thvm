@@ -234,10 +234,10 @@ TUOpConst[value_ ? NumericQ, dtype_String : "f32"] /; IntegerQ[dtypeCode[dtype]]
     ensureInit[];
     TTerm[$uopConstFn[dtypeCode[dtype], N[value]]]
 )
-(* a machine real passes to the library as a finite number: thvm_wl_uop_const makes one past f32's range the infinity *)
+(* a machine real passes to the library as a finite number: thvm_wl_uop_const makes an f32 past its range the infinity *)
 TUOpConst[DirectedInfinity[sign : 1 | -1], dtype_String : "f32"] /; IntegerQ[dtypeCode[dtype]] && ! StringMatchQ[dtype, "bool" | (("i" | "u") ~~ DigitCharacter ..)] := (
     ensureInit[];
-    TTerm[$uopConstFn[dtypeCode[dtype], sign $MaxMachineNumber]]
+    TUOpCast[TTerm[$uopConstFn[$DTFp32, sign $MaxMachineNumber]], dtype]
 )
 TUOpConst[value_, dtype_String : "f32"] := Null /; (Message[TUOpConst::args, value, dtype]; False)
 TUOpConst::args = "TUOpConst takes a number and a THVMLink dtype name; `1` with `2` is not one.";

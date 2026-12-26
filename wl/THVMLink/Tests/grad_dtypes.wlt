@@ -15,8 +15,8 @@
    The fix: WL gradOnesSeed takes y's dtype from the runtime
    (tUopDType over term_dtype_in, which knows every UOp),
    term_dtype_in handles DP0/DP1 + DUP_GRAD_FLAG, and
-   interact_grad threads grad_target_dtype() through every
-   uop_const call. *)
+   interact_grad gives a rule's number the node's dtype
+   (grad_const) and a zero gradient the target's. *)
 
 (* === leaf identity (d(a)/d(a) = 1) === *)
 

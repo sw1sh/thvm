@@ -2,15 +2,8 @@ static int uop_where_const_truth(Term cond, int *truth) {
   if (term_tag(cond) != TAG_UOP || term_ext(cond) != UOP_CONST) {
     return 0;
   }
-  Term num  = heap_read(term_val(cond));
-  u32  bits = (u32)term_val(num);
-  if (dtype_is_float(term_ext(num))) {
-    f32 v;
-    memcpy(&v, &bits, sizeof v);
-    *truth = (v != 0.0f);
-  } else {
-    *truth = (uop_const_payload(cond) != 0);
-  }
+  f64 v;
+  *truth = uop_const_float(cond, &v) ? v != 0 : uop_const_payload(cond) != 0;
   return 1;
 }
 

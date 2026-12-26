@@ -123,3 +123,22 @@ VerificationTest[
     {True, True, True},
     TestID -> "fp16/norms-of-long-rows"
 ]
+
+(* === norms of f16 values whose squares are past 65504 === *)
+
+VerificationTest[
+    TInit[]; TReset[];
+    row = N @ Table[Mod[37 i, 64] 16 - 500, {i, 1024}];
+    image = Partition[row, 32];
+    ones = TTensorCreate @ NumericArray[{1.}, "Real32"];
+    zeros = TTensorCreate @ NumericArray[{0.}, "Real32"];
+    {
+        Max[Abs[asReal[TLayerNorm[halfOf[{row}]]] - {standardized[row]}]] < 0.002,
+        Max[Abs[asReal[TRMSNorm[halfOf[{row}], halfOf[ConstantArray[1., 1024]], 1.*^-5]] - {row / Sqrt[Mean[row^2]]}]] < 0.002,
+        Max[Abs[Flatten[asReal[TGroupNorm[halfOf[{image}], ones, zeros, 1, 1.*^-5]]] - standardized[row]]] < 0.002,
+        Max[Abs[Flatten[asReal[TBatchNormTrain[halfOf[{image}], ones, zeros]]] - standardized[row]]] < 0.002,
+        TTensorDType[TRealize[TLayerNorm[halfOf[{row}]]]]
+    },
+    {True, True, True, True, "f16"},
+    TestID -> "fp16/norms-of-large-values"
+]

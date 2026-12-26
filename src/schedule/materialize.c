@@ -2499,7 +2499,7 @@ static u32 const_to_tendesc(u64 const_loc) {
   Shape s = {0}; s.ndim = 1; s.dims[0] = 1;
   u32 tid = tensor_alloc(CURRENT_BACKEND, s, dtype);
   // Write the scalar at its dtype's width.  F32 bits are already IEEE-754;
-  // a 64-bit integer is its whole payload, a narrower one narrows the i32.
+  // a 64-bit dtype's payload is its storage, a narrower integer narrows the i32.
   u8  buf8;  u16 buf16;  u32 buf32;  u64 buf64;
   f32 fv;
   memcpy(&fv, &bits, sizeof fv);
@@ -2514,6 +2514,7 @@ static u32 const_to_tendesc(u64 const_loc) {
     case DT_UINT32:
     case DT_FP32:   buf32 = bits;                               src = &buf32; nbytes = 4; break;
     case DT_INT64:
+    case DT_FP64:
     case DT_UINT64: buf64 = uop_const_payload(term_new(0, TAG_UOP, UOP_CONST, const_loc));
                                                                 src = &buf64; nbytes = 8; break;
     // tinygrad realizes a constant in a kernel, and a kernel's fp8 store
@@ -2522,11 +2523,7 @@ static u32 const_to_tendesc(u64 const_loc) {
     case DT_FP8E4M3: buf8 = f32_to_fp8e4m3_sat(fv);             src = &buf8;  nbytes = 1; break;
     case DT_FP8E5M2: buf8 = f32_to_fp8e5m2_sat(fv);             src = &buf8;  nbytes = 1; break;
     case DT_FP16:
-    case DT_BF16:
-    case DT_FP64: {
-      // Widen the f32 bits to the target float: lossy for f64 past f32
-      // precision, precise enough for the 0.0, 1.0 and log(2) literals the grad
-      // chain rule emits.
+    case DT_BF16: {
       static u8 buf_bytes[8];
       from_fp32_lane(buf_bytes, dtype, &fv, 1);
       src = buf_bytes; nbytes = dtype_storage_bytes(dtype, 1);

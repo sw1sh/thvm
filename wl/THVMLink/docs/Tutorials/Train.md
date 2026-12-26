@@ -169,7 +169,7 @@ TTensorShape /@ TRealize[grads]
 
 ## Optimizers
 
-`TAdam` applies one step of the Adam (adaptive moment estimation) optimizer. It takes the loss, the list of parameters, lists of first-moment and second-moment buffers of the same shapes, and the step number, computes the gradients itself and updates the parameters in place. `TZerosLike` makes zero buffers of the shapes of given tensors. A one-element parameter:
+`TAdam` applies one step of the Adam (adaptive moment estimation) optimizer. It takes the loss, the list of parameters, lists of first-moment and second-moment buffers of the same shapes, and the step number, computes the gradients itself and updates the parameters in place. The moment buffers are `"f32"` even for `"f16"` or `"bf16"` parameters, where the square of a small gradient would round to 0; `TZeros` makes them from a shape. A one-element parameter:
 
 ```wl
 wA = TTensorCreate[{1.}]

@@ -238,14 +238,22 @@ gets there, as tinygrad's does (tensor.py:298-299 at 3f62a5df), and
 only a Python number takes the destination's dtype.  The optimizers
 cast each update to its parameter's dtype.
 
-A CONST's payload is a u32, or a u64 for an int64 or uint64 CONST,
-whose second heap cell holds the high 32 bits (`uop_const64`; read any
-payload with `uop_const_payload`).  A float payload is the f32 bits of
-the value truncated to the CONST's dtype: `uop_const` rounds f16 / bf16
-/ fp8 payloads through their storage encoding, as tinygrad's
-`DType.const` truncates in every `UOp.const` (dtype.py:79-84).  An f64
-CONST is therefore f32-precise.  A 64-bit integer payload is the whole
-value, rendered with tinygrad's `ll` / `ull` suffix
+In Wolfram, `TAdam` refuses f16 and bf16 moment buffers, and `TOptim`
+makes its own in f32, or in f64 for an f64 weight.  The normalizing
+functions (`TLayerNorm`, `TRMSNorm`, `TGroupNorm`, `TBatchNormTrain`)
+compute an f16 argument in f32, since the square of 256 is past f16's
+range; Python's follow tinygrad, whose f16 variance is inf there.
+
+A CONST's payload is a u32, or a u64 for an int64, uint64 or f64 CONST,
+whose second heap cell holds the high 32 bits.  `uop_const_of(dtype, v)`
+builds one from a value; `uop_const_float` and `uop_const_int` read the
+value back, and `uop_const_payload` the bits.  A reader of the first
+cell alone takes an f64 1.0 for 0, since its low 32 bits are.  An f64
+payload is the value's 64 bits; a narrower float's is the f32 bits of
+the value truncated to the CONST's dtype: f16 / bf16 / fp8 round
+through their storage encoding, as tinygrad's `DType.const` truncates in
+every `UOp.const` (dtype.py:79-84).  A 64-bit integer payload is the
+whole value, rendered with tinygrad's `ll` / `ull` suffix
 (renderer/cstyle.py:36-37).  A narrower integer payload is the low 32
 bits of the value, so a signed narrow int is sign-extended, and an
 unsigned int payload zero-extends: a u32 0xFFFFFFFF reads as 4294967295
@@ -271,9 +279,8 @@ Folding rules, all at the constructor level:
 - `BITCAST(CONST(v, src), dst) -> CONST(w, dst)`, where `w` is v's
   storage bits at src's width read back at dst's: tinygrad's
   `fold_bitcast` (uop/symbolic.py:23-26).  A bf16 1.0 bitcasts to u16
-  16256, an f16 -1.0 to i16 -17408.  Packed i4 / u4 stay a node.  An
-  8-byte dtype folds the payload unchanged, a known gap: a u32 payload
-  cannot hold a 64-bit pattern.
+  16256, an f16 -1.0 to i16 -17408, an f64 1.0 to i64
+  0x3FF0000000000000.  Packed i4 / u4 stay a node.
 
 ## Quantization
 

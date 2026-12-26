@@ -967,8 +967,12 @@ uIsTen[t_] := uTag[t] === $TagTEN
 (* strip a RESHAPE / EXPAND / PERMUTE wrapper chain down to the core term *)
 unwrapMove[t_, ops_ : {$UopReshape, $UopExpand, $UopPermute}] := If[uTag[t] === $TagUOP && MemberQ[ops, uExt[t]], unwrapMove[uChild[t, 0], ops], t]
 
-(* the constant 0, broadcast to any shape *)
-uIsZero[t_] := With[{c = unwrapMove[t]}, uIsUop[c, $UopConst] && TTermVal[uChild[c, 0]] === 0]
+(* the constant 0, broadcast to any shape; a 64-bit constant has a second cell, its high half *)
+uIsZero[t_] := With[{c = unwrapMove[t]},
+    uIsUop[c, $UopConst] && With[{lo = uChild[c, 0]},
+        TTermVal[lo] === 0 && (! MemberQ[{$DTInt64, $DTUInt64, $DTFp64}, TTermExt[lo]] || TTermVal[uChild[c, 1]] === 0)
+    ]
+]
 
 (* host array of a TEN term *)
 tenArray[t_] := Normal @ TTensorData[t]
