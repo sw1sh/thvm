@@ -455,7 +455,8 @@ preprocessing on clauses runs:
   file, included axiom. A conclusion has the highest level of its premises
   (`cnf_vq_input_type`, `CNF_MAIN_AXIOM`). The marks of the included formulas
   follow typed input into its translation (`te_carry_included`); a theory
-  axiom counts as one of the problem file.
+  axiom and a definition that `fdi` introduces count as axioms of the problem
+  file.
 - **Weights.** A KBO weight scheme by arity or frequency takes its maximum
   over the functions of the whole input. Predicates and numerals weigh 1
   whatever the scheme (`fof_kbo_weights`, `Kernel/KBO.hpp`). See

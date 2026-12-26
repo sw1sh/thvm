@@ -1894,40 +1894,45 @@ static void test_fdi(void) {
   }
   KboConfig   order = { .weights = w, .precedence = p, .n_labels = 32, .var_weight = 1u };
   FdiTestSyms syms = { w, p, 0u, 0u };
-  CnfState   *s = cnf_init(32);
-  cnf_set_kbo(s, &order);
-  cnf_set_sup(s, 1u);
-  cnf_set_vgen(s, 1u);
-  cnf_set_fdi(s, 8u, fdi_test_fresh, &syms);
-  Term t[2] = { pred2(L_G, k(L_a), pred2(L_G, k(L_b), k(L_c))),
-                pred2(L_G, k(L_c), pred2(L_G, k(L_a), k(L_b))) };
-  for (u32 i = 0; i < 2u; i++) {
-    FolClause *c = fol_clause_new(1);
-    c->lits[0] = (FolLit){ .atom = pred1(P_P, t[i]), .sign = 0 };
-    CHECK_EQ(cnf_add_clause(s, c), (i32)i);
-  }
-  CHECK_EQ(cnf_step(s), ATP_RUNNING);
-  CHECK_EQ(syms.calls, 1u);
-  CHECK_EQ(syms.arity, 3u);
-  u32 found = 0u;
-  for (u32 id = 0; id < s->n; id++) {
-    if (s->trace[id].rule != FOL_INF_FDEF || s->clauses[id] == NULL) {
-      continue;
+  CnfState   *s = NULL;
+  for (u8 exact = 0u; exact < 2u; exact++) {
+    syms.calls = 0u;
+    s = cnf_init(32);
+    s->ev_exact = exact;
+    cnf_set_kbo(s, &order);
+    cnf_set_sup(s, 1u);
+    cnf_set_vgen(s, 1u);
+    cnf_set_fdi(s, 8u, fdi_test_fresh, &syms);
+    Term t[2] = { pred2(L_G, k(L_a), pred2(L_G, k(L_b), k(L_c))),
+                  pred2(L_G, k(L_c), pred2(L_G, k(L_a), k(L_b))) };
+    for (u32 i = 0; i < 2u; i++) {
+      FolClause *c = fol_clause_new(1);
+      c->lits[0] = (FolLit){ .atom = pred1(P_P, t[i]), .sign = 0 };
+      CHECK_EQ(cnf_add_clause(s, c), (i32)i);
     }
-    found++;
-    Term gen = pred2(L_G, v(0), pred2(L_G, v(1), v(2)));
-    Term sf_args[3] = { v(2), v(0), v(1) };
-    Term sf = term_new_ctr(30u, sf_args, 3u);
-    Term atom = s->clauses[id]->lits[0].atom;
-    CHECK_EQ(s->clauses[id]->n_lits, 1u);
-    CHECK(fol_atom_is_eq(atom));
-    CHECK(kbo_eq(term_ctr_at(atom, 0), gen));
-    CHECK(kbo_eq(term_ctr_at(atom, 1), sf));
-    CHECK_EQ(s->cage[id], 0u);
-    CHECK_EQ(s->cgoal[id], 0u);
+    CHECK_EQ(cnf_step(s), ATP_RUNNING);
+    CHECK_EQ(syms.calls, 1u);
+    CHECK_EQ(syms.arity, 3u);
+    u32 found = 0u;
+    for (u32 id = 0; id < s->n; id++) {
+      if (s->trace[id].rule != FOL_INF_FDEF || s->clauses[id] == NULL) {
+        continue;
+      }
+      found++;
+      Term gen = pred2(L_G, v(0), pred2(L_G, v(1), v(2)));
+      Term sf_args[3] = { v(2), v(0), v(1) };
+      Term sf = term_new_ctr(30u, sf_args, 3u);
+      Term atom = s->clauses[id]->lits[0].atom;
+      CHECK_EQ(s->clauses[id]->n_lits, 1u);
+      CHECK(fol_atom_is_eq(atom));
+      CHECK(kbo_eq(term_ctr_at(atom, 0), gen));
+      CHECK(kbo_eq(term_ctr_at(atom, 1), sf));
+      CHECK_EQ(s->cage[id], 0u);
+      CHECK_EQ(s->cgoal[id], exact ? CNF_MAIN_AXIOM : 0u);
+    }
+    CHECK_EQ(found, 1u);
+    cnf_free(s);
   }
-  CHECK_EQ(found, 1u);
-  cnf_free(s);
 
   TEST_BEGIN("fol/fdi-threshold-and-repeated-pair");
   syms.calls = 0u;

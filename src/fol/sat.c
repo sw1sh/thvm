@@ -1917,6 +1917,11 @@ static i32 cnf_add_clause_sig(CnfState *s, FolClause *c, FolInference rule,
   // that the reader marks apart (THVM_FOL_HYP_GOAL=0); nonzero is
   // conjecture-related.
   u8 goal = cnf_inference_goal(s, s->goal_next, parent_a, parent_b);
+  // Vampire 5.1.2 ranks a definition of its own with the axioms of the
+  // problem file (DefinitionIntroduction.cpp:164).
+  if (rule == FOL_INF_FDEF && s->ev_exact) {
+    goal |= CNF_MAIN_AXIOM;
+  }
   s->cage[id]    = cnf_inference_age(s, rule, parent_a, parent_b, age_of);
   if (age_of == CNF_AGE_GENERATED || age_of == CNF_AGE_URR_PREFIX) {
     age_of = FOL_NO_PARENT;
