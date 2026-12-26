@@ -12,7 +12,9 @@
 // projections, each of which costs one unit of depth. At the depth limit, and for pairs of flexible terms,
 // what is left becomes negative equations of the conclusion. With
 // extensionality, so does a clash of two rigid terms of Boolean or function
-// type below some symbol.
+// type below some symbol, and P a1 .. an against a truth value: the constant
+// predicate solves that pair and the open condition keeps the others, as for
+// F a = ite (P a) (G a) (H a) with ite true x y = x.
 
 enum { HOL_CELLS = 8192, HOL_MAX_LEFT = 6, HOL_TRAIL = 4096 };
 
@@ -34,6 +36,8 @@ typedef struct HolUnify {
   HolCtx  ctx[HOL_CELLS];
   u32     ncell;
   u32     nctx;
+  u32     held;        // pairs a branch leaves for the conclusion
+  u32     nheld;
   u32     trail[HOL_TRAIL];
   u32     ntrail;
   u32     nextv;       // next fresh variable
@@ -283,12 +287,13 @@ static int hol_u_solve(Hol *h, HolUnify *u, u32 cons, u32 depth) {
     nwait++;
   }
   if (pick == 0 || depth >= u->depth) {
-    if (nwait + nkept > HOL_MAX_LEFT || (pick != 0 && !u->open)) {
+    if (nwait + nkept + u->nheld > HOL_MAX_LEFT || (pick != 0 && !u->open)) {
       return 1;
     }
     u->nleft = 0;
-    for (int k = 0; k < 2; k++) {
-      for (u32 c = k ? wait : kept; c != 0; c = u->cell[c].next) {
+    u32 from[3] = {kept, wait, u->held};
+    for (int k = 0; k < 3; k++) {
+      for (u32 c = from[k]; c != 0; c = u->cell[c].next) {
         u->left[2 * u->nleft]     = hol_u_close(h, u, u->cell[c].s, u->cell[c].ctx);
         u->left[2 * u->nleft + 1] = hol_u_close(h, u, u->cell[c].t, u->cell[c].ctx);
         u->nleft++;
@@ -317,6 +322,27 @@ static int hol_u_solve(Hol *h, HolUnify *u, u32 cons, u32 depth) {
   u32   next = u->nextv;
   u32   cell = u->ncell;
   u32   nctx = u->nctx;
+  if (u->ext && n > 0 && (t == h->tru || t == h->fls) && u->nheld < HOL_MAX_LEFT) {
+    u32 held = u->held;
+    u32 rest = 0;
+    for (u32 c = wait; c != 0; c = u->cell[c].next) {
+      if (c != pick) {
+        rest = hol_u_cell(h, u, u->cell[c].s, u->cell[c].t, u->cell[c].ctx, rest);
+      }
+    }
+    u->held = hol_u_cell(h, u, s, t, u->cell[pick].ctx, held);
+    u->nheld++;
+    int more = hol_u_solve(h, u, rest, depth);
+    hol_u_undo(h, u, mark);
+    u->held = held;
+    u->nheld--;
+    u->nextv = next;
+    u->ncell = cell;
+    u->nctx  = nctx;
+    if (!more) {
+      return 0;
+    }
+  }
   for (int j = h->cfg->apply ? -2 : -1; j < (int)n; j++) {
     HolTm b;
     if (j == -2) {
@@ -372,6 +398,7 @@ static int hol_u_solve(Hol *h, HolUnify *u, u32 cons, u32 depth) {
 static void hol_unify(Hol *h, HolUnify *u, HolTm s, HolTm t, u32 nextv, HolEmit emit, void *arg) {
   u->ncell = u->nctx = 1;
   u->ntrail = 0;
+  u->held   = u->nheld = 0;
   u->nextv  = nextv;
   u->nsol   = u->nleft = 0;
   u->emit   = emit;

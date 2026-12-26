@@ -42,7 +42,10 @@ equation or an atom.
   bounded number of steps (`depth`) and returns a bounded number of unifiers.
   Pattern problems have one solution and cost no step. A pair still open at
   the bound stays in the conclusion as a negative equation (`open`), and so
-  do clashes of Boolean or function type (`ext`).
+  do clashes of Boolean or function type (`ext`). A predicate variable that
+  should be true at some arguments is tried as the constant predicate and also
+  left as a condition: a function by cases, `H x = ite (P x) (F x) (G x)`,
+  needs a test `P` that later steps find.
 - **Inferences**: resolution, superposition into rigid subterms and prefixes
   of applications, equality resolution, factoring, and equality factoring.
 - **Predicate variables**: an atom with a variable head is instantiated with

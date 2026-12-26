@@ -65,6 +65,19 @@ cat > "$d/input" <<'END'
 thf(g,conjecture,? [F:$i>$i>$o] : ! [S:$i>$o] : ? [X:$i] : ((F @ X) = S)).
 END
 solve surjection open
+# A function by cases: its test is a predicate known at two arguments only.
+cat > "$d/cases" <<'END'
+thf(c,type,c:$i).
+thf(d,type,d:$i).
+thf(ite,type,ite:$o>$i>$i>$i).
+thf(t,axiom,! [U:$i,V:$i] : ((ite @ $true @ U @ V) = U)).
+thf(e,axiom,! [U:$i,V:$i] : ((ite @ $false @ U @ V) = V)).
+thf(n,axiom,c != d).
+END
+{ cat "$d/cases"; echo 'thf(g,conjecture,? [H:$i>$i] : (((H @ c) = d) & ((H @ d) = c))).'; } > "$d/input"
+solve swap theorem
+{ cat "$d/cases"; echo 'thf(g,conjecture,? [H:$i>$i] : (((H @ c) = d) & ((H @ c) = c))).'; } > "$d/input"
+solve two_values open
 # Rewriting with the axiom takes the hypothesis to itself: the instance of an
 # equation that applies a variable need not get smaller.
 cat > "$d/input" <<'END'
