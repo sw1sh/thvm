@@ -730,8 +730,12 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 for g, t in zip(grads, targets)]
 
     def matmul(self, x: "Tensor", dtype: DType | None = None) -> "Tensor":
-        out = self @ x
-        return out if dtype is None else out.cast(dtype)
+        """self @ x as RESHAPE, EXPAND, MUL and REDUCE, which thvm fuses, summed in `dtype`
+        where one is given; N-D operands take tinygrad's dot (src/nn/dot.c)."""
+        r = _TH.nn("dot", [self._nn(), x._nn()], [] if dtype is None else [1 + to_dtype(dtype).thvm_id])
+        if r is None:
+            raise RuntimeError(f"cannot dot {self._shape} and {x._shape}")
+        return Tensor._from_nn(r, "dot")
 
     def dot(self, w: "Tensor", dtype: DType | None = None) -> "Tensor":
         return self.matmul(w, dtype)
@@ -1112,12 +1116,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def __rpow__(self, x): return self.pow(x, True)
 
     def __matmul__(self, other: "Tensor") -> "Tensor":
-        """Matmul as RESHAPE, EXPAND, MUL and REDUCE, which thvm fuses; N-D operands take
-        tinygrad's dot (src/nn/dot.c)."""
-        r = _TH.nn("dot", [self._nn(), other._nn()])
-        if r is None:
-            raise RuntimeError(f"cannot dot {self._shape} and {other._shape}")
-        return Tensor._from_nn(r, "dot")
+        return self.matmul(other)
 
     # ---- elementwise unary --------------------------------------------
 

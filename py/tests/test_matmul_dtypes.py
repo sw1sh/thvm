@@ -11,6 +11,7 @@ import unittest
 import numpy as np
 
 import helpers  # noqa: F401  (path setup)
+from thvm import Tensor, dtypes
 
 BATCHES = [(), (3,), (2, 2)]
 SIZES = [(16, 24, 32), (16, 16, 12), (12, 16, 16)]   # M, N, K
@@ -21,7 +22,6 @@ class TestMatmulDtypes(unittest.TestCase):
     def _check(self, ta, tb):
         """A of type ta by B of type tb: 16-bit pairs multiply in ta, a
         quantized B decodes to ta, any other pair multiplies in float32."""
-        from thvm import Tensor, dtypes
         r = np.random.default_rng(0)
 
         def operand(shape, t):
@@ -71,6 +71,43 @@ class TestMatmulDtypes(unittest.TestCase):
         # The decoded B is freed after the matmul reads it; the float32 output
         # may by then own its buffer.
         self._check("bfloat16", "fp8e4m3")
+
+
+class TestSumDtype(unittest.TestCase):
+    """matmul(x, dtype) sums the products in dtype and returns it (tinygrad mixin/op.py:389-415 at
+    3f62a5df), with tinygrad's values."""
+
+    def check(self, out, dtype, want):
+        self.assertEqual(out.dtype, dtype)
+        np.testing.assert_array_equal(out.numpy(), want)
+
+    def test_half_sums_past_its_largest_value(self):
+        a, b = Tensor.full((9, 10), 300.0, dtype=dtypes.float16), Tensor.full((10, 11), 200.0, dtype=dtypes.float16)
+        self.check(a.matmul(b, dtype=dtypes.float32), dtypes.float32, np.full((9, 11), 600000.0))
+        self.check(a.dot(b, dtype=dtypes.float32), dtypes.float32, np.full((9, 11), 600000.0))
+        self.assertEqual((a @ b).dtype, dtypes.float16)
+        self.assertTrue(np.isinf((a.contiguous() @ b.contiguous()).realize().float().numpy()).all())
+
+    def test_an_int_product_wraps_only_in_its_own_dtype(self):
+        a, b = Tensor([[100, 100]], dtype=dtypes.int8), Tensor([[2], [1]], dtype=dtypes.int8)
+        self.check(a.matmul(b, dtype=dtypes.int32), dtypes.int32, [[300]])
+        self.check(a @ b, dtypes.int8, [[44]])
+
+    def test_vectors_and_batches(self):
+        a = Tensor(np.arange(6, dtype=np.float32).reshape(2, 3))
+        v = Tensor(np.array([1, 2, 3], dtype=np.float32))
+        x, y = np.arange(6.0).reshape(2, 3), np.array([1.0, 2.0, 3.0])
+        self.check(a.matmul(v, dtype=dtypes.float64), dtypes.float64, x @ y)
+        self.check(a.unsqueeze(0).matmul(a.T, dtype=dtypes.float64), dtypes.float64, (x @ x.T)[None])
+
+    def test_a_narrower_dtype(self):
+        a, b = Tensor([[1.5, 2.5]]), Tensor([[2.0], [4.0]])
+        self.check(a.matmul(b, dtype=dtypes.int32), dtypes.int32, [[13]])
+
+    def test_the_gradient_keeps_the_operands_dtype(self):
+        a, b = Tensor([[1.0, 2.0]], dtype=dtypes.float16), Tensor([[3.0], [4.0]], dtype=dtypes.float16)
+        grad, = a.matmul(b, dtype=dtypes.float32).sum().gradient(a)
+        self.check(grad, dtypes.float16, [[3.0, 4.0]])
 
 
 if __name__ == "__main__":
