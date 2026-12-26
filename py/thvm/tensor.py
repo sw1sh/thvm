@@ -1208,7 +1208,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         ax = axis if axis >= 0 else axis + self.ndim
         n = self._shape[ax]
         m = self == self.max(axis=ax, keepdim=True)
-        ramp = Tensor.arange(n, 0, -1, dtype=dtypes.float32)
+        ramp = Tensor.arange(n, 0, -1, dtype=dtypes.int32)
         idx = m * ramp.reshape(n, *[1] * (self.ndim - ax - 1))
         return (n - idx.max(axis=ax, keepdim=keepdim)).cast(dtypes.int32)
 
