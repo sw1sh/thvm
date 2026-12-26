@@ -8,7 +8,8 @@
 // row of the weights is no matrix product and one whose buffer ends early is not
 // read.  The convolution, and its weight gradient summed over the batch or with the
 // batch as the output's last axis, for any padding, stride, dilation and groups.
-// Matmuls of a batch of heads that lie between an operand's rows and columns.
+// Matmuls of a batch of heads that lie between an operand's rows and columns.  16-bit
+// floats, multiplied as floats.
 #include "../src/thvm.c"
 #include "test.h"
 
@@ -30,6 +31,14 @@ typedef struct {
 } Built;
 
 static u32 DT = DT_FP32;          // of every buffer
+static int WIDEN = 0;             // build_heads casts its loads to f32 and stores f32
+
+static double value_at(void const *v, u32 i) {
+  return DT == DT_FP32 ? ((f32 const *)v)[i]
+       : DT == DT_FP64 ? ((double const *)v)[i]
+       : DT == DT_FP16 ? fp16_to_f32(((u16 const *)v)[i])
+       :                 bf16_to_f32(((u16 const *)v)[i]);
+}
 
 static Term icst(u32 v) {
   return uop_const(DT_INT32, v);
@@ -52,7 +61,12 @@ static u32 whole(u32 n, u32 mul) {
   void *v   = malloc((size_t)n * size);
   for (u32 i = 0; i < n; i++) {
     i32 x = (i32)((i * mul + i / 7) % 9) - 4;
-    if (DT == DT_FP32) ((f32 *)v)[i] = (f32)x; else ((double *)v)[i] = x;
+    switch (DT) {
+      case DT_FP32: ((f32 *)v)[i] = (f32)x; break;
+      case DT_FP64: ((double *)v)[i] = x; break;
+      case DT_FP16: ((u16 *)v)[i] = f32_to_fp16((f32)x); break;
+      default:      ((u16 *)v)[i] = f32_to_bf16((f32)x); break;
+    }
   }
   CPU_BACKEND.buf_write(TENS[tid].buf_id, v, (u64)n * size);
   free(v);
@@ -77,8 +91,8 @@ static void build(Built *k, Grad c, u32 short_by) {
   Term all = uop_reduce_ranges(REDUCE_SUM, 1, &win, uop_iwhere(ok, sum, uop_invalid()));
   Term to  = iadd(iadd(imul(b, OUT_CH * c.n), imul(ch, c.n)), x);
   if (c.masked) {
-    Term up = uop_binary(UOP_CMPLT, uop_const(DT_FP32, 0), uop_index_e(mask, to));
-    all = uop_iwhere(up, all, uop_const(DT_FP32, 0));
+    Term up = uop_binary(UOP_CMPLT, uop_const(DT, 0), uop_index_e(mask, to));
+    all = uop_iwhere(up, all, uop_const(DT, 0));
   }
   memset(k, 0, sizeof *k);
   k->lift[0] = g;
@@ -111,6 +125,8 @@ static void check_built(Built *at, char const *what) {
   k.ke.input_dtypes        = k.dtypes;
   k.ke.input_numels        = k.numels;
   k.ke.cached_lift.in_bufs = k.lift;
+  u32  dt  = DT;
+  DT       = k.ke.output_dtype;
   u32  got = TENS[whole(k.out, 1)].buf_id, want = TENS[whole(k.out, 1)].buf_id;
   u32  size = dtype_itemsize(DT);
   void *a = malloc((size_t)k.out * size), *b = malloc((size_t)k.out * size);
@@ -122,10 +138,11 @@ static void check_built(Built *at, char const *what) {
   CPU_BACKEND.buf_read(want, b, (u64)k.out * size);
   u32 bad = 0;
   for (u32 i = 0; i < k.out; i++) {
-    double x = DT == DT_FP32 ? ((f32 *)a)[i] : ((double *)a)[i], y = DT == DT_FP32 ? ((f32 *)b)[i] : ((double *)b)[i];
+    double x = value_at(a, i), y = value_at(b, i);
     if (x != y && bad++ == 0) fprintf(stderr, "  %s: out[%u] BLAS %.9g, walker %.9g\n", what, i, x, y);
   }
   CHECK_EQ(bad, 0u);
+  DT = dt;
   free(a);
   free(b);
   cpu_blas_slices_free(k.ke.blas_slices);
@@ -210,12 +227,18 @@ static void build_conv(Built *k, Conv c) {
 // whose rows and columns both step over the heads.
 static void build_heads(Built *k, u32 batch, u32 heads, u32 M, u32 N, u32 K, int apart) {
   u32  num[2] = { batch * heads * M * K, batch * heads * N * K }, n_out = batch * heads * M * N;
-  Term A = buffer(num[0], 1), B = buffer(num[1], 2), out = buffer(n_out, 0);
+  u32  to = WIDEN ? DT_FP32 : DT;
+  Term A = buffer(num[0], 1), B = buffer(num[1], 2), out = uop_buffer_inst(UOP_SCOPE_GLOBAL, to, 1, &n_out, 0);
   Term b = uop_range(0, KAX_LOOP, batch), h = uop_range(1, KAX_LOOP, heads), m = uop_range(2, KAX_LOOP, M);
   Term n = uop_range(3, KAX_LOOP, N), x = uop_range(4, KAX_REDUCE, K);
   Term a = iadd(imul(iadd(imul(iadd(imul(b, M), m), heads), h), K), x);
   Term c = apart ? iadd(imul(iadd(imul(iadd(imul(b, K), x), heads), h), N), n)
                  : iadd(imul(iadd(imul(iadd(imul(b, N), n), heads), h), K), x);
+  Term u = uop_index_e(A, a), v = uop_index_e(B, c);
+  if (WIDEN) {
+    u = uop_cast(u, DT_FP32);
+    v = uop_cast(v, DT_FP32);
+  }
   memset(k, 0, sizeof *k);
   k->lift[0] = A;
   k->lift[1] = B;
@@ -226,12 +249,12 @@ static void build_heads(Built *k, u32 batch, u32 heads, u32 M, u32 N, u32 K, int
     k->bufs  [i] = TENS[k->tids[i]].buf_id;
   }
   k->ke.n_inputs               = 2;
-  k->ke.output_dtype           = DT;
+  k->ke.output_dtype           = to;
   k->ke.output_numel           = n_out;
   k->ke.cached_lift.in_cap     = 3;
   k->ke.cached_lift.n_inputs   = 2;
   k->ke.cached_lift.store_root = uop_store(out, iadd(imul(iadd(imul(iadd(imul(b, heads), h), M), m), N), n),
-                                           uop_reduce_ranges(REDUCE_SUM, 1, &x, uop_binary(UOP_MUL, uop_index_e(A, a), uop_index_e(B, c))));
+                                           uop_reduce_ranges(REDUCE_SUM, 1, &x, uop_binary(UOP_MUL, u, v)));
   k->ke.cached_lift.out_buf    = out;
   k->out                       = n_out;
 }
@@ -297,15 +320,36 @@ int main(void) {
   if (!one && rest != NULL) fprintf(stderr, "%s\n", strstr(rest, "void k("));
   free(rest);
 
-  TEST_BEGIN("blas-slices/float64");
-  DT = DT_FP64;
-  for (u32 i = 0; i < 8; i++) {
-    Conv c = convs[i];
-    build_conv(&k, c);
-    check_built(&k, "float64, forward");
-    c.form = WEIGHT;
-    build_conv(&k, c);
-    check_built(&k, "float64, weight");
+  TEST_BEGIN("blas-slices/other-dtypes");
+  static const u32         others[] = { DT_FP64, DT_FP16, DT_BF16 };
+  static char const *const names [] = { "float64", "fp16", "bf16" };
+  for (u32 j = 0; j < 3; j++) {
+    DT = others[j];
+    for (u32 i = 0; i < sizeof convs / sizeof convs[0]; i++) {
+      Conv c = convs[i];
+      char what[64];
+      build_conv(&k, c);
+      snprintf(what, sizeof what, "%s, %s, forward", names[j], c.name);
+      check_built(&k, what);
+      c.form = WEIGHT;
+      build_conv(&k, c);
+      snprintf(what, sizeof what, "%s, %s, weight", names[j], c.name);
+      check_built(&k, what);
+    }
+    for (u32 i = 0; i < sizeof shapes / sizeof shapes[0]; i++) check_grad(shapes[i]);
+    check_grad((Grad){ 4, 12, 3, 1, 6, 1, 3 });
+    build(&k, (Grad){ 4, 12, 3, 1, 6, 0, 3 }, 1);
+    CHECK_EQ(cpu_blas_dispatch(&k.ke, k.bufs, TENS[whole(k.out, 1)].buf_id), 0);
+    cpu_blas_slices_free(k.ke.blas_slices);
+    for (WIDEN = 0; WIDEN < (DT == DT_FP64 ? 1 : 2); WIDEN++) {
+      for (int apart = 0; apart < 2; apart++) {
+        build_heads(&k, 1, 4, 12, 12, 8, apart);
+        check_built(&k, WIDEN ? "heads as floats" : "heads");
+        build_heads(&k, 2, 1, 40, 33, 50, apart);
+        check_built(&k, WIDEN ? "matmuls as floats" : "matmuls");
+      }
+    }
+    WIDEN = 0;
   }
   DT = DT_FP32;
 

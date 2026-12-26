@@ -2,7 +2,8 @@
 
 C holds such a buffer as unsigned shorts and computes in float: a load, a store, a CAST and a REDUCE
 convert (THVM_HALF_SRC, src/dtype/fp_convert.c).  Every case runs compiled and in the walker, which
-must give the same bits, and the elementwise ones are held to NumPy.
+must give the same bits, and the elementwise ones are held to NumPy.  Large products run in BLAS
+(src/backend/cpu/blas_slices.c), which sums in another order: the bits are compared without it.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_cpu_half.py -q
 """
@@ -152,6 +153,30 @@ def products(dt):
     return m, c, (a.float() @ b.float()).numpy()
 
 
+def large_products(dt):
+    """Products BLAS takes, their operands decoded to floats."""
+    (a, x), (b, y), (c, z) = data((40, 64), dt), data((64, 48), dt, 1), data((48,), dt, 2)
+    tol = dict(rtol=2e-2, atol=2e-1)
+    m, t, f = (a @ b).float().numpy(), (b.T @ a.T).float().numpy(), (a @ b + c).relu().float().numpy()
+    np.testing.assert_allclose(m, x @ y, **tol)
+    np.testing.assert_allclose(t, (x @ y).T, **tol)
+    np.testing.assert_allclose(f, np.maximum(x @ y + z, 0), **tol)
+    wide = a.matmul(b, dtype=dtypes.float32)
+    assert wide.dtype == dtypes.float32
+    np.testing.assert_allclose(wide.numpy(), x @ y, rtol=1e-4, atol=1e-4)
+    (p, u), (q, v) = data((3, 2, 20, 24), dt, 3), data((3, 2, 24, 28), dt, 4)
+    h = (p @ q).float().numpy()
+    np.testing.assert_allclose(h, u @ v, **tol)
+    (i, _), (k, _) = data((2, 8, 16, 16), dt, 5), data((16, 8, 3, 3), dt, 6)
+    grads = []
+    for s, w in ((i, k), (i.float().contiguous().realize(), k.float().contiguous().realize())):
+        o = s.conv2d(w, padding=1)
+        grads.append([r.float().numpy() for r in (o, *o.float().square().mean().gradient(s, w))])
+    for r, want in zip(*grads):
+        np.testing.assert_allclose(r, want, rtol=5e-2, atol=5e-2 * np.abs(want).max())
+    return m, t, f, h, wide.numpy(), *grads[0]
+
+
 def functions(dt):
     a, x = data((6, 50), dt)
     e = a.exp().float().numpy()
@@ -161,7 +186,8 @@ def functions(dt):
     return e, s, a.log_softmax(axis=1).float().numpy(), a.sigmoid().float().numpy(), a.sin().float().numpy()
 
 
-CASES = (every_pattern, rounding, elementwise, lanes, cast_inside, to_and_from_ints, views, reductions, products, functions)
+CASES = (every_pattern, rounding, elementwise, lanes, cast_inside, to_and_from_ints, views, reductions, products,
+         large_products, functions)
 ROUTE_CASES = [(f"{f.__name__} {dt}", lambda f=f, dt=dt: f(dt)) for f in CASES for dt in HALVES]
 
 BITS = r"""
@@ -180,7 +206,7 @@ class TestCpuHalf(BothRoutes, unittest.TestCase):
     ROUTE_CASES = ROUTE_CASES
 
     def test_routes_give_the_same_bits(self):
-        outs = [run_child(BITS, 900, DEV="cpu", THVM_CPU_JIT_WARMUP=w) for w in ("0", "1000000000")]
+        outs = [run_child(BITS, 900, DEV="cpu", THVM_CPU_JIT_WARMUP=w, THVM_CPU_BLAS_DISABLE="1") for w in ("0", "1000000000")]
         for o in outs:
             self.assertEqual(o.returncode, 0, o.stderr[-3000:])
         self.assertEqual(len(outs[0].stdout.splitlines()), len(ROUTE_CASES))

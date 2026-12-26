@@ -62,7 +62,7 @@ static int blas_gemm_shape(KernelEntry const *ke, UopDagGemmShape *g, u32 *ldC) 
   if (ke->cached_lift.store_root == 0) return 0;
   if (!uop_dag_classify_matmul_shape(ke->cached_lift.store_root, ke, g)) return 0;
   // cblas has no bf16 GEMM (the classifier admits bf16 for the Metal
-  // tensor-core path), so a bf16 matmul falls through to the walker.
+  // tensor-core path), so a bf16 matmul is blas_slices.c's, in floats.
   if (g->dtype != DT_FP32 && g->dtype != DT_FP64) return 0;
   // A symbolic (kvar) dim runs at its bound value; buffers are sized at the
   // kvar's upper bound, so the GEMM fills the first M rows.

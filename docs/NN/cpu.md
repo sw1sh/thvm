@@ -102,6 +102,9 @@ Compute paths:
   the windows) `cblas_sgemm` writes a scratch array, and the rest of the
   kernel, which the JIT compiles for the first slice with the sum replaced
   by a load, reads it.
+  An operand of fp16 or bf16 is decoded to floats, a slice at a time, and
+  `cblas_sgemm` multiplies those; the rest of the kernel rounds the product
+  it stores, as the REDUCE it replaces does.
 - [jit.c](../../src/backend/cpu/jit.c): clang JIT. Renders C99 source by
   calling `cg_render_uop_kernel_c_root` against
   `ke->cached_lift.store_root`, hashes it, looks the hash up in the

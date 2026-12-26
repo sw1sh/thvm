@@ -21,6 +21,9 @@
 // array that the kernel left over, compiled for s = 0, reads.  The kernel's own loops
 // take up to 13 times as long, and the matrices of a whole batch at once more memory
 // than the rest of a training step.
+//
+// Matrices of fp16 or bf16 are decoded to floats, as a kernel's loads are, a slice at a
+// time; the kernel left over rounds the float product it reads.
 
 #if HAVE_BLAS
 
@@ -100,7 +103,7 @@ typedef struct {
 
 struct CpuBlasSlices {
   int        takes;
-  u32        dtype;
+  u32        dtype;                      // of the operands
   CpuJitFn   rest;                       // 0: the product is the output
   BlasMatrix a, b;
   u32        M, N, K, ldc;
@@ -132,6 +135,15 @@ typedef struct {
 
 static void blas_slices_give(BlasGivens *g, Term cond) {
   g->n = blas_slices_conjuncts(cond, g->cond, g->n, BLAS_SLICE_GIVENS);
+}
+
+// A 16-bit float, which BLAS multiplies as a float decoded to a copy.
+static int blas_is_half(u32 dt) {
+  return dt == DT_FP16 || dt == DT_BF16;
+}
+
+static u32 blas_product_dtype(u32 dt) {
+  return blas_is_half(dt) ? DT_FP32 : dt;
 }
 
 // Values of the axes an index expression reads.
@@ -285,7 +297,8 @@ static int blas_slices_operand(Term t, KernelEntry const *ke, u32 *dtype, u32 *i
   Term buf = heap_read(term_val(t) + 0);
   if (term_tag(buf) != TAG_UOP || term_ext(buf) != UOP_BUFFER) return 0;
   u32 inst = uop_buffer_inst_get(buf), dt = uop_buffer_dtype(buf);
-  if (inst == 0 || inst > ke->n_inputs || (dt != DT_FP32 && dt != DT_FP64) || (*dtype != 0 && *dtype != dt)) return 0;
+  u32 in = blas_product_dtype(dt);
+  if (inst == 0 || inst > ke->n_inputs || (in != DT_FP32 && in != DT_FP64) || (*dtype != 0 && *dtype != dt)) return 0;
   *dtype = dt;
   *input = inst - 1;
   *addr  = heap_read(term_val(t) + 1);
@@ -298,11 +311,18 @@ static int blas_slices_operand(Term t, KernelEntry const *ke, u32 *dtype, u32 *i
 }
 
 // The load of a padded value: t without the conditions that give 0 beside it, which are
-// added to cond[].
+// added to cond[], and without a cast of a 16-bit float to the float BLAS decodes it to.
 static Term blas_slices_load(Term t, Term *cond, u32 *n, u32 cap) {
-  while (term_tag(t) == TAG_UOP && term_ext(t) == UOP_IWHERE && rmu_row_is_zero(heap_read(term_val(t) + 2))) {
-    *n = blas_slices_conjuncts(heap_read(term_val(t) + 0), cond, *n, cap);
-    t  = heap_read(term_val(t) + 1);
+  while (term_tag(t) == TAG_UOP) {
+    if (term_ext(t) == UOP_IWHERE && rmu_row_is_zero(heap_read(term_val(t) + 2))) {
+      *n = blas_slices_conjuncts(heap_read(term_val(t) + 0), cond, *n, cap);
+      t  = heap_read(term_val(t) + 1);
+    } else if (term_ext(t) == UOP_CAST && (u32)term_val(heap_read(term_val(t) + 1)) == DT_FP32
+               && blas_is_half(rmu_dtype_of(heap_read(term_val(t) + 0)))) {
+      t = heap_read(term_val(t) + 0);
+    } else {
+      break;
+    }
   }
   return term_tag(t) == TAG_UOP && term_ext(t) == UOP_INDEX_E ? t : 0;
 }
@@ -756,7 +776,9 @@ static int blas_product_shape(KernelEntry const *ke, Term store, BlasSliceShape 
   }
   u32 ids[MAX_AXES], types[MAX_AXES], exts[MAX_AXES], n_k = 0;
   u32 n    = uop_dag_collect_axes(store, ids, types, exts, MAX_AXES);
-  s->whole = heap_read(term_val(store) + 2) == s->red && ke->output_dtype == s->dtype && s->out.base >= 0;
+  int half = blas_is_half(s->dtype);
+  s->whole = heap_read(term_val(store) + 2) == s->red && s->out.base >= 0
+             && ke->output_dtype == blas_product_dtype(s->dtype);
   for (u32 i = 0; i < n; i++) {
     int in_a = blas_operand_reads(&s->a, ids[i]), in_b = blas_operand_reads(&s->b, ids[i]);
     if (kvar_extent_is_var(exts[i]) || (types[i] != KAX_LOOP && types[i] != KAX_REDUCE)) return 0;
@@ -784,8 +806,8 @@ static int blas_product_shape(KernelEntry const *ke, Term store, BlasSliceShape 
   blas_list_sort(&x.b, &s->out);
   for (u32 which = 0; which < 3;) which = blas_product_slice(ke, store, s, &x, which) ? 0 : which + 1;
   blas_product_place(s, &x);
-  if (s->a.copied) blas_product_cut(ke, store, s, &x.a, blas_list_size(&x.k));
-  if (s->b.copied) blas_product_cut(ke, store, s, &x.b, blas_list_size(&x.k));
+  if (s->a.copied || half) blas_product_cut(ke, store, s, &x.a, blas_list_size(&x.k));
+  if (s->b.copied || half) blas_product_cut(ke, store, s, &x.b, blas_list_size(&x.k));
   blas_product_place(s, &x);
 
   // The output's rows are the matrix's.
@@ -794,7 +816,8 @@ static int blas_product_shape(KernelEntry const *ke, Term store, BlasSliceShape 
     BlasList    l = x.a;  x.a  = x.b;  x.b  = l;
   }
   u64 M = blas_list_size(&x.a), N = blas_list_size(&x.b), K = blas_list_size(&x.k);
-  if ((s->a.copied && M * K > BLAS_SLICE_NUMEL) || (s->b.copied && K * N > BLAS_SLICE_NUMEL)
+  if (((s->a.copied || half) && M * K > BLAS_SLICE_NUMEL)
+      || ((s->b.copied || half) && K * N > BLAS_SLICE_NUMEL)
       || M > INT32_MAX || N > INT32_MAX || K > INT32_MAX) {
     return 0;
   }
@@ -802,7 +825,7 @@ static int blas_product_shape(KernelEntry const *ke, Term store, BlasSliceShape 
   s->N = (u32)N;
   s->K = (u32)K;
   if (!s->whole || !blas_linear_is_matrix(&s->out, &x.a, &x.b, &s->ldc)) s->ldc = 0;
-  if (s->ldc != 0 && !s->a.copied && !s->b.copied) {
+  if (s->ldc != 0 && !s->a.copied && !s->b.copied && !half) {
     return (double)M * N * K >= BLAS_SLICE_MIN * BLAS_SLICE_MIN * BLAS_SLICE_MIN;
   }
   if (M < BLAS_SLICE_MIN || N < BLAS_SLICE_MIN || K < BLAS_SLICE_MIN) return 0;
@@ -834,7 +857,8 @@ static int blas_slices_shape(KernelEntry const *ke, BlasSliceShape *s) {
 static Term blas_slices_rest(KernelEntry const *ke, BlasSliceShape const *s) {
   Term store = ke->cached_lift.store_root;
   u32  numel = s->M * s->N * s->each;
-  Term buf   = uop_buffer_inst(UOP_SCOPE_GLOBAL, s->dtype, 1, &numel, ke->n_inputs + 1);
+  Term buf   = uop_buffer_inst(UOP_SCOPE_GLOBAL, blas_product_dtype(s->dtype), 1, &numel, ke->n_inputs + 1);
+  u32  red   = rmu_dtype_of(s->red);
   Term from[BLAS_SLICE_AXES + 1], to[BLAS_SLICE_AXES + 1];
   for (u32 i = 0; i < s->n_axes; i++) {
     from[i] = s->axis[i];
@@ -843,6 +867,7 @@ static Term blas_slices_rest(KernelEntry const *ke, BlasSliceShape const *s) {
   }
   from[s->n_axes] = s->red;
   to[s->n_axes]   = uop_index_e(buf, s->at);
+  if (blas_is_half(red)) to[s->n_axes] = uop_cast(to[s->n_axes], red);   // as the REDUCE rounds
   if (s->valid != 0) {
     to[s->n_axes] = uop_iwhere(uop_substitute(s->valid, from, to, s->n_axes), to[s->n_axes], uop_invalid());
   }
@@ -915,12 +940,32 @@ static int blas_matrix_of(BlasSliceShape const *s, BlasOperand const *o, BlasMat
   return 1;
 }
 
-static void blas_matrix_copy(BlasMatrix const *m, u32 size, char const *src, char *dst) {
+// n 16-bit floats, `step` apart, as floats.
+static inline void blas_halves_by(u32 dt, u16 const *src, i64 step, u32 n, float *dst) {
+  if (dt == DT_BF16) {
+    for (u32 i = 0; i < n; i++) dst[i] = bf16_to_f32(src[(i64)i * step]);
+  } else {
+    for (u32 i = 0; i < n; i++) dst[i] = fp16_to_f32_manual(src[(i64)i * step]);
+  }
+}
+
+static void blas_halves(u32 dt, void const *src, i64 step, u32 n, float *dst) {
+  if (step == 1) {
+    blas_halves_by(dt, (u16 const *)src, 1, n, dst);   // the loop a compiler vectorizes
+  } else {
+    blas_halves_by(dt, (u16 const *)src, step, n, dst);
+  }
+}
+
+static void blas_matrix_copy(BlasMatrix const *m, u32 dt, char const *src, char *dst) {
+  u32 from_size = dtype_itemsize(dt), size = dtype_itemsize(blas_product_dtype(dt));
   for (u32 r = 0; r < m->n_rows; r++, dst += (size_t)m->len * size) {
     BlasRow     w    = m->row[r];
-    char const *from = src + w.from * size;
+    char const *from = src + w.from * from_size;
     if (w.lo != 0) memset(dst, 0, (size_t)w.lo * size);
-    if (m->step == 1) {
+    if (from_size != size) {
+      blas_halves(dt, from, m->step, w.hi - w.lo, (float *)dst + w.lo);
+    } else if (m->step == 1) {
       memcpy(dst + (size_t)w.lo * size, from, (size_t)(w.hi - w.lo) * size);
     } else if (size == sizeof(float)) {
       for (u32 i = w.lo; i < w.hi; i++) ((float *)dst)[i] = ((float const *)from)[(i64)(i - w.lo) * m->step];
@@ -1002,12 +1047,20 @@ static int blas_slices_next(u32 *step, u32 const *extent, u32 n) {
   return 0;
 }
 
-// The matrix m of the slice at element `at` of its buffer, copied to `copy` when it is
-// not the one there.
-static void const *blas_matrix_at(BlasMatrix const *m, u32 size, u32 buf, i64 at, char *copy, i64 *held) {
-  char const *data = (char const *)CPU_BUFS[buf].data;
-  if (m->row == NULL) return data + (at + m->offset) * size;
-  if (*held != at) blas_matrix_copy(m, size, data + at * size, copy);
+// The matrix m of the slice at element `at` of its buffer, `side` by K, its rows *ld
+// apart: the one there, or a copy in `copy`.
+static void const *blas_matrix_at(struct CpuBlasSlices const *f, BlasMatrix const *m, u32 side, u32 buf, i64 at,
+                                  char *copy, i64 *held, u32 *ld) {
+  u32         size = dtype_itemsize(f->dtype), rows = m->k_outer ? f->K : side, len = m->k_outer ? side : f->K;
+  char const *data = (char const *)CPU_BUFS[buf].data + at * size;
+  *ld = m->ld;
+  if (m->row == NULL && !blas_is_half(f->dtype)) return data + m->offset * size;
+  if (m->row == NULL) *ld = len;
+  if (*held == at) return copy;
+  if (m->row != NULL) blas_matrix_copy(m, f->dtype, data, copy);
+  for (u32 r = 0; m->row == NULL && r < rows; r++) {
+    blas_halves(f->dtype, data + (m->offset + (i64)r * m->ld) * size, 1, len, (float *)copy + (size_t)r * len);
+  }
   *held = at;
   return copy;
 }
@@ -1018,8 +1071,9 @@ static int blas_try_slices(KernelEntry *ke, u32 *in_buf_ids, u32 out_buf_id) {
       || !blas_slices_inside(ke, f, &f->b, f->N, f->each_step[1], in_buf_ids)) {
     return 0;
   }
-  u32         ni   = ke->n_inputs, size = dtype_itemsize(f->dtype);
-  size_t      n_a  = f->a.row != NULL ? (size_t)f->M * f->K : 0, n_b = f->b.row != NULL ? (size_t)f->N * f->K : 0;
+  u32         ni   = ke->n_inputs, dt = blas_product_dtype(f->dtype), size = dtype_itemsize(dt), lda, ldb;
+  size_t      n_a  = f->a.row != NULL || blas_is_half(f->dtype) ? (size_t)f->M * f->K : 0;
+  size_t      n_b  = f->b.row != NULL || blas_is_half(f->dtype) ? (size_t)f->N * f->K : 0;
   size_t      n_c  = f->ldc == 0 ? (size_t)f->M * f->N * f->each : 0;
   char       *work = (char *)malloc((n_a + n_b + n_c + 1) * size);
   char       *mat  = work + (n_a + n_b) * size;
@@ -1053,10 +1107,10 @@ static int blas_try_slices(KernelEntry *ke, u32 *in_buf_ids, u32 out_buf_id) {
           at_a += f->a.sum_step[i] * sum[i];
           at_b += f->b.sum_step[i] * sum[i];
         }
-        blas_emit_gemm(f->dtype, f->M, f->N, f->K, f->a.ld, f->b.ld, f->ldc == 0 ? f->N : f->ldc,
-                       f->a.k_outer, !f->b.k_outer,
-                       blas_matrix_at(&f->a, size, in_buf_ids[f->a.input], at_a, work, &held_a),
-                       blas_matrix_at(&f->b, size, in_buf_ids[f->b.input], at_b, work + n_a * size, &held_b), more, to);
+        void const *a = blas_matrix_at(f, &f->a, f->M, in_buf_ids[f->a.input], at_a, work, &held_a, &lda);
+        void const *b = blas_matrix_at(f, &f->b, f->N, in_buf_ids[f->b.input], at_b, work + n_a * size, &held_b, &ldb);
+        blas_emit_gemm(dt, f->M, f->N, f->K, lda, ldb, f->ldc == 0 ? f->N : f->ldc, f->a.k_outer, !f->b.k_outer,
+                       a, b, more, to);
         more = 1;
       } while (blas_slices_next(sum, f->sum_extent, f->n_sums));
     }

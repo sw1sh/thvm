@@ -299,7 +299,7 @@ a view-only no-op when contiguous-compatible).
 |-------------|--------------|
 | CPU UOp walker (`uop_walk.c`) | all |
 | CPU JIT (`jit.c`, any C compiler) | all but fp8 buffers (`cpu_jit_is_fp8`) and casts to or from fp8 (`cg_render_uop_kernel_c_root`) |
-| CPU BLAS (Accelerate, OpenBLAS / BLIS) | f32 and f64 matmuls, batched ones and convolutions; matvec and dot run in the JIT |
+| CPU BLAS (Accelerate, OpenBLAS / BLIS) | f32 and f64 matmuls, batched ones and convolutions, f16 and bf16 ones as f32 (`blas_slices.c`); matvec and dot run in the JIT |
 | Metal generated MSL | the types `rmu_msl_type_name` maps: f32, f16 (`half`), bf16 (`bfloat`), fp8 (bytes decoded to float), i8 / u8 / i32 / i64 |
 | Metal shader library (DAG encoder) | f32 / i32 (`metal_kernel_supported`) |
 
