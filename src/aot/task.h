@@ -62,4 +62,16 @@ static inline AotResult aot_make_call(AotTask a) {
   AotResult r; r.tag = AOT_R_CALL; r.t0 = a; return r;
 }
 
+// What a module (module.c) uses of the host that loads it.
+typedef struct {
+  Term            *heap;
+  u64             *heap_next;
+  u64              heap_end;
+  Term           (*wnf)(Term t);
+  Term           (*cnf)(Term t);
+  void           (*fatal)(const char *msg);
+  WnfThreadState **(*wnf_state)(void);        // the calling thread's CURRENT_WNF_STATE
+  void           (*trace_write)(u64 loc);     // NULL unless the host records a trace
+} AotHost;
+
 #endif  // THVM_AOT_TASK_H

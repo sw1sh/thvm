@@ -420,8 +420,7 @@ int main(void) {
     // A/B are fp16: on the Volta V100 target WMMA matrix fragments are
     // fp16-only (no tf32), so the tensor-core template is gated to
     // fp16-typed A/B buffers; C accumulates in fp32 (the accumulator
-    // fragment dtype, correct on Volta).  An fp32 A/B matmul takes the
-    // scalar fallback -- see the next test.
+    // fragment dtype, correct on Volta).
     u32 dimsC[2] = { 16, 16 };
     u32 dimsA[2] = { 16, 32 };
     u32 dimsB[2] = { 32, 16 };
@@ -581,79 +580,22 @@ int main(void) {
     free(cu);
   }
 
-  // === OPT_TC fallback -> scalar accumulator (non-16 shape) ==========
-  TEST_BEGIN("render-uop-cuda/tc-non-16-multiple-falls-back-to-scalar");
+  // === a matmul WMMA does not take renders as any other reduce =======
+  TEST_BEGIN("render-uop-cuda/tensor-cores-only-where-they-fit");
   {
-    // K=24 is a multiple of 8 (so rmu_detect_matmul_tc fires) but NOT
-    // of 16 -> WMMA declines, scalar accumulator path emits instead.
-    u32 dimsC[2] = { 16, 16 };
-    u32 dimsA[2] = { 16, 24 };
-    u32 dimsB[2] = { 24, 16 };
-    Term C = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsC, 0);
-    Term A = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsA, 1);
-    Term B = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsB, 2);
-    Term r_m = uop_range(0, KAX_LOOP, 16);
-    Term r_n = uop_range(1, KAX_LOOP, 16);
-    Term r_k = uop_range(2, KAX_REDUCE, 24);
-    Term k16 = uop_const(DT_INT32, 16);
-    Term k24 = uop_const(DT_INT32, 24);
-    Term addrA = uop_int_binary(UOP_IADD,
-                                uop_int_binary(UOP_IMUL, r_m, k24), r_k);
-    Term ldA   = uop_index_e(A, addrA);
-    Term addrB = uop_int_binary(UOP_IADD,
-                                uop_int_binary(UOP_IMUL, r_k, k16), r_n);
-    Term ldB   = uop_index_e(B, addrB);
-    Term mul   = uop_binary(UOP_MUL, ldA, ldB);
-    Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
-    Term addrC = uop_int_binary(UOP_IADD,
-                                uop_int_binary(UOP_IMUL, r_m, k16), r_n);
-    Term st    = uop_store(C, addrC, red);  /* bare matmul */
-    char *cu = render_cuda(st, "k_gemm_fb");
-    CHECK(cu != NULL);
-    // WMMA declined -> the TC-tile-mismatch fallback marker + scalar
-    // accumulator, exactly as the Metal path falls back from
-    // simdgroup_matrix on a non-conforming shape.
-    CHECK(contains(cu, "/* TC tile mismatch"));
-    CHECK(!contains(cu, "wmma::"));
-    CHECK(contains(cu, "float _acc2 = "));
-    free(cu);
-  }
-
-  // === OPT_TC fp32 buffers -> scalar fallback (Volta WMMA is fp16) ===
-  TEST_BEGIN("render-uop-cuda/tc-fp32-buffers-fall-back-to-scalar");
-  {
-    // Conforming 16x16x16 shape, but A/B are fp32.  On the Volta V100
-    // target WMMA matrix fragments are fp16-only -- so even a clean
-    // 16-multiple shape declines the tensor-core template when the
-    // source buffers are fp32, and the scalar accumulator emits.
-    u32 dimsC[2] = { 16, 16 };
-    u32 dimsA[2] = { 16, 32 };
-    u32 dimsB[2] = { 32, 16 };
-    Term C = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsC, 0);
-    Term A = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsA, 1);
-    Term B = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 2, dimsB, 2);
-    Term r_m = uop_range(0, KAX_LOOP, 16);
-    Term r_n = uop_range(1, KAX_LOOP, 16);
-    Term r_k = uop_range(2, KAX_REDUCE, 32);
-    Term k16 = uop_const(DT_INT32, 16);
-    Term k32 = uop_const(DT_INT32, 32);
-    Term addrA = uop_int_binary(UOP_IADD,
-                                uop_int_binary(UOP_IMUL, r_m, k32), r_k);
-    Term ldA   = uop_index_e(A, addrA);
-    Term addrB = uop_int_binary(UOP_IADD,
-                                uop_int_binary(UOP_IMUL, r_k, k16), r_n);
-    Term ldB   = uop_index_e(B, addrB);
-    Term mul   = uop_binary(UOP_MUL, ldA, ldB);
-    Term red   = kernel_reduce(REDUCE_SUM, /*axis=*/2, mul);
-    Term addrC = uop_int_binary(UOP_IADD,
-                                uop_int_binary(UOP_IMUL, r_m, k16), r_n);
-    Term st    = uop_store(C, addrC, red);  /* bare matmul */
-    char *cu = render_cuda(st, "k_gemm_fp32");
-    CHECK(cu != NULL);
-    CHECK(contains(cu, "/* TC tile mismatch"));
-    CHECK(!contains(cu, "wmma::"));
-    CHECK(contains(cu, "float _acc2 = "));
-    free(cu);
+    // Fragments are 16 x 16 x 16 over 16-bit operands, bf16 from sm_80 on.
+    static const struct { u32 dt, k; int tc; } cases[] = {
+      { DT_FP16, 32, 1 }, { DT_FP16, 24, 0 }, { DT_FP32, 32, 0 },
+    };
+    for (u32 i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+      char *cu = render_cuda(matmul(cases[i].dt, DT_FP32, 16, 16, cases[i].k, 0), "k_fit");
+      CHECK(cu != NULL);
+      CHECK_EQ(contains(cu, "#include <mma.h>"), cases[i].tc);
+      CHECK_EQ(contains(cu, "wmma::"), cases[i].tc);
+      CHECK_EQ(contains(cu, "float _acc2 = "), !cases[i].tc);
+      CHECK(!contains(cu, "TC tile mismatch"));
+      free(cu);
+    }
   }
 
   // === bitcast -> __uint_as_float (CUDA, not Metal as_type) ==========

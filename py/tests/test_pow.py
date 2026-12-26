@@ -39,6 +39,31 @@ def case_float_pow_values():
     assert np.isnan(got[2]) and got[5] == np.inf
 
 
+def case_float_pow_special_values():
+    # tinygrad test_pow_special_values and test_pow_overflow (test/runtime/test_ops.py at 3f62a5df):
+    # 1 ** x and x ** 0 are 1 for every x, and an exponent past int32 is an even integer.
+    inf, nan = np.inf, np.nan
+    b = np.array([1, 1, 1, -1, -1, -1, -1, inf, nan, -10, -10, -10, 0, 0, -2, -2, 0.5, -inf], np.float32)
+    e = np.array([inf, -inf, nan, 2.0**31, inf, -inf, nan, 0, 0, 400, 401, 400.5, inf, -inf, inf, -inf, inf, 3.3],
+                 np.float32)
+    want = np.array([1, 1, 1, 1, 1, 1, nan, 1, 1, inf, -inf, nan, 0, inf, inf, 0, 0, inf], np.float32)
+    _eq((Tensor(b) ** Tensor(e)).numpy(), want)
+    # The same through a constant exponent and a constant base.
+    for x in (inf, -inf, nan):
+        _eq((Tensor([1.0]) ** x).numpy(), [1.0])
+        _eq((1.0 ** Tensor([x])).numpy(), [1.0])
+    _eq((inf ** Tensor([0.0, 2.0])).numpy(), [1.0, inf])
+    _eq((Tensor([-inf, -2.0, 0.0, 1.0]) ** 3.3).numpy(), np.array([inf, nan, 0, 1], np.float32))
+
+
+def case_float_pow_odd_exponents():
+    # |e| splits through an int32, or an int64 for a double, whose odd integers go past 2 ** 31.
+    e = np.array([-5, -4, 3, 7, 0], np.float32)
+    np.testing.assert_allclose((Tensor([-2.0] * 5) ** Tensor(e)).numpy(), (-2.0) ** e, rtol=1e-6)
+    d = Tensor([-1.0, -1.0], dtype=dtypes.float64) ** Tensor([2.0**40 + 1, 2.0**40], dtype=dtypes.float64)
+    _eq(d.numpy(), [-1.0, 1.0])
+
+
 def case_pow_grad_rule():
     b0 = np.array([0.5, 2.0, 3.0], np.float32)
     e0 = np.array([1.5, -1.0, 2.0], np.float32)
@@ -65,6 +90,13 @@ ROUTE_CASES = [(n[5:], f) for n, f in sorted(globals().items()) if n.startswith(
 class TestBothRoutes(helpers.BothRoutes, unittest.TestCase):
     MODULE = "test_pow"
     ROUTE_CASES = ROUTE_CASES
+
+
+class TestHalf(unittest.TestCase):
+    # The CPU compiles no half kernel (docs/NN/dtypes.md): the walker is its only route.
+    def test_odd_and_even_exponents(self):
+        h = Tensor([-2.0, -2.0], dtype=dtypes.float16) ** Tensor([3.0, 4.0], dtype=dtypes.float16)
+        _eq(h.numpy(), np.array([-8, 16], np.float16))
 
 
 if __name__ == "__main__":

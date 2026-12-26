@@ -90,11 +90,11 @@ GS=$(echo /root/.Wolfram/Paclets/Repository/WolframGPUSDK-LINUX-*/CUDAResources/
 WL=$(echo /usr/local/Wolfram/*/*/*/SystemFiles/Components/StandaloneApplicationsSDK/Linux-x86-64 | tr ' ' '\n' | head -1)
 echo "GPUSDK=$GS"; echo "WL=$WL"
 ATP="-DATP_FV_INDEX -DATP_RULE_INDEX -DATP_VAR_NORM -DATP_ORPHAN_KILL -DATP_ORDERED_REWRITE -DATP_CP_GROUND_JOIN -DATP_MNF -DTHVM_ATP_AC -DTHVM_ATPFT_ALLOC -DTHVM_ATPFT_CONVERT -DTHVM_ATPFT_LPO -DTHVM_ATPFT_MATCH -DTHVM_ATPFT_RULES -DTHVM_ATPFT_NORM"
-make -s build/thvm_runtime_blob_elf.c
+make -s build/aot_module_blob_elf.c
 mkdir -p wl/THVMLink/LibraryResources/Linux-x86-64
 gcc -std=c11 -O2 -w -fPIC -shared -D_GNU_SOURCE -DTHVM_HAS_CUDA $ATP -I"$GS/include" -I"$WL" \
   -o wl/THVMLink/LibraryResources/Linux-x86-64/THVMLink-cuda.so \
-  wl/THVMLink/CSource/thvmlink.c build/thvm_runtime_blob_elf.c \
+  wl/THVMLink/CSource/thvmlink.c build/aot_module_blob_elf.c \
   -L"$GS/lib" -L"$GS/lib/stubs" -Wl,-rpath,"$GS/lib" -lcuda -lnvrtc -lm -ldl
 echo "built THVMLink-cuda.so"
 # nvrtc dlopens its builtins from the system lib path, so LD_LIBRARY_PATH must include $GS/lib.

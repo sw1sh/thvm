@@ -3,6 +3,7 @@ the tensors whose realize applies one step and step() realizes them.  Tensors wi
 is_param False (BatchNorm running stats) are realized but not updated."""
 from __future__ import annotations
 
+from .dtypes import dtypes
 from .helpers import TRAINING
 from .tensor import Tensor, _realize_now
 
@@ -14,6 +15,16 @@ def _dedup(xs):
             seen.add(id(x))
             out.append(x)
     return out
+
+
+def _apply_update(p, up):
+    """p takes p - up in its own dtype (tinygrad nn/optim.py:58, 128, 181 at 3f62a5df)."""
+    p.assign(p - up.cast(p.dtype))
+
+
+def _accumulate(state, x):
+    """state, a moment or a momentum, takes x in its own dtype (nn/optim.py:167-168)."""
+    state.assign(x.cast(state.dtype))
 
 
 class Optimizer:
@@ -29,6 +40,14 @@ class Optimizer:
         self.buffers = _dedup([x for x in params if not x.is_param])
         assert self.params, "optimizer must have at least one param"
         self.lr = lr
+
+    def _new_moments(self):
+        """A realized zero per param, in float32 whatever the params or the default float are
+        (tinygrad nn/optim.py:20, 24-27 at 3f62a5df): a small gradient's v is 0 in fp16."""
+        ms = [Tensor.zeros(*(p.shape or (1,)), dtype=dtypes.float32) for p in self.params]
+        for m in ms:
+            _realize_now(m)
+        return ms
 
     def zero_grad(self):
         for p in self.params:
@@ -64,9 +83,7 @@ class SGD(Optimizer):
                  nesterov=False, **_):
         super().__init__(params, lr)
         self.momentum, self.wd, self.nesterov = momentum, weight_decay, nesterov
-        self.b = [Tensor.zeros(*(p.shape or (1,))) for p in self.params]
-        for b in self.b:
-            _realize_now(b)
+        self.b = self._new_moments() if self.momentum else []
 
     def _step(self):
         out = []
@@ -78,10 +95,10 @@ class SGD(Optimizer):
             if self.wd:
                 g = g + p * self.wd
             if self.momentum:
-                self.b[i].assign(self.b[i] * self.momentum + g)
+                _accumulate(self.b[i], self.b[i] * self.momentum + g)
                 out.append(self.b[i])
                 g = (g + self.b[i] * self.momentum) if self.nesterov else self.b[i]
-            p.assign(p - g * self.lr)
+            _apply_update(p, g * self.lr)
             out.append(p)
         return out
 
@@ -91,8 +108,7 @@ class Adam(Optimizer):
                  weight_decay=0.0, **_):
         super().__init__(params, lr)
         self.b1, self.b2, self.eps, self.wd, self.adam = b1, b2, eps, weight_decay, True
-        self.m = [Tensor.zeros(*(p.shape or (1,))) for p in self.params]
-        self.v = [Tensor.zeros(*(p.shape or (1,))) for p in self.params]
+        self.m, self.v = self._new_moments(), self._new_moments()
         # b1**t and b2**t are on-graph Tensors that _step advances by an assign, so
         # a TinyJit replay advances them too (tinygrad nn/optim.py:157, 163-164).
         import numpy as _np
@@ -100,8 +116,6 @@ class Adam(Optimizer):
         self.b2_t = Tensor(_np.array([1.0], dtype=_np.float32))
         self.b1_t.realize()
         self.b2_t.realize()
-        for x in [*self.m, *self.v]:
-            _realize_now(x)
 
     def _step(self):
         self.b1_t.assign(self.b1_t * self.b1)
@@ -114,8 +128,8 @@ class Adam(Optimizer):
             if g is None:
                 continue
             g = g.reshape(*p.shape) if p.shape else g
-            self.m[i].assign(self.m[i] * self.b1 + g * (1.0 - self.b1))
-            self.v[i].assign(self.v[i] * self.b2 + (g * g) * (1.0 - self.b2))
+            _accumulate(self.m[i], self.m[i] * self.b1 + g * (1.0 - self.b1))
+            _accumulate(self.v[i], self.v[i] * self.b2 + (g * g) * (1.0 - self.b2))
             mv += [self.m[i], self.v[i]]
         Tensor.realize(*mv)
         # tinygrad nn/optim.py:169-171, 178.
@@ -136,7 +150,7 @@ class Adam(Optimizer):
                 up = m_hat / (v_hat.sqrt() + self.eps) + p.detach() * self.wd
                 r1, r2 = p.detach().square().sum().sqrt(), up.square().sum().sqrt()
                 upd = up * (r1 > 0).where((r2 > 0).where(r1 / r2, 1.0), 1.0) * self.lr
-            p.assign(p - upd)
+            _apply_update(p, upd)
             out.append(p)
         # tinygrad nn/optim.py:179 returns b1_t and b2_t with the step's tensors.
         return out + [self.b1_t, self.b2_t]
@@ -174,10 +188,7 @@ class LARS(Optimizer):
         self.ns_steps, self.ns_coefficients = ns_steps, ns_coefficients
         self.nesterov, self.classic = nesterov, classic
         self.pre_wd, self.tcoef = pre_wd, tcoef
-        self.b = ([Tensor.zeros(*(p.shape or (1,))) for p in self.params]
-                  if self.momentum else [])
-        for b in self.b:
-            _realize_now(b)
+        self.b = self._new_moments() if self.momentum else []
 
     def _step(self):
         # tinygrad nn/optim.py:109-129.  The momentum buffers realize with the
@@ -210,7 +221,7 @@ class LARS(Optimizer):
             if self.classic:
                 g = (g * r * self.lr) if isinstance(r, Tensor) else (g * (r * self.lr))
             if self.momentum:
-                self.b[i].assign(self.b[i] * self.momentum + g)
+                _accumulate(self.b[i], self.b[i] * self.momentum + g)
                 moments.append(self.b[i])
             if ns:
                 pre.append((i, p, r, g))
@@ -221,7 +232,7 @@ class LARS(Optimizer):
             if not self.classic:
                 g = (g * r * self.lr) if isinstance(r, Tensor) else (g * (r * self.lr))
             g = self._post_wd(p, g)
-            p.assign(p - g)
+            _apply_update(p, g)
             if self.momentum:
                 out.append(self.b[i])
             out.append(p)
@@ -246,7 +257,7 @@ class LARS(Optimizer):
             if not self.classic:
                 g = (g * r * self.lr) if isinstance(r, Tensor) else (g * (r * self.lr))
             g = self._post_wd(p, g)
-            p.assign(p - g)
+            _apply_update(p, g)
             out.append(p)
         return out
 

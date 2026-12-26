@@ -14,7 +14,8 @@
 //   SOFTMAX      t: x; ia: axis, [1 for log_softmax]
 //   LAYERNORM    t: x; ia: axes...; ra: eps
 //   BATCHNORM    t: x, weight, bias, mean, invstd; ia: axes... (none: axis 1)
-//   DOT, LINEAR  t: x, w[, b]
+//   DOT          t: x, w; ia: [1 + the dtype to sum in, 0 for the operands' own]
+//   LINEAR       t: x, w[, b]
 //   ARANGE       ia: dtype; ra: start, stop, step
 //   TRI          t: x; ia: diagonal, lower
 //   SPARSE_CE    t: logits, int labels; ia: axis
@@ -167,7 +168,11 @@ fn Tensor nn_call(u32 op, Tensor const *t, u32 nt, i32 const *ia, u32 ni, double
       return nn_batchnorm(t[0], t[1], t[2], t[3], t[4], ni > 0 ? ni : 1, ni > 0 ? ax : &one);
     }
     case NN_OP_DOT: {
-      return t[1].t != 0 ? nn_dot(t[0], t[1]) : fail;
+      u32 in = ni > 0 ? (u32)ia[0] : 0;     // THVMLink passes {0} for no arguments
+      if (t[1].t == 0 || in > DT_COUNT) {
+        return fail;
+      }
+      return in != 0 ? nn_dot_in(t[0], t[1], in - 1) : nn_dot(t[0], t[1]);
     }
     case NN_OP_LINEAR: {
       return t[1].t != 0 ? nn_linear(t[0], t[1], t[2]) : fail;

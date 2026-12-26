@@ -6,7 +6,8 @@
 
 BeginPackage["WolframInstitute`THVMLink`", {"GeneralUtilities`"}];
 
-SetUsage[TAttention, "TAttention[Q$, K$, V$] computes scaled dot-product attention softmax(Q$ @ Transpose[K$] / sqrt(d_k)) @ V$. Q$ is {seq_q, d_k}, K$ is {seq_k, d_k}, V$ is {seq_k, d_v}, giving {seq_q, d_v}. tinygrad's scaled_dot_product_attention (src/nn/scaled_dot_product_attention.c); leading batch axes broadcast."];
+SetUsage[TAttention, "TAttention[Q$, K$, V$] computes scaled dot-product attention softmax(Q$ @ Transpose[K$] / sqrt(d_k)) @ V$. Q$ is {seq_q, d_k}, K$ is {seq_k, d_k}, V$ is {seq_k, d_v}, giving {seq_q, d_v}. tinygrad's scaled_dot_product_attention (src/nn/scaled_dot_product_attention.c); leading batch axes broadcast.
+TAttention[Q$, K$, V$, \"Mask\" -> mask$] masks the scores before the softmax: \"Causal\" lets query i attend to keys 1, ..., i only, as AttentionLayer's option does (the scores of the others are minus infinity); a {seq_q, seq_k} tensor is added to the scores, or, if it is boolean, hides the keys where it is False. The default is None."];
 SetUsage[THeadAttention, "THeadAttention[q$, k$, v$, scale$] computes scaled dot-product attention over ALREADY head-split tensors q$, k$, v$ of shape {S, H, D} (heads ride a batched matmul over the leading H axis), returning {S, H*D}. The model applies per-head RMSNorm / RoPE / GQA-expansion before calling this (so TMultiHeadAttention's own head split cannot be reused). scores are q$ @ Transpose[k$] * scale$ softmaxed over keys.
 THeadAttention[q$, k$, v$, scale$, addMask$] adds the additive bias addMask$ ({S, S_k}, e.g. a causal+padding mask) to the scores before softmax."];
 SetUsage[TMultiHeadAttention, "TMultiHeadAttention[Q$, K$, V$, nHeads$, mask$] computes multi-head scaled dot-product attention. Q$ is {seq_q, dim}; K$, V$ are {seq_k, dim} (read independently, so seq_k may differ for cross-attention or a single-query step over a KV cache); dim = nHeads$ * d_head; mask$ is a {seq_q, seq_k} additive bias (use TCausalMask) or None. Each projection is split to {nHeads$, seq, d_head}, scaled-dot per head, concatenated back to {seq_q, dim}.
@@ -25,7 +26,13 @@ Begin["`Private`"];
 
 (* === whole-tensor scaled-dot attention =================================== *)
 
-TAttention[q_TTerm, k_TTerm, v_TTerm] := nnCall[TAttention, "scaled_dot_product_attention", {q, k, v, None}, {0}]
+Options[TAttention] = {"Mask" -> None};
+TAttention::mask = "The mask `1` is not None, \"Causal\" or a tensor to add to the scores.";
+TAttention[q_TTerm, k_TTerm, v_TTerm, OptionsPattern[]] := Replace[OptionValue["Mask"], {
+    mask : None | _TTerm :> nnCall[TAttention, "scaled_dot_product_attention", {q, k, v, mask}, {0}],
+    "Causal" :> nnCall[TAttention, "scaled_dot_product_attention", {q, k, v, None}, {1}],
+    mask_ :> thvmFailure[TAttention::mask, mask]
+}]
 
 (* === batched matmul over a head / batch axis ============================= *)
 

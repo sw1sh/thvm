@@ -15,7 +15,7 @@ RelatedGuides: [THVMLink]
 
 <code>[TKernelSource]()[*kid*, "*backend*"]</code> gives the source code for the named backend, `"C"` or `"Metal"`.
 
-<!-- #| annotation: 26.10.19: The source is rendered from the kernel's lifted UOp DAG under its current KpSchedule plan, by the C renderer (which the CPU backend compiles with clang -O3 into a dylib on first dispatch) or the Metal Shading Language renderer. The default backend follows the DEV environment variable, C otherwise. An empty string means the backend cannot render the kernel (Metal takes at most 30 inputs) and the kernel runs in the per-op interpreter. There is no CUDA renderer behind this function. TKernel[kid]["Source", backend], which the usage message documents, returns unevaluated (reported 26.10.19). -->
+<!-- #| annotation: 26.10.19: The source is rendered from the kernel's lifted UOp DAG under its current KpSchedule plan, by the C renderer (which the CPU backend compiles with clang -O3 into a dylib on first dispatch) or the Metal Shading Language renderer. The default backend follows the DEV environment variable, C otherwise. An empty string means the backend cannot render the kernel (Metal takes at most 30 inputs, C no cast to a 16- or 8-bit float) and the kernel runs in the per-op interpreter. There is no CUDA renderer behind this function. TKernel[kid]["Source", backend], which the usage message documents, returns unevaluated (reported 26.10.19). -->
 
 ## Details & Options
 
@@ -24,6 +24,7 @@ RelatedGuides: [THVMLink]
 - Rendering does not run the kernel, so the source of any scheduled kernel can be read, for any backend.
 - The source follows the kernel's current loop plan, so it changes when <code>[TKernelApplyOpt]()</code> splits or reorders an axis.
 - <code>[TKernelSource]()[*kid*]</code> equals <code>[TKernel]()[*kid*]["Source"]</code>.
+- With `"C"`, a kernel that converts to a 16- or 8-bit floating-point type has no source: the CPU interprets it, and the result is an empty string.
 - It gives an empty string for an id with no kernel, and a [Failure]() for a backend other than `"C"` or `"Metal"`.
 
 ## Basic Examples

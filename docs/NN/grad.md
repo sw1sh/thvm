@@ -79,7 +79,7 @@ plus an outer combiner. The adjoint table mirrors tinygrad / JAX:
 | `FLIP(a, m)`      | `FLIP(gy, m)`                                                       |
 | `PAD(a, b/e)`     | `SHRINK(gy, [b_i, b_i + a.dim_i])`                                  |
 | `SHRINK(a, b/e)`  | `PAD(gy, [b_i, src.dim_i - e_i])`                                   |
-| `CAST(a, dt)`     | `CAST(gy, a.dtype)` - value-preserving                              |
+| `CAST(a, dt)`     | `CAST(gy, a.dtype)` - value-preserving; 0 for an int or bool `a` (tinygrad `mixin/gradient.py:128` at 3f62a5df) |
 | `IWHERE(c, t, e)` | `gy_for_t = where(c, gy, 0)`; `gy_for_e = where(c, 0, gy)`; `c` gets none (tinygrad `mixin/gradient.py:81`) |
 | `GATHER(s, i, d)` | `gy_for_s = SCATTER(SUM, zeros(s.shape), i, gy, d, include_self=1)`: `gy` summed back into the positions `i` read; `i` gets none |
 | `SCATTER(b, i, s, d, SUM, self)` | `gy_for_s = GATHER(gy, i, d)`; `gy_for_b = gy` when `self`, else `SCATTER(REPLACE, gy, i, zeros(i.shape), d)` (`gy` with every written position zeroed); `i` gets none |
@@ -115,7 +115,7 @@ never an index), so no slot waits for an arrival that never comes.
 
 The `GATHER` and `SCATTER` rules are the gradients of tinygrad's one-hot
 formulations (`Tensor.gather`, `mixin/op.py:1023-1041`, and
-`scatter_reduce` sum / amax / amin, `mixin/op.py:1126-1130`, through
+`scatter_reduce` and `scatter`, `mixin/op.py:1126-1177`, through
 `mixin/gradient.py`), built from the same two native ops, so a backward is
 linear in its operand sizes: no one-hot mask and no REDUCE.
 
@@ -139,11 +139,20 @@ linear in its operand sizes: no one-hot mask and no REDUCE.
     `sum_acc_dtype`; the mask is multiplied in as tinygrad multiplies it,
     `(c * (1 / cnt)) * g_M`.  MIN mirrors MAX, down to the -0.0 that
     tinygrad's negated MAX gives a losing branch.
-  - `PROD` and `REPLACE` scatters have no rule yet.  Their
-    cell fires to zero and the chain rule records the first such node in
-    its error slot (`grad_err_set`; the message also goes to stderr).
-    `grad_err_take()` returns the pending message and clears it, or NULL;
-    the frontends take it after a backward walk and raise.
+  - `PROD` (`grad_scatter_prod`) follows `scatter_reduce` prod
+    (`mixin/op.py:1128`) through the `REDUCE MUL` rule (`:14-18`): a src
+    gets the product of the others, which is the product over itself, or
+    where it is the only zero the product without it.  One scatter counts
+    the zeros and one multiplies the rest.
+  - `REPLACE` (`grad_scatter_last_write`) gives each cotangent to the last
+    write along `dim`, which `_masked_merge` keeps (`:1170-1177`): a
+    `REPLACE` scatter of the positions themselves names it.  The base gets
+    the cotangent where nothing was written.
+
+An op whose cotangent does not fit fires to zero, and the chain rule records
+the first such node in its error slot (`grad_err_set`; the message also goes
+to stderr).  `grad_err_take()` returns the pending message and clears it, or
+NULL; the frontends take it after a backward walk and raise.
 
 ### TEN-leaf short-circuit
 

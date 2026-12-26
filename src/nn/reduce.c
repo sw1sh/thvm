@@ -12,7 +12,7 @@ fn Tensor nn_reduce(u32 kind, Tensor x, u32 n, u32 const *axes, int keepdim) {
       r.shape.dims[r.shape.ndim++] = x.shape.dims[i];
     }
   }
-  r.t = uop_reduce_axes(kind, n, axes, x.t);
+  r.t = x.t == 0 ? 0 : uop_reduce_axes(kind, n, axes, x.t);
   if (!keepdim) {
     return r;
   }

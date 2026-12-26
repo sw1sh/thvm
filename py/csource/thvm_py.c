@@ -424,6 +424,10 @@ EXPORT uint32_t py_jit_replay_with_inputs(uint32_t s, uint32_t const *new_ids,
 }
 EXPORT void     py_jit_drop(uint32_t s)     { jit_capture_drop(s); }
 EXPORT uint32_t py_jit_prune(uint32_t s)    { return jit_capture_prune(s); }
+// One arena for the capture's temporaries; roots[] is each live Tensor's term.
+EXPORT uint32_t py_jit_plan(uint32_t s, uint64_t const *roots, uint32_t n) {
+  return jit_plan(s, (Term const *)roots, n);
+}
 // Kernels realized between pause and resume dispatch but are not recorded.
 EXPORT void     py_jit_pause(void)          { jit_capture_pause(); }
 EXPORT void     py_jit_resume(void)         { jit_capture_resume(); }
@@ -441,38 +445,28 @@ EXPORT char const *py_jit_export(uint32_t s, uint32_t const *outs, uint32_t n_ou
   return fclose(fp) != 0 && why == NULL ? "the file cannot be written" : why;
 }
 
+// A capture to a file and back (jit_save, jit_load); NULL, or why not.
+EXPORT char const *py_jit_save(uint32_t s, uint64_t const *rets, uint32_t n_rets, uint64_t const *refs,
+                               uint32_t n_refs, char const *more, char const *path) {
+  return jit_save(s, (Term const *)rets, n_rets, (Term const *)refs, n_refs, more, path);
+}
+EXPORT char const *py_jit_load(char const *path, uint64_t const *refs, uint32_t n_refs, uint32_t *slot,
+                               uint64_t *rets, uint32_t n_rets) {
+  return jit_load(path, (Term const *)refs, n_refs, slot, (Term *)rets, n_rets);
+}
+
 // The views a TEN reads its buffer through, outermost first, each as
 // {ndim, offset, dims[ndim], strides[ndim]}: equal words, equal reads of the
 // buffer.  Returns the word count; 0 for a term that is not a TEN.
 EXPORT uint32_t py_ten_view_words(uint64_t t, int64_t *out, uint32_t cap) {
-  if (term_tag(t) != TAG_TEN) return 0;
-  u32 id = (u32)term_val(t);
-  if (id == 0 || id >= TENS_NEXT) return 0;
-  TenDesc const *td = &TENS[id];
-  u32 n = 0;
-  for (u32 v = 0; v <= td->nviews && n + 2 + 2 * MAX_DIM <= cap; v++) {
-    View const *w = v == 0 ? &td->view : &td->prior_views[td->nviews - v];
-    out[n++] = w->shape.ndim;
-    out[n++] = w->offset;
-    for (u32 d = 0; d < w->shape.ndim; d++) out[n++] = w->shape.dims[d];
-    for (u32 d = 0; d < w->shape.ndim; d++) out[n++] = w->strides[d];
-  }
-  return n;
+  return term_tag(t) == TAG_TEN ? tensor_view_words((u32)term_val(t), out, cap) : 0;
 }
 
 // Whether t is a TEN that reads its whole buffer in row-major order, bound or
 // not: tinygrad's has_buffer_identity, a BUFFER or a RESHAPE of one
 // (uop/ops.py:957-962).
 EXPORT int py_ten_is_base(uint64_t t) {
-  if (term_tag(t) != TAG_TEN) return 0;
-  u32 id = (u32)term_val(t);
-  if (id == 0 || id >= TENS_NEXT) return 0;
-  TenDesc const *td = &TENS[id];
-  if (td->nviews != 0 || !td->view.contiguous || td->view.offset != 0) return 0;
-  if (td->buf_id == 0 || td->backend == NULL || td->backend->buf_nbytes == NULL) return 1;
-  u64 nbytes = td->backend->buf_nbytes(td->buf_id);
-  u64 numel  = dtype_is_packed(td->dtype) ? nbytes * 2 : nbytes / dtype_itemsize(td->dtype);
-  return numel == td->view.numel;
+  return term_tag(t) == TAG_TEN && tensor_is_base((u32)term_val(t));
 }
 
 // tinygrad's contiguous() node, a bare STAGE (mixin/elementwise.py:59-66): a
@@ -521,6 +515,39 @@ EXPORT uint32_t py_view_chain(uint64_t t, uint64_t *base, int64_t *out, uint32_t
   if (n == 0 || id == 0 || id >= TENS_NEXT || TENS[id].buf_id == 0) return 0;
   *base = cur;
   return n + py_ten_view_words(cur, out + n, cap - n);
+}
+
+// Whether t views storage (a TEN, a pending write into one or a pending
+// contiguous()) through an EXPAND that repeats elements: a write through it
+// would have several values for one element (tinygrad tensor.py:317-320 at
+// 3f62a5df).
+EXPORT uint32_t py_view_repeats(uint64_t t) {
+  u32  repeats = 0;
+  Term cur     = term_resolve(t);
+  while (term_tag(cur) == TAG_UOP) {
+    Term src = term_resolve(heap_read(term_val(cur)));
+    switch (term_ext(cur)) {
+      case UOP_EXPAND: {
+        Shape to, from;
+        if (!term_shape_in(cur, 0, &to) || !term_shape_in(src, 0, &from)) {
+          return 0;
+        }
+        for (u32 d = 0; d < to.ndim; d++) {
+          repeats |= to.dims[d] != from.dims[d];
+        }
+        break;
+      }
+      case UOP_RESHAPE: case UOP_PERMUTE: case UOP_SHRINK: case UOP_PAD:
+      case UOP_FLIP:    case UOP_BITCAST: case UOP_DETACH:
+        break;
+      case UOP_ASSIGN: case UOP_AFTER: case UOP_BUFFERIZE:
+        return repeats;
+      default:
+        return 0;
+    }
+    cur = src;
+  }
+  return term_tag(cur) == TAG_TEN && repeats;
 }
 
 EXPORT uint32_t py_tens_count(void) {

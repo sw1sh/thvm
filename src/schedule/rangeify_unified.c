@@ -131,8 +131,8 @@ fn int ru_fuse_matmul_input_target_ok(void) {
 // The kernel buffer cap, 0 for none.  tinygrad's DEVICE_MAX_BUFS lists only
 // WEBGPU (rangeify.py:170): its Metal kernels take one argument-buffer struct
 // (renderer/cstyle.py:365, 393-396).  thvm's Metal ABI binds one [[buffer(n)]]
-// per buffer (the output at 0, input i at 1+i: cg_render_uop_kernel,
-// cg_render_uop_kernel_root, metal_tile_jit_encode_on in backend/metal/_.m),
+// per buffer (the output at 0, input i at 1+i: cg_render_uop_kernel_root,
+// metal_tile_jit_encode_on in backend/metal/_.m),
 // and metal_graph_build's ICB allows 31 bindings, so an index past 30 does not
 // compile: a correctness cap.  Known gap: metal_tile_jit_encode_on also binds
 // the conv-cfg bytes and each symbolic variable after the inputs, which
@@ -734,11 +734,11 @@ static Term ru_through_views(Term t, u32 loops[RU_MAX_AXES]) {
   return t;
 }
 
-// 1 iff the node is a contraction, the shape the GEMM paths run (cpu/blas.c's gemm,
-// contraction and im2col convolution, the Metal and CUDA tile GEMMs): a sum of
-// products one operand of which moves with a summed axis and is read again along an
-// output axis, as each operand of a matmul is.  A dot product is none, nor is a
-// product with a scale that is constant over the sum (1/sqrt(var) in BatchNorm).
+// 1 iff the node is a contraction, the shape the GEMM paths run (cpu/blas.c's gemm
+// and contraction, cpu/blas_slices.c's convolutions, the Metal and CUDA tile GEMMs):
+// a sum of products one operand of which moves with a summed axis and is read again
+// along an output axis, as each operand of a matmul is.  A dot product is none, nor is
+// a product with a scale that is constant over the sum (1/sqrt(var) in BatchNorm).
 static int rb_is_contraction(u32 node_idx) {
   UOpInfo const *info = &BUFFERIZE_NODES[node_idx];
   if (info->op != UOP_REDUCE || (u32)term_val(heap_read(info->loc + 1)) != REDUCE_SUM) {
@@ -803,9 +803,7 @@ static int rb_feeds_contraction(u32 node_idx) {
         continue;                          // any other reduce: hard boundary
       }
       int is_movement = uop_is_movement(cop);
-      int is_ew = uop_is_unary_elementwise(cop)
-               || uop_is_binary_elementwise(cop)
-               || uop_is_ternary_elementwise(cop);
+      int is_ew = uop_is_elementwise(cop);
       if (rb_node_realized(ci) && !(is_movement && view[at])) continue;
       if ((is_movement || is_ew) && qtail < RU_CONSRED_BFS_CAP) {
         view[qtail]    = is_movement && view[at];
@@ -908,11 +906,7 @@ static int rb_matmul_epilogue_fusable(u32 node_idx) {
     // A movement op re-indexes the value; rmu_epilogue_walk takes only
     // elementwise and cast hops.
     if (uop_is_movement(cop)) return 0;
-    int is_ew = uop_is_unary_elementwise(cop)
-             || uop_is_binary_elementwise(cop)
-             || uop_is_ternary_elementwise(cop)
-             || cop == UOP_CAST || cop == UOP_BITCAST;
-    if (!is_ew) return 0;                    // STORE/etc: not an elementwise epilogue
+    if (!uop_is_elementwise(cop)) return 0;  // STORE/etc: not an elementwise epilogue
     // A realized elementwise hop is the fused store target.
     if (rb_node_realized(ci)) return 1;
     cur = ci;
@@ -976,9 +970,7 @@ static int ru_walk(Term root) {
     // indexing.py:217-223: the consumers' ending ranges.  Those a broadcast ends
     // realize the REDUCE below it, but an elementwise op there only hands them on to
     // its sources (indexing.py:276), so -max(x) in x - max(x) is no buffer.
-    int is_elementwise = uop_is_unary_elementwise(info->op)
-                      || uop_is_binary_elementwise(info->op)
-                      || uop_is_ternary_elementwise(info->op);
+    int is_elementwise = uop_is_elementwise(info->op);
     RuEndingRanges broadcast = {0};
     u32 cidxs[RU_MAX_CONSUMERS];
     u32 nc = ru_consumers_for_node(node_idx, cidxs, RU_MAX_CONSUMERS);
@@ -1397,11 +1389,13 @@ static int ru_buffer_in_reduce(Term value, u32 *n_bufs) {
   return in;
 }
 
-// 1 iff node `i` is a chain of movement ops over a tensor or over a node that keeps
-// its buffer; the nodes below `i` are decided first.
+// 1 iff node `i` is a chain of movement ops and casts over a tensor or over a node that
+// keeps its buffer; the nodes below `i` are decided first.  A weight a matmul reads as
+// another dtype is one: a buffer of its own would be a second copy of the weight.
 static int ru_is_view_of_buffer(u32 i) {
   Term t = term_new(0, TAG_UOP, BUFFERIZE_NODES[i].op, BUFFERIZE_NODES[i].loc);
-  while (term_tag(t) == TAG_UOP && uop_is_movement(term_ext(t))) {
+  while (term_tag(t) == TAG_UOP
+         && (uop_is_movement(term_ext(t)) || term_ext(t) == UOP_CAST || term_ext(t) == UOP_BITCAST)) {
     t = term_resolve(heap_read(term_val(t)));
     u32 n = term_tag(t) == TAG_UOP ? bufferize_info_find(term_val(t)) : 0xFFFFFFFFu;
     if (term_tag(t) == TAG_TEN || (n != 0xFFFFFFFFu && RU_KERNEL[n])
@@ -1724,9 +1718,7 @@ static Term ru_read_operand_at_ranges(Term t, u32 const *dims,
 // out of range: the collapsed one-hot sum of tinygrad's pm_reduce_load_collapse
 // (codegen/simplify.py:124-126).  The gate holds a load, so
 // uop_fold_where_closure keeps the clamp, and the INVALID branch keeps the
-// materialize broadcast gate off the data-dependent address.  The index
-// compares as int32, the width of every kernel address: a 64-bit index outside
-// the int32 range wraps (a uint32 -1 still reads as invalid).
+// materialize broadcast gate off the data-dependent address.
 static Term ru_lower_gather(Term self, u64 loc, RuRangeMap const *rm) {
   Term  src = heap_read(loc + 0);
   Term  idx = heap_read(loc + 1);
@@ -1736,7 +1728,7 @@ static Term ru_lower_gather(Term self, u64 loc, RuRangeMap const *rm) {
       || is.ndim != rm->in_ndim || ss.ndim != is.ndim) {
     ru_index_leaf_fail(UOP_GATHER, "has operand shapes its ranges do not fit");
   }
-  Term iv    = uop_cast(ru_read_operand_at_ranges(idx, is.dims, rm), DT_INT32);
+  Term iv    = uop_index_i32(ru_read_operand_at_ranges(idx, is.dims, rm));
   Term valid = uop_int_binary(UOP_IAND,
       uop_int_binary(UOP_ILT, uop_const(DT_INT32, (u32)-1), iv),
       uop_int_binary(UOP_ILT, iv, uop_index_const(ss.dims[dim])));
@@ -1812,7 +1804,7 @@ static void ru_lower_scatter(u32 i, RuRangeMap const *rm) {
   for (u32 a = 0; a < is.ndim; a++) {
     e[a] = ru_new_range(is.dims[a], KAX_LOOP);
   }
-  Term iv    = uop_cast(ru_index_leaf(heap_read(loc + 1), e, is.ndim), DT_INT32);
+  Term iv    = uop_index_i32(ru_index_leaf(heap_read(loc + 1), e, is.ndim));
   Term sv    = ru_index_leaf(heap_read(loc + 2), e, is.ndim);
   Term valid = uop_int_binary(UOP_IAND,
       uop_int_binary(UOP_ILT, uop_const(DT_INT32, (u32)-1), iv),

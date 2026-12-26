@@ -16,6 +16,15 @@ VerificationTest[
     TestID -> "TJit/each-call-computes-on-its-own-argument"
 ]
 
+(* An argument that the function returns is each call's own, not the recorded call's, as TinyJit has it. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{f = TJit[Function[x, <|"twice" -> TRealize[x * 2.], "x" -> {x}|>]]},
+        Normal /@ {#["twice"], First[#["x"]]} &[f[TTensorCreate[#]]] & /@ {{1., 2.}, {3., 4.}, {5., 6.}}],
+    {{{2., 4.}, {1., 2.}}, {{6., 8.}, {3., 4.}}, {{10., 12.}, {5., 6.}}},
+    TestID -> "TJit/a-returned-argument-is-each-call's-own"
+]
+
 (* A lazy argument, a cast of a tensor that changes between the calls: the replays compute on the new
    tensor, not on the one the capture saw. *)
 VerificationTest[
@@ -131,4 +140,102 @@ VerificationTest[
         ok],
     {True, True, True},
     TestID -> "TJit/prune-keeps-a-tensor-the-caller-holds"
+]
+
+(* A value read while recording is a constant to every replay (tinygrad raises, tensor.py:276-280).  The
+   message comes for what changes between the calls: an argument, a view of one, a recorded kernel's
+   output, a tensor the body sets.  A table no call changes is read in silence. *)
+readInside[read_] := Module[{f = TJit[Function[x, TRealize[x * Total[Flatten[{Normal[read[x]]}]]]]]},
+    Normal[f[TTensorCreate[#]]] & /@ {{1., 2.}, {10., 20.}}]
+
+VerificationTest[
+    TInit[]; TReset[];
+    readInside[TRealize[# * 2.] &],
+    {{6., 12.}, {60., 120.}},
+    {TJit::baked},
+    TestID -> "TJit/reading-a-recorded-kernel's-output-is-reported"
+]
+
+VerificationTest[
+    TInit[]; TReset[];
+    readInside[Identity],
+    {{3., 6.}, {30., 60.}},
+    {TJit::baked},
+    TestID -> "TJit/reading-an-argument-is-reported"
+]
+
+VerificationTest[
+    TInit[]; TReset[];
+    readInside[TRealize[#[[1 ;; 1]]] &],
+    {{1., 2.}, {10., 20.}},
+    {TJit::baked},
+    TestID -> "TJit/reading-a-view-of-an-argument-is-reported"
+]
+
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{acc = TTensorCreate[{0., 0.}]}, readInside[(TSet[acc, TRealize[# * 2.]]; acc) &]],
+    {{6., 12.}, {60., 120.}},
+    {TJit::baked},
+    TestID -> "TJit/reading-a-tensor-the-body-sets-is-reported"
+]
+
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{table = TRealize[TTensorCreate[{1., 3.}]]}, readInside[table &]],
+    {{4., 8.}, {40., 80.}},
+    TestID -> "TJit/reading-a-constant-table-is-silent"
+]
+
+(* A body that throws while recording gives its slot back: 70 of them, with 63 slots. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{x = TTensorCreate[{1., 2.}], f},
+        Do[Catch[TJit[Function[y, TRealize[y + 1.]; Throw[k]]][x]], {k, 70}];
+        f = TJit[Function[y, TRealize[y * 2.]]];
+        {Normal[f[x]], Normal[f[TTensorCreate[{5., 6.}]]], TJitOpCount[f]}],
+    {{2., 4.}, {10., 12.}, 1},
+    TestID -> "TJit/a-body-that-throws-frees-its-slot"
+]
+
+(* A closure nobody holds gives its slot back: 70 of them, with 63 slots.  The first one's result keeps
+   its values, and a closure still held replays. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{x = TTensorCreate[{1., 2.}], held = TJit[Function[y, TRealize[y * 2.]]], first, others},
+        held[x];
+        first = TJit[Function[y, TRealize[y * 3.]]][x];
+        others = Table[Normal[TJit[Function[y, TRealize[y + k]]][x]], {k, 1., 70.}];
+        {others === Table[{1., 2.} + k, {k, 1., 70.}], Normal[first], Normal[held[TTensorCreate[{5., 6.}]]]}],
+    {True, {3., 6.}, {10., 12.}},
+    TestID -> "TJit/closures-nobody-holds-free-their-slots"
+]
+
+(* TReset drops every capture.  A closure from before it records afresh; it used to replay whichever
+   capture had taken its slot since. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{f = TJit[Function[y, TRealize[y * 2.]]], g = TJit[Function[y, TRealize[y * 5.]]], after},
+        f[TTensorCreate[{1., 2.}]];
+        TReset[];
+        after = Normal[#[TTensorCreate[{1., 2.}]]] & /@ {g, f};
+        TJitDrop[f];
+        {after, Normal[g[TTensorCreate[{3., 4.}]]]}],
+    {{{5., 10.}, {2., 4.}}, {15., 20.}},
+    TestID -> "TJit/a-closure-from-before-TReset-records-afresh"
+]
+
+(* The buffers of a capture made in another context are that context's.  Its closure is gone when the
+   next capture releases it, and the default context's tensors, whose buffers have the same numbers,
+   keep their values. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{kept = Table[TRealize[TTensorCreate[{1., 2.} k]], {k, 8}], ctx = TContextNew["cpu"], inside, later},
+        inside = TInContext[ctx, Normal[TJit[Function[y, TRealize[y * 2.]]][TTensorCreate[{1., 2.}]]]];
+        TJit[Function[y, TRealize[y + 1.]]][TTensorCreate[{7., 7.}]];
+        later = Table[TRealize[TTensorCreate[{100., 100.}] + N[k]], {k, 8}];
+        TContextDestroy[ctx];
+        {inside, Normal /@ kept === Table[{1., 2.} k, {k, 8}], Normal /@ later === Table[{100., 100.} + k, {k, 8}]}],
+    {{2., 4.}, True, True},
+    TestID -> "TJit/a-capture-is-released-in-its-own-context"
 ]

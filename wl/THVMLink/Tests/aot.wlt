@@ -310,14 +310,8 @@ VerificationTest[
     TestID -> "TAOTRun build1(8) -> tsum -> 1280 (5 * 2^8)"
 ]
 
-(* === PRI callback round-trip: AOT'd def fires a host-registered
-   WL callback via TPri and returns a continuation.  Phase 6 iter A
-   shares CURRENT_CTX so the dylib's prim_pri queues into the host's
-   queue / dispatches via host's foreign-fn binding; iter D adds
-   TAG_PRI value-position emit + -DTHVM_HAS_WL_BRIDGE
-   -undefined dynamic_lookup to the dylib compile so the dylib's
-   thvm_pri_wl_invoke_returning extern resolves to the host's
-   strong override (rather than the local weak no-op stub).
+(* === PRI callback round-trip: a compiled def returns a TPri redex on this
+   kernel's heap, and TWnf fires its Wolfram callback, then its continuation.
 *)
 
 VerificationTest[

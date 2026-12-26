@@ -1,5 +1,6 @@
 """Rebuilds a tinygrad Tensor's lazy UOp graph as thvm terms, cross-checking thvm's
-backend on tinygrad's graphs; an unmapped op raises NotImplementedError."""
+backend on tinygrad's graphs (commit 3f62a5df, which the line numbers below cite); an unmapped op
+raises NotImplementedError."""
 from __future__ import annotations
 
 from .dtypes import DType, dtypes
@@ -15,7 +16,7 @@ def _ops():
 
 def _bcast(term: int, src_shape, out_shape) -> int:
     """`term` right-aligned into `out_shape` by RESHAPE and EXPAND: tinygrad's ALU
-    srcs keep their shapes (uop/ops.py:80-92), thvm's binops take equal ones."""
+    srcs keep their shapes, thvm's binops take equal ones."""
     src_shape, out_shape = tuple(src_shape), tuple(out_shape)
     if src_shape == out_shape or not out_shape:
         return term
@@ -29,8 +30,8 @@ def _emit_b(u, i: int, memo: dict[int, int]) -> int:
 
 def _is_int_dtype(dt) -> bool:
     """Integer or bool, a CONST of which maps to iconst."""
-    name = getattr(dt, "name", str(dt))
-    return any(k in name for k in ("int", "bool", "uint", "long"))
+    from tinygrad.dtype import dtypes as tg_dtypes
+    return tg_dtypes.is_int(dt) or tg_dtypes.is_bool(dt)
 
 
 def _shape_of(u) -> tuple[int, ...]:
@@ -49,7 +50,7 @@ def _to_dtype(tg_dtype) -> DType:
 
 def _movement_begin_end(u, kind: str):
     """thvm's flat [begin0, end0, ...] for a PAD or SHRINK, whose tinygrad marg is a
-    per-dim (offset, size), size the output extent (uop/ops.py:419-428): PAD's end is
+    per-dim (offset, size), size the output extent (uop/ops.py:402-412): PAD's end is
     the trailing width size - offset - in_dim, SHRINK's the bound offset + size."""
     in_shape = _shape_of(u.src[0])
     flat: list[int] = []
@@ -74,7 +75,8 @@ def _emit_op(u, memo: dict[int, int]) -> int:
     op = u.op
 
     if op == Ops.BUFFER:
-        arr = u.buffer.numpy()
+        from tinygrad import Tensor as TgTensor
+        arr = TgTensor(u).numpy()
         dt = _to_dtype(u.dtype)
         target = _shape_of(u)
         if target and tuple(arr.shape) != target:
@@ -85,8 +87,8 @@ def _emit_op(u, memo: dict[int, int]) -> int:
         memo.setdefault(None, []).append(leaf)
         return int(leaf.term)
 
-    # A single-device COPY is an identity (schedule/prepare.py:214-215), and
-    # tinygrad walks through STAGE, DETACH and CONTIGUOUS_BACKWARD (tensor.py:178).
+    # A single-device COPY is an identity (codegen/prepare.py:202), and tinygrad
+    # walks through STAGE, DETACH and CONTIGUOUS_BACKWARD (tensor.py:201).
     if op in (Ops.COPY, Ops.STAGE, Ops.CONTIGUOUS_BACKWARD, Ops.DETACH, Ops.NOOP):
         return _emit(u.src[0], memo)
 
@@ -95,18 +97,18 @@ def _emit_op(u, memo: dict[int, int]) -> int:
             return _TH.iconst(int(u.val))
         return _TH.fconst(float(u.val))
 
-    # AFTER(buf, STORE(buf, v)), as Tensor.assign builds it (tensor.py:259) and an
+    # AFTER(buf, STORE(buf, v)), as Tensor.assign builds it (tensor.py:333) and an
     # ALLOC'd parameter's init: the value is v.
     if op is Ops.AFTER:
         return _emit(_after_value(u, Ops), memo)
 
-    unary = {Ops.RECIPROCAL: _TH.recip, Ops.EXP2: _TH.exp2,
+    unary = {Ops.RECIP: _TH.recip, Ops.EXP2: _TH.exp2,
              Ops.LOG2: _TH.log2, Ops.SQRT: _TH.sqrt, Ops.NEG: _TH.neg}
     if op in unary:
         return unary[op](_emit(u.src[0], memo))
 
     binary = {Ops.ADD: _TH.add, Ops.MUL: _TH.mul, Ops.CMPLT: _TH.cmplt,
-              Ops.SUB: _sub, Ops.MAX: _max, Ops.CMPNE: _cmpne}
+              Ops.SUB: _sub, Ops.MAX: _max, Ops.CMPNE: _cmpne, Ops.CMPEQ: _TH.cmpeq}
     if op in binary:
         return binary[op](_emit_b(u, 0, memo), _emit_b(u, 1, memo))
 
@@ -125,7 +127,7 @@ def _emit_op(u, memo: dict[int, int]) -> int:
             kind = K.REDUCE_MAX
         else:
             raise NotImplementedError(f"unmapped REDUCE op {rop}")
-        # Front normal form (uop/ops.py:655-664): the reduced axes are the
+        # Front normal form (uop/ops.py:619-628): the reduced axes are the
         # first n_axes of the (already permuted) src.
         src = _TH.reduce(kind, range(int(n_axes)), _emit(u.src[0], memo))
         # Reshape to tinygrad's output shape so downstream broadcasts line up.
@@ -134,18 +136,14 @@ def _emit_op(u, memo: dict[int, int]) -> int:
     if op == Ops.RESHAPE:
         return _TH.reshape(_emit(u.src[0], memo), _shape_of(u))
     if op == Ops.EXPAND:
-        # EXPAND prepends its arg to the shape (uop/ops.py:414-415).
+        # EXPAND prepends its arg to the shape (uop/ops.py:397-398).
         return _bcast(_emit(u.src[0], memo), _shape_of(u.src[0]), _shape_of(u))
     if op == Ops.PERMUTE:
-        return _TH.permute(_emit(u.src[0], memo), tuple(int(a) for a in u.arg))
+        return _TH.permute(_emit(u.src[0], memo), tuple(int(a) for a in u.marg))
     if op == Ops.PAD:
         return _TH.pad(_emit(u.src[0], memo), _movement_begin_end(u, "PAD"))
     if op == Ops.SHRINK:
         return _TH.shrink(_emit(u.src[0], memo), _movement_begin_end(u, "SHRINK"))
-    if op == Ops.FLIP:
-        # tinygrad FLIP arg is a per-dim bool tuple; pack into a bitmask.
-        mask = sum(1 << i for i, f in enumerate(u.arg) if f)
-        return _TH.flip(_emit(u.src[0], memo), mask)
 
     if op in (Ops.CAST, Ops.BITCAST):
         src = _emit(u.src[0], memo)

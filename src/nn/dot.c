@@ -1,8 +1,20 @@
-// x @ w as RESHAPE, EXPAND, MUL and a SUM, which the scheduler fuses into one
-// matmul kernel.  Two 2-D operands take Tensor.__matmul__'s (M, K, N) form; any
-// other ranks take tinygrad's dot (mixin/op.py:387-392): x's last axis against
-// w's second to last (its only one at rank 1), the batch axes broadcast.
-fn Tensor nn_dot(Tensor x, Tensor w) {
+// The sum of x * w over an axis, in `dtype`.  Operands widen before the product (tinygrad
+// casts the product): a CAST of a load is what the matmul routes know, and no product
+// wraps or rounds in the operands' dtype.
+static Tensor nn_dot_sum(Tensor x, Tensor w, u32 axis, u32 dtype) {
+  u32 own = nn_promote(x.dtype, w.dtype);
+  if (nn_promote(own, dtype) == dtype) {
+    x = nn_cast(x, dtype);
+    w = nn_cast(w, dtype);
+  }
+  return nn_reduce(REDUCE_SUM, nn_cast(nn_binop(UOP_MUL, x, w), dtype), 1, &axis, 0);
+}
+
+// x @ w as RESHAPE, EXPAND, MUL and a SUM in `dtype`, which the scheduler fuses into
+// one matmul kernel.  Two 2-D operands take an (M, K, N) form; any other ranks take
+// tinygrad's dot (mixin/op.py:389-415 at 3f62a5df): x's last axis against w's second
+// to last (its only one at rank 1), the batch axes broadcast.
+fn Tensor nn_dot_in(Tensor x, Tensor w, u32 dtype) {
   Tensor fail = x;
   fail.t = 0;
   u32 dx = x.shape.ndim, dw = w.shape.ndim;
@@ -11,10 +23,10 @@ fn Tensor nn_dot(Tensor x, Tensor w) {
     if (w.shape.dims[0] != K) {
       return fail;
     }
-    u32 xr[3] = {M, K, 1}, wr[3] = {1, K, N}, full[3] = {M, K, N}, red[1] = {1};
+    u32 xr[3] = {M, K, 1}, wr[3] = {1, K, N}, full[3] = {M, K, N};
     Tensor a = nn_expand(nn_reshape(x, 3, xr), 3, full);
     Tensor b = nn_expand(nn_reshape(w, 3, wr), 3, full);
-    return nn_reduce(REDUCE_SUM, nn_binop(UOP_MUL, a, b), 1, red, 0);
+    return nn_dot_sum(a, b, 1, dtype);
   }
   if (dx == 0 || dw == 0) {
     return fail;
@@ -56,6 +68,9 @@ fn Tensor nn_dot(Tensor x, Tensor w) {
   if (!nn_broadcast(&x, &w)) {
     return fail;
   }
-  u32 last = x.shape.ndim - 1;
-  return nn_reduce(REDUCE_SUM, nn_binop(UOP_MUL, x, w), 1, &last, 0);
+  return nn_dot_sum(x, w, x.shape.ndim - 1, dtype);
+}
+
+fn Tensor nn_dot(Tensor x, Tensor w) {
+  return nn_dot_in(x, w, x.dtype == w.dtype ? x.dtype : nn_promote(x.dtype, w.dtype));
 }

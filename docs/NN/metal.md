@@ -2,8 +2,8 @@
 
 See [cpu.md](cpu.md) for the codegen pipeline this backend shares
 with the CPU JIT.  Both backends route through the same UOp-DAG
-renderer: `cg_render_uop_kernel` (MSL) and `cg_render_uop_kernel_c`
-(C99).
+renderer: `cg_render_uop_kernel_root` (MSL) and
+`cg_render_uop_kernel_c_root` (C99).
 
 ## TL;DR
 

@@ -1,20 +1,9 @@
-"""Grouped/depthwise conv2d parity vs tinygrad (the spec), fwd + bwd.
+"""Grouped and depthwise conv2d against tinygrad: the output and the gradients of
+the input and the weight.  tinygrad splits the channels into (groups, cin) and
+sums over (cin, *HW), the groups == 1 unfold with one more axis
+(mixin/__init__.py:1235).
 
-thvm's conv2d hard-raises NotImplementedError for groups != 1 (tensor.py
-conv2d, "Phase 3C"). tinygrad supports grouped/depthwise conv by reshaping
-the input to (bs, groups, cin, ...) and the weight to (groups, rcout, cin,
-...), broadcasting the per-group rcout axis, multiplying, and summing over
-(cin, *HW) - exactly the groups==1 unfold generalized to G groups
-(mixin/__init__.py:1235 conv2d).
-
-These tests build the SAME grouped conv via thvm's in-house Tensor and via
-tinygrad and assert they agree to fp tolerance, both forward (output) and
-backward (input-grad + weight-grad).  They are EXPECTED TO FAIL at HEAD
-(thvm raises NotImplementedError); left red for whoever lands the grouped
-path.  groups==1 must stay byte-identical (covered elsewhere); the new path
-only fires for groups>1, including depthwise (groups == cin).
-
-    make -C <repo> py && python -m pytest py/tests/test_grouped_conv_parity.py
+    make py && python -m pytest py/tests/test_grouped_conv_parity.py
 """
 import unittest
 
@@ -51,10 +40,8 @@ def _make(name, cfg):
         W = (rng.standard_normal((Cout, Cin // G, K, K)) * 0.3).astype(np.float32)
 
         # ---- tinygrad reference (fwd + bwd) ----
-        # NB: backward() BEFORE reading the forward output - in thvm,
-        # calling .numpy() on a tensor realizes+detaches it, severing the
-        # autograd tape (pre-existing, affects groups==1 too).  Mirror
-        # the ordering on both backends for an apples-to-apples compare.
+        # backward() comes before the output is read: a realized tensor is a
+        # buffer, which ends the gradient's walk.
         xt = tinygrad.Tensor(X)
         wt = tinygrad.Tensor(W)
         yt = xt.conv2d(wt, groups=G)

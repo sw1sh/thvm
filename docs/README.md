@@ -48,6 +48,8 @@ snapshots).
   forward-pass spec the port follows.
 - [NN/export.md](NN/export.md): a net as one C function without state
   (`export_model`).
+- [NN/saved_captures.md](NN/saved_captures.md): a captured function as a file
+  that another process replays (`jit_save`, `TJitSave`).
 - [NN/model_files.md](NN/model_files.md): where the example models' weights
   come from: pinned sources on HuggingFace, the fetch with progress and
   resume, and what unloading a model does.
@@ -58,8 +60,8 @@ snapshots).
 - [NN/speak_text.md](NN/speak_text.md): SpeakText, the read-along player:
   the speech by chunks, the word times from Whisper's alignment, and the
   player's state.
-- [NN/thvm_vs_tinygrad.md](NN/thvm_vs_tinygrad.md): pipeline comparison, knob
-  reference and coverage gaps against tinygrad.
+- [NN/thvm_vs_tinygrad.md](NN/thvm_vs_tinygrad.md): how the pipeline follows
+  tinygrad's stage by stage, and where it differs.
 - [NN/env_knobs.md](NN/env_knobs.md): every `THVM_*` environment variable.
 
 ## ATP/: the equational theorem prover
@@ -135,9 +137,11 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   index simplifier's certificate of rewrite steps on real kernels, each
   step proved in TypeTheory against an exact semantics of index
   expressions.
-- [research/kernel_value.md](research/kernel_value.md): whole kernels
-  (loads, reductions, stores) proved in TypeTheory to compute the Wolfram
-  Language's value of their tensor programs, at every output point.
+- [research/kernel_value.md](research/kernel_value.md): tensor programs whose
+  kernels (loads, sums, maxima, division, `exp2` as an unknown function,
+  stores), run one after another, are proved in TypeTheory to leave the Wolfram
+  Language's value of the program, at every output element; with symbolic axes,
+  for every size at once. Softmax and an attention layer are among them.
 - [research/rounding.md](research/rounding.md): BF16, FP16, FP8 and E2M1
   as TypeTheory theorems for every mantissa width (spacing, the standard
   model), and a sweep of every f32 input through thvm's conversions; the
@@ -156,7 +160,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 - [research/rtl.md](research/rtl.md): tiny-gpu's instruction periods
   proved from its Verilog by unbounded model checking, for every program
   and memory timing, on one core and on the two-core chip with the delays
-  its memory controllers and contention add.
+  its memory controllers and contention add; and the value and latency of
+  the dot product in Vortex's tensor core, in six formats.
 - [research/typetheory/TensorKernels.md](research/typetheory/TensorKernels.md):
   a tutorial in the TypeTheory paclet's page format, proving an index rule,
   a certificate step, a cost bound, the roofline bound and BEAM pruning

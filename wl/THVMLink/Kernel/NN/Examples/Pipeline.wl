@@ -23,7 +23,6 @@ BeginPackage["WolframInstitute`THVMLink`Examples`", {"WolframInstitute`THVMLink`
 (* Public surface so a test can load the package by context and drive the spec
    loader / registry / orchestration directly on tiny CPU configs. *)
 tisModelSpec::usage = "tisModelSpec[modelDir$] reads a diffusers model_index.json and the per-component config.json files under modelDir$ into a spec Association: \"components\" (component role -> <|\"class\", \"library\", \"dir\", \"config\"|>) plus \"modelDir\".";
-tisComponents::usage = "tisComponents[] returns the component registry: a diffusers class name -> <|\"loader\", \"forward\"|> thvm implementation.  tisComponent[class$] looks one up.";
 tisPipeline::usage = "tisPipeline[spec$, prompt$, opts$] runs the generic flow-match image-synthesis flow (tokenize -> text-encode -> Euler denoise over the transformer -> VAE decode) over the components named by spec$, returning the requested part(s).";
 tisRegisterComponent::usage = "tisRegisterComponent[class$, impl$] registers a thvm component implementation impl$ (<|\"loader\", \"forward\"|>) under the diffusers class name class$ in the shared $tisComponents registry.  Public (not just Private) so a model file can register its components regardless of the Examples load order.";
 
@@ -98,8 +97,6 @@ tisRegisterComponent[class_String, impl_Association] := (
     $tisComponents[class] = impl)
 
 tisComponent[class_String] := Lookup[$tisComponents, class, Missing["NoComponent", class]]
-
-tisComponents[] := $tisComponents
 
 (* --- shared scheduler: FlowMatchEulerDiscreteScheduler.  Reuses the FLUX
    resolution-shifted sigma schedule (fxSigmas).  The Krea distilled-turbo path
@@ -274,14 +271,10 @@ tisInitialLatent[initLat_, simg_, cfg_, seed_, dev_] := Module[{ch, patch, packD
 ]
 
 (* Euler flow-match loop: z <- z + (sigmaNext - sigma) * velocity, over the
-   sigma schedule (descending to 0).  The transformer velocity is either a plain
-   closure (z, sigma) -> v (non-JIT), or a <|velNet, condFn|> pair: velNet
-   (z, cond$$) -> v is TJit-captured ONCE and REPLAYED each step rebinding z + the
-   per-step conditioning condFn[sigma].  The JIT form bounds the tensor-descriptor
-   count to a SINGLE forward and amortizes the dispatch (the non-JIT loop
-   re-dispatches the whole net every step - slow, and it exhausts the descriptor
-   pool on a 12B DiT).  dt is applied outside the captured graph; each step is
-   realized so the running latent stays a concrete TTerm. *)
+   sigma schedule (descending to 0).  The transformer velocity is a closure
+   (z, sigma) -> v, or a <|velNet, condFn|> pair called as
+   velNet[z, condFn[sigma]...].  Each step is realized so the running latent
+   stays a concrete TTerm. *)
 
 tisEulerSample[stepFn_Function, z0_, sigmas_] := Module[{z = z0, n = Length[sigmas] - 1, k, dt, v},
     Do[ tisReport["Denoising (step " <> IntegerString[k] <> "/" <> IntegerString[n] <> ")...", 0.35 + 0.55 (k - 1)/n];
@@ -293,29 +286,8 @@ tisEulerSample[stepFn_Function, z0_, sigmas_] := Module[{z = z0, n = Length[sigm
     z
 ]
 
-tisEulerSample[tfOut_Association, z0_, sigmas_] := Module[{z = z0, vn, cf = tfOut["condFn"], n = Length[sigmas] - 1, k, dt, v},
-    (* Default: call the velocity net directly each step (per-block-realized).
-       Under the two-phase JIT (THVM_JIT_TWO_PHASE=1) TJit captures the lazy
-       whole-velNet schedule once (recording does not pin; the finalize planner
-       packs the record) and replays it per step, rebinding (z, t, tvec). *)
-    vn = If[Environment["THVM_JIT_TWO_PHASE"] === "1", TJit[tfOut["velNet"]], tfOut["velNet"]];
-    Do[ tisReport["Denoising (step " <> IntegerString[k] <> "/" <> IntegerString[n] <> ")...", 0.35 + 0.55 (k - 1)/n];
-        dt = sigmas[[k + 1]] - sigmas[[k]];
-        v = vn[z, Sequence @@ cf[sigmas[[k]]]];
-        z = TRealize @ TUOpAdd[z, TUOpMul[v, TUOpConst[N[dt]]]],
-        {k, 1, n}
-    ];
-    (* Release this generation's capture BEFORE returning: TJit mints a fresh
-       per-gen closure (a new Unique id / slot) every call, and without the drop
-       each gen leaks its slot + re-pinned ~24GB weights + ~8.4GB two-phase
-       planned working set + held kernels - so a served process washes out by
-       gen 2 (stale pinned buf_ids re-tenanted) and OOMs by gen 3 (65536-op
-       overflow).  The warm speedup is the $tisBuilt WEIGHT cache, NOT the
-       capture, and the intra-gen 8-step replay reuse already happened above, so
-       dropping here loses nothing.  Guard keeps the non-JIT path untouched. *)
-    If[Head[vn] === TJitClosure, TJitDrop[vn]];
-    z
-]
+tisEulerSample[tfOut_Association, z0_, sigmas_] :=
+    tisEulerSample[{z, sigma} |-> tfOut["velNet"][z, Sequence @@ tfOut["condFn"][sigma]], z0, sigmas]
 
 End[];
 

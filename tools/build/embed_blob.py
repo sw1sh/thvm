@@ -4,7 +4,7 @@
 # Embed a binary blob in one C source file using inline assembly
 # and the assembler's .incbin directive.  Much faster
 # to compile and ~6x smaller on disk than encoding every byte as
-# `0xNN, ` in C.  Used to bake the flattened thvm.c source into
+# `0xNN, ` in C.  Used to bake the flattened src/aot/module.c into
 # THVMLink.dylib (and standalone test binaries) so the AOT compile
 # pipeline doesn't depend on src/ being on disk at run time.
 #

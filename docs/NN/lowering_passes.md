@@ -34,7 +34,7 @@ How a high-level UOp DAG gets compiled into GPU/CPU dispatches.
       |     slot, numbered at its first read.
       v
    pass 4: render                                <- src/codegen/render_uop.c
-      |   cg_render_uop_kernel walks UOp DAG
+      |   cg_render_uop_kernel_root walks UOp DAG
       |   rooted at UOP_STORE / UOP_AFTER and
       |   emits MSL.  Pattern-matches:
       |     OPT(REDUCE(MUL(LOAD,LOAD), SUM, k), TC, _)
@@ -93,20 +93,32 @@ nodes get a backing buffer (kernel boundaries).  ROOT (the value the
 user asked to realize) is a seed, and so are a few values that need a
 buffer whatever reads them: the contraction of a matmul or a convolution
 (BLAS and the GPU tile kernels run it), the first half of a split reduce,
-a maxpool's input and mask, and the operands an indexed op reads as
-storage.  No other reduce is one, as in tinygrad.  A convolution's data
-gradient is one only on the CPU: elsewhere its contraction fuses into the
-sum that scatters it, where alone it would store every window's gradient.
+and the operands an indexed op reads as storage.  No other reduce is one,
+as in tinygrad.  Nor is a convolution's data gradient: its contraction
+fuses into the sum that scatters it, where alone it would store every
+window's gradient.
+
+Before the walk, a sum of a sum becomes one sum, and likewise for the other
+reductions, if nothing else reads the inner one
+([src/schedule/fuse_reduceop.c](../../src/schedule/fuse_reduceop.c)). With
+another reader the inner sum is a buffer both read, as in tinygrad
+(`codegen/rangeify.py:74-93` at `3f62a5df`). BatchNorm is the case that
+matters: it reads a convolution's output and the mean of it, and fused, the two
+would share the convolution's unsummed products, a buffer as many times larger
+as the convolution sums elements per output. So the constructor
+(`uop_reduce_multi`) keeps both nodes and leaves room in the outer one for the
+inner axes, and the gradients of the two readers meet at the inner sum's shape.
 
 The unified rangeify walk then gives each node its ranges and realizes more nodes,
 as tinygrad does (`schedule/indexing.py:189-320`): one whose readers index it
-differently, and an elementwise op or a REDUCE with ranges that an EXPAND above it
-ended (an elementwise op right below the EXPAND hands them on to its sources).  A
-realized node keeps its buffer only if recomputing it costs something
+differently, and an elementwise op (a CAST is one) or a REDUCE with ranges that an
+EXPAND above it ended (an elementwise op right below the EXPAND hands them on to its
+sources).  A realized node keeps its buffer only if recomputing it costs something
 (`ru_keeps_buffer`, tinygrad's `remove_bufferize`, `schedule/rangeify.py:46-102`):
 it reads more than three buffers, or holds a REDUCE of one.  A seed keeps its buffer
 too, and so does a computed operand of a matmul or a convolution
-(`rb_is_contraction`), which BLAS and the GPU tile kernels read.  Where the device
+(`rb_is_contraction`), which BLAS and the GPU tile kernels read; a CAST of a tensor is
+no computed operand, so a weight read in another dtype gets no copy.  Where the device
 limits a kernel's buffers (Metal, 31), a wider kernel's sources are then stored as
 well and the walk runs again (`ru_limit_bufs`).
 
@@ -313,7 +325,8 @@ gradients and py surface are in [gather_scatter.md](gather_scatter.md).
 ## Pass 4: Render
 
 - File: [src/codegen/render_uop.c](../../src/codegen/render_uop.c)
-- Entry: `cg_render_uop_kernel(root, name, out_buf, in_bufs, n_inputs, fp)`
+- Entry: `cg_render_uop_kernel_root(root, name, fp)`; a BUFFER's
+  instance is its slot (0 the output, k input k - 1)
 
 Walks the UOp DAG rooted at a `UOP_STORE` (or `UOP_AFTER` chain for
 multi-store kernels) and emits MSL.  Coverage:
@@ -357,7 +370,7 @@ grad_edge/assign/flip/core/conv_im2col).
 
 The Metal backend maintains an MTLLibrary cache keyed on the
 `cg_emit_tile_metal` source string.  At first dispatch:
-`cg_emit_tile_metal` -> `cg_emit_via_uop` -> `cg_render_uop_kernel`
+`cg_emit_tile_metal` -> `cg_emit_via_uop` -> `cg_render_uop_kernel_root`
 -> MSL string ->
 `[MTLDevice newLibraryWithSource:]` -> `MTLComputePipelineState`.
 Subsequent dispatches reuse the PSO.

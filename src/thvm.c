@@ -173,6 +173,8 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "backend/cpu/buf_decref.c"
 #include "backend/cpu/buf_read.c"
 #include "backend/cpu/buf_write.c"
+#include "backend/cpu/buf_zero.c"
+#include "backend/cpu/buf_place.c"
 #include "backend/cpu/buf_copy.c"
 #include "backend/cpu/buf_pool.c"
 // codegen/ is backend-agnostic.  axis.c + apply_opt.c land first
@@ -254,6 +256,8 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "tensor/release.c"
 #include "tensor/mark_buf_preserved.c"
 #include "tensor/view_of.c"
+#include "tensor/is_base.c"
+#include "tensor/view_words.c"
 #include "tensor/assign.c"
 
 // === uop/ ===
@@ -291,6 +295,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "uop/index_simplify.c"
 #include "uop/index.c"
 #include "uop/where.c"
+#include "uop/index_i32.c"
 #include "uop/buffer.c"
 #include "uop/store.c"
 #include "uop/root_map_stores.c"
@@ -299,7 +304,6 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "uop/view.c"
 #include "uop/graph_rewrite.c"
 #include "uop/substitute.c"
-#include "uop/dag_has_narrow_cast.c"
 #include "uop/upat.c"
 #include "uop/recognise_tc.c"
 #include "uop/apply_opt_dag.c"
@@ -349,6 +353,8 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // Needs kernel_apply_opt (codegen/apply_opt.c) + the DAG axis
 // scanners (uop/dag_scan.c) above, so it lands here.
 #include "codegen/hand_opts.c"
+// Rewrites a kernel's DAG, so after the index layer.
+#include "backend/cpu/blas_slices.c"
 
 // === schedule/ ===
 // Materialize pipeline: schedule + kernelize + lift.  Produces the
@@ -366,7 +372,9 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // bufferize_consumers_for_loc) and indexing.c (apply_movement_op_*).
 #include "schedule/rangeify_unified.c"
 // Uses rangeify_unified.c's ru_apply_movement for tinygrad's is_expanded.
+#include "schedule/fuse_reduceop.c"
 #include "schedule/split_reduceop.c"
+#include "schedule/lower_packed.c"
 // Per-realize arena memory planner uses a TLSF suballocator.  tlsf.c
 // is standalone (no thvm globals); materialize.c uses tlsf_init /
 // tlsf_alloc / tlsf_free at the start of every emit pass.  Port of
@@ -382,7 +390,9 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // tinygrad-parity arc).  Loaded BEFORE interact/uop_kernel.c so
 // kernel_fire_by_id can call the capture hook.
 #include "jit/capture.c"
+#include "jit/plan.c"
 #include "jit/export.c"
+#include "jit/save.c"
 
 // === interact/ ===
 // Interaction rules.  uop_kernel.c needs the schedule pipeline above

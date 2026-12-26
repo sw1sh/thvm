@@ -1,7 +1,7 @@
 // Tensor._binop: broadcast a and b, compute a mixed pair in their least upper
 // dtype (nn_promote, tinygrad mixin/elementwise.py:24-34), then the binary op.
 fn Tensor nn_binop(u32 op, Tensor a, Tensor b) {
-  if (!nn_broadcast(&a, &b)) {
+  if (a.t == 0 || b.t == 0 || !nn_broadcast(&a, &b)) {
     a.t = 0;
     return a;
   }

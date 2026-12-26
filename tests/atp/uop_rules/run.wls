@@ -22,10 +22,12 @@
          TYPETHEORY names, or else from the installed paclets
 
      wolframscript -f run.wls kernels
-         realizes the tensor programs of KernelValueCases.wl with THVMLink (the
+         runs the tensor programs of KernelValueCases.wl with THVMLink (the
          library built in this checkout) and proves, in TypeTheory, that each
-         kernel computes the Wolfram Language's value of its program
-         (KernelValue.wl), and that three broken kernels are refused
+         program's kernels, run in order, compute the Wolfram Language's value of
+         it (KernelValue.wl), and that programs with a broken kernel are refused;
+         then the same for programs with symbolic sizes, each proved for every
+         size at once (KernelValueSizes.wl)
 
    prove.sh runs the TPTP files through bin/tptp_inproc (the in-process
    portfolio TFindProof["TPTP" -> text] calls) and Vampire; merge.py turns the
@@ -114,7 +116,7 @@ Switch[First[args, ""],
             res["Checked"] === True, ", ", Round[AbsoluteTime[] - t0], " s"];
         If[failed =!= {} || res["Checked"] =!= True, Exit[1]]
     ],
-    "kernels", Block[{t0 = AbsoluteTime[], env, rows, failed, mutants},
+    "kernels", Block[{report, passed},
         If[StringQ[Environment["TYPETHEORY"]], PacletDirectoryLoad[Environment["TYPETHEORY"]]];
         Needs["WolframInstitute`TypeTheory`"];
         PacletDirectoryLoad[FileNameJoin[{dir, "..", "..", "..", "wl", "THVMLink"}]];
@@ -122,20 +124,26 @@ Switch[First[args, ""],
         Get[FileNameJoin[{dir, "UOpCertificate.wl"}]];
         Get[FileNameJoin[{dir, "KernelValue.wl"}]];
         Get[FileNameJoin[{dir, "KernelValueCases.wl"}]];
-        env = KernelValue`KernelValueEnvironment[];
-        If[Head[env] =!= WolframInstitute`TypeTheory`TypeTheoryEnvironment, Print[env]; Exit[1]];
-        rows = KernelValueCases`KernelValueCases[env];
-        Scan[Function[row, Print[row["Name"], ": ", If[KeyExistsQ[row, "Failure"], row["Failure"],
-            StringRiffle[{ToString[row["Points"]] <> " points", ToString[row["Addresses"]] <> " addresses",
-                ToString[row["Values"]] <> " values proved", "covered " <> ToString[row["Covered"]], "in bounds " <> ToString[row["InBounds"]],
-                "checked " <> ToString[row["Checked"]], "data " <> ToString[row["Data"]], ToString[row["Seconds"]] <> " s"}, ", "]]]], rows];
-        failed = Select[rows, KeyExistsQ[#, "Failure"] || ! TrueQ[#Covered && #InBounds && #Checked && #Data] ||
-            #Addresses =!= #Points || #Values =!= #Points &];
-        mutants = KernelValueCases`KernelValueMutants[env];
-        Scan[Print["broken: ", #Name, ": refused ", #Refused] &, mutants];
-        Print[Length[rows], " kernels, ", Length[failed], " failed; ", Count[mutants, KeyValuePattern["Refused" -> True]], " of ",
-            Length[mutants], " broken kernels refused, ", Round[AbsoluteTime[] - t0], " s"];
-        If[failed =!= {} || ! AllTrue[mutants, #Refused &], Exit[1]]
+        Get[FileNameJoin[{dir, "KernelValueSizes.wl"}]];
+        (* the programs at their shapes, then those with symbolic sizes *)
+        report[env_, cases_, broken_] := Block[{t0 = AbsoluteTime[], rows, failed, mutants},
+            If[Head[env] =!= WolframInstitute`TypeTheory`TypeTheoryEnvironment, Print[env]; Exit[1]];
+            rows = cases[env];
+            Scan[Function[row, Print[row["Name"], ": ", If[KeyExistsQ[row, "Failure"], row["Failure"],
+                StringRiffle[{ToString[row["Kernels"]] <> " kernels", ToString[row["Proved"]] <> " of " <> ToString[row["Elements"]] <> " elements proved",
+                    "in bounds " <> ToString[row["InBounds"]], "checked " <> ToString[row["Checked"]], "data " <> ToString[row["Data"]],
+                    ToString[row["Seconds"]] <> " s"}, ", "] <> "; " <> StringRiffle[row["Axes"], " | "]]]], rows];
+            failed = Select[rows, ! MatchQ[Lookup[#, {"InBounds", "Checked", "Data"}], {True, True, True}] || #["Proved"] =!= #["Elements"] &];
+            mutants = broken[env];
+            Scan[Function[row, Print["broken: ", row["Name"], ": ", If[KeyExistsQ[row, "Failure"], row["Failure"],
+                ToString[row["Proved"]] <> " of " <> ToString[row["Elements"]] <> " elements proved, refused " <> ToString[row["Refused"]]]]], mutants];
+            Print[Length[rows], " programs, ", Length[failed], " failed; ", Count[mutants, KeyValuePattern["Refused" -> True]], " of ",
+                Length[mutants], " broken kernels refused, ", Round[AbsoluteTime[] - t0], " s"];
+            failed === {} && AllTrue[mutants, #Refused &]];
+        passed = report[KernelValue`KernelValueEnvironment[], KernelValueCases`KernelValueCases, KernelValueCases`KernelValueMutants];
+        Print["for every size:"];
+        passed = report[KernelValueSizes`KernelValueSizeEnvironment[], KernelValueSizes`KernelValueSizeCases, KernelValueSizes`KernelValueSizeMutants] && passed;
+        If[! passed, Exit[1]]
     ],
     _, Print["usage: run.wls emit OUT | check OUT SHARD NSHARDS [SECONDS [PATTERN]] | order | replay CERT | kernels"]; Exit[1]
 ]

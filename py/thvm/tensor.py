@@ -19,8 +19,8 @@ import numpy as np
 from .device import Device
 from .dtypes import (DType, dtypes, from_thvm_id, least_upper_dtype, sum_acc_dtype, to_dtype,
                      _from_np_dtype, _to_np_dtype)
-from ._misc import capturing
-from .helpers import CAPTURING, TRAINING, argfix, argsort, ceildiv, make_tuple
+from ._misc import JitError, capturing
+from .helpers import CAPTURING, TRAINING, argfix, argsort, ceildiv, getenv, make_tuple
 from .mixin import OpMixin, _align_left
 from .thvm import K, Term, Thvm
 from .uop_ops import UOp
@@ -262,7 +262,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     """A thvm term (a lazy UOp graph or a realized TAG_TEN) plus its dtype and shape."""
 
     __slots__ = ("term", "_dtype", "_shape", "is_param", "grad",
-                 "_pin_id", "_view", "__weakref__")
+                 "_pin_id", "_view", "_weak", "__weakref__")
 
     # Identity hashing: __eq__ is overridden to build an elementwise mask
     # (tinygrad semantics), which would otherwise make Tensor unhashable.
@@ -317,6 +317,9 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         self.grad: Tensor | None = None
         self._pin_id = 0
         self._view = None
+        # Tensor(5) and Tensor(1.5) have a weak dtype in tinygrad; here the default one, and assign
+        # asks this flag.
+        self._weak = dtype is None and isinstance(data, (int, float)) and not isinstance(data, bool)
         _LIVE_ADD(self)
         self._pin()
 
@@ -337,6 +340,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         t.grad = None
         t._pin_id = 0
         t._view = None
+        t._weak = False
         _LIVE_ADD(t)
         t._pin()
         return t
@@ -508,13 +512,25 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             ret.grad = self.grad.clone()
         return ret.is_param_(self.is_param)
 
+    def _data(self) -> Term:
+        """The value in a buffer, for a read from the host.  Only a pending write or contiguous()
+        realizes in place: any other self stays the expression it is, so backward() still reaches
+        what it was computed from, as tinygrad realizes a contiguous() of it (tensor.py:276-285),
+        and a later read computes it again.  A TinyJit capture refuses the read, as tinygrad's: every
+        replay would use the value of the captured call."""
+        if capturing and not getenv("UNSAFE_ALLOW_JIT_BUFFER"):
+            raise JitError("cannot access tensor data during JIT capture, the value will be baked in")
+        t = self
+        if not (_TH.ten_is_base(t.term) or _holds_buffer(t.term) or _is_stage(t.term)):
+            t = Tensor._from_term(t.term, t._dtype, t._shape)
+        return _realize_now(t).term
+
     def numpy(self) -> np.ndarray:
         """The value on the host; bf16 and fp8 read back as f32, as tinygrad's do."""
-        _realize_now(self)
-        n = self.numel()
+        term, n = self._data(), self.numel()
         if n == 0:
             return np.zeros(self._shape, dtype=_to_np_dtype(self._dtype))
-        raw = _TH.ten_read(self.term, n * self._dtype.itemsize)
+        raw = _TH.ten_read(term, n * self._dtype.itemsize)
         if self._dtype.np_dtype is None:
             out = np.empty(n, np.float32)
             _TH.dtype_to_f32(out, raw, self._dtype.thvm_id, n)
@@ -551,6 +567,12 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         x = x if isinstance(x, Tensor) else Tensor(x, dtype=self._dtype)
         if int(x.term) == int(self.term):
             return self
+        # A weak dtype takes self's, unless a float meets an integer or a number a bool
+        # (tensor.py:298-299 at 3f62a5df).
+        if x._weak and (dtypes.is_float(self._dtype) or dtypes.is_int(self._dtype) and dtypes.is_int(x._dtype)):
+            x = x.cast(self._dtype)
+        if x._dtype != self._dtype:
+            raise RuntimeError(f"assign dtype mismatch {self._dtype} != {x._dtype}")
         x = x._broadcast_to(self._shape)
         # A view of a buffer (the kv-cache write `cache[:, :, p:p+n].assign(...)`) stores x through
         # the view, as tinygrad's (tensor.py:250-267): the buffer becomes AFTER(buffer, ASSIGN(view,
@@ -558,7 +580,6 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         # the write.  A view that is not one alias of the buffer (through a bitcast or a detach, a
         # packed dtype) has its base take x where the view reads it, writing the whole buffer.
         if self._view is not None:
-            xv = x.cast(self._dtype)
             root = self
             while root._view is not None:
                 root = root._view[0]
@@ -570,20 +591,23 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 # A pending contiguous() gets explicit storage holding its src, tinygrad's clone for
                 # a partial write (tensor.py:261-262).
                 root._take_storage(_TH.stage_src(root.term))
-            after = _TH.view_store(self.term, root.term, xv.term)
+            after = _TH.view_store(self.term, root.term, x.term)
             if after is not None:
                 root.term = after
                 _PENDING_ASSIGNS[id(root)] = root
                 _refresh_views(root)
                 return self
             base, fwd, inv = self._view
-            xb, inside = inv(xv)
+            xb, inside = inv(x)
             base.assign(xb if inside is None else inside.where(xb, base))
             self.term = fwd(base).term
             _refresh_views(base)
             return self
         tag = int(_TH.term_tag(self.term))
         if tag != _TAG_TEN and not _holds_buffer(self.term):
+            if _TH.view_repeats(self.term):
+                # One element of the buffer would take several values (tensor.py:317-320 at 3f62a5df).
+                raise RuntimeError("cannot assign through an expanded view; assign to the tensor before expand")
             # A pending value has no buffer to write, so it takes x's value, as tinygrad initializes
             # one that views no live tensor (tensor.py:253-257): a copy of x's storage, if x has
             # any or is a pending contiguous() (whose src it stores), so a later write into self
@@ -706,8 +730,12 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 for g, t in zip(grads, targets)]
 
     def matmul(self, x: "Tensor", dtype: DType | None = None) -> "Tensor":
-        out = self @ x
-        return out if dtype is None else out.cast(dtype)
+        """self @ x as RESHAPE, EXPAND, MUL and REDUCE, which thvm fuses, summed in `dtype`
+        where one is given; N-D operands take tinygrad's dot (src/nn/dot.c)."""
+        r = _TH.nn("dot", [self._nn(), x._nn()], [] if dtype is None else [1 + to_dtype(dtype).thvm_id])
+        if r is None:
+            raise RuntimeError(f"cannot dot {self._shape} and {x._shape}")
+        return Tensor._from_nn(r, "dot")
 
     def dot(self, w: "Tensor", dtype: DType | None = None) -> "Tensor":
         return self.matmul(w, dtype)
@@ -783,19 +811,19 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
 
     @staticmethod
     def _next_counter(device: str, num: int):
-        """The device's key and its counter before `num` more words; the counter's advance is realized
-        here, where tinygrad leaves it pending, so a draw never reads an assign that fires again."""
+        """The device's key and its counter, which then advances by `num` words.  tinygrad leaves the
+        advance pending, so of two draws the one realized last reads the other's counter.  Here the
+        draw has a copy of its own, whatever is realized first."""
         if device not in Tensor._device_seeds:
             h = int.from_bytes(hashlib.sha256(len(Tensor._device_seeds).to_bytes(4, "big")).digest(), "big")
             Tensor._device_seeds[device] = Tensor([h & 0xffffffff, Tensor._seed & 0xffffffff], dtype=dtypes.uint32)
             Tensor._device_rng_counters[device] = Tensor([0, 0], dtype=dtypes.uint32)
         counter = Tensor._device_rng_counters[device]
-        new_low = counter[0:1] + (num & 0xffffffff)
-        new_high = counter[1:2] + (num >> 32) + (new_low < counter[0]).cast(dtypes.uint32)
-        counter.assign(new_low.cat(new_high)).realize()
-        low = counter[0:1] - (num & 0xffffffff)
-        high = counter[1:2] - (num >> 32) - (counter[0] < (num & 0xffffffff)).cast(dtypes.uint32)
-        return Tensor._device_seeds[device], low.cat(high)
+        before = counter.clone().realize()
+        low = before[0:1] + (num & 0xffffffff)
+        high = before[1:2] + (num >> 32) + (low < before[0:1]).cast(dtypes.uint32)
+        counter.assign(low.cat(high)).realize()
+        return Tensor._device_seeds[device], before
 
     def threefry(self, seed: "Tensor") -> "Tensor":
         return Tensor._from_term(_TH.binary(K.THREEFRY, self.term, seed.term), self._dtype, self._shape)
@@ -968,7 +996,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
 
     def div(self, x, reverse: bool = False, rounding_mode=None) -> "Tensor":
         """a * (1 / b), an int or bool pair in float32 (tinygrad mixin/elementwise.py:229-259); an
-        int pair with a rounding_mode divides as ints, a zero divisor giving 0."""
+        int pair with a rounding_mode divides as ints, a zero divisor giving 0 (and `%` by one the
+        dividend: codegen/__init__.py:242-245 at 3f62a5df)."""
         if rounding_mode not in (None, "trunc", "floor"):
             raise RuntimeError(f"{rounding_mode=} is not supported")
         if (isinstance(x, (int, float)) and not reverse and rounding_mode is None
@@ -981,7 +1010,10 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             q = a._int_op(b, K.IDIV)
             if rounding_mode == "trunc":
                 return q
-            return q - (a._int_op(b, K.IMOD).ne(0) & (a < 0).ne(b < 0)).cast(a._dtype)
+            fix = a._int_op(b, K.IMOD).ne(0) & (a < 0).ne(b < 0)
+            if reverse or not isinstance(x, int) or x == 0:
+                fix = fix & b.ne(0)
+            return q - fix.cast(a._dtype)
         if not dtypes.is_float(a._dtype):
             a, b = a.float(), b.float()
         d = a * b.reciprocal()
@@ -1084,12 +1116,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def __rpow__(self, x): return self.pow(x, True)
 
     def __matmul__(self, other: "Tensor") -> "Tensor":
-        """Matmul as RESHAPE, EXPAND, MUL and REDUCE, which thvm fuses; N-D operands take
-        tinygrad's dot (src/nn/dot.c)."""
-        r = _TH.nn("dot", [self._nn(), other._nn()])
-        if r is None:
-            raise RuntimeError(f"cannot dot {self._shape} and {other._shape}")
-        return Tensor._from_nn(r, "dot")
+        return self.matmul(other)
 
     # ---- elementwise unary --------------------------------------------
 
@@ -1327,12 +1354,15 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return self._broadcast_to(new_shape)
 
     def _broadcast_to(self, new_shape) -> "Tensor":
-        # The new leading axes as 1s, then one EXPAND (tinygrad mixin/movement.py:128-147).
+        # The new leading axes as 1s, then one EXPAND; a longer shape drops its leading 1s (tinygrad
+        # mixin/movement.py:126-142 at 3f62a5df).
         new_shape = tuple(int(d) for d in new_shape)
         if self._shape == new_shape:
             return self
+        if self.ndim > len(new_shape):
+            return self._broadcast_to((1,) * (self.ndim - len(new_shape)) + new_shape).reshape(new_shape)
         shape = (1,) * (len(new_shape) - self.ndim) + self._shape
-        if self.ndim > len(new_shape) or not all(s == ns or s == 1 for s, ns in zip(shape, new_shape)):
+        if not all(s == ns or s == 1 for s, ns in zip(shape, new_shape)):
             raise ValueError(f"cannot broadcast {self._shape} to {new_shape=}")
         x = self if shape == self._shape else self.reshape(shape)
         return Tensor._from_term(_TH.expand(x.term, list(new_shape)), self._dtype, new_shape)
@@ -1621,7 +1651,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def scatter(self, dim: int, index: "Tensor", src, reduce: "str | None" = None
                 ) -> "Tensor":
         """src written into self at `index` along `dim`, the last write winning (tinygrad
-        mixin/op.py:1136-1168); the reduce=None form has no gradient rule, so backward() raises."""
+        mixin/op.py:1136-1168)."""
         if reduce not in {None, "add", "multiply"}:
             raise TypeError(f"{reduce=} must be one of None, 'multiply', or 'add'")
         if isinstance(src, (int, float, bool)):
@@ -1898,7 +1928,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         if not TRAINING or p == 0:
             return self
         if p == 1:
-            return self.const_like(0)
+            return self * 0
         return (self.rand_like(dtype=dtypes.default_float, contiguous=False) >= p).contiguous().where(self, 0) / (1.0 - p)
 
     def scaled_dot_product_attention(self, key: "Tensor", value: "Tensor",

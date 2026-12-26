@@ -21,7 +21,6 @@ fn void cpu_buf_free(u32 buf_id) {
   b->on_release = NULL;
   b->owns_data  = 0;
   b->preserved  = 0;
-  b->freeable   = 0;
   b->skip_freelist = 0;
   b->jit_pinned = 0;
   b->parent_buf_id = 0;

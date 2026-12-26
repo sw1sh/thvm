@@ -620,7 +620,6 @@ $stackSizeFn := $stackSizeFn = load["thvm_wl_stack_size", {}, Integer];
 $stackGetFn := $stackGetFn = load["thvm_wl_stack_get", {Integer}, Integer];
 $redexSnapFn := $redexSnapFn = load["thvm_wl_redex_snapshot", {{Integer, 1}}, Integer];
 $redexGetFn := $redexGetFn = load["thvm_wl_redex_get", {Integer}, Integer];
-$interactFn := $interactFn = load["thvm_wl_interact", {Integer}, Integer];
 $stepBeginFn := $stepBeginFn = load["thvm_wl_step_begin", {{Integer, 1}}, Integer];
 $stepFireFn := $stepFireFn = load["thvm_wl_step_fire", {Integer}, Integer];
 $stepFreshFn := $stepFreshFn = load["thvm_wl_step_fresh", {}, Integer];
@@ -635,7 +634,6 @@ $hotCountersResetFn := $hotCountersResetFn = load["thvm_wl_hot_counters_reset", 
    $multiTraceSupportedFn[] reports 0. *)
 $multiTraceSupportedFn := $multiTraceSupportedFn = load["thvm_wl_multi_trace_supported", {}, Integer];
 $multiTraceInitFn := $multiTraceInitFn = load["thvm_wl_multi_trace_init", {Integer}, Integer];
-$multiTraceResetFn := $multiTraceResetFn = load["thvm_wl_multi_trace_reset", {}, Integer];
 $multiTraceFreeFn := $multiTraceFreeFn = load["thvm_wl_multi_trace_free", {}, Integer];
 $multiTraceSetFn := $multiTraceSetFn = load["thvm_wl_multi_trace_set", {Integer}, Integer];
 $multiTraceCountFn := $multiTraceCountFn = load["thvm_wl_multi_trace_count", {}, Integer];
@@ -649,6 +647,7 @@ $tensorAllocFn := $tensorAllocFn = load["thvm_wl_tensor_alloc", {Integer, {Integ
 $tensorWriteFn := $tensorWriteFn = load["thvm_wl_tensor_write", {Integer, {Real, 1}}, Integer];
 $tensorWriteIFn := $tensorWriteIFn = load["thvm_wl_tensor_write", {Integer, {Integer, 1}}, Integer];
 $tensorReadFn := $tensorReadFn = load["thvm_wl_tensor_read", {Integer}, "NumericArray"];
+$tensorDTypeFn := $tensorDTypeFn = load["thvm_wl_tensor_dtype", {Integer}, Integer];
 $tensorShapeFn := $tensorShapeFn = load["thvm_wl_tensor_shape", {Integer}, {Integer, 1}];
 $tensorRcFn := $tensorRcFn = load["thvm_wl_tensor_refcount",{Integer}, Integer];
 $tensorSetReqGradFn := $tensorSetReqGradFn = load["thvm_wl_tensor_set_requires_grad", {Integer, Integer}, Integer];
@@ -670,9 +669,9 @@ $tensorFromNATypedFn := $tensorFromNATypedFn = load["thvm_wl_tensor_from_na_type
    inverse direction.  Used by Tensor.wl's TFP16ToReal / TRealToFP16
    / TBf16ToReal / TRealToBf16 surface. *)
 $fp16PackFn := $fp16PackFn = load["thvm_wl_fp16_pack", {{Real, 1}, Integer}, "NumericArray"];
-$fp16UnpackFn := $fp16UnpackFn = load["thvm_wl_fp16_unpack", {{"NumericArray", "Constant"}, Integer}, {Real, 1}];
+$fp16UnpackFn := $fp16UnpackFn = load["thvm_wl_fp16_unpack", {{"NumericArray", "Constant"}, Integer}, "NumericArray"];
 $fp8PackFn := $fp8PackFn = load["thvm_wl_fp8_pack", {{Real, 1}, Integer}, "NumericArray"];
-$fp8UnpackFn := $fp8UnpackFn = load["thvm_wl_fp8_unpack", {{"NumericArray", "Constant"}, Integer}, {Real, 1}];
+$fp8UnpackFn := $fp8UnpackFn = load["thvm_wl_fp8_unpack", {{"NumericArray", "Constant"}, Integer}, "NumericArray"];
 $int4PackFn := $int4PackFn = load["thvm_wl_int4_pack", {{Integer, 1}, Integer}, "NumericArray"];
 $int4UnpackFn := $int4UnpackFn = load["thvm_wl_int4_unpack", {{"NumericArray", "Constant"}, Integer, Integer}, {Integer, 1}];
 
@@ -736,7 +735,6 @@ $kernelAxesGetFn := $kernelAxesGetFn = load["thvm_wl_kernel_axes_get", {Integer}
 $kernelApplyOptFn := $kernelApplyOptFn = load["thvm_wl_kernel_apply_opt", {Integer, Integer, Integer, Integer}, Integer];
 $kernelProposeFn := $kernelProposeFn = load["thvm_wl_kernel_propose", {Integer}, {Integer, 1}];
 $kernelAutotuneFn := $kernelAutotuneFn = load["thvm_wl_kernel_autotune", {Integer}, Integer];
-$kernelBenchUsFn := $kernelBenchUsFn = load["thvm_wl_kernel_bench_us", {Integer, Integer}, Integer];
 $kernelBenchVariantsFn := $kernelBenchVariantsFn = load["thvm_wl_kernel_bench_variants", {Integer}, {Integer, 1}];
 $lamShapeSetFn := $lamShapeSetFn = load["thvm_wl_lam_shape_set", {Integer, {Integer, 1}}, Integer];
 $lamShapeCountFn := $lamShapeCountFn = load["thvm_wl_lam_shape_count", {}, Integer];
@@ -799,16 +797,22 @@ $initialized := TrueQ @ Lookup[$initializedContexts, $contextCurrentFn[], False]
    so a TInit[] in slot 1 doesn't fool a slot-0 caller. *)
 ensureInit[] := If[ ! $initialized, TInit[]]
 
+(* The runtime drops every TJit capture when it starts, stops or resets, so the
+   closures' records go with them: a kept one would name a slot that a later
+   capture takes. *)
 TInit[] := (
+    $tJitState = <||>;
     $labelCounters[$contextCurrentFn[]] = 1;
     $initializedContexts[$contextCurrentFn[]] = True;
     $initFn[] === 1
 )
 TFree[] := (
+    $tJitState = <||>;
     $initializedContexts[$contextCurrentFn[]] = False;
     $freeFn[]
 )
 TReset[] := (
+    $tJitState = <||>;
     $labelCounters[$contextCurrentFn[]] = 1;
     ensureInit[];
     $resetFn[]
@@ -1191,8 +1195,17 @@ uopCellCount[op_] := Switch[op,
     _, 0
 ]
 
-(* REDUCE is [src, NUM(kind), NUM(n_axes), NUM(axis_0), ...]: its cell count is read from the heap. *)
-uopCellCountAt[reader_, op_, loc_] := If[op === $UopReduce, 3 + $termValFn[reader[loc + 2]], uopCellCount[op]]
+(* REDUCE is [src, NUM(kind), NUM(n_axes), NUM(axis_0), ...]: its cell count is read from the heap.
+   From bit 8 up the n_axes cell counts the axis cells the node holds (src/uop/reduce.c); the
+   spare ones are no part of the term. *)
+reduceAxisCount[reader_, loc_] := BitAnd[$termValFn[reader[loc + 2]], 255]
+
+uopCellCountAt[reader_, op_, loc_] := If[op === $UopReduce, 3 + reduceAxisCount[reader, loc], uopCellCount[op]]
+
+uopCellAt[reader_, op_, loc_, i_] := If[ op === $UopReduce && i === 2,
+    $termNewFn[0, $TagNUM, $DTInt32, reduceAxisCount[reader, loc]],
+    reader[loc + i]
+]
 
 (* tTreeWalkWith[reader, t, seen] is the structural decoder; the
    `reader` function (Integer loc -> raw Term) chooses which cell
@@ -1318,7 +1331,7 @@ tTreeWalkWith[reader_, t_, seen_] := Block[{raw = ttermRaw[t], tag, val, ext, se
                             ]
                         ],
                         "UOP" @@ Prepend[
-                            Table[tTreeWalkWith[reader, reader[val + i], seen2], {i, 0, n - 1}],
+                            Table[tTreeWalkWith[reader, uopCellAt[reader, ext, val, i], seen2], {i, 0, n - 1}],
                             Lookup[$uopNames, ext, "UOP?" <> ToString[ext]]
                         ]
                     ]

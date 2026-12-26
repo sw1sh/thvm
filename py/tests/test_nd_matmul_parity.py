@@ -1,16 +1,6 @@
-"""N-D (batched) matmul + attention-block parity vs tinygrad (the spec).
-
-GAP (gap-discovery rank 11): thvm's Tensor.__matmul__ hard-raises
-NotImplementedError for ndim != 2 ("Phase 2A"), so batched matmuls
-(transformers, multi-head attention: Q@K^T, attn@V) cannot run. tinygrad
-supports N-D matmul via its dot() rule (mixin/__init__.py:322): broadcast the
-leading batch dims, reshape/expand, elementwise-mul, then sum the trailing
-contraction axis.
-
-These tests pin thvm's (future) N-D matmul + attention forward+backward against
-tinygrad. They are expected to FAIL at HEAD (NotImplementedError) and stay red
-for whoever ports the N-D dot rule. The 2-D path is unchanged, so the existing
-Linear/matmul stays byte-clean - only ndim>2 / broadcast cases are new.
+"""N-D (batched) matmul and attention, forward and backward, against tinygrad's
+dot rule (mixin/__init__.py:322): broadcast the leading batch dims, multiply,
+sum the contraction axis.
 
     make py && python -m pytest py/tests/test_nd_matmul_parity.py
 """
@@ -151,6 +141,18 @@ class TestAttentionBlockParity(unittest.TestCase):
                     rng.standard_normal((B, Hd, seq, d)).astype(np.float32),
                     rng.standard_normal((B, Hd, seq, d)).astype(np.float32),
                     rng.standard_normal((B, Hd, seq, d)).astype(np.float32))
+
+
+class TestBoundLength(unittest.TestCase):
+    def test_batched_matmul_sums_the_bound_length(self):
+        """Elements past the length an axis is bound to add nothing."""
+        from thvm import Tensor, Variable
+        rng = np.random.default_rng(0)
+        a, b = rng.standard_normal((3, 9, 16)).astype(np.float32), rng.standard_normal((3, 16, 8)).astype(np.float32)
+        A, B, v = Tensor(a).realize(), Tensor(b).realize(), Variable("n", 1, 16)
+        for n in (5, 16, 1):
+            got = (A[:, :, :v.bind(n)] @ B[:, :v.bind(n)]).numpy()
+            np.testing.assert_allclose(got, a[:, :, :n] @ b[:, :n], rtol=1e-5, atol=1e-5)
 
 
 if __name__ == "__main__":

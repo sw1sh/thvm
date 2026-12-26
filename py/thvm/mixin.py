@@ -212,9 +212,11 @@ class OpMixin:
         return (self - m).exp().sum(axis=axis, keepdim=keepdim).log() + (m if keepdim else m.squeeze(axis))
 
     def normalize(self, p: float = 2.0, dim: int = 1, eps: float = 1e-12):
-        # op.py:632-651.
+        # op.py:631-653 at 3f62a5df.
         if p == 0:
             den = self.ne(0).sum(dim, keepdim=True)
+        elif math.isinf(p):
+            den = self.abs().max(dim, keepdim=True) if p > 0 else self.abs().min(dim, keepdim=True)
         else:
             den = self.abs().pow(p).sum(dim, keepdim=True).pow(1 / p)
         return self / den.maximum(eps)
@@ -285,7 +287,7 @@ class OpMixin:
         return (start + cls.arange(steps, dtype=dtypes.default_float) * ((stop - start) / (steps - 1))).cast(dtype)
 
     def masked_select(self, mask, size=None, fill_value=0):
-        # op.py:1202-1229: each selected element's rank by a cumsum, a count per rank by a
+        # op.py:1204-1231 at 3f62a5df: each selected element's rank by a cumsum, a count per rank by a
         # scatter-add, and the gather at the counts' cumsum.
         if not dtypes.is_bool(mask.dtype):
             raise RuntimeError(f"masked_select expects bool mask tensor, got {mask.dtype}")
@@ -295,7 +297,9 @@ class OpMixin:
             counts = type(self).zeros(mask_cumsum[-1].item() if mask.numel() else 0, dtype=dtypes.int32)
             return x[counts.scatter(0, mask_cumsum, 1, reduce='add').cumsum()]
         counts = type(self).zeros(size, dtype=dtypes.int32).scatter(0, mask_cumsum, 1, reduce='add')
-        return (type(self).arange(size) < mask.sum()).where(x[counts.cumsum()], fill_value).cast(self.dtype)
+        # The fill in self's dtype: a float one would round an int64 or int32 value through f32.
+        fill = type(self).full((), fill_value, dtype=self.dtype)
+        return (type(self).arange(size) < mask.sum()).where(x[counts.cumsum()], fill)
 
     def nonzero(self, size=None, fill_value=0):
         # op.py:1231-1262.
@@ -331,10 +335,11 @@ class OpMixin:
         dim = self._resolve_dim(dim)                                                         # :376-391
         return self.reshape(self.shape[:dim] + tuple(sizes) + self.shape[dim + 1:])
 
-    def pad_to(self, shape, *args):
-        # :293-295, zeros at the end of each axis up to shape (None keeps it).
+    def pad_to(self, shape, *args, value=0):
+        # :293-295 and op.py:314-318 at 3f62a5df, value at the end of each axis up to shape (None
+        # keeps it).
         pads = tuple(None if ns is None else (0, ns - s) for s, ns in zip(self.shape, argfix(shape, *args)))
-        return self._pad_zero(tuple((0, 0) if p is None else p for p in pads))
+        return self._pad_fill(tuple((0, 0) if p is None else p for p in pads), value)
 
     def meshgrid(self, *args, indexing: str = "ij"):
         # :489-514.
@@ -408,6 +413,8 @@ class OpMixin:
         if size > self.shape[dim]:
             raise RuntimeError(f'maximum size for tensor at dimension {dim} is {self.shape[dim]} but size is {size}')
         dim = self._resolve_dim(dim)
+        if self.shape[dim] == 0:
+            return self.reshape(self.shape[:dim] + (1,) + self.shape[dim + 1:] + (0,))
         perm_to_last = tuple(i for i in range(self.ndim) if i != dim) + (dim,)
         return self.permute(perm_to_last)._pool((size,), step).permute(argsort(perm_to_last) + (self.ndim,))
 
@@ -418,12 +425,15 @@ class OpMixin:
         pX = tuple((0, 0) if p is None else p for p in pX)
         has_neg = not all(p >= 0 for p in flatten(pX))
         X = self.shrink(tuple((-min(pB, 0), min(pA + s, s)) for (pB, pA), s in zip(pX, self.shape))) if has_neg else self
-        pads = tuple((max(pB, 0), max(pA, 0)) for pB, pA in pX) if has_neg else pX
-        base = X._pad_zero(pads)
-        # tinygrad folds where(True, base, value) when nothing is padded.
-        if value == 0 or base is X:
+        return X._pad_fill(tuple((max(pB, 0), max(pA, 0)) for pB, pA in pX) if has_neg else pX, value)
+
+    def _pad_fill(self, pads, value):
+        base = self._pad_zero(pads)
+        # tinygrad folds where(True, base, value) when nothing is padded.  A -0.0 fill is no zero pad
+        # but for an int (op.py:311, dtype.py:90 at 3f62a5df).
+        if base is self or value == 0 and (math.copysign(1, value) > 0 or not dtypes.is_float(self.dtype)):
             return base
-        return X.const_like(True, dtypes.bool)._pad_zero(pads).where(base, value)
+        return self.const_like(True, dtypes.bool)._pad_zero(pads).where(base, value)
 
     def _pad_circular(self, pX):
         X = self.shrink(tuple((-min(pB, 0), min(pA + sh, sh)) for (pB, pA), sh in zip(pX, self.shape)))
@@ -575,7 +585,7 @@ class OpMixin:
                                  *range(dims[0] + len(big_shape), y.ndim)) for y in (mask, x))
         if v is None:
             return x
-        vb = v.cast(self.dtype)._broadcast_to(_broadcast_shape(x.shape, v.shape))
+        vb = v.cast(self.dtype)._broadcast_to(x.shape)
         for d in sum_axis:
             vb = vb.unsqueeze(d)
         start = 0 if permuted else dims[0]
@@ -821,5 +831,6 @@ class OpMixin:
     def nll_loss(self, Y, weight=None, ignore_index=None, reduction: str = "mean"):
         weight = Y.const_like(1) if weight is None else weight.gather(0, Y.flatten()).reshape(Y.shape)
         masked_weight = weight if ignore_index is None else weight * Y.ne(ignore_index)
-        nll = -self.gather(1, Y.unsqueeze(1)).squeeze(1) * masked_weight
+        classes_dim = 0 if self.ndim == 1 else 1
+        nll = -self.gather(classes_dim, Y.unsqueeze(classes_dim)).squeeze(classes_dim) * masked_weight
         return nll.sum() / masked_weight.sum() if reduction == "mean" else nll._do_reduction(reduction)

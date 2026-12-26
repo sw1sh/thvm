@@ -16,7 +16,6 @@ fn void cpu_buf_freelist_push(u32 buf_id) {
   CpuBuf *b = &CPU_BUFS[buf_id];
   b->refcount  = 0;
   b->preserved = 0;
-  b->freeable  = 0;
 }
 
 fn u32 cpu_buf_freelist_try_pop(u64 nbytes) {
@@ -51,7 +50,6 @@ fn u32 cpu_buf_freelist_try_pop(u64 nbytes) {
   donor->req_nbytes = 0;
   donor->refcount   = 0;
   donor->preserved  = 0;
-  donor->freeable   = 0;
   donor->owns_data  = 0;
   donor->jit_pinned = 0;
   donor->handle     = NULL;
@@ -63,7 +61,6 @@ fn u32 cpu_buf_freelist_try_pop(u64 nbytes) {
   nb_slot->req_nbytes = nbytes;
   nb_slot->refcount   = 1;
   nb_slot->preserved  = 0;
-  nb_slot->freeable   = 0;
   nb_slot->owns_data  = 1;
   nb_slot->jit_pinned = 0;
   nb_slot->handle     = NULL;

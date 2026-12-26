@@ -50,9 +50,9 @@ Compute paths:
 - [uop_walk.c](../../src/backend/cpu/uop_walk.c): UOp DAG walker.
   Reads the cached lift root (`ke->cached_lift.store_root`) and
   evaluates the DAG directly against the input/output buffers,
-  mirroring the traversal pattern of `cg_render_uop_kernel_c`
+  mirroring the traversal pattern of `cg_render_uop_kernel_c_root`
   without going through clang. Runs every kernel the JIT declines
-  or has not yet compiled. Each subterm has the C type the legacy C
+  or has not yet compiled. Each subterm has the C type the C
   emit gives it (`uwalk_term_dtype`, memoized per walk, since a
   term's type does not depend on loop state) and is evaluated in
   that type, as [dtypes.md](dtypes.md) describes: an f32 value is a
@@ -74,13 +74,37 @@ Compute paths:
   all been deleted; the UOp DAG walker in `uop_walk.c` is the
   primary compute path.
 - [blas.c](../../src/backend/cpu/blas.c): pattern matcher. Recognizes
-  matmul-shaped kernels (gemm, batched gemm, contraction, im2col) in
-  the lifted UOp DAG and routes them to `cblas_{s,d}gemm`. A matmul
-  whose rows, columns or sum run over several axes, or whose operand is
-  read through a reshape, is one gemm too
-  (`uop_dag_classify_folded_gemm`). Returns
-  `KDISPATCH_BLAS_GEMM` on a hit, 0 on a miss; dot and matvec kernels
-  run in the JIT.
+  a matmul of two matrices in the lifted UOp DAG, with a symbolic length
+  too, and routes it to `cblas_{s,d}gemm`; every other product of two
+  loads goes to `blas_slices.c`. Returns `KDISPATCH_BLAS_GEMM` on a hit,
+  0 on a miss; dot and matvec kernels run in the JIT.
+- [blas_slices.c](../../src/backend/cpu/blas_slices.c): matmuls of more
+  axes, one slice of the output at a time: a batch of them, one whose rows,
+  columns or sum run over several axes, a convolution and its two gradients.
+  All but the last are sums of products of two loads whose addresses are
+  linear in the axes, whatever a convolution's padding, stride, dilation and
+  groups (`blas_product_shape`); the quotient and the remainder that a
+  reshape leaves in an address add up to an axis. An axis that only one operand
+  reads is a row or a column of the matmul, one that both read is summed or
+  else a slice. An operand that lies in its buffer as a matrix is read
+  there. The windows of an image do not: they are copied to one, by a table
+  of the runs they consist of, with zeros where the padding's condition
+  fails. An axis becomes a slice, or a sum of matmuls, where that saves a
+  copy, and the output is cut into slices until a copy has about a million
+  elements: the windows of a whole batch can take 200 MB.
+  A convolution's data gradient is a matmul inside another sum (`blas_nested_shape`).
+  For one image, or one group of one, the inner sum over the output channels
+  is an element of `A^T . B`. The route needs each address to stay in its
+  column of the matrix. Interval bounds cannot show it for a window's
+  quotients and remainders, so it computes the addresses at every value of
+  their axes, a few thousand (`blas_slices_most`).
+  Where a matmul is not the output itself (a relu follows, or the sum over
+  the windows) `cblas_sgemm` writes a scratch array, and the rest of the
+  kernel, which the JIT compiles for the first slice with the sum replaced
+  by a load, reads it.
+  An operand of fp16 or bf16 is decoded to floats, a slice at a time, and
+  `cblas_sgemm` multiplies those; the rest of the kernel rounds the product
+  it stores, as the REDUCE it replaces does.
 - [jit.c](../../src/backend/cpu/jit.c): clang JIT. Renders C99 source by
   calling `cg_render_uop_kernel_c_root` against
   `ke->cached_lift.store_root`, hashes it, looks the hash up in the
@@ -143,11 +167,18 @@ renderer.
   (via `cg_render_uop_kernel_c_root`, consumed by the CPU JIT) or
   Metal Shading Language (via `cg_render_uop_kernel_root`, consumed
   by the Metal tile JIT).
-  In C, a reduce of f32 exponentials read along its axis (the sum of a
-  softmax) computes a run of 4 to 32 values into an array per output
-  lane and folds the arrays in a second loop (`RmuHeld`). A float sum
-  folds in element order, which clang does not vectorize; apart from
-  it, the exponentials vectorize, and the result keeps its bits.
+  In C the output loops nest by axis number, as tinygrad's do
+  (codegen/late/linearizer.py:87-90), and the lanes of a store without a
+  sum come last. The address of a convolution's bias or relu names the row
+  first; nested in that order, the row ran outermost and every store
+  jumped a whole image (1.0 ms for half a million elements, 0.04 with the
+  row innermost).
+  In C, a reduce of f32 exponentials read along its axis computes a run
+  of 4 to 32 values into an array per output lane and folds the arrays in
+  a second loop (`RmuHeld`): a product, or a sum of fewer than 16 (the
+  softmax over ten classes), as a longer sum adds in 16 parts (below). The
+  fold keeps the order of the elements, so clang does not vectorize it;
+  apart from it, the exponentials vectorize, and the result keeps its bits.
   A sum of f32 products of padded loads (a condition on the indices
   guards the load) adds each one with a fused multiply-add where the
   CPU has it (`THVM_MAC`), and so does the walker. Such loads stay
@@ -178,6 +209,31 @@ renderer.
   tinygrad has no such form. A kernel in rows takes no hand-coded opts
   (`rmu_store_row` decides); rows under 8 or over 16384 elements, other
   dtypes and split axes keep the other forms.
+  A float32 sum of 16 or more elements that lie side by side, and that no
+  row kernel takes, is 16 partial sums (`rmu_sums_in_parts`). In one
+  running sum every addition waits for the one before, and clang may not
+  reorder them. Here element i along the innermost reduce axis goes to
+  partial sum i % 16, whatever the outer reduce axes, and at the end the
+  upper half is added to the lower, 8, 4, 2 and 1 at a time. The walker adds
+  in the same order, so the two still agree bit for bit; the result differs
+  from the running sum's in the last bits and has a smaller error bound
+  ([rounding.md](../research/rounding.md)). Each output takes a loop of its
+  own, marked `THVM_PARTS_LOOP`: one 16-wide vector pass, not unrolled.
+  Without the mark clang -O3 copies the loop out 16 times and packs the
+  copies badly (92 ms for a padded 3x3 weight gradient, 18 with it). Such a
+  kernel takes one UPCAST, of an axis no condition reads, and no UNROLL.
+  A training step of padded 3x3 convolutions of 64 channels takes 113 ms,
+  314 before, and the sum of a million elements 0.03 ms, 0.47 before.
+  tinygrad has no such form either. A maximum, another dtype, an element
+  that is not next to the one before, a LOG2 or SIN call and a split
+  reduce axis keep the running value.
+  Steps of 2 stay out for speed: in parts, their shuffles make the weight
+  gradient of a stride-2 convolution 2 to 4 times slower than the running
+  sums of several outputs at once.
+  A load under its padding's condition does not test it again: where the
+  condition of a select holds, an index that is valid under the same one
+  prints as its value (`rmu_is_given`), as tinygrad's `gated_given_valid`
+  does (uop/symbolic.py:427-432).
   The gradient of a convolution with respect to its input is a sum of
   sums, over the window positions and over the output channels. Each
   gets an array, so both run along the row, from 32 channels on; for
@@ -187,6 +243,15 @@ renderer.
   pieces (`rmu_row_split_quotient`), in each of which the quotient is
   fixed and the remainder counts up. Where a condition makes a SUM add
   0, the row skips those elements.
+  With BLAS that gradient is a matmul for each image and a sum of its
+  overlapping windows ([blas_slices.c](../../src/backend/cpu/blas_slices.c)),
+  which reads the matmul's result a fixed distance apart. The sum runs in
+  the same pieces: no element divides or tests its index. The loops that
+  move the pieces' bounds unroll whole, up to 64 copies of the row, which
+  makes the bounds constants. A training step of a small net around one
+  padded 3x3 convolution of 64 channels, batch 32, takes 48 ms with the
+  three kernels' products in BLAS, 122 with the data gradient's alone, and
+  224 with loops for all.
   A select on data reads its loads first. For a ReLU's gradient,
   `0 < x ? g[i] : 0`, clang keeps the load of `g[i]` behind a jump, as
   it cannot know that the load may run when not taken, so each element
@@ -196,6 +261,14 @@ renderer.
   vectorizes. It also needs the constants as literals (`0.0f`, nine
   digits otherwise, which give back the bits), so only an infinity or a
   NaN prints as a `THVM_BITCAST` of its bits.
+  A padded load prints the parts of its index as steps from the pointer,
+  `(in0 + r * 32)[x - 2]`, not as one sum (`rmu_addr_steps`). From the
+  sum clang 18 makes `r * 32 | (x - 2)`, which is right where the
+  padding's condition holds, and its vectorizer then takes the address of
+  eight elements from the first one, for which it may not hold: wrong
+  values, without a warning (LLVM issue 81872, fixed in clang 19;
+  clang 14 and gcc are right). No part is negative where the load runs,
+  so each step stays inside the buffer.
 - [render_metal.c](../../src/codegen/render_metal.c): `cg_emit_metal`
   and `cg_emit_tile_metal`. Lifts every accepted kernel shape
   (matmul, conv2d_flat, elementwise, reduce, movement-fused) to a

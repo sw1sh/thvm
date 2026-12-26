@@ -3,7 +3,7 @@
 //
 // tinygrad allocates a reduce's accumulator like the reduce
 // (reduce_ranges_to_acc, codegen/__init__.py:197-199 at 365f87a8a), so an
-// f64 sum or max is computed in f64.  The legacy C emit (render_uop.c),
+// f64 sum or max is computed in f64.  The C emit (render_uop.c),
 // which renders every CPU JIT kernel without an UPCAST or UNROLL, declared
 // each accumulator, and each value it hoists next to one, as `float`: the
 // sum of 1 and three terms near 1e-10 came out 1.
@@ -12,8 +12,8 @@
 // and max is exact in f64, so the reference does not depend on the
 // summation order.
 //
-// out[i] = reduce_j x[i, j] runs in f64 through the explicit-buffer C
-// entry, compiled with the JIT's C compiler, in the legacy emit's shapes:
+// out[i] = reduce_j x[i, j] runs in f64 through the rendered C, compiled
+// with the JIT's C compiler, in the emit's shapes:
 //   plain            one accumulator;
 //   upcast           the output axis UPCAST: parallel accumulators;
 //   unroll           the reduce axis UNROLLed into the accumulator;
@@ -174,7 +174,7 @@ static void build_kernel(Kern *k, u32 kind, u32 shape) {
 
 static char const *kern_name(Kern const *k) {
   static char name[96];
-  snprintf(name, sizeof name, "legacy-c/f64-%s-%s",
+  snprintf(name, sizeof name, "rendered-c/f64-%s-%s",
            k->kind == REDUCE_MAX ? "max" : "sum", SHAPE_NAME[k->shape]);
   return name;
 }
@@ -196,18 +196,11 @@ static void src_append(char const *s, size_t n) {
   SRC[SRC_LEN] = 0;
 }
 
-static void render_legacy(Kern const *k, char const *fn_name) {
-  Term   ins[3];
-  u32    n   = 0;
+static void render_kern(Kern const *k, char const *fn_name) {
   char  *buf = NULL;
   size_t len = 0;
-  for (u32 s = 0; s < 3; s++) {
-    if (k->ins[s] != 0) {
-      ins[n++] = k->ins[s];
-    }
-  }
-  FILE *fp = open_memstream(&buf, &len);
-  cg_render_uop_kernel_c(k->root, fn_name, k->out, ins, n, fp);
+  FILE  *fp  = open_memstream(&buf, &len);
+  cg_render_uop_kernel_c_root(k->root, fn_name, fp);
   fclose(fp);
   src_append(buf, len);
   free(buf);
@@ -239,29 +232,19 @@ static void *compile_src(void) {
   return h;
 }
 
-typedef void (*LegacyFn)(void *, const void *const *, unsigned,
+typedef void (*KernFn)(void *, const void *const *, unsigned,
                          const unsigned *, const unsigned *);
 
-// The explicit-buffer entry binds the inputs in order.
-static void run_legacy(Kern const *k, LegacyFn f, f64 *res) {
-  const void *all[3]  = { k->x, k->w, k->y };
-  unsigned    alln[3] = { NI * NJ * NK, NJ, NI };
-  const void *ins[3];
-  unsigned    numel[3];
-  u32 n = 0;
-  for (u32 s = 0; s < 3; s++) {
-    if (k->ins[s] != 0) {
-      ins[n]   = all[s];
-      numel[n] = alln[s];
-      n++;
-    }
-  }
+// Input slot s holds instance s + 1; a kernel without that input leaves it unread.
+static void run_kern(Kern const *k, KernFn f, f64 *res) {
+  const void *ins[3]   = { k->x, k->w, k->y };
+  unsigned    numel[3] = { NI * NJ * NK, NJ, NI };
   f(res, ins, NI, numel, NULL);
 }
 
 static Kern KERNS[2 * SH_COUNT];
 
-static void check_legacy_shapes(void) {
+static void check_rendered_shapes(void) {
   char fn_name[32];
   u32  n = 0;
   for (u32 kind = 0; kind < 2; kind++) {
@@ -271,24 +254,24 @@ static void check_legacy_shapes(void) {
       }
       build_kernel(&KERNS[n], kind, sh);
       snprintf(fn_name, sizeof fn_name, "k_f64_%u", n);
-      render_legacy(&KERNS[n], fn_name);
+      render_kern(&KERNS[n], fn_name);
       n++;
     }
   }
   void *h = compile_src();
-  TEST_BEGIN("legacy-c/compiles");
+  TEST_BEGIN("rendered-c/compiles");
   CHECK(h != NULL);
   for (u32 q = 0; q < n; q++) {
     TEST_BEGIN(kern_name(&KERNS[q]));
     snprintf(fn_name, sizeof fn_name, "k_f64_%u", q);
-    LegacyFn f = (h != NULL) ? (LegacyFn)dlsym(h, fn_name) : NULL;
+    KernFn f = (h != NULL) ? (KernFn)dlsym(h, fn_name) : NULL;
     CHECK(f != NULL);
     if (f == NULL) {
       continue;
     }
     f64 res[NI];
     memset(res, 0, sizeof res);
-    run_legacy(&KERNS[q], f, res);
+    run_kern(&KERNS[q], f, res);
     for (u32 i = 0; i < NI; i++) {
       if (res[i] != KERNS[q].want[i]) {
         fprintf(stderr, "  %s: out[%u] got %a want %a\n", test_name, i,
@@ -386,7 +369,7 @@ static void check_realized_reduces(void) {
 
 int main(void) {
   thvm_init();
-  check_legacy_shapes();
+  check_rendered_shapes();
   check_realized_reduces();
   thvm_free();
   TEST_REPORT();

@@ -483,7 +483,6 @@ static Term realize_end(RealizeMarks m, Term res) {
   // we unhook + decref buffers that scan would otherwise pin forever.
   thvm_free_fp8_transients(term_tag(res) == TAG_TEN ? (u32)term_val(res) : 0);
   cpu_buf_clear_preserved(m.cpu_wm);
-  cpu_buf_clear_freeable(m.cpu_wm);
   thvm_metal_buf_clear_preserved(m.metal_wm);
   // mark_gc_preserve marks below-watermark buffers too; under capture the
   // mark-park sweep consumes those bits, so clear table-wide (mirror of

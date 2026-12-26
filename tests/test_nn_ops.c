@@ -8,7 +8,9 @@
 //   3. nn_layernorm and nn_batchnorm with weight and bias;
 //   4. nn_maximum / nn_minimum on a broadcast pair with ties, nn_where;
 //   5. nn_dot at 2-D, N-D and a vector, nn_linear with a 1-D weight (a multiply);
-//   6. shape errors give t == 0, and pow by name.
+//   6. shape errors give t == 0, and pow by name;
+//   7. tril, triu and causal attention over a symbolic length, at two of its values,
+//      and a length no ramp takes, which fails the op.
 #include "../src/thvm.c"
 #include "test.h"
 #include <math.h>
@@ -47,6 +49,41 @@ static void check(Tensor t, f32 const *want, u32 n, double tol, char const *what
     }
   }
   CHECK_EQ(bad, 0);
+}
+
+// A (cap, w) leaf whose rows are the symbolic length v: its buffer holds all cap.
+static Tensor symbolic_leaf(u32 v, u32 cap, u32 w, f32 const *data) {
+  u32 const dims[2] = {cap, w};
+  Tensor t = leaf(2, dims, data);
+  t.shape.dims[0] = kvar_pack_extent(v);
+  TENS[term_val(t.t)].view.shape.dims[0] = kvar_pack_extent(v);
+  return t;
+}
+
+// The n rows of w values a realize of t leaves, rows stride apart.
+static void check_rows(Tensor t, f32 const *want, u32 n, u32 w, u32 stride, double tol,
+                       char const *what) {
+  CHECK(t.t != 0);
+  if (t.t == 0) {
+    return;
+  }
+  Term done = term_resolve(thvm_realize(t.t));
+  CHECK_EQ(term_tag(done), TAG_TEN);
+  if (term_tag(done) != TAG_TEN) {
+    return;
+  }
+  f32 got[64] = {0};
+  CPU_BACKEND.buf_read(TENS[term_val(done)].buf_id, got, (u64)((n - 1) * stride + w) * sizeof(f32));
+  for (u32 r = 0; r < n; r++) {
+    for (u32 c = 0; c < w; c++) {
+      f32 g = got[r * stride + c], e = want[r * w + c];
+      int ok = g == e || fabs((double)g - e) <= tol * (1.0 + fabs(e));
+      if (!ok) {
+        fprintf(stderr, "  %s: n=%u [%u][%u] got=%.9g want=%.9g\n", what, n, r, c, g, e);
+      }
+      CHECK(ok);
+    }
+  }
 }
 
 static f32 const xs[6] = {-2.0f, -0.5f, 0.0f, 0.25f, 1.0f, 3.0f};
@@ -277,6 +314,53 @@ int main(void) {
     Tensor none = {0};
     check(nn_scaled_dot_product_attention(leaf(2, d23, xs), leaf(2, d23, xs), leaf(2, d23, xs),
                                           none, 1), att, 6, 1e-5, "causal attention");
+    // A bool mask hides the keys where it is false.
+    u8 const seen[4] = {1, 0, 1, 1};
+    u32 seen_tid = tensor_alloc(&CPU_BACKEND, (Shape){2, {2, 2}}, DT_BOOL);
+    CPU_BACKEND.buf_write(TENS[seen_tid].buf_id, seen, sizeof seen);
+    Tensor lower = {term_new(0, TAG_TEN, DT_BOOL, seen_tid), DT_BOOL, {2, {2, 2}}};
+    check(nn_scaled_dot_product_attention(leaf(2, d23, xs), leaf(2, d23, xs), leaf(2, d23, xs),
+                                          lower, 0), att, 6, 1e-5, "attention under a bool mask");
+    // The same over a symbolic number of tokens, up to 5 of width 2, at two of its values.
+    f32 toks[10];
+    for (u32 i = 0; i < 10; i++) {
+      toks[i] = (f32)((i * 7) % 10) / 4.0f - 1.0f;
+    }
+    u32 v = kvar_alloc("n", 1, 5), rows = kvar_pack_extent(v);
+    for (u32 n = 4; n >= 2; n -= 2) {
+      kvar_set_runtime(v, n);
+      f32 low[25] = {0}, upp[25] = {0}, want[10];
+      for (u32 r = 0; r < n; r++) {
+        for (u32 c = 0; c < n; c++) {
+          low[r * n + c] = c <= r ? 3.0f : 0.0f;
+          upp[r * n + c] = c > r ? -INFINITY : 0.0f;
+        }
+        double s[5], z = 0, a[2] = {0, 0};
+        for (u32 j = 0; j <= r; j++) {
+          s[j] = exp(((double)toks[2 * r] * toks[2 * j] + (double)toks[2 * r + 1] * toks[2 * j + 1])
+                     / sqrt(2.0));
+          z += s[j];
+        }
+        for (u32 j = 0; j <= r; j++) {
+          a[0] += s[j] / z * toks[2 * j];
+          a[1] += s[j] / z * toks[2 * j + 1];
+        }
+        want[2 * r]     = (f32)a[0];
+        want[2 * r + 1] = (f32)a[1];
+      }
+      Shape sym = {2, {rows, rows}};
+      check_rows(nn_tri(nn_full(3.0, DT_FP32, sym), 0, 1), low, n, n, 5, 0, "symbolic tril");
+      check_rows(nn_tri(nn_full(-INFINITY, DT_FP32, sym), 1, 0), upp, n, n, 5, 0, "symbolic triu");
+      Tensor x = symbolic_leaf(v, 5, 2, toks);
+      check_rows(nn_scaled_dot_product_attention(x, x, x, none, 1), want, n, 2, 2, 1e-5,
+                 "symbolic causal attention");
+    }
+    // A length past the longest ramp fails tril, and causal attention does not go unmasked.
+    u32 const far = KVAR_BASE - 1;
+    CHECK_EQ(nn_tri(nn_full(1.0, DT_FP32, (Shape){2, {1, far}}), 0, 1).t, 0);
+    Tensor q1 = nn_full(1.0, DT_FP32, (Shape){2, {1, 1}}), kf = nn_full(1.0, DT_FP32, (Shape){2, {far, 1}});
+    CHECK_EQ(nn_scaled_dot_product_attention(q1, kf, kf, none, 1).t, 0);
+    CHECK(nn_scaled_dot_product_attention(q1, kf, kf, none, 0).t != 0);
     // Sparse cross-entropy of (2, 3) logits at labels {2, 0}.
     u32 lab_tid = tensor_alloc(&CPU_BACKEND, (Shape){1, {2}}, DT_INT32);
     i32 const labels[2] = {2, 0};
@@ -331,6 +415,11 @@ int main(void) {
     CHECK_EQ(nn_call(NN_OP_MOVE, &x, 1, perm_dup, 3, NULL, 0).t, 0);
     CHECK_EQ(nn_call(NN_OP_SOFTMAX, &x, 1, bad_axis, 2, NULL, 0).t, 0);
     CHECK_EQ(nn_call(NN_OP_DOT, &x, 1, NULL, 0, NULL, 0).t, 0);
+    // DOT's int is 1 + the dtype to sum in; 0 is none.
+    Tensor xx[2] = {x, leaf(2, (u32[2]){3, 2}, xs)};
+    CHECK_EQ(nn_call(NN_OP_DOT, xx, 2, (i32[1]){0}, 1, NULL, 0).dtype, DT_FP32);
+    CHECK_EQ(nn_call(NN_OP_DOT, xx, 2, (i32[1]){1 + DT_FP64}, 1, NULL, 0).dtype, DT_FP64);
+    CHECK_EQ(nn_call(NN_OP_DOT, xx, 2, (i32[1]){1 + DT_COUNT}, 1, NULL, 0).t, 0);
     Tensor xw[3] = {leaf(4, (u32[4]){1, 1, 3, 3}, xs), leaf(4, (u32[4]){1, 1, 2, 2}, xs), {0}};
     CHECK_EQ(nn_call(NN_OP_CONV2D, xw, 3, conv_short, 3, NULL, 0).t, 0);
     CHECK_EQ(nn_op_id("conv_transpose2d"), NN_OP_CONV_TRANSPOSE2D);

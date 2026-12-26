@@ -10,9 +10,8 @@
 // The 32-bit values sit above 2^24, where an f32 accumulator rounds, the
 // 64-bit ones above 2^53, where a double one does, and the u64 ones above
 // 2^63.  For SUM and MAX over every int dtype and bool, out[i] =
-// reduce_j x[i, j] runs on the CPU UOp walker and on the legacy C emit
-// (the explicit-buffer entry, compiled with the JIT's C compiler) in these
-// shapes:
+// reduce_j x[i, j] runs on the CPU UOp walker and on the C emit
+// (compiled with the JIT's C compiler) in these shapes:
 //   plain            one accumulator;
 //   upcast           the output axis UPCAST: parallel accumulators;
 //   unroll           the reduce axis UNROLLed into the accumulator;
@@ -467,66 +466,49 @@ static void *compile_src(void) {
   return h;
 }
 
-typedef void (*LegacyFn)(void *, const void *const *, unsigned,
+typedef void (*KernFn)(void *, const void *const *, unsigned,
                          const unsigned *, const unsigned *);
 
-static void render_legacy(Kern const *k, char const *fn_name) {
-  Term   ins[3];
-  u32    n   = 0;
+static void render_kern(Kern const *k, char const *fn_name) {
   char  *buf = NULL;
   size_t len = 0;
-  for (u32 s = 0; s < 3; s++) {
-    if (k->ins[s] != 0) {
-      ins[n++] = k->ins[s];
-    }
-  }
-  FILE *fp = open_memstream(&buf, &len);
-  cg_render_uop_kernel_c(k->root, fn_name, k->out, ins, n, fp);
+  FILE  *fp  = open_memstream(&buf, &len);
+  cg_render_uop_kernel_c_root(k->root, fn_name, fp);
   fclose(fp);
   src_append(buf, len);
   free(buf);
 }
 
-// The explicit-buffer entry binds the inputs in order.
-static void run_legacy(Kern const *k, LegacyFn f, void *res) {
-  const void *all[3]   = { k->x, k->w, k->y };
-  unsigned    alln[3]  = { NI * NJ * NK, NJ, NI };
-  const void *ins[3];
-  unsigned    numel[3];
-  u32 n = 0;
-  for (u32 s = 0; s < 3; s++) {
-    if (k->ins[s] != 0) {
-      ins[n]   = all[s];
-      numel[n] = alln[s];
-      n++;
-    }
-  }
+// Input slot s holds instance s + 1; a kernel without that input leaves it unread.
+static void run_kern(Kern const *k, KernFn f, void *res) {
+  const void *ins[3]   = { k->x, k->w, k->y };
+  unsigned    numel[3] = { NI * NJ * NK, NJ, NI };
   f(res, ins, NI, numel, NULL);
 }
 
-static void check_legacy_units(void) {
+static void check_rendered_units(void) {
   char fn_name[32];
   for (u32 q = 0; q < N_KERNS; q++) {
     if (KERNS_ON[q]) {
-      snprintf(fn_name, sizeof fn_name, "k_legacy_%u", q);
-      render_legacy(&KERNS[q], fn_name);
+      snprintf(fn_name, sizeof fn_name, "k_rendered_%u", q);
+      render_kern(&KERNS[q], fn_name);
     }
   }
   void *h = compile_src();
-  TEST_BEGIN("legacy-c/compiles");
+  TEST_BEGIN("rendered-c/compiles");
   CHECK(h != NULL);
   u8 res[8 * NI];
   for (u32 q = 0; q < N_KERNS; q++) {
     if (!KERNS_ON[q]) {
       continue;
     }
-    TEST_BEGIN(kern_name(&KERNS[q], "legacy-c"));
-    snprintf(fn_name, sizeof fn_name, "k_legacy_%u", q);
-    LegacyFn f = (h != NULL) ? (LegacyFn)dlsym(h, fn_name) : NULL;
+    TEST_BEGIN(kern_name(&KERNS[q], "rendered-c"));
+    snprintf(fn_name, sizeof fn_name, "k_rendered_%u", q);
+    KernFn f = (h != NULL) ? (KernFn)dlsym(h, fn_name) : NULL;
     CHECK(f != NULL);
     if (f != NULL) {
       memset(res, 0, sizeof res);
-      run_legacy(&KERNS[q], f, res);
+      run_kern(&KERNS[q], f, res);
       check_out(&KERNS[q], res);
     }
   }
@@ -701,7 +683,7 @@ int main(void) {
 
   build_kernels();
   check_walker_units();
-  check_legacy_units();
+  check_rendered_units();
 
   check_end_to_end();
   printf("  e2e: %u realized kernels, %u of them on the JIT, all re-run on the walker\n",

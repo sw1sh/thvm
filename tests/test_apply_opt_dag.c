@@ -614,8 +614,9 @@ static void test_hand_opts_unroll_skips_orphan_reduce_axis(void) {
 // excludes idx itself (uop/ops.py:265-268), so a 1-D output whose address is
 // the bare range reads as strideless there: a row sum out[m] = sum_k x[m*64+k]
 // takes "more upcast axis" UPCAST 4 on m (heuristic.py:114-137), then UNROLL 4
-// on k, as tinygrad's r_1024_4_1024_4.
-static void test_hand_opts_upcasts_bare_output_range(void) {
+// on k, as tinygrad's r_1024_4_1024_4.  On the CPU a float32 SUM adds in 16 parts
+// and leaves k whole.
+static void test_hand_opts_upcasts_bare_output_range(u32 kind) {
   unsetenv("NOOPT");
   setenv("HAND_CODED_OPTS", "1", 1);
   u32 dimsX[1] = { 1024 * 64 };
@@ -626,7 +627,7 @@ static void test_hand_opts_upcasts_bare_output_range(void) {
   Term r_k = uop_range(1, KAX_REDUCE, 64);
   Term addr = uop_int_binary(UOP_IADD,
                              uop_int_binary(UOP_IMUL, r_m, uop_const(DT_INT32, 64)), r_k);
-  Term root = uop_store(O, r_m, kernel_reduce(REDUCE_SUM, 1, uop_index_e(X, addr)));
+  Term root = uop_store(O, r_m, kernel_reduce(kind, 1, uop_index_e(X, addr)));
 
   u32 kid = kernel_alloc();
   KernelEntry *ke = &KERNELS[kid];
@@ -647,7 +648,7 @@ static void test_hand_opts_upcasts_bare_output_range(void) {
     if (types[i] == KAX_UNROLL && exts[i] == 4) unroll++;
   }
   CHECK_EQ(upcast, 1);
-  CHECK_EQ(unroll, 1);
+  CHECK_EQ(unroll, kind == REDUCE_SUM ? 0 : 1);
 }
 
 // An axis counts as used by an address whatever the arithmetic around it, as
@@ -688,6 +689,60 @@ static void test_hand_opts_upcasts_beside_a_mod(void) {
     if (types[i] == KAX_UPCAST && exts[i] == 4) upcast++;
   }
   CHECK_EQ(upcast, 2);
+}
+
+// Tensor cores go only to a matmul they take: CUDA's fragments are 16-bit
+// (codegen/opt/postrange.py:185) and 16 wide, Metal's f32 or bf16 and 8 wide.
+// Any other matmul, batched or not, takes the ordinary 4 x 4 upcast of M and N.
+static void test_hand_opts_tensor_cores_by_device(void) {
+  unsetenv("NOOPT");
+  setenv("HAND_CODED_OPTS", "1", 1);
+  static const struct { u32 backend, dt, batch, k; int tc; } cases[] = {
+    { 3, DT_FP32, 0, 32, 0 }, { 3, DT_FP32, 64, 32, 0 }, { 3, DT_FP16, 64, 32, 1 }, { 3, DT_FP16, 64, 24, 0 },
+    { 2, DT_FP32, 0, 32, 1 }, { 2, DT_FP32, 64, 32, 1 }, { 2, DT_BF16, 64, 32, 1 }, { 2, DT_FP16, 64, 32, 0 },
+  };
+  Backend *real = DEFAULT_BACKEND, fake = *DEFAULT_BACKEND;
+  DEFAULT_BACKEND = &fake;
+  for (u32 c = 0; c < sizeof(cases) / sizeof(*cases); c++) {
+    u32 M = 128, N = 64, K = cases[c].k, bt = cases[c].batch, nd = bt ? 3 : 2;
+    fake.id = cases[c].backend;
+    u32 dA[3] = { bt, M, K }, dB[3] = { bt, K, N }, dC[3] = { bt, M, N };
+    Term A = uop_buffer_inst(UOP_SCOPE_GLOBAL, cases[c].dt, nd, dA + 3 - nd, 1);
+    Term B = uop_buffer_inst(UOP_SCOPE_GLOBAL, cases[c].dt, nd, dB + 3 - nd, 2);
+    Term C = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, nd, dC + 3 - nd, 0);
+    u32  ax = bt ? 1 : 0;
+    Term m = uop_range(ax, KAX_LOOP, M), n = uop_range(ax + 1, KAX_LOOP, N), k = uop_range(ax + 2, KAX_REDUCE, K);
+    Term a = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, m, uop_const(DT_INT32, K)), k);
+    Term b = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, k, uop_const(DT_INT32, N)), n);
+    Term o = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, m, uop_const(DT_INT32, N)), n);
+    if (bt) {
+      Term r = uop_range(0, KAX_LOOP, bt);
+      a = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, r, uop_const(DT_INT32, M * K)), a);
+      b = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, r, uop_const(DT_INT32, K * N)), b);
+      o = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, r, uop_const(DT_INT32, M * N)), o);
+    }
+    u32 kid = kernel_alloc();
+    KernelEntry *ke = &KERNELS[kid];
+    kernel_lift_reserve(&ke->cached_lift, 2);
+    ke->cached_lift.store_root = uop_store(C, o, kernel_reduce(REDUCE_SUM, ax + 2,
+                                               uop_binary(UOP_MUL, uop_index_e(A, a), uop_index_e(B, b))));
+    ke->cached_lift.out_buf    = C;
+    ke->cached_lift.in_bufs[0] = A;
+    ke->cached_lift.in_bufs[1] = B;
+    ke->cached_lift.n_inputs   = 2;
+    ke->n_inputs     = 2;
+    ke->output_dtype = DT_FP32;
+    CHECK(kernel_hand_coded_opts(ke) > 0);
+
+    Term value = heap_read(term_val(ke->cached_lift.store_root) + 2);
+    int  tc = term_tag(value) == TAG_UOP && term_ext(value) == UOP_OPT && uop_opt_kind(value) == UOP_OPT_TC;
+    u32  ids[MAX_AXES], types[MAX_AXES], exts[MAX_AXES], upcast = 0;
+    u32  na = uop_dag_collect_axes(ke->cached_lift.store_root, ids, types, exts, MAX_AXES);
+    for (u32 i = 0; i < na; i++) upcast += types[i] == KAX_UPCAST && exts[i] == 4;
+    CHECK_EQ(tc, cases[c].tc);
+    CHECK_EQ(upcast, cases[c].tc ? 0 : 2);
+  }
+  DEFAULT_BACKEND = real;
 }
 
 // The masked-axis upcast (heuristic.py:93-110): a stack's selector, a small
@@ -901,9 +956,12 @@ int main(void) {
                                                     test_apply_group_reduce_over_wide_nested_unroll();
   TEST_BEGIN("hand_opts_unroll_skips_orphan_reduce_axis");
                                                     test_hand_opts_unroll_skips_orphan_reduce_axis();
-  TEST_BEGIN("hand_opts_upcasts_bare_output_range");
-                                                    test_hand_opts_upcasts_bare_output_range();
+  TEST_BEGIN("hand_opts_upcasts_bare_output_range/sum");
+                                                    test_hand_opts_upcasts_bare_output_range(REDUCE_SUM);
+  TEST_BEGIN("hand_opts_upcasts_bare_output_range/max");
+                                                    test_hand_opts_upcasts_bare_output_range(REDUCE_MAX);
   TEST_BEGIN("hand_opts_upcasts_beside_a_mod");    test_hand_opts_upcasts_beside_a_mod();
+  TEST_BEGIN("hand_opts_tensor_cores_by_device");  test_hand_opts_tensor_cores_by_device();
   TEST_BEGIN("hand_opts_upcasts_masked_axis");     test_hand_opts_upcasts_masked_axis();
   TEST_BEGIN("apply_swap_axes");                   test_apply_swap_axes();
   TEST_BEGIN("apply_swap_noop_when_axes_equal");   test_apply_swap_noop_when_axes_equal();

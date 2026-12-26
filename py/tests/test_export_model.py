@@ -25,7 +25,7 @@ def compiled(prg, cc, *flags):
     src, lib = os.path.join(d, "net.c"), os.path.join(d, "net.so")
     with open(src, "w") as f:
         f.write(prg)
-    subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-Werror", "-shared", "-fPIC", *flags, src, "-o", lib, "-lm"],
+    subprocess.run([cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-shared", "-fPIC", *flags, src, "-o", lib, "-lm"],
                    check=True, capture_output=True, text=True)
     return ctypes.CDLL(lib), lib
 
@@ -65,7 +65,8 @@ class TestExportModel(unittest.TestCase):
         x = np.random.default_rng(0).standard_normal((1, 122)).astype(np.float32)
         prg, path, state = self.check(Net(), x, name="cnf_net")
         self.assertEqual(len(state), 6)
-        for word in ("malloc", "cblas", "thvm.h"):
+        # Nor does it name a helper of the kernels, which src/thvm.c defines too.
+        for word in ("malloc", "cblas", "thvm.h", "thvm_xexp2f", "thvm_ipow", "thvm_threefry"):
             self.assertNotIn(word, prg)
         # No writable data: the function has no state.
         syms = subprocess.run(["nm", path], capture_output=True, text=True).stdout.split("\n")
@@ -95,6 +96,17 @@ class TestExportModel(unittest.TestCase):
     def test_gather_by_index(self):
         table = Tensor(np.random.default_rng(5).standard_normal((9, 4)).astype(np.float32)).realize()
         self.check(lambda i: table[i].sum(0), np.array([1, 7, 7, 0], np.int32))
+
+    def test_scatter_sum(self):
+        """A small net's outputs for a fixed number of symbols, summed by the role of each."""
+        r = np.random.default_rng(6)
+        w = Tensor(r.standard_normal((21, 16)).astype(np.float32)).realize()
+
+        def by_role(x, role):
+            out = (x @ w).relu()
+            return Tensor.zeros(4, 16).scatter_reduce(0, role.reshape(12, 1).expand(12, 16), out, "sum")
+        self.check(by_role, r.standard_normal((12, 21)).astype(np.float32),
+                   np.array([0, 3, 3, 1, 0, 0, 3, 1, 0, 3, 3, 0], np.int32))
 
     def test_state_is_refused(self):
         n = Tensor.zeros(3).contiguous().realize()

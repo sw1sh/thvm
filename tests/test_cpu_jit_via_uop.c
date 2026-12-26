@@ -6,7 +6,7 @@
 // stat-cached from a prior run, or a system without clang).
 //
 // Validates the F6 default-on flip (fc40c60a): the rendered C99 from
-// cg_render_uop_kernel_c, when compiled and loaded, yields output
+// cg_render_uop_kernel_c_root, when compiled and loaded, yields output
 // bit-equal to a pure CPU-interpreter reference.
 
 #include "../src/thvm.c"
@@ -14,11 +14,6 @@
 
 int main(void) {
   TEST_BEGIN("cpu-jit-via-uop/elementwise-add-warmup");
-
-  // Pre-clear the on-disk JIT cache so this test exercises a real
-  // clang compile (otherwise stat-only check shortcuts to dlopen).
-  // Best-effort; missing files are fine.
-  system("rm -f /tmp/thvm_jit_*.dylib /tmp/thvm_jit_*.c 2>/dev/null");
 
   // thvm_init/free reset the JIT cache: one init for the whole loop, so
   // the fires after the first reuse the cached kernel.
@@ -171,6 +166,14 @@ int main(void) {
     CHECK(last_result == 576.0f);
   }
 
+  // Only the libraries of these kernels go, so that the next run compiles them again:
+  // other processes are building theirs in the same directory.
+  for (u32 kid = 1; kid < KERNELS_NEXT; kid++) {
+    char path[256];
+    if (cpu_jit_kernel_dylib_path(&KERNELS[kid], path, sizeof path)) {
+      unlink(path);
+    }
+  }
   thvm_free();
 
   TEST_REPORT();

@@ -7,6 +7,10 @@
 //   grad   out[c,x] = sum_p sum_s g[s, y % N] * w[s, c, y / N], y the x-th place
 //          of window p in rows of N: a convolution's data gradient as tinygrad's
 //          movement ops give it, 0 where y or y % N is outside
+//   pad    out[b,r,x] = 3 * in[b, S * r - P, x - P], 0 where that is outside, and
+//          with x - P counted from the end: no sum, but the guarded load that
+//          clang 18 vectorizes wrongly
+//   bias   out[b,c,x] = in[b,c,x] + bias[c]: no sum, but x still runs innermost
 // Each kernel is rendered, compiled as the CPU JIT compiles it, run, and compared
 // with the walker bit for bit; a NaN matches a NaN.
 #include "../src/thvm.c"
@@ -43,7 +47,7 @@ static Term buffer(u32 n, u32 slot) {
 static char SRC[1 << 16];
 static void render(RowKernel const *k) {
   FILE *fp = fmemopen(SRC, sizeof SRC, "w");
-  cg_render_uop_kernel_c(k->root, "k_row", k->out, k->in, k->n_in, fp);
+  cg_render_uop_kernel_c_root(k->root, "k_row", fp);
   fclose(fp);
 }
 
@@ -111,7 +115,7 @@ static int run_walker(RowKernel const *k, f32 *res) {
 
 // `row`: the kernel holds a row of sums.
 static void check_kernel(RowKernel const *k, int row, char const *what) {
-  static f32 got[1024], want[1024];
+  static f32 got[4096], want[4096];
   render(k);
   CHECK_EQ(strstr(SRC, "_acc2[") != NULL, row);
   CHECK(run_compiled(k, got));
@@ -256,12 +260,93 @@ static void test_data_gradient(void) {
   check_kernel(&k, 0, "data gradient of few channels");
 }
 
+// Adds up overlapping windows: k taps at each of n positions, read a window apart.
+static RowKernel overlap_add(u32 n, u32 k, u32 p) {
+  u32  m   = n + 2 * p, big = m + 1, tall = 2;
+  Term g   = buffer(n * tall * OUT_CH * k, 1), out = buffer(tall * OUT_CH * n, 0);
+  Term r   = uop_range(4, KAX_LOOP, tall), c = uop_range(0, KAX_LOOP, OUT_CH), x = uop_range(1, KAX_LOOP, n);
+  Term win = uop_range(2, KAX_REDUCE, k + 1), at = iadd(x, imul(win, m));
+  Term in  = uop_int_binary(UOP_ILT, at, icst((i32)(k * big - p)));
+  Term y   = uop_iwhere(in, iadd(at, icst((i32)p)), uop_invalid());
+  Term tap = uop_int_binary(UOP_IDIV, y, icst((i32)big)), pos = uop_int_binary(UOP_IMOD, y, icst((i32)big));
+  Term ok  = uop_int_binary(UOP_IAND, in, uop_int_binary(UOP_ILT, pos, icst((i32)n)));
+  Term row = uop_int_binary(UOP_ILT, r, win);  // a condition beside the row
+  Term el  = uop_index_e(g, iadd(imul(iadd(imul(iadd(imul(uop_iwhere(ok, pos, uop_invalid()), tall), r), OUT_CH), c), k), tap));
+  Term sum = uop_reduce_ranges(REDUCE_SUM, 1, &win, uop_iwhere(uop_int_binary(UOP_IAND, ok, row), el, uop_invalid()));
+  return (RowKernel){ uop_store(out, iadd(imul(iadd(imul(r, OUT_CH), c), n), x), sum), out, { g }, 1,
+                      tall * OUT_CH * n, { n * tall * OUT_CH * k }, { X } };
+}
+
+static void test_overlap_add(void) {
+  static const u32 shapes[][3] = { { 24, 5, 0 }, { 32, 3, 1 }, { 17, 5, 2 }, { 8, 7, 3 }, { 64, 2, 1 } };
+  for (u32 i = 0; i < sizeof shapes / sizeof shapes[0]; i++) {
+    RowKernel k = overlap_add(shapes[i][0], shapes[i][1], shapes[i][2]);
+    check_kernel(&k, 1, "overlap add");
+    CHECK(strstr(SRC, "unroll(full)") != NULL);
+  }
+  RowKernel k = overlap_add(8, 39, 0);         // too many windows to unroll
+  check_kernel(&k, 1, "many windows");
+  CHECK(strstr(SRC, "unroll(full)") == NULL);
+}
+
+static Term padded_index(Term at, u32 lo, u32 n) {
+  Term ok = uop_int_binary(UOP_IAND, uop_int_binary(UOP_ILT, icst((i32)lo - 1), at),
+                           uop_int_binary(UOP_ILT, at, icst((i32)(n + lo))));
+  return uop_iwhere(ok, iadd(at, icst(-(i32)lo)), uop_invalid());
+}
+
+// Every step-th row of b images of n by n, flipped or not, then padded by lo and hi.
+static RowKernel padded_rows(u32 b, u32 n, u32 step, u32 lo, u32 hi, int flip) {
+  u32  m   = n + lo + hi, rows = (m + step - 1) / step;
+  Term in  = buffer(b * n * n, 1), out = buffer(b * rows * m, 0);
+  Term i   = uop_range(0, KAX_LOOP, b), r = uop_range(1, KAX_LOOP, rows), x = uop_range(2, KAX_LOOP, m);
+  Term y   = padded_index(imul(r, step), lo, n), c = padded_index(x, lo, n);
+  Term col = flip ? uop_int_binary(UOP_ISUB, icst((i32)n - 1), c) : c;
+  Term el  = uop_index_e(in, iadd(iadd(imul(i, n * n), imul(y, n)), col));
+  Term ok  = uop_int_binary(UOP_IAND, heap_read(term_val(y)), heap_read(term_val(c)));
+  Term val = uop_binary(UOP_MUL, uop_iwhere(ok, el, uop_invalid()), uop_const(DT_FP32, 0x40400000u));
+  return (RowKernel){ uop_store(out, iadd(iadd(imul(i, rows * m), imul(r, m)), x), val), out, { in }, 1,
+                      b * rows * m, { b * n * n }, { X } };
+}
+
+// clang 18 computes `r * 32 + (x - P)` as `r * 32 | (x - P)`, which holds where the
+// guard does, and then loads a vector from the address of an element outside it.
+static void test_padded_rows(void) {
+  static const u32 shapes[][5] = { { 3, 32, 2, 2, 3 }, { 1, 64, 2, 2, 3 }, { 3, 32, 1, 1, 1 }, { 3, 32, 1, 2, 0 },
+                                   { 6, 16, 1, 3, 3 }, { 6, 16, 2, 1, 0 }, { 3, 28, 2, 2, 2 }, { 9, 8, 1, 2, 1 } };
+  for (u32 i = 0; i < 2 * sizeof shapes / sizeof shapes[0]; i++) {
+    u32 const *s = shapes[i / 2];
+    RowKernel  k = padded_rows(s[0], s[1], s[2], s[3], s[4], i % 2 == 1);
+    check_kernel(&k, 0, i % 2 == 1 ? "flipped, padded rows" : "padded rows");
+    CHECK(strstr(SRC, "(in0 + ") != NULL);
+    // The guard alone tests for the padding, not the load's coordinates.
+    char const *mark = strstr(SRC, "INVALID");
+    CHECK(mark != NULL && strstr(mark + 1, "INVALID") == NULL);
+  }
+}
+
 // A split axis is another form's decision.
 static void test_opt_keeps_its_form(void) {
   RowKernel k = conv(30, 3, 1);
   k.root = uop_dag_apply_kopt(k.root, (KOpt){ KOP_UPCAST, 1, 3 });
   CHECK(k.root != 0);
   check_kernel(&k, 0, "upcast row");
+}
+
+// out[b,c,x] = in[b,c,x] + bias[c], x in lanes of 4 and named first in the address,
+// as a convolution's bias comes out of the scheduler: the loops still nest by axis
+// number, x innermost.
+static void test_loops_nest_by_axis_number(void) {
+  u32       n[1] = { 2 * 8 * 32 };
+  Term      out = buffer(n[0], 0), in = buffer(n[0], 1), bias = buffer(8, 2);
+  Term      b = uop_range(0, KAX_LOOP, 2), c = uop_range(1, KAX_LOOP, 8), x = uop_range(2, KAX_LOOP, 32);
+  Term      at = iadd(iadd(x, imul(b, 8 * 32)), imul(c, 32));
+  Term      root = uop_store(out, at, uop_binary(UOP_ADD, uop_index_e(in, at), uop_index_e(bias, c)));
+  RowKernel k = { uop_dag_apply_kopt(root, (KOpt){ KOP_UPCAST, 2, 4 }), out, { in, bias }, 2, n[0], { n[0], 8 }, { X, W } };
+  CHECK(k.root != 0 && k.root != root);
+  check_kernel(&k, 0, "bias");
+  char const *loop[3] = { strstr(SRC, "for (uint a0 "), strstr(SRC, "for (uint a1 "), strstr(SRC, "for (uint a2 ") };
+  CHECK(loop[0] != NULL && loop[1] != NULL && loop[2] != NULL && loop[0] < loop[1] && loop[1] < loop[2]);
 }
 
 int main(void) {
@@ -281,8 +366,14 @@ int main(void) {
   test_sum_by_axis_number();
   TEST_BEGIN("row-store/data-gradient");
   test_data_gradient();
+  TEST_BEGIN("row-store/overlap-add");
+  test_overlap_add();
+  TEST_BEGIN("row-store/padded-rows");
+  test_padded_rows();
   TEST_BEGIN("row-store/opt-keeps-its-form");
   test_opt_keeps_its_form();
+  TEST_BEGIN("row-store/loops-nest-by-axis-number");
+  test_loops_nest_by_axis_number();
   thvm_free();
   TEST_REPORT();
 }

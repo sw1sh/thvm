@@ -48,7 +48,7 @@ The report lists the top-5 largest bufs by nbytes, the top-5 longest-lived by al
    side-table accessors).  TTensTable / TTensCount / TTotalBufBytes
    are declared in Tensor.wl (tensor side-table accessors).
    MemoryPlan.wl owns only the per-backend buf-table accessors. *)
-SetUsage[TCpuBufTable, "TCpuBufTable[] returns a list of {nbytes, refcount, preserved, freeable, owns_data} rows, one per live CPU buffer."];
+SetUsage[TCpuBufTable, "TCpuBufTable[] returns a list of {nbytes, refcount, preserved, owns_data} rows, one per live CPU buffer."];
 SetUsage[TMetalBufTable, "TMetalBufTable[] returns a list of {nbytes, refcount} rows, one per Metal buffer.
 The list is empty when the dylib was built without Metal support."];
 SetUsage[TMetalBufTableEx, "TMetalBufTableEx[] returns a list of {nbytes, refcount, borrowed, jit_pinned, owns_data, preserved} rows, one per Metal buffer.
@@ -78,7 +78,7 @@ Begin["`Private`"];
    on the runtime. *)
 (* TKernelTable / TKernelInputs are defined in Kernel.wl.
    TTensTable / TTensCount / TTotalBufBytes are defined in Tensor.wl. *)
-TCpuBufTable[] := (ensureInit[]; Partition[Normal @ $cpuBufTableFn[], 5])
+TCpuBufTable[] := (ensureInit[]; Partition[Normal @ $cpuBufTableFn[], 4])
 TMetalBufTable[] := (ensureInit[]; Partition[Normal @ $metalBufTableFn[], 2])
 TMetalBufTableEx[] := (ensureInit[]; Partition[Normal @ $metalBufTableExFn[], 6])
 TMetalBufSummary[] := Module[{v},
@@ -191,10 +191,10 @@ resolveAliasOrigin[kid_Integer, tens_] := Block[{cur = kid, seen = <||>, chain =
      last_use_depth = Max[kernelDepth[c]] over consumers, or
                       alloc_depth if no consumers (preserved /
                       result buffers).
-     status drawn from preserved/freeable + producer presence.
+     status drawn from preserved + producer presence.
    Backend dispatch: backend_id == 1 reads the CPU buf table for
-   nbytes/refcount/preserved/freeable; backend_id == 2 reads the
-   Metal table (no preserved/freeable, defaulted to 0). *)
+   nbytes/refcount/preserved; backend_id == 2 reads the Metal table
+   (no preserved, defaulted to 0). *)
 (* dtypeName covers the full DT_* enum; THVMLink.wl wires the table.
    No fallback here - the THVMLink.wl table covers every wired slot,
    and an unknown integer should surface as the symbolic dtypeName[n]
@@ -223,7 +223,6 @@ collateBufs[kernels_, tens_, kernelDepths_, cpuBufs_, metalBufs_] := Block[{byBu
             nbytes,
             refcount,
             preserved,
-            freeable,
             producerKid,
             origin,
             allConsumerKids,
@@ -240,14 +239,13 @@ collateBufs[kernels_, tens_, kernelDepths_, cpuBufs_, metalBufs_] := Block[{byBu
                 backendId === 1 && 1 <= bufId <= Length[cpuBufs],
                     cpuBufs[[bufId]],
                 backendId === 2 && 1 <= bufId <= Length[metalBufs],
-                    PadRight[metalBufs[[bufId]], 5, 0], (* metal: pad preserved/freeable/owns_data to 0 *)
+                    PadRight[metalBufs[[bufId]], 4, 0], (* metal: pad preserved/owns_data to 0 *)
                 True,
-                    {0, 0, 0, 0, 0}
+                    {0, 0, 0, 0}
             ];
             nbytes = bufRow[[1]];
             refcount = bufRow[[2]];
             preserved = bufRow[[3]];
-            freeable = bufRow[[4]];
             (* All grouped tids should share the same producer_kid
                (tensor_view_of inherits it).  Take Max so a 0 from
                an external alias doesn't shadow a real producer. *)
@@ -260,7 +258,6 @@ collateBufs[kernels_, tens_, kernelDepths_, cpuBufs_, metalBufs_] := Block[{byBu
             ];
             status = Which[
                 preserved === 1, "Preserved",
-                freeable === 1, "Freeable",
                 producerKid === 0, "External",
                 allConsumerKids === {}, "Live",
                 True, "Live"
@@ -271,7 +268,6 @@ collateBufs[kernels_, tens_, kernelDepths_, cpuBufs_, metalBufs_] := Block[{byBu
                 "nbytes" -> nbytes,
                 "refcount" -> refcount,
                 "preserved" -> preserved,
-                "freeable" -> freeable,
                 (* All aliased tids share the same dtype (tensor_view_of
                    inherits it).  Take the first tid's dtype as
                    authoritative; the renderer's tooltip keys on it. *)
@@ -439,8 +435,6 @@ TMemoryPlanReport[TMemoryPlan[a_Association]] := Block[{bufs = a["Bufs"], kernel
 statusFill[status_String] := Switch[status,
     "Preserved",
         LightDarkSwitched[Lighter[StandardBlue, 0.7], Darker[StandardBlue, 0.45]],
-    "Freeable",
-        LightDarkSwitched[Lighter[StandardGreen, 0.7], Darker[StandardGreen, 0.45]],
     "External",
         LightDarkSwitched[Lighter[StandardOrange, 0.7], Darker[StandardOrange, 0.45]],
     "Dead",
@@ -451,7 +445,6 @@ statusFill[status_String] := Switch[status,
 
 statusEdge[status_String] := Switch[status,
     "Preserved", LightDarkSwitched[StandardBlue, Lighter[StandardBlue, 0.2]],
-    "Freeable", LightDarkSwitched[StandardGreen, Lighter[StandardGreen, 0.2]],
     "External", LightDarkSwitched[StandardOrange, Lighter[StandardOrange, 0.2]],
     "Dead", LightDarkSwitched[StandardRed, Lighter[StandardRed, 0.2]],
     _, LightDarkSwitched[StandardGray, Lighter[StandardGray, 0.2]]

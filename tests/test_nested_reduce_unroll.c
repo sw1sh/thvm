@@ -15,6 +15,10 @@
 // Two more run without an opt:
 //   C  out[i] = sum_j x[i]                            the body reads no j.
 //   D  out[i] = sum_j sum_k z[i,j,k]                  one kind, two REDUCEs.
+// Two more run on the walker only, 300 additions between the outer reduce and
+// what an UNROLL splits:
+//   F  out[i] = sum_j (x[i,j] + w[i] + ... + w[i])             UNROLL j
+//   G  out[i] = sum_j (sum_k z[i,j,k] + w[i] + ... + w[i])     UNROLL k
 // And one is read as C source only:
 //   E  out[i] = sum_j sum_k y[i,j] * z[j,k], j and k n long, UPCAST i, UNROLL k:
 //      one of the two loops unrolls.  Both of 16x16, with a padded convolution's
@@ -73,15 +77,14 @@ static Term build_b(Term out, Term y, Term z) {
 
 // Render `root` to C, compile it with the JIT's C compiler and run it.  Returns 1 on a
 // completed run.
-static int run_rendered(Term root, Term out, Term const *ins, u32 n_in,
-                        const void *const *in_data, unsigned const *numels,
-                        f32 *res) {
+static int run_rendered(Term root, const void *const *in_data,
+                        unsigned const *numels, f32 *res) {
   static char src[32768];
   FILE *fp = fmemopen(src, sizeof src, "w");
   if (fp == NULL) {
     return 0;
   }
-  cg_render_uop_kernel_c(root, "k_nested", out, ins, n_in, fp);
+  cg_render_uop_kernel_c_root(root, "k_nested", fp);
   fclose(fp);
   char path[] = "/tmp/thvm_nested_unroll_XXXXXX.c";
   int fd = mkstemps(path, 2);
@@ -189,7 +192,7 @@ static void test_inner_reduce_owns_its_unroll(void) {
   const void *in_data[1] = { xv };
   f32 const  *in_f32 [1] = { xv };
   unsigned    numels [1] = { NI * NJ };
-  CHECK(run_rendered(root, out, &x, 1, in_data, numels, got));
+  CHECK(run_rendered(root, in_data, numels, got));
   check_close(got, want, "A rendered");
   CHECK(run_walker(root, out, &x, 1, in_f32, numels, got));
   check_close(got, want, "A walker");
@@ -234,7 +237,7 @@ static void test_outer_reduce_owns_unroll_read_by_inner(void) {
   const void *in_data[2] = { yv, zv };
   f32 const  *in_f32 [2] = { yv, zv };
   unsigned    numels [2] = { NI * NJ, NI * NJ * NK };
-  CHECK(run_rendered(root, out, ins, 2, in_data, numels, got));
+  CHECK(run_rendered(root, in_data, numels, got));
   check_close(got, want, "B rendered");
   CHECK(run_walker(root, out, ins, 2, in_f32, numels, got));
   check_close(got, want, "B walker");
@@ -244,7 +247,7 @@ static void check_plain(Term root, Term out, Term in, f32 const *data, u32 n, f3
   f32         got[NI];
   const void *in_data[1] = { data };
   unsigned    numels [1] = { n };
-  CHECK(run_rendered(root, out, &in, 1, in_data, numels, got));
+  CHECK(run_rendered(root, in_data, numels, got));
   check_close(got, want, what);
   CHECK(run_walker(root, out, &in, 1, &data, numels, got));
   check_close(got, want, what);
@@ -275,6 +278,46 @@ static void test_same_kind_nest(void) {
   check_plain(uop_store(out, i, sum), out, z, zv, NI * NJ * NK, want, "D");
 }
 
+// The walker looked for splits and reduces 256 levels deep.  One below that
+// looped around the store: every output held a single lane's value.
+static void test_unroll_below_a_deep_body(int nested) {
+  u32  n = NI * NJ * (nested ? NK : 1), wdims[1] = { NI };
+  Term x    = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, &n, 1);
+  Term w    = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, wdims, 2);
+  Term out  = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, wdims, 0);
+  Term i    = uop_range(0, KAX_LOOP, NI), j = uop_range(1, KAX_REDUCE, NJ), k = uop_range(2, KAX_REDUCE, NK);
+  Term at   = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, i, uop_const(DT_INT32, NJ)), j);
+  if (nested) {
+    at = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, at, uop_const(DT_INT32, NK)), k);
+  }
+  Term body = uop_index_e(x, at);
+  if (nested) {
+    body = uop_reduce_ranges(REDUCE_SUM, 1, &k, body);
+  }
+  for (u32 d = 0; d < 300; d++) {
+    body = uop_binary(UOP_ADD, body, uop_index_e(w, i));
+  }
+  Term root = uop_store(out, i, uop_reduce_ranges(REDUCE_SUM, 1, &j, body));
+  root = uop_dag_apply_kopt(root, (KOpt){ KOP_UNROLL, nested ? 2 : 1, nested ? NK : NJ });
+  CHECK(root != 0);
+  if (root == 0) {
+    return;
+  }
+  f32 xv[NI * NJ * NK], wv[NI] = { 0.0078125f, -0.015625f }, want[NI], got[NI];
+  for (u32 r = 0; r < NI; r++) {
+    want[r] = 300.0f * NJ * wv[r];
+  }
+  for (u32 e = 0; e < n; e++) {
+    xv[e] = 0.25f * (f32)e - 0.5f;
+    want[e / (n / NI)] += xv[e];
+  }
+  Term       ins[2]    = { x, w };
+  f32 const *in_f32[2] = { xv, wv };
+  unsigned   numels[2] = { n, NI };
+  CHECK(run_walker(root, out, ins, 2, in_f32, numels, got));
+  check_close(got, want, nested ? "G walker" : "F walker");
+}
+
 static void check_one_loop_unrolls(u32 n, char const *has, char const *lacks) {
   u32 ydims[1] = { 4 * n }, zdims[1] = { n * n }, odims[1] = { 4 };
   Term y    = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, ydims, 1);
@@ -294,7 +337,7 @@ static void check_one_loop_unrolls(u32 n, char const *has, char const *lacks) {
   }
   static char src[32768];
   FILE *fp = fmemopen(src, sizeof src, "w");
-  cg_render_uop_kernel_c(root, "k_nested", out, (Term[]){ y, z }, 2, fp);
+  cg_render_uop_kernel_c_root(root, "k_nested", fp);
   fclose(fp);
   CHECK(strstr(src, "_3 = 0.0f;") != NULL);            // four accumulators
   CHECK(strstr(src, has) != NULL);
@@ -316,6 +359,10 @@ int main(void) {
   test_unread_range_still_counts();
   TEST_BEGIN("nested-reduce-unroll/same-kind-nest");
   test_same_kind_nest();
+  TEST_BEGIN("nested-reduce-unroll/unroll-below-a-deep-body");
+  test_unroll_below_a_deep_body(0);
+  TEST_BEGIN("nested-reduce-unroll/unrolled-reduce-below-a-deep-body");
+  test_unroll_below_a_deep_body(1);
   TEST_BEGIN("nested-reduce-unroll/upcast-reduce-unrolls-one-loop");
   test_upcast_reduce_unrolls_one_loop();
   thvm_free();

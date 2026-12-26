@@ -140,6 +140,7 @@ static u32 boundary_index_for_bufferize(Term buf) {
 typedef struct {
   u64 loc;
   u32 tid;
+  u32 op;    // the opcode of the node at loc
 } MaterializedLocEntry;
 static MaterializedLocEntry MATERIALIZED_LOC_TABLE[MATERIALIZED_LOC_CAP];
 static u32                  MATERIALIZED_LOC_LEN = 0;
@@ -317,11 +318,15 @@ static int xpass_only_parent(u64 loc, u64 parent) {
   return e != NULL && !XPASS_CC_FULL && e->nparent == 1 && e->parent == parent;
 }
 
+fn u32 xpass_readers(u64 loc) {
+  XPassCCEntry *e = xpass_cc_find(loc);
+  return e != NULL && !XPASS_CC_FULL ? e->nparent : 0;
+}
+
 // Whether another root's subgraph reads loc: more UOps read it over every root
 // than the `here` consumers the current one has.
 fn int xpass_read_elsewhere(u64 loc, u32 here) {
-  XPassCCEntry *e = xpass_cc_find(loc);
-  return e != NULL && !XPASS_CC_FULL && e->nparent > here;
+  return xpass_readers(loc) > here;
 }
 
 // Follow SUB-bit VAR and DP indirections, and a grad DP0 to its DUP's cell,
@@ -497,8 +502,25 @@ fn u32  materialized_loc_scope_depth(void) { return MATERIALIZE_SCOPE_DEPTH; }
 // materialized_loc_lookup misses on a dead buffer.  tinygrad realizes the step
 // at once (`loss.realize(*opt.schedule_step())`).  A maxpool gradient's tie
 // split (mixin/gradient.py:10-13) needs it: the pooled input, the forward MAX
-// and the backward mask must read one buffer.
+// and the backward mask must read one buffer.  A value computed from a buffer
+// that a realize of the span then writes leaves the cache with that realize, so
+// a loss realized after the optimizer's step reads the new parameters, as it
+// does outside a capture and in tinygrad.
 static u32 MATERIALIZE_JIT_SPAN_DEPTH = 0;
+
+// The buffers written since the last realize boundary of the span, as
+// span_buf_key's keys.
+static UOpMap SPAN_WRITES = {0};
+
+static Term span_buf_key(Backend const *b, u32 buf_id) {
+  return ((Term)(b->id + 1) << 32) | buf_id;
+}
+
+fn void materialized_loc_note_write(Backend const *b, u32 buf_id) {
+  if (MATERIALIZE_JIT_SPAN_DEPTH > 0 && b != NULL && buf_id != 0) {
+    (void)uop_map_put(&SPAN_WRITES, span_buf_key(b, buf_id), 0);
+  }
+}
 
 static int materialized_loc_span_holds(void) {
   // The span holds only on the backends kernel_gc_sweep covers (CPU, CUDA): it
@@ -535,6 +557,71 @@ static inline u32 materialized_loc_hash(u64 loc) {
   return (u32)loc & (MATERIALIZED_LOC_CAP - 1);
 }
 
+// 1 iff the graph under root reads a buffer in SPAN_WRITES.  `memo` holds the
+// answer of every node seen, across calls.
+static int span_reads_written(Term root, UOpMap *memo) {
+  UOpWalk w = {0};
+  Term    t, got = 0;
+  uop_walk_queue(&w, root);
+  while (w.sp > 0) {
+    t = w.stack[w.sp - 1];
+    if (uop_map_get(memo, t, &got)) {
+      w.sp--;
+      continue;
+    }
+    Term hit  = 0;
+    int  wait = 0;
+    for (u32 i = 0, n = uop_src_count(t); i < n; i++) {
+      Term s = term_resolve(uop_src_at(t, i));
+      if (term_tag(s) == TAG_TEN) {
+        TenDesc const *d = &TENS[term_val(s)];
+        hit |= d->backend != NULL && uop_map_get(&SPAN_WRITES, span_buf_key(d->backend, d->buf_id), &got);
+      } else if (term_tag(s) == TAG_UOP) {
+        if (uop_map_get(memo, s, &got)) {
+          hit |= got;
+        } else {
+          wait = 1;
+          uop_walk_queue(&w, s);
+        }
+      }
+    }
+    if (!wait) {
+      (void)uop_map_put(memo, t, hit);
+      w.sp--;
+    }
+  }
+  uop_walk_free(&w);
+  return uop_map_get(memo, root, &got) && got != 0;
+}
+
+static void materialized_loc_forget(u64 loc, u32 tid);
+
+// At a realize boundary of the span: drop the values the writes since the last
+// one made old.
+static void materialized_loc_drop_written(void) {
+  if (SPAN_WRITES.len == 0) {
+    return;
+  }
+  MaterializedLocEntry *old  = (MaterializedLocEntry *)malloc(sizeof *old * (MATERIALIZED_LOC_LEN + 1));
+  UOpMap                memo = {0};
+  u32                   n    = 0;
+  if (old == NULL) {
+    thvm_fatal("materialized_loc_drop_written: out of memory");
+  }
+  for (u32 i = 0; i < MATERIALIZED_LOC_CAP; i++) {
+    MaterializedLocEntry e = MATERIALIZED_LOC_TABLE[i];
+    if (e.loc != MATERIALIZED_LOC_EMPTY && span_reads_written(term_new(0, TAG_UOP, e.op, e.loc), &memo)) {
+      old[n++] = e;
+    }
+  }
+  for (u32 i = 0; i < n; i++) {
+    materialized_loc_forget(old[i].loc, old[i].tid);
+  }
+  free(old);
+  uop_map_free(&memo);
+  uop_map_free(&SPAN_WRITES);
+}
+
 fn void materialized_loc_clear(void) {
   // Undo this realize's heap rewrites before wiping, so the next realize sees
   // the original graph.  This runs inside a JIT span too: the next realize then
@@ -542,7 +629,11 @@ fn void materialized_loc_clear(void) {
   // dead-buffer guard re-validates each cached tid.
   subst_journal_restore();
   // Inside a JIT span keep the map; materialized_loc_jit_span_end wipes it.
-  if (materialized_loc_span_holds()) return;
+  if (materialized_loc_span_holds()) {
+    materialized_loc_drop_written();
+    return;
+  }
+  uop_map_free(&SPAN_WRITES);
   for (u32 i = 0; i < MATERIALIZED_LOC_CAP; i++) {
     MATERIALIZED_LOC_TABLE[i].loc = MATERIALIZED_LOC_EMPTY;
     MATERIALIZED_LOC_TABLE[i].tid = 0;
@@ -551,12 +642,23 @@ fn void materialized_loc_clear(void) {
   xpass_shared_tid_reset();
 }
 
+// A tensor made after `tid` names its buffer.
+fn int ten_buf_retaken(u32 tid) {
+  for (u32 i = tid + 1; i < TENS_NEXT; i++) {
+    if (TENS[i].buf_id == TENS[tid].buf_id && TENS[i].backend == TENS[tid].backend) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // Free this realize's fp8 -> bf16 cast transients: their one reader, a matmul
 // reduce, has fired, but the kloc+0 TAG_TEN cell would make
 // mark_heap_rooted_preserve keep the buffer every later realize.  Zero the
 // kloc+0 and pin cells and decref the buffer (Metal buffers only).  Skipped
 // during a JIT capture, whose pins keep replay-read buffers; result_tid is
-// never freed.
+// never freed, nor a buffer the memory planner has since given to a later
+// output: that TenDesc holds its one reference now.
 fn void thvm_free_fp8_transients(u32 result_tid) {
   if (jit_is_capturing()) {
     FP8_TRANSIENT_LEN = 0;
@@ -574,7 +676,9 @@ fn void thvm_free_fp8_transients(u32 result_tid) {
     if (tid == 0 || tid >= TENS_NEXT || tid == result_tid) continue;
     u32 bid = TENS[tid].buf_id;
     if (bid == 0) continue;
-    if (TENS[tid].backend == &METAL_BACKEND) thvm_metal_buf_decref_one(bid);
+    if (TENS[tid].backend != &METAL_BACKEND) continue;
+    if (METAL_BACKEND.buf_refcount(bid) == 1 && ten_buf_retaken(tid)) continue;
+    thvm_metal_buf_decref_one(bid);
   }
   FP8_TRANSIENT_LEN = 0;
 }
@@ -604,8 +708,9 @@ fn u32 materialized_loc_lookup(u64 loc) {
   return 0;
 }
 
-fn void materialized_loc_insert(u64 loc, u32 tid) {
-  if (loc == 0 || tid == 0) return;
+static void materialized_loc_insert(MaterializedLocEntry e) {
+  u64 loc = e.loc;
+  if (loc == 0 || e.tid == 0) return;
   // Past half full stop inserting, or lookups degrade to long miss probes.  A
   // missing entry only costs a re-emit.
   if (MATERIALIZED_LOC_LEN * 2 > MATERIALIZED_LOC_CAP) return;
@@ -613,14 +718,13 @@ fn void materialized_loc_insert(u64 loc, u32 tid) {
   for (u32 probe = 0; probe < MATERIALIZED_LOC_CAP; probe++) {
     u32 i = (h + probe) & (MATERIALIZED_LOC_CAP - 1);
     if (MATERIALIZED_LOC_TABLE[i].loc == MATERIALIZED_LOC_EMPTY) {
-      MATERIALIZED_LOC_TABLE[i].loc = loc;
-      MATERIALIZED_LOC_TABLE[i].tid = tid;
+      MATERIALIZED_LOC_TABLE[i] = e;
       MATERIALIZED_LOC_LEN++;
       return;
     }
     if (MATERIALIZED_LOC_TABLE[i].loc == loc) {
       // A re-emit in the same pass replaced the kernel: keep the newer tid.
-      MATERIALIZED_LOC_TABLE[i].tid = tid;
+      MATERIALIZED_LOC_TABLE[i] = e;
       return;
     }
   }
@@ -703,7 +807,7 @@ static void materialized_loc_purge_from(u32 tens0) {
   }
   MATERIALIZED_LOC_LEN = 0;
   for (u32 i = 0; i < n_kept; i++) {
-    materialized_loc_insert(kept[i].loc, kept[i].tid);
+    materialized_loc_insert(kept[i]);
   }
   free(kept);
 }
@@ -732,8 +836,8 @@ fn void materialized_loc_gc_after(void) {
     }
     u64 nl = gc_forward_loc(MATERIALIZED_LOC_TABLE[i].loc);
     if (keep != NULL && nl != ~0ull && n < MATERIALIZED_LOC_LEN) {
+      keep[n]     = MATERIALIZED_LOC_TABLE[i];
       keep[n].loc = nl;
-      keep[n].tid = MATERIALIZED_LOC_TABLE[i].tid;
       n++;
     }
     MATERIALIZED_LOC_TABLE[i].loc = MATERIALIZED_LOC_EMPTY;
@@ -741,7 +845,7 @@ fn void materialized_loc_gc_after(void) {
   }
   MATERIALIZED_LOC_LEN = 0;
   for (u32 i = 0; i < n; i++) {
-    materialized_loc_insert(keep[i].loc, keep[i].tid);
+    materialized_loc_insert(keep[i]);
   }
   free(keep);
   for (u32 i = 0; i < XPASS_SHARED_TID_LEN; i++) {
@@ -2511,8 +2615,7 @@ static u32 view_resolve_inner(Term t) {
     u32 tid = (u32)term_val(t);
     // Packed nibble dtypes have no view path: materialize_root_alias's gather
     // moves whole 1, 2, 4 or 8-byte elements.  Declining sends the chain to the
-    // kernel path, which lacks packed-nibble support on the CPU backend too
-    // (docs/NN/dtypes.md).
+    // kernel path (lower_packed).
     if (tid != 0 && tid < TENS_NEXT && dtype_is_packed(TENS[tid].dtype)) return 0;
     return tid;
   }
@@ -2789,10 +2892,8 @@ static Term emit_kernel_for_boundary(u32 bi) {
 
   // A boundary an earlier materialize emitted (an earlier fixpoint iteration,
   // or an earlier CTR child sharing the loc) reuses that buffer, so every
-  // consumer reads one copy: the maxpool input that the forward window MAX and
-  // the backward argmax mask read must be one buffer, or the copies disagree at
-  // a tie.  Only inside a realize; a rolled-back tid misses.  tinygrad rewrites
-  // a realized UOp to its buffer (tensor.py:204-208).
+  // consumer reads one copy.  Only inside a realize; a rolled-back tid misses.
+  // tinygrad rewrites a realized UOp to its buffer (tensor.py:204-208).
   if (materialized_loc_scope_depth() > 0) {
     u32 cached_tid = materialized_loc_lookup(boundary_loc);
     if (cached_tid != 0) {
@@ -2918,11 +3019,7 @@ static Term emit_kernel_for_boundary(u32 bi) {
   // contiguous.  A multi-store root or a data-dependent address turns the opt
   // passes off (KernelEntry.no_opts).
   root = uop_dag_own_reduce_axes(uop_sym(root));
-  // tinygrad merges ranges before its opts; CPU only until a GPU run checks
-  // the Metal and CUDA renderers on merged axes.
-  if (CURRENT_BACKEND == &CPU_BACKEND) {
-    root = uop_simplify_ranges(root);
-  }
+  root = uop_simplify_ranges(root);
   root = kernel_inputs_compact(ke, uop_dag_renumber_axes(root));
   ke->no_opts = term_ext(root) == UOP_AFTER || uop_dag_has_dynamic_index(root);
   ke->schedule = &ke->_local_schedule;
@@ -3042,7 +3139,7 @@ static Term emit_kernel_for_boundary(u32 bi) {
   }
 
   // Cache loc -> tid for later sub-passes (MATERIALIZED_LOC_TABLE).
-  materialized_loc_insert(boundary_loc, out_tid);
+  materialized_loc_insert((MaterializedLocEntry){boundary_loc, out_tid, op});
 
   return kernel_term;
 }
@@ -3758,6 +3855,25 @@ static void materialize_broadcast_srcs(Term node) {
   }
 }
 
+// Set by the early rewrites when the graph holds a packed int4 / uint4 value,
+// which lower_packed then turns into bytes.
+static int MATERIALIZE_HOLDS_PACKED = 0;
+
+// 1 iff `t` is a leaf or a CAST of packed dtype, one of which is under every
+// packed value.
+static int term_names_packed(Term t) {
+  u32 dt = 0;
+  if (term_tag(t) == TAG_UOP) {
+    u32 op = term_ext(t);
+    if (op != UOP_CONST && op != UOP_CAST && op != UOP_BITCAST) {
+      return 0;
+    }
+  } else if (term_tag(t) != TAG_TEN) {
+    return 0;
+  }
+  return term_dtype_in(t, 0, &dt) && dtype_is_packed(dt);
+}
+
 // The graph the scheduler reads, rewritten in place across the UOp DAG once
 // each realize: a marker is its source, chains included, since the backward was
 // built before materialize (tinygrad's earliest_rewrites,
@@ -3767,6 +3883,7 @@ static Term materialize_early_rewrites_rec(Term term, u8 *visited, u64 cap) {
   while (term_tag(term) == TAG_UOP && op_is_marker(term_ext(term))) {
     term = term_resolve(heap_read(term_val(term) + 0));
   }
+  MATERIALIZE_HOLDS_PACKED |= term_names_packed(term);
   if (term_tag(term) != TAG_UOP) return term;
   u32 op = term_ext(term);
   if (op == UOP_KERNEL) return term;
@@ -4085,8 +4202,32 @@ static int store_target_take(u64 loc, u32 kids0, Term dst, u32 after) {
   return 1;
 }
 
+// What the packed `term` reads as once `mat`, its materialized storage
+// (lower_packed), ran: the storage under term's own dtype and shape.  term
+// itself when the storage did not compile.
+static Term materialize_packed_root(Term term, Term mat) {
+  u32   dt    = 0;
+  Shape shape = {0};
+  term_dtype_in(term, 0, &dt);
+  if (!dtype_is_packed(dt)) {
+    return mat;
+  }
+  Term out = mat;
+  if (term_tag(mat) == TAG_UOP && (term_ext(mat) == UOP_KERNEL || term_ext(mat) == UOP_AFTER)) {
+    out = heap_read(term_val(mat) + 0);
+  }
+  if (term_tag(out) != TAG_TEN || !term_shape_in(term, 0, &shape)) {
+    return term;
+  }
+  u32 tid = tensor_view_of((u32)term_val(out), view_create(shape));
+  TENS[tid].dtype = dt;
+  return materialize_after_producer(term_new(0, TAG_TEN, dt, tid));
+}
+
 fn Term thvm_materialize(Term term) {
+  MATERIALIZE_HOLDS_PACKED = 0;
   term = materialize_early_rewrites(term);
+  int holds_packed = MATERIALIZE_HOLDS_PACKED;
   HOT_MATERIALIZE_CALLS++;
   wnf_stuck_drop();
   // A REF to an atom def (a TEN, a NUM, another REF) stands for it.  Any other
@@ -4264,6 +4405,18 @@ fn Term thvm_materialize(Term term) {
         // append mutates).
         return materialize_root_alias(alias_term, jit_is_capturing());
       }
+    }
+  }
+
+  // Packed values become bytes, and the graph over them materializes instead.  One
+  // that reads a packed write still to land stays: wnf fires the write first.
+  if (holds_packed) {
+    Term low = lower_packed(term);
+    if (low == 0) {
+      return term;
+    }
+    if (low != term) {
+      return materialize_packed_root(term, thvm_materialize(low));
     }
   }
 

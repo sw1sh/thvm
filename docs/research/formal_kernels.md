@@ -97,7 +97,7 @@ in the allowed code family for the actual weights.
 | tinygrad's machine-code path | `tinygrad/renderer/isa/x86.py` renders x86 machine code from UOps, with instruction selection and register allocation as UOp passes (`tinygrad/codegen/late/regalloc.py`; the tinygrad spec's InstructionSelection, Linearize and Register/Memory Plan stages); `tinygrad/renderer/amd/` encodes and decodes AMD instructions and writes their ELF files, and `renderer/amd/sqtt.py` decodes AMD's per-instruction timing traces |
 | NVIDIA | no public SASS (machine instruction) semantics; PTX semantics in Lean, Coq and SMT-LIB as above |
 | rtl2uspec (MICRO 2021) | synthesizes an axiomatic microarchitecture model from SystemVerilog and checks it with formal property verification; for memory ordering, not timing |
-| Open GPU RTL | Vortex (a RISC-V GPGPU that runs OpenCL on FPGAs), tiny-gpu (11 instructions, for teaching), VeriGPU; simulation-based verification exists, formal proofs were not found |
+| Open GPU RTL | Vortex (a RISC-V GPGPU that runs OpenCL on FPGAs), tiny-gpu (11 instructions, for teaching), VeriGPU; simulation-based verification exists, formal proofs by others were not found |
 
 Proving timing from Verilog is possible in principle for an open core: the
 cycle count of an instruction sequence is a property of its state machines
@@ -178,11 +178,15 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    ([certificate_replay.md](certificate_replay.md)): the simplifier records
    its rewrites on real kernels and TypeTheory proves every step. Done for
    whole kernels at fixed shapes too ([kernel_value.md](kernel_value.md)):
-   a kernel's lifted DAG becomes a TypeTheory value with loads, stores and
-   reductions, and at every output point its address and value are proved
-   equal to the Wolfram Language's value of the program on symbolic arrays;
-   symbolic shapes, schedules of several kernels and operations beyond + and
-   * are next.
+   the lifted DAGs of a program's kernels become a TypeTheory statement with
+   loads, reductions, stores and loops, and the memory it leaves is proved
+   equal, at every output element, to the Wolfram Language's value of the
+   program on symbolic arrays. Kernels with one or two symbolic sizes are proved
+   for every size at once. The values are exact fractions, and exp2, log2 and
+   square roots are functions the theorems hold for whatever they compute, so
+   softmax and an attention layer are proved too, for any number of queries
+   and keys. A causal mask brings in minus infinity, which is a value beside the
+   numbers: causal self-attention is proved for every number of tokens.
 3. **Rounding.** New libraries after the pattern of `MachineReals.wl` for the
    formats kernels use: BF16, FP16, FP8 (E4M3, E5M2) and NVFP4 (E2M1 values
    with E4M3 block scales). These formats are small (FP8 has 256 values, E2M1
@@ -257,8 +261,13 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    checker also reaches; with slower memories the bounds are 2F + 6 and
    4D + 22. Two facts about the design came out: its reset must be held
    two cycles, and with three cores on one data channel a core can wait
-   forever (liveness refuted, and a simulated run shows it). Vortex and
-   proofs for all configurations are next.
+   forever (liveness refuted, and a simulated run shows it). For Vortex the
+   tensor core's dot product is proved, with FP16, BF16, FP8, BF8, INT8 and
+   UINT8 factors and at two sizes: its value for every input, its latency of
+   4 or 5 cycles, and, in TypeTheory, its error, at most 5 units of 2^-24 of
+   the terms' magnitudes for four half precision products and 17 for eight
+   8-bit ones. Vortex's other formats and its issue logic, and proofs for all
+   configurations, are next.
 
 What to stop doing: building instruction-set formalizations from scratch
 (PTX in Lean and AMD's pseudocode exist), and keeping separate IRs for the

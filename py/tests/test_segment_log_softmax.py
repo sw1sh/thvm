@@ -18,9 +18,8 @@ out, minus kappa * raw.  The checks:
     master's do, step by step;
   - the Adam steps on both CPU routes, the C JIT and the UOp walker, in child
     processes.
-The step realizes the loss before opt.step(): a loss realized after the
-step reads the pre-step parameters on thvm's TinyJit replays (an open bug,
-docs/NN/thvm_vs_tinygrad.md).
+The step realizes the loss before opt.step(), as one realized after it reads
+the new parameters.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_segment_log_softmax.py -q
 """

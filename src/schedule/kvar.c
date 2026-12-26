@@ -151,39 +151,6 @@ u32 kvar_extent_static(u32 packed_extent) {
   return kvar_hi(kvar_extent_var_id(packed_extent));
 }
 
-// ---- Per-kernel runtime-value bindings -----------------------------
-// Caller stamps before dispatch; kernel_kvar_bind returns 1 on
-// success, 0 if the table is full.  Idempotent: rebinding an existing
-// var id overwrites its value.  kernel_kvar_value reads it back,
-// falling through to kvar_hi(id) (worst-case upper bound) when no
-// binding exists, so legacy / un-wired kernels keep working.
-
-int kernel_kvar_bind(struct KernelEntry *ke, u32 var_id, u32 value) {
-  if (ke == NULL || var_id == 0) return 0;
-  for (u32 i = 0; i < ke->n_kvar_runtime; i++) {
-    if (ke->kvar_runtime_ids[i] == var_id) {
-      ke->kvar_runtime_vals[i] = value;
-      return 1;
-    }
-  }
-  if (ke->n_kvar_runtime >= KVAR_USED_CAP) return 0;
-  u32 slot = ke->n_kvar_runtime++;
-  ke->kvar_runtime_ids [slot] = var_id;
-  ke->kvar_runtime_vals[slot] = value;
-  return 1;
-}
-
-u32 kernel_kvar_value(struct KernelEntry const *ke, u32 var_id) {
-  if (ke != NULL) {
-    for (u32 i = 0; i < ke->n_kvar_runtime; i++) {
-      if (ke->kvar_runtime_ids[i] == var_id) {
-        return ke->kvar_runtime_vals[i];
-      }
-    }
-  }
-  return kvar_hi(var_id);
-}
-
 // ---- DAG / arena scans: collect kvars referenced by a kernel -------
 // Both produce the unique kvar ids in stable ascending order so the
 // renderer (kernel signature) and dispatcher (setBytes order) agree

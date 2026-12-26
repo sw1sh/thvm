@@ -29,10 +29,10 @@ end that switches to an `nn_*` op keeps its kernel keys:
 | `nn_dot`, `nn_linear` | `__matmul__`, `linear` | mixin/op.py:387-392, 1254-1271 |
 | `nn_pool`, `nn_conv2d`, `nn_max_pool2d` | `_pool`, `conv2d` (1 or 2 spatial axes), `max_pool2d` | mixin/movement.py:598-616, mixin/op.py:1335-1378, 1564-1605 |
 | `nn_conv_transpose2d` | `conv_transpose2d` | mixin/op.py:1607-1645 |
-| `nn_pow` | `pow`, `__pow__` (tinygrad's decomposition: an int pair in f32, rounded) | mixin/elementwise.py:547-570 |
+| `nn_pow` | `pow`, `__pow__` (one `UOP_POW`, lowered at emit in `src/uop/sym.c`: an int pair wraps in its dtype) | mixin/elementwise.py:547-570 |
 | `nn_arange`, `nn_tri` | `arange` (a host-written leaf), `triu`, `tril` | mixin/op.py:166-195, 233-280 |
 | `nn_sparse_categorical_crossentropy` | `sparse_categorical_crossentropy` | mixin/op.py:1723-1746 |
-| `nn_scaled_dot_product_attention` | `scaled_dot_product_attention` (no dropout) | mixin/rand.py:298-327 |
+| `nn_scaled_dot_product_attention` | `scaled_dot_product_attention` (no dropout) | mixin/rand.py:315-329 at `3f62a5df` |
 
 The rest of tinygrad's Tensor API (compares, div / mod, pad modes, getitem, the
 cumulative, pool, sort and loss ops) is py/thvm/mixin.py, ported from tinygrad's
@@ -43,6 +43,14 @@ The ops follow tinygrad where tensor.py did not: `nn_linear` multiplies by a
 x * sign(x).  One difference stays: softmax's max is not detached, since a
 DETACH under a nested reduce's backward hits an open scheduler bug
 (py/tests/test_detach_reduce_bwd_parity.py); its gradient is zero either way.
+
+`nn_arange` takes a symbolic dimension (a packed `KVAR_BASE | id` extent) as its
+stop with start 0 and step 1, as tinygrad's arange of a Variable does: the ramp
+runs to the variable's upper bound and is shrunk to its value.  So `triu`,
+`tril` and causal attention work over a symbolic length
+([symbolic_shapes.md](symbolic_shapes.md)).  An op that cannot be built
+gives 0, and every op passes an operand of 0 on, so a mask that failed fails
+the attention rather than leaving it unmasked.
 
 ## Flat ABI
 
@@ -76,11 +84,12 @@ dtype from its graph.
 | `softmax` | x | axis, [1 for log_softmax] | |
 | `layernorm` | x | axes... | eps |
 | `batchnorm` | x, weight, bias, mean, invstd | axes... (none: axis 1) | |
-| `dot`, `linear` | x, w[, b] | | |
+| `dot` | x, w | [1 + the dtype to sum in, or 0 for the operands' own] | |
+| `linear` | x, w[, b] | | |
 | `arange` | | dtype | start, stop, step |
 | `tri` | x | diagonal, [1 for tril] | |
 | `sparse_categorical_crossentropy` | logits, int labels | axis | |
-| `scaled_dot_product_attention` | q, k, v, an additive mask | causal | |
+| `scaled_dot_product_attention` | q, k, v, an additive or bool mask | causal | |
 | `pool`, `max_pool2d` | x | kernel[nk], stride[nk], dilation[nk] | |
 | `conv2d` | x, w, b | groups, stride[n], dilation[n], (begin, end)[n] of padding, a negative side shrinking | |
 | `conv_transpose2d` | x, w (C_in, C_out / groups, *kernel), b | the same, then output_padding[n] | |

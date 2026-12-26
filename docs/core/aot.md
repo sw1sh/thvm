@@ -46,7 +46,8 @@ Three result shapes per `dispatch(task)` call:
 | `src/aot/halloc.{h,c}` | thread-local heap chunks (Bend2's `tl_hp`/`tl_he`) so cont allocs don't contend on the global atomic |
 | `src/aot/cont.c` | continuation cell layout in the thvm heap; `aot_alloc_cont` / `aot_write_slot` / `aot_fire_cont` |
 | `src/aot/resolve.c` | `aot_resolve` walks values up the cont tree without C recursion |
-| `src/aot/worker.c` | `AotBarrier` + `AotRun` + seed/work-phase pattern; `aot_run_serial` (T=1) + `aot_run_parallel` (T>1); `aot_run_hosted`, a module's entry |
+| `src/aot/worker.c` | `AotBarrier` + `AotRun` + seed/work-phase pattern; `aot_run_serial` (T=1) + `aot_run_parallel` (T>1) |
+| `src/aot/module.c` | the runtime part of a compiled module: the files above and the term and heap accessors, over the host's heap and evaluator; `aot_run_hosted`, its entry |
 | `src/aot/emit.c` | `thvm_aot_emit_program(def_id, name)` - walks a TDef'd body and produces compilable C source |
 | `src/aot/build.c` | compiles the emitted C into a dylib with the CPU JIT's compiler (`THVM_CPU_CC`, else clang, cc or gcc) for `TAOTCompile` / `TAOTRun` |
 | `src/aot/metal_emit.c` | Metal-targeted emit for `TAOTRun[..., Method -> "Metal"]` |
@@ -160,16 +161,16 @@ static AotResult par_count_entry(AotProgram *p, AotTask *t) {
 }
 ```
 
-`TAOTCompile[name]` drives `src/aot/build.c`: it wraps the emit with a
-runtime preamble, shells out to the C compiler, and dlopens the resulting
-dylib. `TAOTRun[name, input]` dispatches into that dylib. The dylib has its own
-copy of the runtime and of its globals; its run entry takes an `AotHost`
-(`src/aot/worker.c`): the host's `TContext`, so the run works on the host's
-heap and definitions, the end of the heap space the host allocates from, and the
-frame a fatal error returns to. A serial recursion without end fills the heap or
-reaches the depth limit (`AOT_STACK_MAX`, 4194304 waiting tasks), so `TAOTRun`
-returns a `Failure` and the kernel stays up; in a run on several threads it ends
-the process.
+`TAOTCompile[name]` drives `src/aot/build.c`: it puts the module runtime
+(`src/aot/module.c`, embedded in the library with its includes inlined) in front
+of the emit and runs the C compiler. `TAOTRun[name, input]` loads the resulting
+dylib and calls its run entry with an `AotHost` (`src/aot/task.h`): the host's
+heap, the end of the space it allocates from, and its `wnf`, `cnf` and fatal
+error. So the module holds the task runner and the compiled program alone, and
+whatever they evaluate runs in the host, with its definitions and primitives. A
+serial recursion without end fills the heap or reaches the depth limit
+(`AOT_STACK_MAX`, 4194304 waiting tasks), so `TAOTRun` returns a `Failure` and
+the kernel stays up; in a run on several threads it ends the process.
 
 ---
 

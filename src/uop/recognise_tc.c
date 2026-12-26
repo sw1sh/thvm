@@ -647,16 +647,12 @@ fn int uop_classify_batched_matmul(Term root,
 }
 
 // uop_recognise_tc_parallel for the batched matmul: OPT_TC and batch, M, N
-// GLOBAL when M, N, K are multiples of 8; `root` unchanged otherwise.
+// GLOBAL when Metal's template takes it; `root` unchanged otherwise.
 fn Term uop_recognise_batched_tc_parallel(Term root) {
-  u32 batch_axis, batch_extent, m_axis, m_extent, n_axis, n_extent, k_extent;
-  if (!uop_classify_batched_matmul(root, &batch_axis, &batch_extent,
-                                   &m_axis, &m_extent, &n_axis, &n_extent,
-                                   &k_extent)) {
-    return root;
-  }
-  if ((m_extent % 8u) != 0 || (n_extent % 8u) != 0
-      || (k_extent % 8u) != 0) {
+  u32 batch_axis, m_axis, n_axis;
+  if (!uop_classify_batched_matmul(root, &batch_axis, NULL, &m_axis, NULL,
+                                   &n_axis, NULL, NULL)
+      || !rmu_metal_batched_tc_fits(root)) {
     return root;
   }
   // hand_opts may have wrapped it already; a second OPT layer would break

@@ -49,6 +49,27 @@ static Term materialize_store_root(Term root) {
   return 0;
 }
 
+// x + y + y + ..., `depth` additions, each y read through slot 3.
+static Term add_chain(u32 slot, u32 depth) {
+  u32  d4[1] = {4};
+  Term i = uop_range(0, KAX_LOOP, 4);
+  Term v = uop_index_e(uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, d4, slot), i);
+  Term y = uop_index_e(uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, d4, 3), i);
+  for (u32 k = 0; k < depth; k++) {
+    v = uop_binary(UOP_ADD, v, y);
+  }
+  return v;
+}
+
+// A balanced sum of x[i + lo], ..., x[i + hi - 1].
+static Term add_tree(Term buf, Term i, u32 lo, u32 hi) {
+  if (hi - lo == 1) {
+    return uop_index_e(buf, uop_int_binary(UOP_IADD, i, uop_const(DT_INT32, lo)));
+  }
+  u32 mid = (lo + hi) / 2;
+  return uop_binary(UOP_ADD, add_tree(buf, i, lo, mid), add_tree(buf, i, mid, hi));
+}
+
 int main(void) {
   thvm_init();
   // Enable a copying GC so the gc-invariance test below actually
@@ -242,6 +263,39 @@ int main(void) {
       u64 loc = term_val(nodes[i]);
       CHECK(loc >= gc_from_start() && loc < gc_from_end());
       CHECK_EQ(uop_dag_content_hash(nodes[i]), before[i]);
+    }
+  }
+
+  // Two kernels that differ only in the operand at the bottom of a long chain.
+  // Past 512 levels the walk gave a constant, so they hashed equal.
+  TEST_BEGIN("content-hash/distinct-below-a-deep-chain");
+  {
+    u32 depths[] = { 100, 511, 512, 513, 5000, 100000 };
+    for (u32 k = 0; k < sizeof(depths) / sizeof(depths[0]); k++) {
+      u64 h = uop_dag_content_hash(add_chain(1, depths[k]));
+      CHECK(h != uop_dag_content_hash(add_chain(2, depths[k])));
+      CHECK_EQ(h, uop_dag_content_hash(add_chain(1, depths[k])));
+      CHECK(h != uop_dag_content_hash(add_chain(1, depths[k] + 1)));
+    }
+  }
+
+  // 60 squarings of a sum of 4096 reads, over 16000 nodes.  The memo stopped at
+  // 8192, so each squaring hashed its operand twice, 2^60 visits in all; and the
+  // mix lost bits at each one, until every such graph hashed equal.
+  TEST_BEGIN("content-hash/squarings-of-a-large-graph");
+  {
+    u32  d[1] = {5000};
+    Term i = uop_range(0, KAX_LOOP, 4);
+    Term x = add_tree(uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, d, 1), i, 0, 4096);
+    Term y = add_tree(uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_FP32, 1, d, 2), i, 0, 4096);
+    u64  h = uop_dag_content_hash(x);
+    for (u32 k = 0; k < 60; k++) {
+      x = uop_binary(UOP_MUL, x, x);
+      y = uop_binary(UOP_MUL, y, y);
+      u64 next = uop_dag_content_hash(x);
+      CHECK(next != h);
+      CHECK(next != uop_dag_content_hash(y));
+      h = next;
     }
   }
 

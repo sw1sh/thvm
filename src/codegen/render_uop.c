@@ -37,15 +37,18 @@ static u32 rmu_dag_upcast_lanes(Term root) {
 // 1 when an address steps output loop `aid` by more than the lane count, so
 // clang's loop vectorizer would gather or scatter across it: with AVX-512 it
 // vectorized a strided copy over its rows (array_packing 1.9 -> 8 ms), where
-// the lanes alone vectorize.  An address that does not decode (a gated one)
-// leaves the loop to clang.
+// the lanes alone vectorize.  More lanes than the widest vector's 16 floats are
+// enough by themselves: the 36 of a max pool's gradient took clang 200 ms with
+// that vectorizer and 48 without, and then ran twice as fast.  An address that
+// does not decode (a gated one) leaves the loop to clang.
 static int rmu_c_loop_strided(u32 aid) {
   Term addrs[64];
-  u32  n = uop_dag_collect_buf_addrs(RMU_C_ROOT, addrs, 64);
+  u32  n     = uop_dag_collect_buf_addrs(RMU_C_ROOT, addrs, 64);
+  i64  lanes = RMU_C_LANES < 16 ? RMU_C_LANES : 16;
   for (u32 i = 0; i < n; i++) {
     UopDagAddrCoeffsView cv;
     uop_dag_decode_addr_coeffs(addrs[i], &cv);
-    if (cv.ok && uop_dag_addr_coeff_lookup(&cv, aid) > RMU_C_LANES) return 1;
+    if (cv.ok && uop_dag_addr_coeff_lookup(&cv, aid) > lanes) return 1;
   }
   return 0;
 }
@@ -367,10 +370,31 @@ static u32 rmu_slot_dtype(Term t) {
   return uop_buffer_dtype(t);
 }
 
+// C has no portable half or bfloat: such a buffer holds unsigned shorts, a value is a
+// float, and a load, a store, a CAST and a REDUCE convert (THVM_HALF_SRC, dtype/fp_convert.c).
+// NULL for any other dtype.
+static char const *rmu_c_half_decode(u32 dt) {
+  return RMU_TARGET != CG_TARGET_C ? NULL
+       : dt == DT_FP16             ? "thvm_h2f("
+       : dt == DT_BF16             ? "thvm_bf2f("
+       :                             NULL;
+}
+
+static char const *rmu_c_half_encode(u32 dt) {
+  return RMU_TARGET != CG_TARGET_C ? NULL
+       : dt == DT_FP16             ? "thvm_f2h("
+       : dt == DT_BF16             ? "thvm_f2bf("
+       :                             NULL;
+}
+
 // An MSL bfloat lvalue rejects implicit float narrowing, so a bf16/fp16 Metal
-// store wraps its rhs.  C types those buffers float; CUDA converts implicitly.
+// store wraps its rhs, as a C one does.  CUDA converts implicitly.
 static void rmu_store_cast_open(Term buf, FILE *fp) {
   u32 dt = rmu_slot_dtype(buf);
+  if (rmu_c_half_encode(dt) != NULL) {
+    fputs(rmu_c_half_encode(dt), fp);
+    return;
+  }
   if (RMU_TARGET != CG_TARGET_C && (dt == DT_FP8E4M3 || dt == DT_FP8E5M2)) {
     fputs(dt == DT_FP8E4M3 ? "thvm_fp8e4m3_encode(" : "thvm_fp8e5m2_encode(", fp);
     return;
@@ -384,7 +408,7 @@ static void rmu_store_cast_open(Term buf, FILE *fp) {
 }
 static void rmu_store_cast_close(Term buf, FILE *fp) {
   u32 dt = rmu_slot_dtype(buf);
-  if (RMU_TARGET != CG_TARGET_C && (dt == DT_FP8E4M3 || dt == DT_FP8E5M2)) {
+  if (rmu_c_half_encode(dt) != NULL || (RMU_TARGET != CG_TARGET_C && (dt == DT_FP8E4M3 || dt == DT_FP8E5M2))) {
     fputc(')', fp);
     return;
   }
@@ -394,8 +418,29 @@ static void rmu_store_cast_close(Term buf, FILE *fp) {
   }
 }
 
-// C has no half/bfloat/fp8 scalar; they type as float, and cpu_jit_eligible
-// declines kernels with narrow-float buffers.
+// 1 iff C stores four adjacent lanes of buf in one vector store, opened by
+// rmu_emit_put4_open and closed by rmu_emit_put4_close around four floats: tinygrad's
+// memory_coalescing (codegen/late/coalesce.py) groups them so.  clang's SLP vectorizer
+// declines a chain of scalar stores, and one of fewer than eight 16-bit stores.
+static int rmu_c_puts4(Term buf) {
+  u32 dt = rmu_slot_dtype(buf);
+  return RMU_TARGET == CG_TARGET_C && (dt == DT_FP32 || rmu_c_half_encode(dt) != NULL);
+}
+
+static void rmu_emit_put4_open(Term buf, Term addr, FILE *fp) {
+  u32 dt = rmu_slot_dtype(buf);
+  fprintf(fp, "%s%s[", dt == DT_FP32 ? "*((float4*)(&" : dt == DT_FP16 ? "thvm_put4h(&" : "thvm_put4bf(&",
+          rmu_buf_name(buf));
+  rmu_emit_term(addr, fp);
+  fputs(dt == DT_FP32 ? "])) = (float4){" : "], (float4){", fp);
+}
+
+static void rmu_emit_put4_close(Term buf, FILE *fp) {
+  fputs(rmu_slot_dtype(buf) == DT_FP32 ? "};\n" : "});\n", fp);
+}
+
+// Type of a value.  A 16-bit float computes in float (rmu_c_half_decode), and so would an
+// fp8, but cpu_jit_eligible declines a kernel with one.
 static const char *rmu_c_type_name(u32 dtype) {
   switch (dtype) {
     case DT_BOOL:  return "unsigned char";
@@ -415,6 +460,11 @@ static const char *rmu_c_type_name(u32 dtype) {
     case DT_UINT64:return "unsigned long";
     default:       return "float";
   }
+}
+
+// Type of a buffer's elements.
+static const char *rmu_c_elem_type_name(u32 dtype) {
+  return dtype == DT_FP16 || dtype == DT_BF16 ? "unsigned short" : rmu_c_type_name(dtype);
 }
 
 static const char *rmu_int_op_name(u32 op) {
@@ -487,6 +537,21 @@ static int rmu_is_int_binary(Term t) {
 
 static u32 rmu_dtype_of(Term t);
 
+// The type an ADD, MUL or NEG of 8- or 16-bit ints is cast back to, else NULL.  C and
+// the GPU languages compute one in an int, so its carry would reach a cast, a compare or
+// a float: int8 100 + 100 as an int32 was 200.  tinygrad's C kernels have that too, but
+// its folder (exec_alu, uop/ops.py:1192-1197) and its LLVM kernels wrap.
+static char const *rmu_int_wrap(Term t) {
+  u32 dt = rmu_dtype_of(t);
+  if (!dtype_is_int(dt) || dtype_is_bool(dt) || dtype_itemsize(dt) >= 4) {
+    return NULL;
+  }
+  if (term_ext(t) != UOP_NEG && !dtype_is_int(rmu_dtype_of(heap_read(term_val(t) + 1)))) {
+    return NULL;
+  }
+  return RMU_TARGET == CG_TARGET_C ? rmu_c_type_name(dt) : rmu_gpu_type_name(dt);
+}
+
 // 1 if `t` is integer arithmetic over ranges, variables and constants alone.
 static int rmu_index_is_pure(Term t) {
   if (term_tag(t) != TAG_UOP) {
@@ -550,6 +615,94 @@ static u32 rmu_select_loads(Term select, Term *loads) {
   }
   uop_walk_free(&w);
   return RMU_HOIST_N + n <= RMU_HOIST_MAX ? n : 0;
+}
+
+// The parts of a masked load's index as steps from the pointer, `(p + r * 32)[x - 2]`.
+// Under the guard `1 < x` clang 18 turns the sum `r * 32 + (x - 2)` into
+// `r * 32 | (x - 2)`, and its vectorizer then addresses a whole vector by an element
+// outside the guard, where that is another number: wrong values (LLVM issue 81872,
+// fixed in clang 19).  Steps leave it no sum to rewrite.
+#define RMU_ADDR_STEPS 16u
+static int uop_is_invalid(Term t);
+
+// 1 if `t` is at least 0 wherever a load reads through it: its bounds say so, or it
+// is a coordinate where that is valid, or such a one counted from the axis's end.
+// Sets *masked for the last two.
+static int rmu_step_is_nonneg(Term t, int *masked) {
+  i64 lo, hi;
+  int in_mask = 0;
+  u32 op = term_tag(t) == TAG_UOP ? term_ext(t) : UOP_CONST;
+  switch (op) {
+    case UOP_IWHERE:
+      if (uop_is_invalid(heap_read(term_val(t) + 1)) || uop_is_invalid(heap_read(term_val(t) + 2))) {
+        *masked = 1;
+        return 1;
+      }
+      break;
+    case UOP_IADD: case UOP_IMUL: case UOP_IDIV: case UOP_IMOD: case UOP_ISHR:
+      return rmu_step_is_nonneg(heap_read(term_val(t) + 0), masked)
+          && rmu_step_is_nonneg(heap_read(term_val(t) + 1), masked);
+    case UOP_ISUB:
+      if (rmu_step_is_nonneg(heap_read(term_val(t) + 0), &in_mask)
+          && rmu_step_is_nonneg(heap_read(term_val(t) + 1), &in_mask) && in_mask) {
+        *masked = 1;
+        return 1;
+      }
+      break;
+    default:
+      break;
+  }
+  return uop_int_bounds(t, &lo, &hi) && lo >= 0;
+}
+
+// The comparisons that hold where a C kernel's text is being written: those of
+// the selects around it.  A padded load repeats its guard's in each coordinate, and
+// does not test them again (tinygrad's gated_given_valid, uop/symbolic.py:427-432).
+#define RMU_GIVEN_MAX 32u
+static Term RMU_GIVEN[RMU_GIVEN_MAX];
+static u32  RMU_GIVEN_N = 0;
+
+static void rmu_give(Term cond) {
+  if (term_tag(cond) == TAG_UOP && term_ext(cond) == UOP_IAND) {
+    rmu_give(heap_read(term_val(cond) + 0));
+    rmu_give(heap_read(term_val(cond) + 1));
+  } else if (RMU_GIVEN_N < RMU_GIVEN_MAX) {
+    RMU_GIVEN[RMU_GIVEN_N++] = cond;
+  }
+}
+
+static int rmu_is_given(Term cond) {
+  if (term_tag(cond) == TAG_UOP && term_ext(cond) == UOP_IAND) {
+    return rmu_is_given(heap_read(term_val(cond) + 0)) && rmu_is_given(heap_read(term_val(cond) + 1));
+  }
+  for (u32 i = 0; i < RMU_GIVEN_N; i++) {
+    if (RMU_GIVEN[i] == cond) return 1;
+  }
+  return 0;
+}
+
+static int rmu_addr_steps_rec(Term t, Term *steps, u32 *n, int *masked) {
+  if (term_tag(t) == TAG_UOP && term_ext(t) == UOP_IADD) {
+    return rmu_addr_steps_rec(heap_read(term_val(t) + 0), steps, n, masked)
+        && rmu_addr_steps_rec(heap_read(term_val(t) + 1), steps, n, masked);
+  }
+  if (*n == RMU_ADDR_STEPS || !rmu_step_is_nonneg(t, masked)) {
+    return 0;
+  }
+  steps[(*n)++] = t;
+  return 1;
+}
+
+// The number of steps, 0 to print `addr` as one sum.  None is negative, so every
+// pointer on the way stays inside the buffer.
+static u32 rmu_addr_steps(Term addr, Term *steps) {
+  u32 n = 0;
+  int masked = 0;
+  if (RMU_TARGET != CG_TARGET_C || rmu_hoist_lookup(addr) != NULL
+      || !rmu_addr_steps_rec(addr, steps, &n, &masked)) {
+    return 0;
+  }
+  return masked && n > 1 ? n : 0;
 }
 
 // 1 if `t` itself lowers an index: a difference, or a negative factor or offset.
@@ -650,6 +803,45 @@ static void rmu_emit_c_f32(u32 bits, FILE *fp) {
   fprintf(fp, signbit(v) ? "(%s%sf)" : "%s%sf", s, strpbrk(s, ".e") == NULL ? ".0" : "");
 }
 
+// Set for one load whose element is wanted as it is stored.
+static int RMU_RAW_LOAD = 0;
+
+// src's bits for a BITCAST in C: a 16-bit float's are its stored ones, read as they are
+// where src is a load (a conversion would quiet a NaN).
+static void rmu_emit_c_bits(Term src, FILE *fp) {
+  char const *open = rmu_c_half_encode(rmu_dtype_of(src));
+  if (open != NULL && term_ext(src) == UOP_INDEX_E && rmu_hoist_lookup(src) == NULL
+      && rmu_buf_name_or_null(heap_read(term_val(src) + 0)) != NULL) {
+    RMU_RAW_LOAD = 1;
+    rmu_emit_term(src, fp);
+    return;
+  }
+  fputs(open != NULL ? open : "", fp);
+  rmu_emit_term(src, fp);
+  fputs(open != NULL ? ")" : "", fp);
+}
+
+static int rmu_is_arithmetic(Term t) {
+  u32 op = term_ext(t);
+  return op != UOP_INDEX_E && op != UOP_CONST && op != UOP_CAST && op != UOP_REDUCE;
+}
+
+// 1 where a compare in C reads two fp16 values as they were converted to float.  clang
+// makes an fp16 compare of that, which x86 before AVX512-FP16 runs a lane at a time, but
+// not of their doubles, which are exact in float.
+static int rmu_c_compares_fp16(Term a, Term b) {
+  return RMU_TARGET == CG_TARGET_C && !rmu_is_arithmetic(a) && !rmu_is_arithmetic(b)
+      && (rmu_dtype_of(a) == DT_FP16 || rmu_dtype_of(b) == DT_FP16);
+}
+
+// value, without a CAST to the 16-bit float the store into buf rounds it to.
+static Term rmu_c_half_uncast(Term buf, Term value) {
+  u32 dt = rmu_slot_dtype(buf);
+  return rmu_c_half_encode(dt) != NULL && term_tag(value) == TAG_UOP && term_ext(value) == UOP_CAST
+      && (u32)term_val(heap_read(term_val(value) + 1)) == dt && rmu_hoist_lookup(value) == NULL
+       ? heap_read(term_val(value) + 0) : value;
+}
+
 static void rmu_emit_term(Term t, FILE *fp) {
   if (RMU_HOIST_N > 0) {
     char const *hn = rmu_hoist_lookup(t);
@@ -669,8 +861,8 @@ static void rmu_emit_term(Term t, FILE *fp) {
     case UOP_CONST: {
       u32 dtype = term_ext(heap_read(loc));
       u32 bits  = (u32)term_val(heap_read(loc));
-      if (dtype == DT_FP32) {
-        // Bit-exact.
+      if (dtype == DT_FP32 || (RMU_TARGET == CG_TARGET_C && dtype_is_float(dtype) && dtype != DT_FP64)) {
+        // Bit-exact; a narrower float computes in float.
         if (RMU_TARGET == CG_TARGET_C) {
           rmu_emit_c_f32(bits, fp);
         } else if (RMU_TARGET == CG_TARGET_CUDA) {
@@ -740,8 +932,9 @@ static void rmu_emit_term(Term t, FILE *fp) {
       u32  dt = rmu_dtype_of(t);
       int  wide = rmu_index_wide(t);
       int  div = op == UOP_IDIV || op == UOP_IMOD;
-      // A divisor other than a nonzero CONST is guarded, as the walker is: a
-      // zero gives 0, where tinygrad's C divide traps.
+      // A divisor other than a nonzero CONST is guarded, as the walker is and as
+      // tinygrad's guard_zero_divisor (codegen/__init__.py:242-245 at 3f62a5df):
+      // a / 0 is 0 and a % 0 is a.
       int  guard = div && !(term_tag(b) == TAG_UOP && term_ext(b) == UOP_CONST
                             && uop_const_payload(b) != 0);
       if ((div || op == UOP_IAND || op == UOP_IOR || op == UOP_IXOR || op == UOP_ISHR
@@ -755,7 +948,13 @@ static void rmu_emit_term(Term t, FILE *fp) {
         if (guard) {
           fprintf(fp, "(((%s)(", ty);
           rmu_emit_term(b, fp);
-          fprintf(fp, ")) == 0 ? (%s)0 : ", ty);
+          fprintf(fp, ")) == 0 ? (%s)(", ty);
+          if (op == UOP_IMOD) {
+            rmu_emit_term(a, fp);
+          } else {
+            fputc('0', fp);
+          }
+          fputs(") : ", fp);
         }
         fprintf(fp, "((%s)(", ty);
         rmu_emit_term(a, fp);
@@ -781,24 +980,38 @@ static void rmu_emit_term(Term t, FILE *fp) {
       fputc(')', fp);
       return;
     }
-    case UOP_ADD: case UOP_MUL: case UOP_CMPLT: case UOP_CMPEQ: {
-      const char *infix = (op == UOP_ADD)   ? "+"
-                        : (op == UOP_MUL)   ? "*"
-                        : (op == UOP_CMPLT) ? "<"
-                        :                     "==";
-      Term a = heap_read(loc + 0);
-      Term b = heap_read(loc + 1);
+    case UOP_ADD: case UOP_MUL: {
+      char const *wrap = rmu_int_wrap(t);
       fputs("(", fp);
+      if (wrap != NULL) {
+        fprintf(fp, "(%s)(", wrap);
+      }
+      rmu_emit_term(heap_read(loc + 0), fp);
+      fputs(op == UOP_ADD ? " + " : " * ", fp);
+      rmu_emit_term(heap_read(loc + 1), fp);
+      fputs(wrap != NULL ? "))" : ")", fp);
+      return;
+    }
+    case UOP_CMPLT: case UOP_CMPEQ: {
+      Term        a     = heap_read(loc + 0);
+      Term        b     = heap_read(loc + 1);
+      char const *twice = rmu_c_compares_fp16(a, b) ? "2.0f*" : "";
+      fprintf(fp, "(%s", twice);
       rmu_emit_term(a, fp);
-      fprintf(fp, " %s ", infix);
+      fprintf(fp, " %s %s", op == UOP_CMPLT ? "<" : "==", twice);
       rmu_emit_term(b, fp);
       fputs(")", fp);
       return;
     }
     case UOP_NEG: {
-      fputs("(-", fp);
+      char const *wrap = rmu_int_wrap(t);
+      fputs("(", fp);
+      if (wrap != NULL) {
+        fprintf(fp, "(%s)(", wrap);
+      }
+      fputs("-", fp);
       rmu_emit_term(heap_read(loc + 0), fp);
-      fputs(")", fp);
+      fputs(wrap != NULL ? "))" : ")", fp);
       return;
     }
     case UOP_RECIP: {
@@ -839,7 +1052,7 @@ static void rmu_emit_term(Term t, FILE *fp) {
     }
     case UOP_EXP2: case UOP_LOG2: case UOP_SQRT: case UOP_SIN: {
       u32 dt     = rmu_dtype_of(t);
-      int xexp2f = op == UOP_EXP2 && RMU_TARGET == CG_TARGET_C && dt == DT_FP32;
+      int xexp2f = op == UOP_EXP2 && RMU_TARGET == CG_TARGET_C && dtype_is_float(dt) && dt != DT_FP64;
       // math.h's functions return double: the result rounds to the op's dtype
       // here, as a stored one does, so a fused consumer reads the stored value.
       int narrow = RMU_TARGET == CG_TARGET_C && !xexp2f && dt != DT_FP64;
@@ -867,12 +1080,17 @@ static void rmu_emit_term(Term t, FILE *fp) {
       if (op == UOP_BITCAST) {
         if (RMU_TARGET == CG_TARGET_C) {
           // THVM_BITCAST comes from the C prologue.
-          fprintf(fp, "THVM_BITCAST(%s, ", type_name);
-          rmu_emit_term(src, fp);
-          fputs(")", fp);
+          char const *open = rmu_c_half_decode(dst_dt);
+          fprintf(fp, "%sTHVM_BITCAST(%s, ", open != NULL ? open : "", rmu_c_elem_type_name(dst_dt));
+          rmu_emit_c_bits(src, fp);
+          fputs(open != NULL ? "))" : ")", fp);
         } else {
           rmu_emit_gpu_bitcast(src, dst_dt, fp);
         }
+      } else if (rmu_c_half_decode(dst_dt) != NULL) {
+        fprintf(fp, "%s%s", rmu_c_half_decode(dst_dt), rmu_c_half_encode(dst_dt));
+        rmu_emit_term(src, fp);
+        fputs("))", fp);
       } else if (RMU_TARGET == CG_TARGET_CUDA
                  && (dst_dt == DT_FP16 || dst_dt == DT_BF16
                      || dst_dt == DT_FP8E4M3 || dst_dt == DT_FP8E5M2)) {
@@ -915,6 +1133,11 @@ static void rmu_emit_term(Term t, FILE *fp) {
       Term cond = heap_read(loc + 0);
       Term tv   = heap_read(loc + 1);
       Term ev   = heap_read(loc + 2);
+      u32  had  = RMU_GIVEN_N;
+      if (uop_is_invalid(ev) && rmu_is_given(cond)) {
+        rmu_emit_term(tv, fp);
+        return;
+      }
       static char const *const names[RMU_SELECT_LOADS] = {
         "_ld0", "_ld1", "_ld2",  "_ld3",  "_ld4",  "_ld5",  "_ld6",  "_ld7",
         "_ld8", "_ld9", "_ld10", "_ld11", "_ld12", "_ld13", "_ld14", "_ld15" };
@@ -932,7 +1155,9 @@ static void rmu_emit_term(Term t, FILE *fp) {
       for (u32 i = 0; i < n_loads; i++) rmu_hoist_add(loads[i], names[i]);
       rmu_emit_term(cond, fp);
       fputs(" ? ", fp);
+      if (RMU_TARGET == CG_TARGET_C) rmu_give(cond);
       rmu_emit_term(tv, fp);
+      RMU_GIVEN_N = had;
       fputs(" : ", fp);
       rmu_emit_term(ev, fp);
       fputs(n_loads ? "; })" : ")", fp);
@@ -967,11 +1192,21 @@ static void rmu_emit_term(Term t, FILE *fp) {
       // CUDA computes bf16/fp16 loads in float (rmu_gpu_alu_type_name).
       int cuda_half_load = (RMU_TARGET == CG_TARGET_CUDA
                             && (ldt == DT_BF16 || ldt == DT_FP16));
-      if (cuda_half_load) fputs("((float)", fp);
-      fprintf(fp, "%s[", bn);
-      rmu_emit_term(addr, fp);
+      char const *half_open = RMU_RAW_LOAD ? NULL : cuda_half_load ? "((float)" : rmu_c_half_decode(ldt);
+      RMU_RAW_LOAD = 0;
+      if (half_open != NULL) fputs(half_open, fp);
+      Term steps[RMU_ADDR_STEPS];
+      u32  n_steps = rmu_addr_steps(addr, steps);
+      fputs(n_steps ? "(" : "", fp);
+      fputs(bn, fp);
+      for (u32 i = 0; i + 1 < n_steps; i++) {
+        fputs(" + ", fp);
+        rmu_emit_term(steps[i], fp);
+      }
+      fputs(n_steps ? ")[" : "[", fp);
+      rmu_emit_term(n_steps ? steps[n_steps - 1] : addr, fp);
       fputs("]", fp);
-      if (cuda_half_load) fputs(")", fp);
+      if (half_open != NULL) fputs(")", fp);
       return;
     }
     case UOP_BUFFER:
@@ -1009,7 +1244,8 @@ static void rmu_emit_term(Term t, FILE *fp) {
             cast_close = "))";
             break;
           default:
-            // C has no narrow scalar, and the CPU JIT declines narrow floats.
+            cast_open  = (red_dt == DT_BF16) ? "thvm_bf2f(thvm_f2bf(" : "thvm_h2f(thvm_f2h(";
+            cast_close = "))";
             break;
         }
       }
@@ -1181,19 +1417,27 @@ static int rmu_term_has_call(Term t, u32 depth) {
   return 0;
 }
 
-// 1 iff the kernel under `t` casts to dtype a or b, or takes the bits of one.
-static int rmu_term_casts(Term t, u32 a, u32 b, u32 depth) {
-  if (depth > RMU_MAX_WALK_DEPTH || term_tag(t) != TAG_UOP) return 0;
-  u32 op = term_ext(t);
-  if (op == UOP_CAST || op == UOP_BITCAST) {
-    u32 dst = term_val(heap_read(term_val(t) + 1));
-    u32 src = op == UOP_BITCAST ? rmu_dtype_of(heap_read(term_val(t))) : dst;
-    if (dst == a || dst == b || src == a || src == b) return 1;
+// 1 iff the kernel under `t` has a value of dtype a or b that no buffer gives it, a CAST's
+// or a CONST, or takes the bits of one.
+static int rmu_term_casts(Term t, u32 a, u32 b) {
+  UOpWalk w     = {0};
+  int     found = 0;
+  uop_walk_push(&w, t);
+  while (!found && (t = uop_walk_pop(&w)) != 0) {
+    if (term_ext(t) == UOP_CAST || term_ext(t) == UOP_BITCAST) {
+      u32 dst = term_val(heap_read(term_val(t) + 1));
+      u32 src = term_ext(t) == UOP_BITCAST ? rmu_dtype_of(heap_read(term_val(t))) : dst;
+      found   = dst == a || dst == b || src == a || src == b;
+    } else if (term_ext(t) == UOP_CONST) {
+      u32 dt = term_ext(heap_read(term_val(t)));
+      found  = dt == a || dt == b;
+    }
+    for (u32 i = 0, n = uop_src_count(t); i < n; i++) {
+      uop_walk_push(&w, uop_src_at(t, i));
+    }
   }
-  for (u32 i = 0, n = rmu_walk_arity_kernel(op); i < n; i++) {
-    if (rmu_term_casts(heap_read(term_val(t) + i), a, b, depth + 1)) return 1;
-  }
-  return 0;
+  uop_walk_free(&w);
+  return found;
 }
 
 // The distinct REDUCEs of a term, inner before outer.  Free `at` after use.
@@ -1851,6 +2095,16 @@ static int rmu_is_f32_mac(u32 kind, u32 dt, Term src) {
   "#define THVM_MAC(a, b, c) ((c) + (a) * (b))\n" \
   "#endif\n#endif\n"
 
+// Goes before the loop over the 16 parts.  Left alone, clang -O3 unrolls it whole and
+// packs the copies badly: a padded 3x3 weight gradient takes 92 ms, 18 with this.
+#define THVM_PARTS_LOOP_SRC \
+  "#ifndef THVM_PARTS_LOOP\n" \
+  "#ifdef __clang__\n" \
+  "#define THVM_PARTS_LOOP _Pragma(\"clang loop vectorize_width(16) interleave_count(1) unroll(disable)\")\n" \
+  "#else\n" \
+  "#define THVM_PARTS_LOOP\n" \
+  "#endif\n#endif\n"
+
 // `<acc> = combine(acc, src);` for the REDUCE kind, src read from `held` when
 // that names its value, a product fused when `mac`.  A MAX in C compares, as
 // tinygrad lowers MAX without a native op (codegen/decomp/op.py:84); a bool
@@ -2091,9 +2345,74 @@ static const char *rmu_cuda_wmma_elem(u32 dt) {
        :                                       NULL;
 }
 
+// The addresses and buffer dtypes of the batched matmul `root` stores fit the
+// template of rmu_emit_matmul_tc: M, N and K multiples of `tile`, a unit stride
+// in each operand and along the output's N.  1 with the dtypes, else 0.
+static int rmu_batched_tc_fits(Term root, u32 tile, u32 *dt_a, u32 *dt_b) {
+  u32 m_ax = 0, m = 0, n_ax = 0, n = 0, k = 0;
+  if (!uop_classify_batched_matmul(root, NULL, NULL, &m_ax, &m, &n_ax, &n, &k)
+      || m % tile != 0 || n % tile != 0 || k % tile != 0) {
+    return 0;
+  }
+  Term red = heap_read(term_val(root) + 2);
+  if (term_ext(red) == UOP_OPT) red = uop_opt_target(red);
+  u32  k_ax = uop_reduce_axis(red, 0);
+  u64  mul  = term_val(uop_reduce_src(red));
+  u64  a    = term_val(rmu_peel_cast(heap_read(mul + 0)));
+  u64  b    = term_val(rmu_peel_cast(heap_read(mul + 1)));
+  Term at   = heap_read(a + 1), bt = heap_read(b + 1), ct = heap_read(term_val(root) + 1);
+  *dt_a = uop_buffer_dtype(heap_read(a));
+  *dt_b = uop_buffer_dtype(heap_read(b));
+  return (rmu_range_coeff(at, k_ax) == 1 || rmu_range_coeff(at, m_ax) == 1)
+      && (rmu_range_coeff(bt, n_ax) == 1 || rmu_range_coeff(bt, k_ax) == 1)
+      && rmu_range_coeff(ct, n_ax) == 1;
+}
+
+// The operand dtypes Metal's template takes: f32 and bf16 (simdgroup_load needs
+// the pointer type to match the fragment's, as in tinygrad's
+// MetalRenderer.tensor_cores), and an int8 or fp8 B, which it decodes.
+static int rmu_metal_tc_dtypes(u32 dt_a, u32 dt_b) {
+  return (dt_a == DT_FP32 || dt_a == DT_BF16)
+      && (dt_b == DT_FP32 || dt_b == DT_BF16 || dt_b == DT_INT8
+          || dt_b == DT_FP8E4M3 || dt_b == DT_FP8E5M2);
+}
+
+fn int rmu_metal_batched_tc_fits(Term root) {
+  u32 dt_a = 0, dt_b = 0;
+  return rmu_batched_tc_fits(root, 8, &dt_a, &dt_b) && rmu_metal_tc_dtypes(dt_a, dt_b);
+}
+
+// Whether WMMA fragments take the matmul `root` stores, 2-D or with one batch
+// axis: 16-bit operands, and M, N and K multiples of 16.  Any other matmul gets
+// the ordinary opts, as tinygrad's f32 one does (codegen/opt/postrange.py:185).
+static int rmu_cuda_tc_fits(Term root) {
+#ifdef THVM_HAS_CUDA
+  RMU_CUDA_SM = cuda_device_sm();
+#endif
+  u32  k = 0, m = 0, n = 0, unit = 0, dt_a = 0, dt_b = 0;
+  Term a = 0, b = 0;
+  if (udg_classify_matmul_store(root, &k, &a, &b, &unit)) {
+    if (unit != 0 || !uop_matmul_mn_axes(root, NULL, &m, NULL, &n)
+        || m % 16 != 0 || n % 16 != 0 || k % 16 != 0) {
+      return 0;
+    }
+    dt_a = uop_buffer_dtype(heap_read(term_val(a)));
+    dt_b = uop_buffer_dtype(heap_read(term_val(b)));
+  } else if (!rmu_batched_tc_fits(root, 16, &dt_a, &dt_b)) {
+    return 0;
+  }
+  return rmu_cuda_wmma_elem(dt_a) != NULL && rmu_cuda_wmma_elem(dt_b) != NULL;
+}
+
+// `root` as the renderer and the launch see it: a bare 2-D matmul WMMA takes is
+// wrapped in OPT_TC with M and N KAX_GLOBAL, as render_metal.c does.
+static Term rmu_cuda_tc_root(Term root) {
+  return rmu_cuda_tc_fits(root) ? uop_recognise_tc_parallel(root) : root;
+}
+
 // The tile of a CUDA matmul that rmu_emit_matmul_tc_tiled_cuda renders, one
 // block of local_m * local_n * 32 threads per output tile: 1 with the tile, M
-// and N, or 0 when `root` (uop_recognise_tc_parallel's) renders otherwise.  The
+// and N, or 0 when `root` (rmu_cuda_tc_root's) renders otherwise.  The
 // declared __launch_bounds__, the body and the launch (cuda_launch_shape) all
 // decide here: CUDA refuses a launch past the declared bound.
 static int rmu_cuda_tc_tile(Term root, RmuTcTile *tile, u32 *m, u32 *n) {
@@ -2986,15 +3305,7 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
     return 1;
   }
 
-  {
-    u32 dt_a = rmu_slot_dtype(buf_a);
-    u32 dt_b = rmu_slot_dtype(buf_b);
-    // Metal takes f32 and bf16 operands (simdgroup_load needs the pointer type
-    // to match the fragment's, as in tinygrad's MetalRenderer.tensor_cores); an
-    // int8 / fp8 B is decoded only by the tiled path's staging.
-    if (dt_a != DT_FP32 && dt_a != DT_BF16) return 0;
-    if (dt_b != DT_FP32 && dt_b != DT_BF16 && !b_is_int8 && !b_is_fp8) return 0;
-  }
+  if (!rmu_metal_tc_dtypes(rmu_slot_dtype(buf_a), rmu_slot_dtype(buf_b))) return 0;
 
   // Parallel TC: a GLOBAL M or N gives each threadgroup (one simdgroup) its own
   // output tiles, so no write guard is needed; with neither GLOBAL the body
@@ -3015,7 +3326,7 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
   u32 _dta = (a_val != 0)
       ? ((_dtb == DT_BF16 || b_is_int8 || b_is_fp8) ? DT_BF16 : DT_FP32)
       : uop_buffer_dtype(buf_a);
-  // An int8 / fp8 B fits only the tiled path (a quantized A bailed above).
+  // An int8 / fp8 B is decoded as it is staged (a quantized A bailed above).
   int _tc_dtype_ok = (_dta == DT_FP32 || _dta == DT_BF16)
                   && (_dtb == DT_FP32 || _dtb == DT_BF16 || b_is_int8 || b_is_fp8);
   // The tiled emitter takes a row-major A and a row-major or transposed B; a
@@ -3073,8 +3384,10 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
   // An epilogue off the tiled path takes the generic accumulator.
   if (epilogue_value != 0) return 0;
 
-  // So does a fused A: the paths below read A as a flat buffer.
+  // So does a fused A, as the paths below read A as a flat buffer, and a
+  // quantized B that the staged load below cannot take.
   if (a_val != 0) return 0;
+  if ((b_is_int8 || b_is_fp8) && !(m_par && n_par)) return 0;
 
   if (parallel_tc) {
     // No guard.  Bind axes per axis_type.
@@ -3140,9 +3453,10 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
   const char *b_el = (uop_buffer_dtype(buf_b) == DT_BF16) ? "bfloat" : "float";
   int c_is_bf = (uop_buffer_dtype(buf_c) == DT_BF16);
   // The MMA needs A and B of one type, and simdgroup_load cannot carry a batch
-  // offset, so mixed-type and batched matmuls stage each 8x8 sub-tile through
-  // threadgroup float; only the both-GLOBAL dispatch owns that scratch alone.
-  int need_stage = (is_batched || strcmp(a_el, b_el) != 0)
+  // offset or decode a quantized B, so mixed-type and batched matmuls stage each
+  // 8x8 sub-tile through threadgroup float; only the both-GLOBAL dispatch owns
+  // that scratch alone.
+  int need_stage = (is_batched || b_is_int8 || b_is_fp8 || strcmp(a_el, b_el) != 0)
                    && parallel_tc && m_par && n_par;
   fputs("/* TC simdgroup_matrix matmul */\n", fp);
   if (need_stage) {
@@ -3178,7 +3492,8 @@ static int rmu_emit_matmul_tc(Term store, Term tc_red, FILE *fp,
     fprintf(fp, "_As[_e] = (float)%s[_ab + _i*%lldu + _j*%lldu];\n",
             rmu_buf_name(buf_a), (long long)a_m, (long long)a_k);
     for (u32 d = 0; d < body_depth + 2; d++) fputs("  ", fp);
-    fprintf(fp, "_Bs[_e] = (float)%s[_bb + _i*%lldu + _j*%lldu];\n",
+    fprintf(fp, "_Bs[_e] = %s(%s[_bb + _i*%lldu + _j*%lldu]);\n",
+            !b_is_fp8 ? "float" : b_fp8_e5m2 ? "thvm_fp8e5m2_decode" : "thvm_fp8e4m3_decode",
             rmu_buf_name(buf_b), (long long)b_k, (long long)b_n);
     for (u32 d = 0; d < body_depth + 1; d++) fputs("  ", fp);
     fputs("}\n", fp);
@@ -3514,10 +3829,10 @@ static int rmu_reduce_holds(Term src, u32 aid) {
          && rmu_vectorizes_exp2(src, aid, &has_exp2, 0) && has_exp2;
 }
 
-// A float sum folds in element order, which clang does not vectorize, and the
-// exponentials it folds then stay scalar too.  So in C the innermost loop of
-// such a reduce computes its values into one array per lane, and a second loop
-// over the same range folds them, in the same order.
+// A float reduce that is no sum in parts (rmu_sums_in_parts) folds in element order,
+// which clang does not vectorize, and the exponentials it folds then stay scalar too.
+// So in C the innermost loop of such a reduce computes its values into one array per
+// lane, and a second loop over the same range folds them, in the same order.
 typedef struct {
   Term range;     // the innermost loop's RANGE, 0 when values fold where computed
   u32  axis;      // the accumulators' axis: `_vals<axis>_<lane>[]`
@@ -3705,9 +4020,10 @@ static u32 rmu_hoist_shared_loads(Term red_src,
       if (!rmu_hoist_add(cur, slot_name)) continue;
       // Emit:  T _sh<r>_<i> = in<k>[<addr>];  T holds the buffer's values.
       for (u32 d = 0; d < indent_depth; d++) fputs("  ", fp);
-      fprintf(fp, "%s %s = %s[", rmu_hold_type(rmu_slot_dtype(buf)), slot_name, bn);
+      char const *open = rmu_c_half_decode(rmu_slot_dtype(buf));
+      fprintf(fp, "%s %s = %s%s[", rmu_hold_type(rmu_slot_dtype(buf)), slot_name, open != NULL ? open : "", bn);
       rmu_emit_term(addr, fp);
-      fputs("];\n", fp);
+      fputs(open != NULL ? "]);\n" : "];\n", fp);
       n_hoist++;
       continue;
     }
@@ -3948,6 +4264,122 @@ static void rmu_reduce_full_unroll(Term const *ranges, u32 const *kinds, u32 con
   }
 }
 
+static int rmu_sums_in_parts(Term red);
+static int rmu_row_is_zero(Term t);
+
+typedef struct {
+  Term const *ranges;
+  u32 const  *vals;
+  u32         n;
+} RmuFill;
+
+// RANGE ranges[i] becomes vals[i], and one of a single element 0.  The OPT around
+// a filled RANGE goes, for what reads it to fold.
+static Term rmu_fill_rule(Term t, void *user) {
+  RmuFill const *f = (RmuFill const *)user;
+  if (term_tag(t) != TAG_UOP) return 0;
+  if (term_ext(t) == UOP_OPT) {
+    Term v = uop_opt_target(t);
+    return term_tag(v) == TAG_UOP && term_ext(v) == UOP_CONST ? v : 0;
+  }
+  if (term_ext(t) != UOP_RANGE) return 0;
+  for (u32 i = 0; i < f->n; i++) {
+    if (f->ranges[i] == t) return uop_const(DT_INT32, f->vals[i]);
+  }
+  return uop_range_extent(t) == 1 ? uop_const(DT_INT32, 0) : 0;
+}
+
+// 1 iff `t` holds a WHERE.
+static int rmu_has_where(Term t) {
+  UOpWalk w = {0};
+  uop_walk_push(&w, t);
+  int found = 0;
+  while (!found && (t = uop_walk_pop(&w)) != 0) {
+    found = term_ext(t) == UOP_IWHERE;
+    for (u32 i = 0, n = uop_src_count(t); i < n; i++) uop_walk_push(&w, uop_src_at(t, i));
+  }
+  uop_walk_free(&w);
+  return found;
+}
+
+// The lanes a folded sum may have, those of tinygrad's masked upcast
+// (codegen/opt/heuristic.py:93-110), and the terms it may write out.
+#define RMU_FOLD_LANES_MAX 49u
+#define RMU_FOLD_TERMS_MAX 512u
+
+// The terms an unrolled C sum adds, each lane's in turn for each value of the
+// unrolled ranges inner[] (the first outermost), all of them constants as in
+// tinygrad's expander (codegen/__init__.py:78-84).  NULL unless at least half the
+// terms fold to 0, their masks false; otherwise the loops are shorter text, and
+// clang vectorizes them.  Given the masks to fold, clang took 200 ms over the
+// gradient of a 2 x 2 max pool on 6 x 6.  The caller frees the array.
+static Term *rmu_fold_unrolled(Term const *lanes, u32 n_lanes, Term const *inner,
+                               u32 n_inner, u32 *n_terms) {
+  u64 copies = 1;
+  for (u32 i = 0; i < n_inner; i++) {
+    if (term_tag(inner[i]) != TAG_UOP || term_ext(inner[i]) != UOP_RANGE) return NULL;
+    copies *= uop_range_extent(inner[i]);
+    if (copies * n_lanes > RMU_FOLD_TERMS_MAX) return NULL;
+  }
+  if (copies < 2) return NULL;
+  u32   n = (u32)copies * n_lanes, zeros = 0;
+  Term *terms = (Term *)malloc(n * sizeof(Term));
+  if (terms == NULL) return NULL;
+  u32     vals[RMU_MAX_RANGES], done = 0;
+  RmuFill fill = { inner, vals, n_inner };
+  UOpGraphRewriteRule rules[1] = { { "fill_unrolled", rmu_fill_rule } };
+  for (u32 c = 0; c < (u32)copies && 2 * (done - zeros) <= n; c++) {
+    u32 rem = c;
+    for (u32 i = n_inner; i-- > 0;) {
+      vals[i] = rem % uop_range_extent(inner[i]);
+      rem /= uop_range_extent(inner[i]);
+    }
+    for (u32 k = 0; k < n_lanes; k++) {
+      Term t = uop_graph_rewrite(lanes[k], rules, 1, &fill);
+      zeros += rmu_row_is_zero(t);
+      terms[done++] = t;
+    }
+  }
+  if (2 * (done - zeros) > n) {
+    free(terms);
+    return NULL;
+  }
+  *n_terms = n;
+  return terms;
+}
+
+// The UPCAST axes of ranges[], up to `max` lanes in all, into `up` and exts[];
+// returns the lanes.
+static u32 rmu_upcast_lanes(Term const *ranges, u32 const *kinds, u32 n, u32 max,
+                            RmuConvMSubstCtx *up, u32 *exts) {
+  u32 lanes = 1;
+  up->n = 0;
+  for (u32 i = 0; i < n && up->n < RMU_CONV_UPCAST_MAX; i++) {
+    if (kinds[i] != UOP_OPT_UPCAST) continue;
+    if (term_tag(ranges[i]) != TAG_UOP || term_ext(ranges[i]) != UOP_RANGE) continue;
+    u32 e = uop_range_extent(ranges[i]);
+    if (e < 2 || e > 16 || (u64)lanes * e > max) continue;
+    up->up_axes[up->n] = uop_range_axis_id(ranges[i]);
+    exts[up->n++]      = e;
+    lanes *= e;
+  }
+  return lanes;
+}
+
+// `src` for each lane, the innermost UPCAST axis varying fastest, so adjacent
+// lanes share outer-axis math.
+static void rmu_lane_values(Term src, RmuConvMSubstCtx *up, u32 const *exts, u32 n_lanes, Term *out) {
+  UOpGraphRewriteRule rules[1] = { { "parallel_acc_subst", rmu_conv_m_subst_rule } };
+  for (u32 k = 0; k < n_lanes; k++) {
+    u32 rem = k;
+    for (u32 i = up->n; i-- > 0;) {
+      up->up_vals[i] = rem % exts[i];
+      rem /= exts[i];
+    }
+    out[k] = uop_graph_rewrite(src, rules, 1, up);
+  }
+}
+
 static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   if (term_tag(store) != TAG_UOP || term_ext(store) != UOP_STORE) return 0;
   u64 sloc = term_val(store);
@@ -3968,6 +4400,8 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   // Nested reduces, REDUCE(REDUCE(...)) included, take rmu_emit_store, which
   // nests each reduce inside the one whose axis its body reads.
   if (rmu_term_has_reduce(red_src, 0)) return 0;
+  // So does a sum in parts, which has loops of its own.
+  if (RMU_TARGET == CG_TARGET_C && rmu_sums_in_parts(value)) return 0;
   // The reduce axes open as nested loops in REDUCE.src[1:] order.
   u32  red_kind   = uop_reduce_kind(value);
   u32  red_dt     = rmu_dtype_of(value);
@@ -4051,20 +4485,24 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
   RmuConvMSubstCtx pa_up = {0};
   u32 pa_up_exts[RMU_CONV_UPCAST_MAX] = {0};
   u32 pa_total = 1;
+  Term  pa_lanes[RMU_FOLD_LANES_MAX], pa_addrs[RMU_FOLD_LANES_MAX];
+  u32   n_terms = 0;
+  Term *terms   = NULL;
+  RmuHeld pa_held = rmu_held_of(n_inner > 0 ? out_ranges[n_out - 1] : red_ranges[red_n_axes - 1],
+                                red_src, red_kind, red_dt, red_axis, 1);
   if (!multi_axis_reject) {
-    for (u32 i = 0; i < n_out_true && pa_up.n < RMU_CONV_UPCAST_MAX; i++) {
-      if (out_kinds[i] != UOP_OPT_UPCAST) continue;
-      Term r = out_ranges[i];
-      if (term_tag(r) != TAG_UOP || term_ext(r) != UOP_RANGE) continue;
-      u32 e  = (u32)term_val(heap_read(term_val(r) + 2));
-      if (e < 2 || e > 16) continue;
-      // At most 32 accumulators, tinygrad's upcast_size budget.
-      if ((u64)pa_total * e > 32) continue;
-      pa_up.up_axes[pa_up.n] = (u32)term_val(heap_read(term_val(r) + 0));
-      pa_up_exts[pa_up.n]    = e;
-      pa_up.n++;
-      pa_total *= e;
+    if (RMU_TARGET == CG_TARGET_C && red_kind == REDUCE_SUM && n_inner > 0 && pa_held.range == 0
+        && rmu_has_where(red_src)) {
+      pa_total = rmu_upcast_lanes(out_ranges, out_kinds, n_out_true, RMU_FOLD_LANES_MAX, &pa_up, pa_up_exts);
+      rmu_lane_values(red_src, &pa_up, pa_up_exts, pa_total, pa_lanes);
+      if (pa_up.n > 0) terms = rmu_fold_unrolled(pa_lanes, pa_total, out_ranges + n_out_true, n_inner, &n_terms);
     }
+    if (terms == NULL) {
+      // At most 32 accumulators, tinygrad's upcast_size budget.
+      pa_total = rmu_upcast_lanes(out_ranges, out_kinds, n_out_true, 32, &pa_up, pa_up_exts);
+      if (pa_up.n > 0) rmu_lane_values(red_src, &pa_up, pa_up_exts, pa_total, pa_lanes);
+    }
+    pa_held.n_lanes = pa_total;
   }
   if (pa_up.n > 0) {
     // The non-UPCAST output axes open as loops or thread binds.
@@ -4105,8 +4543,6 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
     u32 pa_red_depth = pa_body_depth;
     u8  pa_full[MAX_DIM];
     rmu_reduce_full_unroll(red_ranges, red_kind_opts, red_factor_opts, red_n_axes, pa_full);
-    RmuHeld pa_held = rmu_held_of(n_inner > 0 ? out_ranges[n_out - 1] : red_ranges[red_n_axes - 1],
-                                  red_src, red_kind, red_dt, red_axis, pa_total);
     // Where the reduce loops and the split halves inside them would together
     // unroll past RMU_REDUCE_UNROLL_MAX, the CPU unrolls one of the two: both
     // of a padded conv's 16x16 took clang two minutes.  It is the halves, unless
@@ -4137,35 +4573,28 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
       rmu_emit_range_open(red_ranges[ai], fp, pa_red_depth, red_kind_opts[ai]);
       pa_red_depth++;
     }
+    if (terms != NULL) n_inner = 0;
     u32 pa_inner_depth = rmu_emit_inner_reduce_decomp_loops(
         out_ranges + n_out_true, out_kinds + n_out_true,
         pa_inner_factors, n_inner, &pa_held, fp, pa_red_depth);
     // Shared loads (path #2) hoist once per K iteration, before the F MADs.
     rmu_hoist_clear();
     char hoist_name_pool[RMU_HOIST_MAX * 32] = {0};
-    u32 n_hoist = rmu_hoist_shared_loads(red_src,
-                                         pa_up.up_axes, pa_up.n,
-                                         red_axis,
-                                         hoist_name_pool,
-                                         (u32)sizeof(hoist_name_pool),
-                                         fp, pa_inner_depth);
-    (void)n_hoist;  // emitted inline; declarations precede the F MADs
-    // F MADs, each with the UPCAST RANGEs replaced by constants; the innermost
-    // UPCAST axis varies fastest, so adjacent lanes share outer-axis math.
-    UOpGraphRewriteRule pa_rules[1] = {
-      { "parallel_acc_subst", rmu_conv_m_subst_rule }
-    };
-    for (u32 k = 0; k < pa_total; k++) {
-      u32 rem = k;
-      for (i32 i = (i32)pa_up.n - 1; i >= 0; i--) {
-        pa_up.up_vals[i] = rem % pa_up_exts[i];
-        rem /= pa_up_exts[i];
-      }
-      Term rk = uop_graph_rewrite(red_src, pa_rules, 1, &pa_up);
+    if (terms == NULL) {
+      rmu_hoist_shared_loads(red_src, pa_up.up_axes, pa_up.n, red_axis, hoist_name_pool,
+                             (u32)sizeof(hoist_name_pool), fp, pa_inner_depth);
+      n_terms = pa_total;
+    }
+    // F MADs, or the terms that are left of them.
+    for (u32 i = 0; i < n_terms; i++) {
+      if (terms != NULL && rmu_row_is_zero(terms[i])) continue;
+      u32  k = i % pa_total;
       char lane_acc[48];
       snprintf(lane_acc, sizeof(lane_acc), "%s_%u", pa_acc_name, k);
-      rmu_emit_reduce_value(&pa_held, k, lane_acc, red_kind, red_dt, rk, fp, pa_inner_depth);
+      rmu_emit_reduce_value(&pa_held, k, lane_acc, red_kind, red_dt,
+                            terms != NULL ? terms[i] : pa_lanes[k], fp, pa_inner_depth);
     }
+    free(terms);
     rmu_emit_held_fold(&pa_held, pa_acc_name, red_kind, red_dt, red_src, fp, pa_inner_depth);
     rmu_hoist_clear();
     for (u32 i = 0; i < n_inner; i++) {
@@ -4179,45 +4608,31 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
       for (u32 d = 0; d < pa_red_depth; d++) fputs("  ", fp);
       fputs("}\n", fp);
     }
-    // C, f32 out, unit-stride innermost UPCAST axis: lanes store as float4, as
-    // tinygrad's memory_coalescing (codegen/late/coalesce.py) groups stores; a
-    // scalar store makes clang's SLP vectorizer decline the lane chain.
+    // Unit-stride innermost UPCAST axis: lanes store four at a time (rmu_c_puts4).
     u32 pa_vaxis = pa_up.up_axes[pa_up.n - 1];
     u32 pa_vext  = pa_up_exts[pa_up.n - 1];
-    u32 pa_out_dt = uop_buffer_dtype(buf);
     int pa_vec4 = 0;
-    if (RMU_TARGET == CG_TARGET_C && pa_out_dt == DT_FP32 && pa_vext % 4 == 0) {
+    if (rmu_c_puts4(buf) && pa_vext % 4 == 0) {
       i64 s;
       if (rmu_axis_index_stride(addr, pa_vaxis, &s) && s == 1) pa_vec4 = 1;
     }
+    rmu_lane_values(addr, &pa_up, pa_up_exts, pa_total, pa_addrs);
     if (pa_vec4) {
       // The innermost UPCAST axis varies fastest: lanes 4g..4g+3 are adjacent.
       for (u32 g = 0; g * 4 < pa_total; g++) {
-        u32 rem0 = g * 4;
-        for (i32 i = (i32)pa_up.n - 1; i >= 0; i--) {
-          pa_up.up_vals[i] = rem0 % pa_up_exts[i];
-          rem0 /= pa_up_exts[i];
-        }
-        Term ak0 = uop_graph_rewrite(addr, pa_rules, 1, &pa_up);
         for (u32 d = 0; d < pa_body_depth; d++) fputs("  ", fp);
-        fprintf(fp, "*((float4*)(&%s[", rmu_buf_name(buf));
-        rmu_emit_term(ak0, fp);
-        fprintf(fp, "])) = (float4){%s_%u, %s_%u, %s_%u, %s_%u};\n",
+        rmu_emit_put4_open(buf, pa_addrs[g * 4], fp);
+        fprintf(fp, "%s_%u, %s_%u, %s_%u, %s_%u",
                 pa_acc_name, g * 4 + 0, pa_acc_name, g * 4 + 1,
                 pa_acc_name, g * 4 + 2, pa_acc_name, g * 4 + 3);
+        rmu_emit_put4_close(buf, fp);
       }
     } else
     // F final stores.
     for (u32 k = 0; k < pa_total; k++) {
-      u32 rem = k;
-      for (i32 i = (i32)pa_up.n - 1; i >= 0; i--) {
-        pa_up.up_vals[i] = rem % pa_up_exts[i];
-        rem /= pa_up_exts[i];
-      }
-      Term ak = uop_graph_rewrite(addr, pa_rules, 1, &pa_up);
       for (u32 d = 0; d < pa_body_depth; d++) fputs("  ", fp);
       fprintf(fp, "%s[", rmu_buf_name(buf));
-      rmu_emit_term(ak, fp);
+      rmu_emit_term(pa_addrs[k], fp);
       fputs("] = ", fp);
       rmu_store_cast_open(buf, fp);
       fprintf(fp, "%s_%u", pa_acc_name, k);
@@ -4333,6 +4748,7 @@ static int rmu_emit_store_reduce(Term store, FILE *fp, u32 depth) {
 #define RMU_ROW_BLOCK 4u       // the most steps of a longer one that unroll in a row
 #define RMU_ROW_NEST 32u       // the fewest steps of an inner reduce; with fewer its array does not pay
 #define RMU_ROW_CUTS 16u
+#define RMU_ROW_COPIES 64u     // the most copies of a row's loop for constant cuts
 typedef struct {
   Term range;                  // the row's RANGE
   Term red;                    // the value's one REDUCE
@@ -4429,9 +4845,10 @@ static Term rmu_row_split_quotient(RmuRow *row, Term src, u32 aid) {
   return uop_substitute(src, from, to, n_from);
 }
 
-// 1 if clang can compute `t` as vectors along axis `aid`: it reads consecutive
-// elements there, or one, and no index condition of it changes along the axis.
-static int rmu_row_vectorizes(Term t, u32 aid) {
+// 1 if `t` can run along axis `aid` as a plain loop: no index condition of it
+// changes there, and it reads one element or consecutive ones, which clang
+// vectorizes, or with `strided` ones any fixed distance apart.
+static int rmu_row_runs(Term t, u32 aid, int strided) {
   UOpWalk w  = {0};
   int     ok = !rmu_term_has_call(t, 0), reads = 0;
   uop_walk_push(&w, t);
@@ -4439,8 +4856,8 @@ static int rmu_row_vectorizes(Term t, u32 aid) {
     u64 loc = term_val(t);
     if (term_ext(t) == UOP_INDEX_E) {
       i64 s;
-      ok = rmu_axis_affine_coeff(heap_read(loc + 1), aid, &s) && (s == 0 || s == 1);
-      reads |= ok && s == 1;
+      ok = rmu_axis_affine_coeff(heap_read(loc + 1), aid, &s) && (strided || s == 0 || s == 1);
+      reads |= ok && s != 0;
       continue;
     }
     ok = term_ext(t) != UOP_IWHERE || !rmu_index_is_pure(heap_read(loc + 0))
@@ -4581,7 +4998,9 @@ static int rmu_find_row(Term store, RmuRow *row) {
       || uop_range_extent(row->range) > RMU_ROW_MAX || !rmu_row_cut(row, fresh_aid)) {
     return 0;
   }
-  return rmu_row_vectorizes(row->inside, uop_range_axis_id(row->range));
+  // In pieces the row pays even where it reads across the buffer: no element
+  // then divides or tests its index.
+  return rmu_row_runs(row->inside, uop_range_axis_id(row->range), row->piece != 0 && row->inner == 0);
 }
 
 // hand_opts asks before a target is set, and an index's type depends on it.
@@ -4617,6 +5036,34 @@ static void rmu_emit_taps_open(RmuTaps taps, FILE *fp, u32 depth) {
   fprintf(fp, "for (uint _t = 0; _t < %u; _t++) {\n", taps.block);
   rmu_indent(fp, depth + 1);
   fprintf(fp, "uint a%u = _b%u + _t;\n", aid, aid);
+}
+
+static int rmu_row_cut_by(RmuRow const *row, u32 aid) {
+  for (u32 i = 0; i < row->n_cuts; i++) {
+    if (rmu_term_uses_axis(row->bound[i], aid)) return 1;
+  }
+  return 0;
+}
+
+// 1 if the loops that move the cuts of a row in pieces unroll whole, which makes
+// every _lo and _hi a constant.
+static int rmu_row_unrolls(RmuRow const *row) {
+  if (row->piece == 0 || row->inner != 0) return 0;
+  u64 copies = uop_range_extent(row->piece);
+  for (u32 i = 0; i < uop_reduce_n_axes(row->red); i++) {
+    u32 ext = uop_range_extent(uop_reduce_range(row->red, i));
+    if (!rmu_row_cut_by(row, uop_reduce_axis(row->red, i))) continue;
+    if (kvar_extent_is_var(ext) || (copies *= ext) > RMU_ROW_COPIES) return 0;
+  }
+  return copies <= RMU_ROW_COPIES;
+}
+
+static void rmu_emit_row_range_open(Term range, int unroll, FILE *fp, u32 depth) {
+  if (unroll) {
+    rmu_indent(fp, depth);
+    fputs("#pragma clang loop unroll(full)\n", fp);
+  }
+  rmu_emit_range_open(range, fp, depth, RMU_NO_OPT);
 }
 
 static void rmu_emit_row_loop(RmuRow const *row, Term red, char const *from, char const *to,
@@ -4677,15 +5124,15 @@ static u32 rmu_emit_row_reduce_open(RmuRow const *row, Term red, RmuTaps *taps, 
   u32  ext  = uop_range_extent(last), aid = uop_range_axis_id(last);
   while (kvar_extent_is_var(ext) ? block > 1 : ext % block != 0) block /= 2;
   // A block would test the cuts of every step in it.
-  for (u32 i = 0; i < row->n_cuts; i++) {
-    if (rmu_term_uses_axis(row->bound[i], aid)) block = 1;
-  }
+  if (rmu_row_cut_by(row, aid)) block = 1;
   if (taps != NULL && (ext <= RMU_ROW_TAPS || block > 1)) {
     *taps = (RmuTaps){ last, ext <= RMU_ROW_TAPS ? 0 : block };
     n--;
   }
+  int unrolls = rmu_row_unrolls(row);
   for (u32 i = 0; i < n; i++) {
-    rmu_emit_range_open(uop_reduce_range(red, i), fp, depth++, RMU_NO_OPT);
+    rmu_emit_row_range_open(uop_reduce_range(red, i), unrolls && rmu_row_cut_by(row, uop_reduce_axis(red, i)),
+                            fp, depth++);
   }
   if (taps != NULL && taps->block != 0) {
     rmu_indent(fp, depth++);
@@ -4740,7 +5187,7 @@ static int rmu_emit_store_row(Term store, FILE *fp, u32 depth) {
   }
   rmu_emit_row_init(&row, row.red, "0", end, fp, d);
   u32 in = rmu_emit_row_reduce_open(&row, row.red, whole ? NULL : &taps, fp, d);
-  if (row.piece != 0) rmu_emit_range_open(row.piece, fp, in++, RMU_NO_OPT);
+  if (row.piece != 0) rmu_emit_row_range_open(row.piece, rmu_row_unrolls(&row), fp, in++);
   if (row.n_cuts == 0) {
     lo = "0";
     hi = end;
@@ -4845,6 +5292,144 @@ static Term rmu_reduce_gate(Term body, Term red) {
   return gate;
 }
 
+// The step `t` takes along axis `aid` where its coordinates are valid.
+static int rmu_valid_step(Term t, u32 aid, i64 *step) {
+  if (term_tag(t) == TAG_UOP) {
+    u64 loc = term_val(t);
+    i64 a, b;
+    switch (term_ext(t)) {
+      case UOP_IWHERE:
+        if (uop_is_invalid(heap_read(loc + 2))) return rmu_valid_step(heap_read(loc + 1), aid, step);
+        break;
+      case UOP_IADD: case UOP_ISUB:
+        if (!rmu_valid_step(heap_read(loc + 0), aid, &a) || !rmu_valid_step(heap_read(loc + 1), aid, &b)) {
+          return 0;
+        }
+        *step = term_ext(t) == UOP_IADD ? a + b : a - b;
+        return 1;
+      case UOP_IMUL:
+        if (rmu_const_int(heap_read(loc + 1), &b) && rmu_valid_step(heap_read(loc + 0), aid, &a)) {
+          *step = a * b;
+          return 1;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  return rmu_axis_affine_coeff(t, aid, step);
+}
+
+// Sums in parts (not in tinygrad).  Every addition to a running float sum waits for
+// the one before, and clang may not reorder them.  So a SUM of float32 values that
+// reads consecutive elements along its innermost axis is 16 partial sums there:
+// element i goes to number i % 16, whatever the other axes, and at the end the upper
+// half is added to the lower, 8, 4, 2 and 1 at a time.  The CPU walker does the same.
+#define RMU_PARTS 16u
+#define RMU_PARTS_LANES 32u   // the most UPCAST lanes a store has
+
+static int rmu_reduce_has_parts(Term red) {
+  if (term_tag(red) != TAG_UOP || term_ext(red) != UOP_REDUCE || !uop_reduce_is_ranged(red)
+      || uop_reduce_kind(red) != REDUCE_SUM || uop_reduce_n_axes(red) == 0) {
+    return 0;
+  }
+  Term src   = uop_reduce_src(red);
+  Term range = uop_reduce_range(red, uop_reduce_n_axes(red) - 1);
+  u32  aid   = uop_range_axis_id(range), ext = uop_range_extent(range);
+  if (kvar_extent_is_var(ext) || ext < RMU_PARTS || rmu_dtype_of(red) != DT_FP32
+      || rmu_dtype_of(src) != DT_FP32 || rmu_term_has_reduce(src, 0)) {
+    return 0;
+  }
+  UOpWalk w  = {0};
+  int     ok = 1, runs = 0;
+  Term    t;
+  uop_walk_push(&w, src);
+  while (ok && (t = uop_walk_pop(&w)) != 0) {
+    u32 op = term_ext(t);
+    if (op == UOP_INDEX_E) {
+      i64 s = 0;
+      ok    = rmu_valid_step(heap_read(term_val(t) + 1), aid, &s) && (s == 0 || s == 1);
+      runs |= s == 1;
+      continue;
+    }
+    // Calls stay scalar; C renders a float32 EXP2 inline.
+    ok = op != UOP_LOG2 && op != UOP_SIN && (op != UOP_EXP2 || rmu_dtype_of(t) == DT_FP32);
+    for (u32 i = 0, n = rmu_walk_arity(op); i < n; i++) {
+      uop_walk_push(&w, heap_read(term_val(t) + i));
+    }
+  }
+  uop_walk_free(&w);
+  return ok && runs;
+}
+
+// The walker and hand_opts ask before a target is set, and an index's type
+// depends on it.
+static int rmu_sums_in_parts(Term red) {
+  cg_target was = RMU_TARGET;
+  RMU_TARGET    = CG_TARGET_C;
+  int ok        = rmu_reduce_has_parts(red);
+  RMU_TARGET    = was;
+  return ok;
+}
+
+// Lane `k` of `red`, whose value is `src`, along its innermost axis: the blocks of 16
+// elements, then the rest.
+static void rmu_emit_part_loops(Term red, Term src, u32 k, FILE *fp, u32 depth) {
+  Term range  = uop_reduce_range(red, uop_reduce_n_axes(red) - 1);
+  u32  aid    = uop_range_axis_id(range), ext = uop_range_extent(range);
+  u32  blocks = ext / RMU_PARTS, rest = ext % RMU_PARTS;
+  int  mac    = rmu_is_f32_mac(REDUCE_SUM, DT_FP32, uop_reduce_src(red));
+  for (u32 pass = 0; pass < (rest != 0 ? 2u : 1u); pass++) {
+    u32 d = depth;
+    if (pass == 0) {
+      rmu_indent(fp, d++);
+      fprintf(fp, "for (uint _b = 0; _b < %u; _b++) {\n", blocks);
+      rmu_indent(fp, d);
+      fputs("THVM_PARTS_LOOP\n", fp);
+    }
+    rmu_indent(fp, d++);
+    fprintf(fp, "for (uint _i = 0; _i < %u; _i++) {\n", pass == 0 ? RMU_PARTS : rest);
+    rmu_indent(fp, d);
+    if (pass == 0) fprintf(fp, "uint a%u = _b * %u + _i;\n", aid, RMU_PARTS);
+    else           fprintf(fp, "uint a%u = %u + _i;\n", aid, blocks * RMU_PARTS);
+    char part[48];
+    snprintf(part, sizeof part, "_part%u_%u[_i]", uop_reduce_axis(red, 0), k);
+    rmu_indent(fp, d);
+    rmu_emit_reduce_combine(part, REDUCE_SUM, DT_FP32, src, NULL, mac, fp);
+    rmu_emit_closes(fp, d, depth);
+  }
+}
+
+// Computes the lanes of `red`, whose values are src[], into `<acc_name>_<k>`, or
+// one into `acc_name`.
+static void rmu_emit_parts(Term red, Term const *src, u32 n_lanes, char const *acc_name,
+                           FILE *fp, u32 depth) {
+  u32 n_axes = uop_reduce_n_axes(red), name = uop_reduce_axis(red, 0), d = depth;
+  for (u32 k = 0; k < n_lanes; k++) {
+    rmu_indent(fp, depth);
+    fprintf(fp, "float _part%u_%u[%u] = {0};\n", name, k, RMU_PARTS);
+  }
+  for (u32 i = 0; i + 1 < n_axes; i++) {
+    rmu_emit_range_open(uop_reduce_range(red, i), fp, d++, RMU_NO_OPT);
+  }
+  // A loop for each lane: clang vectorizes one with several masked loads poorly.
+  for (u32 k = 0; k < n_lanes; k++) {
+    rmu_emit_part_loops(red, src[k], k, fp, d);
+  }
+  rmu_emit_closes(fp, d, depth);
+  for (u32 k = 0; k < n_lanes; k++) {
+    for (u32 half = RMU_PARTS / 2; half > 0; half /= 2) {
+      rmu_indent(fp, depth);
+      fprintf(fp, "for (uint _i = 0; _i < %u; _i++) { _part%u_%u[_i] += _part%u_%u[_i + %u]; }\n",
+              half, name, k, name, k, half);
+    }
+    rmu_indent(fp, depth);
+    fputs(acc_name, fp);
+    if (n_lanes > 1) fprintf(fp, "_%u", k);
+    fprintf(fp, " = _part%u_%u[0];\n", name, k);
+  }
+}
+
 // Emit reduce `red` at emit_depth; each reduce whose parent_idx is self_idx
 // (its body uses this reduce's axes) nests inside its loops, as tinygrad nests
 // ranges (uop/ops.py:470-499, codegen/late/linearizer.py:53-85).
@@ -4912,7 +5497,6 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
     axis_extents[ai] = uop_range_extent(axis_ranges[ai]);
     axis_ids    [ai] = uop_range_axis_id(axis_ranges[ai]);
   }
-  u32  reduce_extent     = axis_extents[0];
   // Inner split halves of this reduce's axes (UNROLL/UPCAST RANGEs that are
   // neither named axes nor in store_addr) fold into this accumulator inside the
   // K loop; r_ranges spans nested bodies, so only owned halves fold.
@@ -4936,16 +5520,34 @@ static void rmu_emit_one_reduce_lb(Term red, u32 emit_depth,
     decomp_factors[n_decomp]   = r_factors[j];
     n_decomp++;
   }
+  if (RMU_TARGET == CG_TARGET_C && n_decomp == 0 && n_lanes <= RMU_PARTS_LANES && rmu_sums_in_parts(red)) {
+    Term             lanes[RMU_PARTS_LANES] = { r_src };
+    RmuConvMSubstCtx cx = {0};
+    for (u32 k = 0; n_lanes > 1 && k < n_lanes; k++) lanes[k] = rmu_lane_subst(r_src, lb, k, &cx);
+    rmu_emit_parts(red, lanes, n_lanes, acc_name, fp, emit_depth);
+    if (gate != 0) rmu_emit_closes(fp, emit_depth, emit_depth - 1);
+    return;
+  }
   RmuHeld held = rmu_held_of(n_decomp > 0 ? decomp_ranges[n_decomp - 1] : axis_ranges[r_n_axes - 1],
                              r_src, r_kind, r_dt, r_axis, n_lanes);
-  // On GPU a short outermost reduce axis unrolls fully.
-  if (RMU_TARGET != CG_TARGET_C && reduce_extent > 0
-      && reduce_extent <= RMU_REDUCE_UNROLL_MAX) {
-    for (u32 d = 0; d < emit_depth; d++) fputs("  ", fp);
-    fprintf(fp, "#pragma unroll(%u)\n", reduce_extent);
+  // On GPU the short axes unroll fully, as in rmu_emit_store_reduce.
+  Term nest        [MAX_DIM + RMU_MAX_RANGES];
+  u32  nest_kinds  [MAX_DIM + RMU_MAX_RANGES];
+  u32  nest_factors[MAX_DIM + RMU_MAX_RANGES] = {0};
+  u8   nest_full   [MAX_DIM + RMU_MAX_RANGES];
+  for (u32 i = 0; i < r_n_axes + n_decomp; i++) {
+    int split       = i >= r_n_axes;
+    nest[i]         = split ? decomp_ranges[i - r_n_axes] : axis_ranges[i];
+    nest_kinds[i]   = split ? UOP_OPT_UNROLL : RMU_NO_OPT;
+    nest_factors[i] = split ? decomp_factors[i - r_n_axes] : 0;
   }
+  rmu_reduce_full_unroll(nest, nest_kinds, nest_factors, r_n_axes + n_decomp, nest_full);
   for (u32 ai = 0; ai < r_n_axes; ai++) {
     rmu_emit_held_arrays(&held, axis_ranges[ai], fp, emit_depth + ai);
+    if (RMU_TARGET != CG_TARGET_C && nest_full[ai]) {
+      for (u32 d = 0; d < emit_depth + ai; d++) fputs("  ", fp);
+      fprintf(fp, "#pragma unroll(%u)\n", axis_extents[ai]);
+    }
     rmu_emit_range_open(axis_ranges[ai], fp, emit_depth + ai, 0);
   }
   u32 inner_depth = rmu_emit_inner_reduce_decomp_loops(
@@ -5060,21 +5662,26 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
   // the axes each reduce binds are left to rmu_emit_one_reduce_lb.
   rmu_collect_ranges_with_opts_through_reduce_kernel(
       value, ranges, opt_kinds, opt_factors, &n_ranges);
-  // tinygrad orders UPCAST axes last: in C a plain store loops its lanes
-  // innermost, beside the contiguous loads of the axis they were split from.
-  if (RMU_TARGET == CG_TARGET_C && !rmu_term_has_reduce(value, 0)) {
-    u32 m = 0;
-    for (u32 i = 0; i < n_ranges; i++) {
-      if (opt_kinds[i] == UOP_OPT_UPCAST) continue;
+  // In C the loops nest by axis number, as tinygrad's (codegen/late/linearizer.py:
+  // 87-90), so the axis whose elements lie side by side runs innermost wherever the
+  // address names it.  The lanes of a plain store come last, beside the contiguous
+  // loads of the axis they were split from.
+  if (RMU_TARGET == CG_TARGET_C) {
+    int lanes_last = !rmu_term_has_reduce(value, 0);
+    for (u32 i = 1; i < n_ranges; i++) {
       Term r = ranges[i];
-      u32  k = opt_kinds[i], f = opt_factors[i];
-      for (u32 j = i; j > m; j--) {
+      u32  k = opt_kinds[i], f = opt_factors[i], j = i;
+      int  lane = lanes_last && k == UOP_OPT_UPCAST;
+      for (; j > 0; j--) {
+        int before = lanes_last && opt_kinds[j - 1] == UOP_OPT_UPCAST;
+        if (before < lane || (before == lane && uop_range_axis_id(ranges[j - 1]) <= uop_range_axis_id(r))) {
+          break;
+        }
         ranges[j]      = ranges[j - 1];
         opt_kinds[j]   = opt_kinds[j - 1];
         opt_factors[j] = opt_factors[j - 1];
       }
-      ranges[m] = r; opt_kinds[m] = k; opt_factors[m] = f;
-      m++;
+      ranges[j] = r; opt_kinds[j] = k; opt_factors[j] = f;
     }
   }
 
@@ -5300,8 +5907,7 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
   // interleaved lanes ran it in 1.0 ms on an AVX-512 machine, 3.3 on an AVX2
   // one, where float4 ran in 1.5 and 2.4, tinygrad's own 1.7 and 2.4.
   int lanes_vec4 = 0;
-  if (RMU_TARGET == CG_TARGET_C && lb.n > 0 && uop_buffer_dtype(buf) == DT_FP32
-      && lb.up_exts[lb.n - 1] % 4 == 0 && !rmu_term_has_call(value, 0)) {
+  if (rmu_c_puts4(buf) && lb.n > 0 && lb.up_exts[lb.n - 1] % 4 == 0 && !rmu_term_has_call(value, 0)) {
     i64 s;
     lanes_vec4 = rmu_axis_index_stride(addr, lb.up_axes[lb.n - 1], &s) && s == 1;
   }
@@ -5355,14 +5961,11 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
     }
   }
   if (lbp != NULL) {
-    // C, f32 out, unit-stride innermost lane axis: lanes store as float4, which
-    // lets clang's SLP vectorizer pack the whole lane chain (tinygrad
-    // memory_coalescing, codegen/late/coalesce.py).
+    // Unit-stride innermost lane axis: lanes store four at a time (rmu_c_puts4).
     u32 vlane_axis = lb.up_axes[lb.n - 1];
     u32 vlane_ext  = lb.up_exts[lb.n - 1];
-    u32 out_dt = uop_buffer_dtype(buf);
     int vec4 = 0;
-    if (RMU_TARGET == CG_TARGET_C && out_dt == DT_FP32 && vlane_ext % 4 == 0) {
+    if (rmu_c_puts4(buf) && vlane_ext % 4 == 0) {
       i64 s;
       if (rmu_axis_index_stride(addr, vlane_axis, &s) && s == 1) vec4 = 1;
     }
@@ -5372,18 +5975,16 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
       for (u32 g = 0; g * 4 < lb.n_lanes; g++) {
         Term addr0 = rmu_lane_subst(addr, &lb, g * 4, &cx);
         for (u32 d = 0; d < body_depth; d++) fputs("  ", fp);
-        fprintf(fp, "*((float4*)(&%s[", rmu_buf_name(buf));
-        rmu_emit_term(addr0, fp);
-        fputs("])) = (float4){", fp);
+        rmu_emit_put4_open(buf, addr0, fp);
         for (u32 j = 0; j < 4; j++) {
           Term value_k = rmu_lane_subst(value, &lb, g * 4 + j, &cx);
           snprintf(RMU_ACC_LANE_SUFFIX, sizeof(RMU_ACC_LANE_SUFFIX),
                    "_%u", g * 4 + j);
           if (j > 0) fputs(", ", fp);
-          rmu_emit_term(value_k, fp);
+          rmu_emit_term(rmu_c_half_uncast(buf, value_k), fp);
           RMU_ACC_LANE_SUFFIX[0] = '\0';
         }
-        fputs("};\n", fp);
+        rmu_emit_put4_close(buf, fp);
       }
     } else
     // One store per lane, reading its own `_acc..._<k>` accumulators.
@@ -5396,7 +5997,7 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
       rmu_emit_term(addr_k, fp);
       fputs("] = ", fp);
       rmu_store_cast_open(buf, fp);
-      rmu_emit_term(value_k, fp);
+      rmu_emit_term(rmu_c_half_uncast(buf, value_k), fp);
       rmu_store_cast_close(buf, fp);
       fputs(";\n", fp);
       RMU_ACC_LANE_SUFFIX[0] = '\0';
@@ -5407,7 +6008,7 @@ static void rmu_emit_store(Term store, FILE *fp, u32 depth) {
     rmu_emit_term(addr, fp);
     fputs("] = ", fp);
     rmu_store_cast_open(buf, fp);
-    rmu_emit_term(value, fp);
+    rmu_emit_term(rmu_c_half_uncast(buf, value), fp);
     rmu_store_cast_close(buf, fp);
     fputs(";\n", fp);
   }
@@ -5446,8 +6047,7 @@ static void rmu_emit_after(Term after, FILE *fp, u32 depth) {
 }
 
 // Buffer slots of a kernel: bufs[0] is the output (instance 0), bufs[k] input
-// k - 1 (instance k).  This walk is the source of truth for the signature;
-// test-built kernels (instance 0 throughout) take cg_render_uop_kernel.
+// k - 1 (instance k).  This walk is the source of truth for the signature.
 typedef struct {
   Term *bufs;
   u32   cap;
@@ -5540,73 +6140,6 @@ static void rmu_slots_free(RmuSlots *slots) {
   slots->cap  = 0;
 }
 
-// Metal kernel for `root` (a STORE or an AFTER chain) with explicit buffers:
-// out_buf is "out" and in_bufs[i] "in<i>", for test-built kernels whose
-// BUFFERs carry no instance.
-fn void cg_render_uop_kernel(Term root, const char *kernel_name,
-                             Term out_buf, Term const *in_bufs,
-                             u32 n_inputs, FILE *fp) {
-  if (fp == NULL) fp = stderr;
-  if (kernel_name == NULL) kernel_name = "uop_kernel";
-  rmu_buf_names_reset();
-  rmu_buf_names_set(out_buf, "out");
-  for (u32 i = 0; i < n_inputs; i++) {
-    char name[16];
-    snprintf(name, sizeof(name), "in%u", i);
-    rmu_buf_names_set(in_bufs[i], name);
-  }
-  fputs("#include <metal_stdlib>\n", fp);
-  fputs(THVM_IPOW_U64(CG_TARGET_METAL), fp);
-  fputs(THVM_IPOW_SRC, fp);
-  fputs(THVM_THREEFRY_SRC, fp);
-  fputc('\n', fp);
-  fputs("using namespace metal;\n\n", fp);
-  // fp8 decode helpers if any input/output is fp8 (rmu_emit_fp8_helpers).
-  {
-    int has_fp8 = (rmu_slot_dtype(out_buf) == DT_FP8E4M3
-                   || rmu_slot_dtype(out_buf) == DT_FP8E5M2);
-    for (u32 i = 0; i < n_inputs && !has_fp8; i++) {
-      u32 dt = rmu_slot_dtype(in_bufs[i]);
-      if (dt == DT_FP8E4M3 || dt == DT_FP8E5M2) has_fp8 = 1;
-    }
-    if (has_fp8) rmu_emit_fp8_helpers(fp);
-  }
-  {
-    int has_bf16 = rmu_slot_dtype(out_buf) == DT_BF16 || rmu_term_casts(root, DT_BF16, DT_BF16, 0);
-    for (u32 i = 0; i < n_inputs && !has_bf16; i++) {
-      has_bf16 = rmu_slot_dtype(in_bufs[i]) == DT_BF16;
-    }
-    if (has_bf16) rmu_emit_bf16_helpers(fp);
-  }
-  fprintf(fp, "kernel void %s(\n", kernel_name);
-  // Output goes to buffer(0); each input goes to buffer(1+i).
-  u32 out_dtype = rmu_slot_dtype(out_buf);
-  fprintf(fp, "    device %s *out [[ buffer(0) ]]",
-          rmu_msl_type_name(out_dtype));
-  for (u32 i = 0; i < n_inputs; i++) {
-    u32 dt = rmu_slot_dtype(in_bufs[i]);
-    fprintf(fp, ",\n    device const %s *in%u [[ buffer(%u) ]]",
-            rmu_msl_type_name(dt), i, i + 1);
-  }
-  fputs(",\n    uint tid [[ thread_position_in_grid ]],\n", fp);
-  fputs("    uint tg [[ threadgroup_position_in_grid ]],\n", fp);
-  fputs("    uint tt [[ thread_position_in_threadgroup ]],\n", fp);
-  fputs("    uint sgi [[ simdgroup_index_in_threadgroup ]],\n", fp);
-  fputs("    uint thread_index_in_simdgroup "
-        "[[ thread_index_in_simdgroup ]]) {\n", fp);
-  if (root != 0 && term_tag(root) == TAG_UOP) {
-    u32 op = term_ext(root);
-    if (op == UOP_STORE)      rmu_emit_store(root, fp, 1);
-    else if (op == UOP_AFTER) rmu_emit_after(root, fp, 1);
-    else {
-      fputs("  /* unsupported root op */\n", fp);
-    }
-  } else {
-    fputs("  /* empty kernel */\n", fp);
-  }
-  fputs("}\n", fp);
-}
-
 // Metal kernel for a lifted `root`, its signature from the discover walk
 // (output in slot 0, input k in slot k + 1); cg_emit_via_uop renders with it.
 fn void cg_render_uop_kernel_root(Term root, const char *kernel_name,
@@ -5637,10 +6170,10 @@ fn void cg_render_uop_kernel_root(Term root, const char *kernel_name,
   fputc('\n', fp);
   fputs("using namespace metal;\n\n", fp);
   // fp8 decode helpers if any input/output is fp8 (rmu_emit_fp8_helpers).
-  if (rmu_kernel_has_fp8_input(slot_bufs, n_inputs) || rmu_term_casts(root, DT_FP8E4M3, DT_FP8E5M2, 0)) {
+  if (rmu_kernel_has_fp8_input(slot_bufs, n_inputs) || rmu_term_casts(root, DT_FP8E4M3, DT_FP8E5M2)) {
     rmu_emit_fp8_helpers(fp);
   }
-  if (rmu_kernel_has_bf16_slot(slot_bufs, n_inputs) || rmu_term_casts(root, DT_BF16, DT_BF16, 0)) {
+  if (rmu_kernel_has_bf16_slot(slot_bufs, n_inputs) || rmu_term_casts(root, DT_BF16, DT_BF16)) {
     rmu_emit_bf16_helpers(fp);
   }
   fprintf(fp, "kernel void %s(\n", kernel_name);
@@ -5713,74 +6246,6 @@ static Term rmu_c_emit_root(Term root) {
   return uop_graph_rewrite(root, rules, 1, NULL);
 }
 
-// C99 kernel for the CPU JIT with explicit buffers (test-built kernels), in
-// the signature cpu/jit.c dlsyms: `void k(void *out_v, const void *const
-// *ins_v, unsigned n, const unsigned *in_numels, const unsigned *kvar_vals)`.
-fn void cg_render_uop_kernel_c(Term root, const char *kernel_name,
-                               Term out_buf, Term const *in_bufs,
-                               u32 n_inputs, FILE *fp) {
-  if (fp == NULL) fp = stderr;
-  if (kernel_name == NULL) kernel_name = "uop_kernel";
-  rmu_buf_names_reset();
-  rmu_buf_names_set(out_buf, "out");
-  for (u32 i = 0; i < n_inputs; i++) {
-    char name[16];
-    snprintf(name, sizeof(name), "in%u", i);
-    rmu_buf_names_set(in_bufs[i], name);
-  }
-  fputs("#include <stdint.h>\n", fp);
-  fputs("#include <math.h>\n", fp);
-  fputs("#include <string.h>\n", fp);
-  fputs("typedef unsigned int uint;\n", fp);
-  // A statement expression (GCC/clang) keeps THVM_BITCAST an expression.
-  fputs("#define THVM_BITCAST(t, x) "
-        "({ t _t; __typeof__(x) _x = (x); "
-        "memcpy(&_t, &_x, sizeof(_t)); _t; })\n", fp);
-  // float4 for the lane-block stores; aligned(4) makes them unaligned vector
-  // stores, valid at any base offset.
-  fputs("typedef float float4 __attribute__((vector_size(16),"
-        "aligned(4)));\n", fp);
-  fputs(THVM_MAC_SRC, fp);
-  // Guarded: several kernels can share one source file.
-  fputs("#ifndef THVM_XEXP2F\n#define THVM_XEXP2F\n", fp);
-  fputs(THVM_XEXP2F_SRC, fp);
-  fputs(THVM_IPOW_U64(CG_TARGET_C), fp);
-  fputs(THVM_IPOW_SRC, fp);
-  fputs(THVM_THREEFRY_SRC, fp);
-  fputs("\n#endif\n", fp);
-  fprintf(fp, "void %s(void *out_v, const void *const *ins_v,\n", kernel_name);
-  fputs("              unsigned n, const unsigned *in_numels,\n", fp);
-  fputs("              const unsigned *kvar_vals) {\n", fp);
-  fputs("  (void)n; (void)in_numels;\n", fp);
-  u32 out_dtype = uop_buffer_dtype(out_buf);
-  fprintf(fp, "  %s *out = (%s *)out_v;\n",
-          rmu_c_type_name(out_dtype), rmu_c_type_name(out_dtype));
-  for (u32 i = 0; i < n_inputs; i++) {
-    u32 dt = uop_buffer_dtype(in_bufs[i]);
-    fprintf(fp, "  const %s *in%u = (const %s *)ins_v[%u];\n",
-            rmu_c_type_name(dt), i, rmu_c_type_name(dt), i);
-  }
-  cg_emit_cpu_kvar_decls(root, fp);
-  RMU_TARGET = CG_TARGET_C;
-  RMU_C_ROOT  = root;
-  RMU_C_LANES = rmu_dag_upcast_lanes(root);
-  Term emit_root = rmu_c_emit_root(root);
-  if (emit_root != 0 && term_tag(emit_root) == TAG_UOP) {
-    u32 op = term_ext(emit_root);
-    if (op == UOP_STORE)      rmu_emit_store(emit_root, fp, 1);
-    else if (op == UOP_AFTER) rmu_emit_after(emit_root, fp, 1);
-    else {
-      fputs("  /* unsupported root op */\n", fp);
-    }
-  } else {
-    fputs("  /* empty kernel */\n", fp);
-  }
-  RMU_TARGET = CG_TARGET_METAL;
-  RMU_C_ROOT  = 0;
-  RMU_C_LANES = 1;
-  fputs("}\n", fp);
-}
-
 static void rmu_c_decline(char const *why, u32 slot) {
   static int known = 0, on = 0;
   if (!known) {
@@ -5820,6 +6285,44 @@ static int rmu_src_names_hole(char const *src, Term const *slots, u32 n_inputs) 
   return 0;
 }
 
+// The C prologue around THVM_HALF_SRC.  clang converts a vector of halves in one
+// instruction where the CPU has it; gcc's x86 kernels compile without -march=native.
+static char const *const THVM_HALF_PROLOGUE[2] = {
+  "#ifndef THVM_HALF\n#define THVM_HALF\n",
+  "\n#if defined(__aarch64__) || (defined(__clang__) && defined(__F16C__))\n"
+  "static inline float thvm_h2f(unsigned short h) { __fp16 v; memcpy(&v, &h, sizeof v); return v; }\n"
+  "static inline unsigned short thvm_f2h(float f) "
+  "{ __fp16 v = f; unsigned short h; memcpy(&h, &v, sizeof h); return h; }\n"
+  "#else\n#define thvm_h2f thvm_h2f_bits\n#define thvm_f2h thvm_f2h_bits\n#endif\n"
+  "static inline void thvm_put4h(unsigned short *p, float4 v) {\n"
+  "#if defined(__clang__) && (defined(__aarch64__) || defined(__F16C__))\n"
+  "  typedef __fp16 half4 __attribute__((ext_vector_type(4)));\n"
+  "  half4 h = __builtin_convertvector(v, half4);\n"
+  "  memcpy(p, &h, sizeof h);\n"
+  "#else\n  for (int i = 0; i < 4; i++) p[i] = thvm_f2h(v[i]);\n#endif\n}\n"
+  // thvm_f2bf on four lanes.
+  "static inline void thvm_put4bf(unsigned short *p, float4 v) {\n"
+  "  typedef unsigned uint4 __attribute__((vector_size(16)));\n"
+  "  typedef unsigned short ushort4 __attribute__((vector_size(8)));\n"
+  "  uint4 x;\n"
+  "  memcpy(&x, &v, sizeof x);\n"
+  "  uint4 nan = (uint4)((x & 0x7fffffffu) > 0x7f800000u);\n"
+  "  x = (nan & (((x >> 16) & 0x8000u) | 0x7fc0u)) | (~nan & ((x + 0x7fffu + ((x >> 16) & 1u)) >> 16));\n"
+  "  ushort4 h = __builtin_convertvector(x, ushort4);\n"
+  "  memcpy(p, &h, sizeof h);\n}\n"
+  "#endif\n" };
+
+// 1 iff a kernel has a 16-bit float.
+static int rmu_c_uses_half(Term root, Term const *slot_bufs, u32 n_inputs) {
+  for (u32 i = 0; i <= n_inputs; i++) {
+    u32 dt = slot_bufs[i] != 0 ? uop_buffer_dtype(slot_bufs[i]) : DT_FP32;
+    if (dt == DT_FP16 || dt == DT_BF16) {
+      return 1;
+    }
+  }
+  return rmu_term_casts(root, DT_FP16, DT_BF16);
+}
+
 // C99 kernel for the CPU JIT from a lifted `root`, slots from the discover
 // walk.  Writes nothing (cpu/jit.c then interprets) when a slot is untyped or
 // the body reads an input no BUFFER claimed.
@@ -5843,10 +6346,9 @@ fn void cg_render_uop_kernel_c_root(Term root, const char *kernel_name,
       return;
     }
   }
-  // C holds a 16- or 8-bit float as a float, so a CAST to one would not round;
-  // the walker narrows it as tinygrad's kernel does.
-  if (uop_dag_has_narrow_cast(root)) {
-    rmu_c_decline("casts to a 16- or 8-bit float", 0);
+  // C has no fp8 conversions; the walker narrows one as tinygrad's kernel does.
+  if (rmu_term_casts(root, DT_FP8E4M3, DT_FP8E5M2)) {
+    rmu_c_decline("casts to or from an 8-bit float", 0);
     rmu_slots_free(&slots);
     return;
   }
@@ -5872,6 +6374,7 @@ fn void cg_render_uop_kernel_c_root(Term root, const char *kernel_name,
   fputs("typedef float float4 __attribute__((vector_size(16),"
         "aligned(4)));\n", fp);
   fputs(THVM_MAC_SRC, fp);
+  fputs(THVM_PARTS_LOOP_SRC, fp);
   // Guarded: several kernels can share one source file.
   fputs("#ifndef THVM_XEXP2F\n#define THVM_XEXP2F\n", fp);
   fputs(THVM_XEXP2F_SRC, fp);
@@ -5879,13 +6382,18 @@ fn void cg_render_uop_kernel_c_root(Term root, const char *kernel_name,
   fputs(THVM_IPOW_SRC, fp);
   fputs(THVM_THREEFRY_SRC, fp);
   fputs("\n#endif\n", fp);
+  if (rmu_c_uses_half(root, slot_bufs, n_inputs)) {
+    fputs(THVM_HALF_PROLOGUE[0], fp);
+    fputs(THVM_HALF_SRC, fp);
+    fputs(THVM_HALF_PROLOGUE[1], fp);
+  }
   fprintf(fp, "void %s(void *out_v, const void *const *ins_v,\n", kernel_name);
   fputs("              unsigned n, const unsigned *in_numels,\n", fp);
   fputs("              const unsigned *kvar_vals) {\n", fp);
   fputs("  (void)n; (void)in_numels;\n", fp);
   u32 out_dtype = uop_buffer_dtype(out_buf);
   fprintf(fp, "  %s *out = (%s *)out_v;\n",
-          rmu_c_type_name(out_dtype), rmu_c_type_name(out_dtype));
+          rmu_c_elem_type_name(out_dtype), rmu_c_elem_type_name(out_dtype));
   for (u32 i = 0; i < n_inputs; i++) {
     Term in_buf = slot_bufs[i + 1];
     if (in_buf == 0) {
@@ -5893,10 +6401,11 @@ fn void cg_render_uop_kernel_c_root(Term root, const char *kernel_name,
     }
     u32 dt = uop_buffer_dtype(in_buf);
     fprintf(fp, "  const %s *in%u = (const %s *)ins_v[%u];\n",
-            rmu_c_type_name(dt), i, rmu_c_type_name(dt), i);
+            rmu_c_elem_type_name(dt), i, rmu_c_elem_type_name(dt), i);
   }
   cg_emit_cpu_kvar_decls(root, fp);
   RMU_TARGET = CG_TARGET_C;
+  RMU_GIVEN_N = 0;   // an abort can leave a render half done
   RMU_C_ROOT  = root;
   RMU_C_LANES = rmu_dag_upcast_lanes(root);
   Term emit_root = rmu_c_emit_root(root);
@@ -5961,9 +6470,7 @@ fn void cg_render_uop_kernel_cuda_root(Term root, const char *kernel_name,
                                        FILE *fp) {
   if (fp == NULL) fp = stderr;
   if (kernel_name == NULL) kernel_name = "uop_kernel";
-  // Stamp a TC matmul's M and N KAX_GLOBAL (K, M, N multiples of 8), as
-  // render_metal.c does; cuda_launch_shape repeats this to size the launch.
-  root = uop_recognise_tc_parallel(root);
+  root = rmu_cuda_tc_root(root);
   u32      n_inputs  = 0;
   RmuSlots slots     = rmu_slots_open(root, &n_inputs);
   Term    *slot_bufs = slots.bufs;
@@ -5994,7 +6501,7 @@ fn void cg_render_uop_kernel_cuda_root(Term root, const char *kernel_name,
   fputs("template <class T, class F> __device__ __forceinline__ T thvm_bitcast(F v) "
         "{ union U { F f; T t; }; U u; u.f = v; return u.t; }\n", fp);
   // The fp8 decoders and encoders if a slot is fp8 or the kernel casts to it.
-  if (rmu_kernel_has_fp8_input(slot_bufs, n_inputs) || rmu_term_casts(root, DT_FP8E4M3, DT_FP8E5M2, 0)) {
+  if (rmu_kernel_has_fp8_input(slot_bufs, n_inputs) || rmu_term_casts(root, DT_FP8E4M3, DT_FP8E5M2)) {
     rmu_emit_fp8_helpers(fp);
   }
   // nvrtc predefines no <math.h> macros, and the MAX init uses -INFINITY.

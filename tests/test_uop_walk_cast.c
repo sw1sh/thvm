@@ -2,7 +2,7 @@
 // emit.
 //
 // A CAST kernel, out[i] = CAST(f(x[i]), dst), runs through the walker
-// (cpu_uop_walk) and through the legacy C emit's explicit-buffer entry,
+// (cpu_uop_walk) and through the C emit,
 // compiled with the JIT's C compiler, and both must store the bytes a C
 // conversion gives: a bool is x != 0, which is tinygrad's bool(x) and the
 // C emit's `(x != 0)`; a float expression truncates toward an int dtype
@@ -216,7 +216,7 @@ static void check_walker(u32 n) {
 
 // === Rendered C ============================================================
 
-typedef void (*LegacyFn)(void *, const void *const *, unsigned,
+typedef void (*KernFn)(void *, const void *const *, unsigned,
                          const unsigned *, const unsigned *);
 
 static void check_rendered(u32 n) {
@@ -227,7 +227,7 @@ static void check_rendered(u32 n) {
   for (u32 q = 0; q < n; q++) {
     char fn_name[32];
     snprintf(fn_name, sizeof fn_name, "k_cast_%u", q);
-    cg_render_uop_kernel_c(KERNS[q].root, fn_name, KERNS[q].out, &KERNS[q].in, 1, fp);
+    cg_render_uop_kernel_c_root(KERNS[q].root, fn_name, fp);
   }
   fclose(fp);
   char const *tmp = getenv("TMPDIR");
@@ -257,7 +257,7 @@ static void check_rendered(u32 n) {
     TEST_BEGIN(name);
     char fn_name[32];
     snprintf(fn_name, sizeof fn_name, "k_cast_%u", q);
-    LegacyFn f = (h != NULL) ? (LegacyFn)dlsym(h, fn_name) : NULL;
+    KernFn f = (h != NULL) ? (KernFn)dlsym(h, fn_name) : NULL;
     CHECK(f != NULL);
     if (f == NULL) {
       continue;

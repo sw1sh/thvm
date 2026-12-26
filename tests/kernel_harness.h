@@ -2,7 +2,7 @@
 //
 // A root (one STORE or an AFTER chain of STOREs) over UOP_BUFFER leaves is
 // rendered through the production C entry (cg_render_uop_kernel_c_root),
-// compiled with the JIT's C compiler and run, and walked by cpu_uop_walk.
+// compiled as the CPU JIT compiles it and run, and walked by cpu_uop_walk.
 // kh_check requires both results to equal a host reference byte for byte.
 // The output is pre-filled with 0xA5 bytes, so an element a kernel fails
 // to write shows up.  Include after test.h.
@@ -62,7 +62,7 @@ static Term kh_i32(i32 v) {
   return uop_const(DT_INT32, (u32)v);
 }
 
-// Render `root`, compile it with the JIT's C compiler and run it into `res`.
+// Render `root`, compile it as the CPU JIT does and run it into `res`.
 static int kh_run_rendered(Term root, KhKernel const *k, u8 *res) {
   char  *src = NULL;
   size_t src_n = 0;
@@ -86,10 +86,7 @@ static int kh_run_rendered(Term root, KhKernel const *k, u8 *res) {
   fclose(cf);
   char so[600];
   snprintf(so, sizeof so, "%s.so", path);
-  char cmd[1400];
-  snprintf(cmd, sizeof cmd, "%s -O1 -shared -fPIC -o '%s' '%s' 2>/dev/null",
-           cpu_cc(), so, path);
-  void *h = (system(cmd) == 0) ? dlopen(so, RTLD_NOW) : NULL;
+  void *h = cpu_jit_compile_shared(path, so, 1) ? dlopen(so, RTLD_NOW) : NULL;
   typedef void (*kfn)(void *, const void *const *, unsigned,
                       const unsigned *, const unsigned *);
   kfn kf = NULL;

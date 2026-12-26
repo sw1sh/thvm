@@ -78,7 +78,7 @@ static void check_realized_bytes(Term expr, u32 dtype, u8 const *want, u32 n) {
   }
 }
 
-// The CPU JIT declines fp8 buffers (cpu_jit_narrow_float), so each of
+// The CPU JIT declines fp8 buffers (cpu_jit_is_fp8), so each of
 // these kernels runs in the walker and stores through its fp8 encoder.
 static void check_kernel_stores(void) {
   f32 const cast_src[6] = { INFINITY, -INFINITY, f32_of(0x7FC00000u), 1e6f, -1e6f, 1.0f };

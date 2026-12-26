@@ -75,10 +75,6 @@ Begin["`Private`"];
    then the Qwen chat template wrapped around the user prompt.
    ============================================================ *)
 
-(* default tokenizer dir under the FLUX.2-klein cache *)
-
-fxTokenizerDir[] := Environment["HOME"] <> "/.cache/thvm/flux2-klein-4b/tokenizer";
-
 (* GPT-2 byte->unicode: the 188 printable bytes map to themselves, the other 68
    map to U+0100.. so every byte is a single printable codepoint (avoids
    whitespace/control chars inside the merge strings). *)
@@ -422,9 +418,6 @@ modelOnReset["FLUX", Function[$fxSession = <||>; $fxWeightBase = <||>;]];
 fxUnloadAll[] := modelEngineReset[];
 
 FluxUnload[] := fxUnloadAll[];
-
-fxDbgRSS[] := Quiet@Check[Round[ToExpression@StringTrim@RunProcess[{"ps", "-o", "rss=", "-p", ToString[$ProcessID]}, "StandardOutput"] / 1024.], -1];
-fxDbgMem[tag_] := Print["[MEM ", tag, "] rss=", fxDbgRSS[], "MB"];
 
 (* A return spec is a String key ("Image" | "Latent" | "Embedding"), the symbol
    All, or a List of String keys - type-distinguishable from the Integer count, so

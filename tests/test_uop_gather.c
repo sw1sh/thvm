@@ -16,7 +16,8 @@
 //      expand), a cast from float, tokens[:, 1:], edge_index[1] with V < N;
 //      idx views read in place through their storage, as src is: a
 //      view-alias TEN (an offset, a PERMUTE), lazy SHRINK and FLIP views
-//      used directly, a column SHRINK gathering along dim 1;
+//      used directly, a column SHRINK gathering along dim 1; a 64-bit idx past
+//      int32, out of range whatever its low 32 bits say;
 //   5. fusion: gather * 2 + 1 is one kernel; a gather inside a SUM; a
 //      gather feeding a matmul realizes and the matmul runs on BLAS;
 //   6. the gather kernel holds no REDUCE, loops at most |idx| times per
@@ -458,6 +459,27 @@ static void test_idx_forms(void) {
   check_gather_kernel(tid, k0, E * ED);
 }
 
+// Rows 1 and 2 by int64 and uint64 ids; every other id's low 32 bits name a row too.
+static void test_idx_wide(void) {
+  f32 w[EV * ED], want[EN * ED], got[EN * ED];
+  fill_src(w, EV * ED, 0.5f);
+  u32 wd[2] = { EV, ED }, nd[1] = { EN };
+  static i64 const ids[EN] = { 1, (1ll << 32) + 1, -(1ll << 32) + 2, 2,
+                               INT64_MIN + 3, (1ll << 40), -1, (1ll << 32) + 4 };
+  static i32 const eff[EN] = { 1, -1, -1, 2, -1, -1, -1, -1 };
+  ref_rows(w, eff, EN, EV, ED, want);
+  u32 const dts[2] = { DT_INT64, DT_UINT64 };
+  for (u32 k = 0; k < 2; k++) {
+    u32 wt = mk(DT_FP32, 2, wd, w);
+    u32 k0 = KERNELS_NEXT;
+    u32 tid = realize_into(uop_gather(ten(wt), rows(ten(mk(dts[k], 1, nd, ids)), EN, ED), 0),
+                           got, EN * ED);
+    check_bytes(got, want, EN * ED, k ? "uint64 idx" : "int64 idx");
+    check_dispatch(k0);
+    check_gather_kernel(tid, k0, EN * ED);
+  }
+}
+
 // A gather of a fresh (EV, ED) table by the view `idx`, whose logical
 // values are idx_eff: one kernel, the view read in place.
 static void idx_view_case(Term idx, i32 const *idx_eff, Shape const *is,
@@ -722,6 +744,8 @@ int main(void) {
   test_src_forms();
   TEST_BEGIN("gather/idx-forms");
   test_idx_forms();
+  TEST_BEGIN("gather/idx-wide");
+  test_idx_wide();
   TEST_BEGIN("gather/idx-views");
   test_idx_views();
   TEST_BEGIN("gather/fusion");

@@ -88,21 +88,29 @@ static Term sym_ne(Term a, Term b) {
   return uop_where(uop_binary(UOP_CMPEQ, a, b), sym_c(DT_BOOL, 0), sym_c(DT_BOOL, 1));
 }
 
-// tinygrad's xpow (codegen/decomp/transcendental.py:257-265): exp2(e log2 |b|),
-// nan for a negative base under a non-integer e (a -inf base stays |b| ** e),
-// negated for an odd integer e, and 1 at e == 0.
+// tinygrad's xpow (codegen/decomp/transcendental.py:255-266 at 3f62a5df):
+// exp2(e log2 |b|), 1 where |b| is 1 or e is 0, negated for a negative base
+// under an odd integer e and nan under a non-integer one (a -inf base stays
+// |b| ** e).  thvm has no TRUNC, so |e| splits through an int, which holds every
+// |e| below `lim`; past it e is an even integer, infinities included, or nan.
 static Term sym_xpow(Term b, Term e, u32 dt) {
+  u32  it   = dt == DT_FP64 ? DT_INT64 : DT_INT32;
   Term zero = sym_c(dt, 0), one = sym_c(dt, 1);
+  Term lim  = sym_c(dt, dt == DT_FP64 ? 0x1p62 : 0x1p30);
   Term neg  = uop_binary(UOP_CMPLT, b, zero);
-  Term ret  = uop_unary(UOP_EXP2, uop_binary(UOP_MUL, uop_unary(UOP_LOG2,
-                  uop_where(neg, uop_unary(UOP_NEG, b), b)), e));
-  Term is_int = uop_binary(UOP_CMPEQ, e, uop_cast(uop_cast(e, DT_INT32), dt));
+  Term mag  = uop_where(neg, uop_unary(UOP_NEG, b), b);
+  Term ret  = uop_unary(UOP_EXP2, uop_binary(UOP_MUL, uop_unary(UOP_LOG2, mag), e));
+  ret = uop_where(uop_binary(UOP_CMPEQ, e, zero), one,
+                  uop_where(uop_binary(UOP_CMPEQ, mag, one), one, ret));
   Term abse   = uop_where(uop_binary(UOP_CMPLT, e, zero), uop_unary(UOP_NEG, e), e);
-  Term is_odd = sym_ne(uop_int_binary(UOP_IMOD, uop_cast(abse, DT_INT32), sym_c(DT_INT32, 2)),
-                       sym_c(DT_INT32, 0));
-  Term nonint = uop_where(sym_ne(b, sym_c(dt, -INFINITY)), sym_c(dt, NAN), ret);
-  Term neg_b  = uop_where(is_int, uop_where(is_odd, uop_unary(UOP_NEG, ret), ret), nonint);
-  return uop_where(uop_binary(UOP_CMPEQ, e, zero), one, uop_where(neg, neg_b, ret));
+  Term small  = uop_binary(UOP_CMPLT, abse, lim);
+  Term part   = uop_where(small, abse, zero);
+  Term whole  = uop_cast(part, it);
+  Term is_int = uop_where(small, uop_binary(UOP_CMPEQ, part, uop_cast(whole, dt)),
+                          uop_binary(UOP_CMPEQ, e, e));
+  Term is_odd = sym_ne(uop_int_binary(UOP_IMOD, whole, sym_c(it, 2)), sym_c(it, 0));
+  Term nonint = uop_where(uop_binary(UOP_CMPEQ, b, sym_c(dt, -INFINITY)), ret, sym_c(dt, NAN));
+  return uop_where(neg, uop_where(is_int, uop_where(is_odd, uop_unary(UOP_NEG, ret), ret), nonint), ret);
 }
 
 // The value of a CONST behind RESHAPE and EXPAND, float or int.
@@ -121,11 +129,13 @@ static int sym_const(Term t, double *v) {
 
 static Term sym_pow(Term b, Term e);
 
-// tinygrad's simplify_pow (uop/symbolic.py:16-22) for a CONST exponent c: 1 at
-// 0, (1 / x) ** -c below it but for an int x, x ** (c - 0.5) * sqrt(x) at a
-// half-integer, y * y (* x for an odd c), y = x ** (c // 2), at an integer.  Past
-// 256 the squarings, which render as a tree, stay a POW.
+// tinygrad's simplify_pow (uop/symbolic.py:16-25 at 3f62a5df) for a finite CONST
+// exponent c: 1 at 0, (1 / x) ** -c below it but for an int x, x ** (c - 0.5) *
+// sqrt(x) at a half-integer, y * y (* x for an odd c), y = x ** (c // 2), at an
+// integer, and else exp2(c log2 x), whose log2 is nan for x < 0, but inf at -inf.
+// Past 256 the squarings, which render as a tree, stay a POW.
 static Term sym_pow_c(Term b, double c, u32 dt) {
+  if (!isfinite(c)) return 0;
   if (c < 0) {
     return dtype_is_int(dt) ? 0 : sym_pow(uop_unary(UOP_RECIP, b), sym_c(dt, -c));
   }
@@ -137,15 +147,19 @@ static Term sym_pow_c(Term b, double c, u32 dt) {
     return h == 0 ? uop_unary(UOP_SQRT, b)
                   : uop_binary(UOP_MUL, sym_pow(b, sym_c(dt, h)), uop_unary(UOP_SQRT, b));
   }
-  if ((double)(i64)c != c) return 0;
+  if ((double)(i64)c != c) {
+    Term inf  = sym_c(dt, INFINITY);
+    Term base = uop_where(uop_binary(UOP_CMPEQ, b, sym_c(dt, -INFINITY)), inf, b);
+    return uop_unary(UOP_EXP2, uop_binary(UOP_MUL, uop_unary(UOP_LOG2, base), sym_c(dt, c)));
+  }
   Term y  = sym_pow(b, sym_c(dt, (double)((i64)c / 2)));
   Term yy = uop_binary(UOP_MUL, y, y);
   return ((i64)c % 2) ? uop_binary(UOP_MUL, yy, b) : yy;
 }
 
-// tinygrad's POW lowering (uop/symbolic.py:194-197, 451): simplify_pow for a
-// CONST exponent, exp2(e log2 c) for a positive float CONST base c (c itself at
-// 1), else xpow for a float POW; an int one stays a POW for thvm_ipow
+// tinygrad's POW lowering (uop/symbolic.py:191-195, 474 at 3f62a5df): simplify_pow
+// for a CONST exponent, exp2(e log2 c) for a finite positive float CONST base c (c
+// itself at 1), else xpow for a float POW; an int one stays a POW for thvm_ipow
 // (codegen/ipow.c), which every renderer holds.
 static Term sym_pow(Term b, Term e) {
   u32    dt = DT_FP32;
@@ -159,7 +173,7 @@ static Term sym_pow(Term b, Term e) {
     return uop_binary(UOP_POW, b, e);
   }
   f32 cb;
-  if (sym_float_const(b, &cb) && cb > 0) {
+  if (sym_float_const(b, &cb) && cb > 0 && isfinite(cb)) {
     return cb == 1.0f ? b : uop_unary(UOP_EXP2, uop_binary(UOP_MUL, e, sym_c(dt, log2((double)cb))));
   }
   return sym_xpow(b, e, dt);

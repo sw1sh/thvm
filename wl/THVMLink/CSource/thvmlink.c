@@ -477,15 +477,6 @@ EXTERN_C DLLEXPORT int thvm_wl_jit_capture_begin(WolframLibraryData libData,
   return LIBRARY_NO_ERROR;
 }
 
-EXTERN_C DLLEXPORT int thvm_wl_jit_capture_end(WolframLibraryData libData,
-                                               mint argc, MArgument *args,
-                                               MArgument res) {
-  (void)libData; (void)argc; (void)args;
-  jit_capture_end();
-  MArgument_setInteger(res, 0);
-  return LIBRARY_NO_ERROR;
-}
-
 EXTERN_C DLLEXPORT int thvm_wl_jit_capture_end_result(WolframLibraryData libData,
                                                       mint argc, MArgument *args,
                                                       MArgument res) {
@@ -555,6 +546,18 @@ EXTERN_C DLLEXPORT int thvm_wl_jit_capture_prune(WolframLibraryData libData,
   (void)libData; (void)argc;
   u32 slot = (u32)MArgument_getInteger(args[0]);
   MArgument_setInteger(res, (mint)jit_capture_prune(slot));
+  return LIBRARY_NO_ERROR;
+}
+
+// One arena for the capture's temporaries (jit_plan); the tensors the host
+// holds are pinned terms.  Called last, after the prune.  Returns the buffers
+// moved.
+EXTERN_C DLLEXPORT int thvm_wl_jit_plan(WolframLibraryData libData,
+                                        mint argc, MArgument *args,
+                                        MArgument res) {
+  (void)libData; (void)argc;
+  u32 slot = (u32)MArgument_getInteger(args[0]);
+  MArgument_setInteger(res, (mint)jit_plan(slot, NULL, 0));
   return LIBRARY_NO_ERROR;
 }
 
@@ -629,6 +632,27 @@ EXTERN_C DLLEXPORT int thvm_wl_jit_capture_set_inputs(WolframLibraryData libData
   return LIBRARY_NO_ERROR;
 }
 
+// {tid, inputs...}: whether the tensor's value differs between the calls of
+// the function recorded now: it reads an input's buffer or one a recorded op
+// writes.
+EXTERN_C DLLEXPORT int thvm_wl_jit_capture_varies(WolframLibraryData libData,
+                                                  mint argc, MArgument *args,
+                                                  MArgument res) {
+  (void)argc;
+  MTensor t   = MArgument_getMTensor(args[0]);
+  mint  n     = libData->MTensor_getFlattenedLength(t);
+  mint *tids  = libData->MTensor_getIntegerData(t);
+  u32   tid   = n > 0 ? (u32)tids[0] : 0;
+  int   found = jit_capture_writes_tensor(tid);
+  for (mint i = 1; i < n && !found && tid != 0 && tid < TENS_NEXT; i++) {
+    u32 in = (u32)tids[i];
+    found = in != 0 && in < TENS_NEXT && TENS[in].buf_id == TENS[tid].buf_id
+         && TENS[in].backend == TENS[tid].backend;
+  }
+  MArgument_setInteger(res, (mint)found);
+  return LIBRARY_NO_ERROR;
+}
+
 // Replay substituting this call's fresh input tensors (by tid) at the
 // captured input sites (tinygrad input_replace; jit_replay_with_inputs).
 EXTERN_C DLLEXPORT int thvm_wl_jit_replay_with_inputs(WolframLibraryData libData,
@@ -645,6 +669,73 @@ EXTERN_C DLLEXPORT int thvm_wl_jit_replay_with_inputs(WolframLibraryData libData
     if (ids != stack) free(ids);
   }
   MArgument_setInteger(res, (mint)r);
+  return LIBRARY_NO_ERROR;
+}
+
+// The capture args[0] as the file args[3] (jit_save).  args[1] is the number of
+// results, the results' terms and the refs' terms; args[2] further metadata as
+// `,"key":"value"..`.  "", or why it cannot be saved.
+EXTERN_C DLLEXPORT int thvm_wl_jit_save(WolframLibraryData libData, mint argc,
+                                        MArgument *args, MArgument res) {
+  (void)argc;
+  MTensor     t    = MArgument_getMTensor(args[1]);
+  Term const *all  = (Term const *)libData->MTensor_getIntegerData(t);
+  u32         n    = (u32)libData->MTensor_getFlattenedLength(t);
+  u32         rets = (u32)all[0];
+  char       *more = MArgument_getUTF8String(args[2]);
+  char       *path = MArgument_getUTF8String(args[3]);
+  char const *why  = jit_save((u32)MArgument_getInteger(args[0]), all + 1, rets, all + 1 + rets, n - 1 - rets,
+                              more, path);
+  libData->UTF8String_disown(more);
+  libData->UTF8String_disown(path);
+  MArgument_setUTF8String(res, (char *)(why != NULL ? why : ""));
+  return LIBRARY_NO_ERROR;
+}
+
+static char const *JIT_LOAD_WHY = "";
+
+// The file args[0] in a new slot (jit_load).  args[1] is the number of results and
+// the refs' terms.  {slot, the results' terms..}; slot 0: thvm_wl_jit_load_error
+// says why.
+EXTERN_C DLLEXPORT int thvm_wl_jit_load(WolframLibraryData libData, mint argc,
+                                        MArgument *args, MArgument res) {
+  (void)argc;
+  char       *path = MArgument_getUTF8String(args[0]);
+  MTensor     t    = MArgument_getMTensor(args[1]);
+  Term const *all  = (Term const *)libData->MTensor_getIntegerData(t);
+  u32         refs = (u32)libData->MTensor_getFlattenedLength(t) - 1;
+  mint        n    = (mint)all[0] + 1;
+  MTensor     out;
+  libData->MTensor_new(MType_Integer, 1, &n, &out);
+  mint *dst = libData->MTensor_getIntegerData(out);
+  memset(dst, 0, (size_t)n * sizeof *dst);
+  u32         slot = 0;
+  char const *why  = jit_load(path, all + 1, refs, &slot, (Term *)dst + 1, (u32)n - 1);
+  dst[0]       = (mint)slot;
+  JIT_LOAD_WHY = why != NULL ? why : "";
+  libData->UTF8String_disown(path);
+  MArgument_setMTensor(res, out);
+  return LIBRARY_NO_ERROR;
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_jit_load_error(WolframLibraryData libData, mint argc,
+                                              MArgument *args, MArgument res) {
+  (void)libData; (void)argc; (void)args;
+  MArgument_setUTF8String(res, (char *)JIT_LOAD_WHY);
+  return LIBRARY_NO_ERROR;
+}
+
+// The words of tensor args[0]'s views (tensor_view_words).
+EXTERN_C DLLEXPORT int thvm_wl_tensor_view_words(WolframLibraryData libData, mint argc,
+                                                 MArgument *args, MArgument res) {
+  (void)argc;
+  i64  words[512];
+  mint n = (mint)tensor_view_words((u32)MArgument_getInteger(args[0]), words, 512);
+  MTensor out;
+  libData->MTensor_new(MType_Integer, 1, &n, &out);
+  mint *dst = libData->MTensor_getIntegerData(out);
+  for (mint i = 0; i < n; i++) dst[i] = (mint)words[i];
+  MArgument_setMTensor(res, out);
   return LIBRARY_NO_ERROR;
 }
 
@@ -881,14 +972,6 @@ EXTERN_C DLLEXPORT int thvm_wl_multi_trace_init(WolframLibraryData libData,
   return LIBRARY_NO_ERROR;
 }
 
-EXTERN_C DLLEXPORT int thvm_wl_multi_trace_reset(WolframLibraryData libData,
-        mint argc, MArgument *args, MArgument res) {
-  (void)libData; (void)argc; (void)args;
-  multi_trace_reset();
-  MArgument_setInteger(res, 0);
-  return LIBRARY_NO_ERROR;
-}
-
 EXTERN_C DLLEXPORT int thvm_wl_multi_trace_free(WolframLibraryData libData,
         mint argc, MArgument *args, MArgument res) {
   (void)libData; (void)argc; (void)args;
@@ -995,12 +1078,6 @@ EXTERN_C DLLEXPORT int thvm_wl_multi_trace_init(WolframLibraryData libData,
   MArgument_setInteger(res, 0);
   return LIBRARY_NO_ERROR;
 }
-EXTERN_C DLLEXPORT int thvm_wl_multi_trace_reset(WolframLibraryData libData,
-        mint argc, MArgument *args, MArgument res) {
-  (void)libData; (void)argc; (void)args;
-  MArgument_setInteger(res, 0);
-  return LIBRARY_NO_ERROR;
-}
 EXTERN_C DLLEXPORT int thvm_wl_multi_trace_free(WolframLibraryData libData,
         mint argc, MArgument *args, MArgument res) {
   (void)libData; (void)argc; (void)args;
@@ -1088,15 +1165,6 @@ EXTERN_C DLLEXPORT int thvm_wl_redex_get(WolframLibraryData libData, mint argc,
   u32 i = (u32)MArgument_getInteger(args[0]);
   Term t = (i < REDEX_BUF_N) ? REDEX_BUF[i] : 0;
   MArgument_setInteger(res, (mint)t);
-  return LIBRARY_NO_ERROR;
-}
-
-EXTERN_C DLLEXPORT int thvm_wl_interact(WolframLibraryData libData, mint argc,
-                                        MArgument *args, MArgument res) {
-  (void)libData; (void)argc;
-  Term redex = (Term)MArgument_getInteger(args[0]);
-  Term r = redex_fire(redex);
-  MArgument_setInteger(res, (mint)r);
   return LIBRARY_NO_ERROR;
 }
 
@@ -1333,6 +1401,42 @@ static u64 wl_resolved_dims(TenDesc const *d, mint *out_dims) {
   return numel;
 }
 
+// LibraryLink refuses to return reals with an infinity or a NaN among them
+// (LibraryFunction::fpexc).  Such an array goes back as its bits, unsigned
+// integers of the same width and shape, which realArray (Tensor.wl) reads.
+static MNumericArray wl_reals_or_bits(WolframLibraryData libData, MNumericArray na) {
+  const struct st_WolframNumericArrayLibrary_Functions *naf
+      = libData->numericarrayLibraryFunctions;
+  numericarray_data_t t = naf->MNumericArray_getType(na);
+  if (t != MNumericArray_Type_Real32 && t != MNumericArray_Type_Real64) {
+    return na;
+  }
+  int  single  = t == MNumericArray_Type_Real32;
+  mint n       = naf->MNumericArray_getFlattenedLength(na);
+  void *src    = naf->MNumericArray_getData(na);
+  u32  special = 0;
+  for (mint i = 0; i < n; i++) {
+    special |= single ? (((u32 *)src)[i] & 0x7F800000u) == 0x7F800000u
+                      : (((u64 *)src)[i] & 0x7FF0000000000000ull) == 0x7FF0000000000000ull;
+  }
+  if (!special) {
+    return na;
+  }
+  MNumericArray bits;
+  naf->MNumericArray_new(single ? MNumericArray_Type_UBit32 : MNumericArray_Type_UBit64,
+                         naf->MNumericArray_getRank(na), naf->MNumericArray_getDimensions(na), &bits);
+  memcpy(naf->MNumericArray_getData(bits), src, (size_t)n * (single ? 4 : 8));
+  naf->MNumericArray_free(na);
+  return bits;
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_tensor_dtype(WolframLibraryData libData, mint argc,
+                                            MArgument *args, MArgument res) {
+  (void)libData; (void)argc;
+  MArgument_setInteger(res, (mint)TENS[MArgument_getInteger(args[0])].dtype);
+  return LIBRARY_NO_ERROR;
+}
+
 EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc,
                                            MArgument *args, MArgument res) {
   (void)argc;
@@ -1451,7 +1555,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc
     free(full);
   }
 
-  MArgument_setMNumericArray(res, out);
+  MArgument_setMNumericArray(res, wl_reals_or_bits(libData, out));
   return LIBRARY_NO_ERROR;
 }
 
@@ -1988,7 +2092,7 @@ EXTERN_C DLLEXPORT int thvm_wl_uop_const(WolframLibraryData libData, mint argc,
 }
 
 // Convert a packed UnsignedInteger16 NumericArray (raw f16 bytes) to
-// a Real64 list.  Used by Tensor.wl's TFP16ToReal helper when reading
+// a Real32 one.  Used by Tensor.wl's TFP16ToReal helper when reading
 // f16 tensors back through the bridge.
 EXTERN_C DLLEXPORT int thvm_wl_fp16_unpack(WolframLibraryData libData, mint argc,
                                            MArgument *args, MArgument res) {
@@ -1999,14 +2103,14 @@ EXTERN_C DLLEXPORT int thvm_wl_fp16_unpack(WolframLibraryData libData, mint argc
       = libData->numericarrayLibraryFunctions;
   mint n = naf->MNumericArray_getFlattenedLength(na);
   u16 *src = (u16 *)naf->MNumericArray_getData(na);
-  MTensor out;
-  libData->MTensor_new(MType_Real, 1, &n, &out);
-  double *dst = libData->MTensor_getRealData(out);
+  MNumericArray out;
+  naf->MNumericArray_new(MNumericArray_Type_Real32, 1, &n, &out);
+  u32 *dst = (u32 *)naf->MNumericArray_getData(out);
   for (mint i = 0; i < n; i++) {
     f32 v = (dtype_code == DT_BF16) ? bf16_to_f32(src[i]) : fp16_to_f32(src[i]);
-    dst[i] = (double)v;
+    memcpy(&dst[i], &v, sizeof(v));
   }
-  MArgument_setMTensor(res, out);
+  MArgument_setMNumericArray(res, wl_reals_or_bits(libData, out));
   return LIBRARY_NO_ERROR;
 }
 
@@ -2101,14 +2205,14 @@ EXTERN_C DLLEXPORT int thvm_wl_fp8_unpack(WolframLibraryData libData, mint argc,
       = libData->numericarrayLibraryFunctions;
   mint n  = naf->MNumericArray_getFlattenedLength(na);
   u8 *src = (u8 *)naf->MNumericArray_getData(na);
-  MTensor out;
-  libData->MTensor_new(MType_Real, 1, &n, &out);
-  double *dst = libData->MTensor_getRealData(out);
+  MNumericArray out;
+  naf->MNumericArray_new(MNumericArray_Type_Real32, 1, &n, &out);
+  u32 *dst = (u32 *)naf->MNumericArray_getData(out);
   for (mint i = 0; i < n; i++) {
     f32 v = (dtype_code == DT_FP8E5M2) ? fp8e5m2_to_f32(src[i]) : fp8e4m3_to_f32(src[i]);
-    dst[i] = (double)v;
+    memcpy(&dst[i], &v, sizeof(v));
   }
-  MArgument_setMTensor(res, out);
+  MArgument_setMNumericArray(res, wl_reals_or_bits(libData, out));
   return LIBRARY_NO_ERROR;
 }
 
@@ -2644,11 +2748,9 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_fire(WolframLibraryData libData,
   return LIBRARY_NO_ERROR;
 }
 
-// Render a kernel's program as C99 by lifting to the UOp DAG and
-// emitting via cg_render_uop_kernel_c (matches the path cpu_jit_build
-// itself takes after F6 step 15). Used by tests + diagnostics to
-// inspect what the JIT will compile.  Pass kid (KERNELS table index,
-// 1..KERNELS_NEXT-1).
+// Render a kernel as the C99 the CPU JIT compiles (cpu_jit_render_canon).
+// Pass kid (KERNELS table index, 1..KERNELS_NEXT-1).  "" for a kernel the
+// C renderer declines, which the interpreter runs.
 EXTERN_C DLLEXPORT int thvm_wl_kernel_source_c(WolframLibraryData libData,
                                                mint argc, MArgument *args,
                                                MArgument res) {
@@ -2658,39 +2760,11 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_source_c(WolframLibraryData libData,
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  KernelUopLift const *lift = &KERNELS[kid].cached_lift;
-  if (lift->store_root == 0) {
-    MArgument_setUTF8String(res, (char *)"");
-    return LIBRARY_NO_ERROR;
-  }
-  // Render into a temp file (portable across macOS/Linux/Windows) and
-  // read it back, rather than a fixed stack buffer - no length cap.
-  FILE *fp = tmpfile();
-  if (fp == NULL) {
-    MArgument_setUTF8String(res, (char *)"");
-    return LIBRARY_NO_ERROR;
-  }
-  cg_render_uop_kernel_c(lift->store_root, "k", lift->out_buf,
-                         lift->in_bufs, lift->n_inputs, fp);
-  long n = ftell(fp);
-  if (n <= 0) {
-    fclose(fp);
-    MArgument_setUTF8String(res, (char *)"");
-    return LIBRARY_NO_ERROR;
-  }
-  char *src = (char *)malloc((size_t)n + 1);
+  char *src = cpu_jit_render_canon(&KERNELS[kid]);
   if (src == NULL) {
-    fclose(fp);
     MArgument_setUTF8String(res, (char *)"");
     return LIBRARY_NO_ERROR;
   }
-  rewind(fp);
-  size_t got = fread(src, 1, (size_t)n, fp);
-  fclose(fp);
-  src[got] = '\0';
-  // libData->UTF8String_disown is the matching free; WL retains the
-  // pointer until that's called.  Caller (WL side) holds it long
-  // enough to pull the string contents and then it gets reaped.
   MArgument_setUTF8String(res, src);
   return LIBRARY_NO_ERROR;
 }
@@ -2935,20 +3009,6 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_autotune(WolframLibraryData l, mint a,
   u32 kid = (u32)MArgument_getInteger(args[0]);
   int won = kernel_autotune(kid);
   MArgument_setInteger(res, (mint)won);
-  return LIBRARY_NO_ERROR;
-}
-
-// Bench: time n_runs back-to-back kid fires, return min wallclock us.
-EXTERN_C DLLEXPORT int thvm_wl_kernel_bench_us(WolframLibraryData l, mint a,
-                                               MArgument *args, MArgument res) {
-  (void)l; (void)a;
-  u32 kid    = (u32)MArgument_getInteger(args[0]);
-  u32 n_runs = (u32)MArgument_getInteger(args[1]);
-  u64 us = (kid > 0 && kid < KERNELS_NEXT) ? kernel_bench_us(kid, n_runs, 0) : 0;
-  if (us == KERNEL_DID_NOT_RUN) {
-    us = 0;
-  }
-  MArgument_setInteger(res, (mint)us);
   return LIBRARY_NO_ERROR;
 }
 
@@ -3243,9 +3303,9 @@ EXTERN_C DLLEXPORT int thvm_wl_tens_table(WolframLibraryData libData, mint argc,
 EXTERN_C DLLEXPORT int thvm_wl_cpu_buf_table(WolframLibraryData libData, mint argc,
                                              MArgument *args, MArgument res) {
   (void)argc; (void)args;
-  // Cols per buf: [nbytes, refcount, preserved, freeable, owns_data].
+  // Cols per buf: [nbytes, refcount, preserved, owns_data].
   mint nRows = (mint)(CPU_BUFS_NEXT > 0 ? CPU_BUFS_NEXT - 1 : 0);
-  mint nCols = 5;
+  mint nCols = 4;
   mint dims[1] = {nRows * nCols};
   MTensor out;
   libData->MTensor_new(MType_Integer, 1, dims, &out);
@@ -3255,8 +3315,7 @@ EXTERN_C DLLEXPORT int thvm_wl_cpu_buf_table(WolframLibraryData libData, mint ar
     dst[b * nCols + 0] = (mint)cb->nbytes;
     dst[b * nCols + 1] = (mint)cb->refcount;
     dst[b * nCols + 2] = (mint)cb->preserved;
-    dst[b * nCols + 3] = (mint)cb->freeable;
-    dst[b * nCols + 4] = (mint)cb->owns_data;
+    dst[b * nCols + 3] = (mint)cb->owns_data;
   }
   MArgument_setMTensor(res, out);
   return LIBRARY_NO_ERROR;
@@ -3282,8 +3341,8 @@ extern void thvm_metal_gpu_time(u64 *out_total_us, u64 *out_flush_count);
 EXTERN_C DLLEXPORT int thvm_wl_metal_buf_table(WolframLibraryData libData, mint argc,
                                                MArgument *args, MArgument res) {
   (void)argc; (void)args;
-  // Cols per buf: [nbytes, refcount].  Metal has no preserved /
-  // freeable bookkeeping, so the schema is narrower than CPU.
+  // Cols per buf: [nbytes, refcount].  Metal has no preserved
+  // bookkeeping, so the schema is narrower than CPU.
   // When the dylib was built without Metal, return an empty 0x2
   // tensor so the WL side can treat the result uniformly.
   mint nRows = 0;
@@ -3295,8 +3354,8 @@ EXTERN_C DLLEXPORT int thvm_wl_metal_buf_table(WolframLibraryData libData, mint 
   mint dims[1] = {nRows * nCols};
   MTensor out;
   libData->MTensor_new(MType_Integer, 1, dims, &out);
-  mint *dst = libData->MTensor_getIntegerData(out);
 #ifdef THVM_HAS_METAL
+  mint *dst = libData->MTensor_getIntegerData(out);
   for (mint b = 0; b < nRows; b++) {
     u64 nbytes = 0; u32 refcount = 0;
     thvm_metal_buf_get((u32)(b + 1), &nbytes, &refcount);
@@ -3322,8 +3381,8 @@ EXTERN_C DLLEXPORT int thvm_wl_metal_buf_table_ex(WolframLibraryData libData, mi
   mint dims[1] = {nRows * nCols};
   MTensor out;
   libData->MTensor_new(MType_Integer, 1, dims, &out);
-  mint *dst = libData->MTensor_getIntegerData(out);
 #ifdef THVM_HAS_METAL
+  mint *dst = libData->MTensor_getIntegerData(out);
   for (mint b = 0; b < nRows; b++) {
     u64 nbytes = 0; u32 rc = 0, bor = 0, pin = 0, own = 0, pre = 0;
     thvm_metal_buf_get_ex((u32)(b + 1), &nbytes, &rc, &bor, &pin, &own, &pre);
@@ -3646,27 +3705,6 @@ extern Term thvm_aot_metal_compile_and_run(
     Term *args, u32 n_args,
     Term *book_heap, u64 book_cells,
     u64 *book_next_inout);
-
-EXTERN_C DLLEXPORT int thvm_wl_aot_metal_run4(
-    WolframLibraryData libData, mint argc, MArgument *args, MArgument res) {
-  (void)argc;
-  u32 def_id = (u32)MArgument_getInteger(args[0]);
-  const char *name = MArgument_getUTF8String(args[1]);
-  Term targs[4];
-  for (int i = 0; i < 4; i++) {
-    targs[i] = (Term)MArgument_getInteger(args[2 + i]);
-  }
-  u64 book_next_state = BOOK_NEXT;
-  Term result = thvm_aot_metal_compile_and_run(
-      name, def_id, targs, 4,
-      BOOK_HEAP, BOOK_CAP, &book_next_state);
-  BOOK_NEXT = book_next_state;
-  if (libData != NULL && libData->UTF8String_disown != NULL) {
-    libData->UTF8String_disown((char *)name);
-  }
-  MArgument_setInteger(res, (mint)result);
-  return LIBRARY_NO_ERROR;
-}
 
 // Phase 7 iter QQ: WL surface for the OP2 batch dispatcher.  Args:
 //   [root_locs_mtensor (Integer rank-1 of book_heap locs of OP2 cells)]
@@ -4213,12 +4251,6 @@ Term thvm_pri_wl_invoke_returning(u32 slot, Term value) {
   return 0;
 }
 
-// Legacy void variant - kept for compatibility; just discards the
-// returned override.
-void thvm_pri_wl_invoke(u32 slot, Term value) {
-  (void)thvm_pri_wl_invoke_returning(slot, value);
-}
-
 EXTERN_C DLLEXPORT int thvm_wl_pri_drain(WolframLibraryData libData, mint argc,
                                          MArgument *args, MArgument res) {
   (void)argc; (void)args;
@@ -4449,15 +4481,6 @@ EXTERN_C DLLEXPORT int thvm_wl_alo_states_set_next(WolframLibraryData libData, m
   return LIBRARY_NO_ERROR;
 }
 
-EXTERN_C DLLEXPORT int thvm_wl_book_set_next(WolframLibraryData libData, mint argc,
-                                             MArgument *args, MArgument res) {
-  (void)libData; (void)argc;
-  u64 n = (u64)MArgument_getInteger(args[0]);
-  BOOK_NEXT = n;
-  MArgument_setInteger(res, 1);
-  return LIBRARY_NO_ERROR;
-}
-
 EXTERN_C DLLEXPORT int thvm_wl_book_reset(WolframLibraryData libData, mint argc,
                                           MArgument *args, MArgument res) {
   (void)libData; (void)argc; (void)args;
@@ -4512,15 +4535,6 @@ EXTERN_C DLLEXPORT int thvm_wl_context_destroy(WolframLibraryData libData, mint 
   u32 slot = (u32)MArgument_getInteger(args[0]);
   thvm_context_destroy(slot);
   MArgument_setInteger(res, 1);
-  return LIBRARY_NO_ERROR;
-}
-
-EXTERN_C DLLEXPORT int thvm_wl_context_count(WolframLibraryData libData, mint argc,
-                                             MArgument *args, MArgument res) {
-  (void)libData; (void)argc; (void)args;
-  u32 n = 0;
-  for (u32 i = 0; i < CONTEXTS_CAP; i++) if (CONTEXTS[i]) n++;
-  MArgument_setInteger(res, (mint)n);
   return LIBRARY_NO_ERROR;
 }
 

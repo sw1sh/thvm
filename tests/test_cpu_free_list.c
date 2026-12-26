@@ -35,7 +35,6 @@ int main(void) {
   ((u8 *)CPU_BUFS[a].data)[63] = 0xCD;
   CPU_BUFS[a].refcount  = 0;   // simulate post-decref state
   CPU_BUFS[a].preserved = 1;
-  CPU_BUFS[a].freeable  = 1;
   cpu_buf_freelist_push(a);
   u32 b = cpu_buf_alloc(64);
   // Storage is transferred to a fresh slot id; donor goes dead so a
@@ -46,7 +45,6 @@ int main(void) {
   CHECK_EQ(((u8 *)CPU_BUFS[b].data)[63], 0);
   CHECK_EQ(CPU_BUFS[b].refcount,  1);          // fresh slot reset
   CHECK_EQ(CPU_BUFS[b].preserved, 0);
-  CHECK_EQ(CPU_BUFS[b].freeable,  0);
   CHECK(CPU_BUFS[a].data == NULL);             // donor dead
   CHECK_EQ(CPU_BUFS[a].refcount, 0);
 

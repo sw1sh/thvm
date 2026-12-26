@@ -96,12 +96,3 @@ fn void cpu_buf_clear_preserved_arena_views(u32 wm) {
     if (parent >= wm && parent < CPU_BUFS_NEXT) CPU_BUFS[parent].preserved = 0;
   }
 }
-
-fn void cpu_buf_clear_freeable(u32 wm) {
-  if (wm < 1) {
-    wm = 1;
-  }
-  for (u64 i = wm; i < CPU_BUFS_NEXT; i++) {
-    CPU_BUFS[i].freeable = 0;
-  }
-}

@@ -30,13 +30,18 @@ static u64 ASSIGN_SEQ = 0;
 static u64   ASSIGN_W_SEQ    [ASSIGN_WRITE_RING];
 static u32   ASSIGN_W_BUF    [ASSIGN_WRITE_RING];
 static void *ASSIGN_W_BACKEND[ASSIGN_WRITE_RING];
-fn void kernel_assign_write_record(void *backend, u32 buf_id) {
+static void kernel_write_record(void *backend, u32 buf_id) {
   if (!precise_fire_memo_enabled()) return;   // zero overhead when off
   ASSIGN_SEQ++;
   u32 slot = (u32)(ASSIGN_SEQ % ASSIGN_WRITE_RING);
   ASSIGN_W_SEQ[slot]     = ASSIGN_SEQ;
   ASSIGN_W_BUF[slot]     = buf_id;
   ASSIGN_W_BACKEND[slot] = backend;
+}
+// A write into a buffer that a graph may already read.
+fn void kernel_assign_write_record(void *backend, u32 buf_id) {
+  kernel_write_record(backend, buf_id);
+  materialized_loc_note_write((Backend const *)backend, buf_id);
 }
 // Was (backend, buf_id) written after seq `since`?  Past the ring: 1 (re-fire).
 static int kernel_buf_assigned_since(void *backend, u32 buf_id, u64 since) {
@@ -508,7 +513,10 @@ fn void kernel_fire_by_id(u32 kid) {
       cg_count_dispatch(kid);
       // Log the output write so a reader re-fires exactly when this kernel did;
       // logged before stamping, so the kernel's own write never dirties it.
-      if (b == out_b && out_buf_id != 0) kernel_assign_write_record(b, out_buf_id);
+      if (b == out_b && out_buf_id != 0) {
+        if (ke->stores_target) kernel_assign_write_record(b, out_buf_id);
+        else                   kernel_write_record(b, out_buf_id);
+      }
       ke->fire_assign_seq = ASSIGN_SEQ;
       ke->dispatched      = 1;
       ke->fire_pass       = ASSIGN_PASS_EPOCH;

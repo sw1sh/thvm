@@ -87,25 +87,25 @@ int main(void) {
   CHECK_EQ(materialize_boundary_count(), 1u);
   CHECK_EQ(materialize_boundary_at(0), term_val(reduced));
 
-  // Same-kind REDUCE chain: uop_reduce merges REDUCE(REDUCE(x)) into one
-  // multi-axis REDUCE over x when it is built (52549362), so the chain is
-  // a single reduce and a single boundary.
+  // Same-kind REDUCE chain: REDUCE(REDUCE(x)) is built as two nodes, and
+  // fuse_reduceop makes it one multi-axis REDUCE over x, a single boundary, since
+  // nothing else reads the inner one.
   TEST_BEGIN("materialize-v2/same-kind-reduce-chain-merges");
   u32 tx = alloc_f32_tensor2(4, 8), ty = alloc_f32_tensor2(4, 8);
   Term x2    = uop_binary(UOP_ADD, term_new(0, TAG_TEN, DT_FP32, tx),
                                    term_new(0, TAG_TEN, DT_FP32, ty));
   Term row   = uop_reduce(REDUCE_SUM, 1, x2);
   Term total = uop_reduce(REDUCE_SUM, 0, row);
+  CHECK_EQ(uop_reduce_src(total), row);
+  thvm_materialize(total);
   CHECK_EQ(uop_reduce_src(total), x2);
   CHECK_EQ(uop_reduce_n_axes(total), 2u);
-  thvm_materialize(total);
   CHECK_EQ(materialize_boundary_count(), 1u);
   CHECK_EQ(materialize_boundary_at(0), term_val(total));
 
   // Two REDUCEs of different kinds, a max then a sum, are not merged into one
   // but share a kernel, as in tinygrad: the max has one consumer and no range of
-  // its own ends.  The max reads a stored tensor: over an elementwise value it
-  // would realize that value (the maxpool-input rule).
+  // its own ends.
   TEST_BEGIN("materialize-v2/reduces-of-two-kinds-share-a-kernel");
   Term inner_red = uop_reduce(REDUCE_MAX, 1, term_new(0, TAG_TEN, DT_FP32, tx));
   Term outer_red = uop_reduce(REDUCE_SUM, 0, inner_red);

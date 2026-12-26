@@ -35,7 +35,7 @@
    Loaded from THVMLink.wl inside Begin["`Private`"]; sees the
    private bridge symbols (ttermRaw, $heapPosFn, $heapReadFn,
    $heapAllocFn, $heapSetFn, $termNewFn, $term*Fn, $tensor*Fn,
-   uopCellCount, uopCellCountAt, $tagNames, $op2Names, $uopNames, dtypeCode,
+   uopCellCount, uopCellCountAt, uopCellAt, $tagNames, $op2Names, $uopNames, dtypeCode,
    $labelCounter, $defNames, $defNext) without qualification. *)
 
 BeginPackage["WolframInstitute`THVMLink`", {"GeneralUtilities`"}];
@@ -73,7 +73,6 @@ $bookPosFn := $bookPosFn = load["thvm_wl_book_pos", {}, Integer]
 $bookReadFn := $bookReadFn = load["thvm_wl_book_read", {Integer}, Integer]
 $bookAllocFn := $bookAllocFn = load["thvm_wl_book_alloc", {Integer}, Integer]
 $bookSetFn := $bookSetFn = load["thvm_wl_book_set", {Integer, Integer}, Integer]
-$bookSetNextFn := $bookSetNextFn = load["thvm_wl_book_set_next", {Integer}, Integer]
 $bookResetFn := $bookResetFn = load["thvm_wl_book_reset", {}, Integer]
 $defGetFn := $defGetFn = load["thvm_wl_def_get", {Integer}, Integer]
 $defSetFn := $defSetFn = load["thvm_wl_def_set", {Integer, Integer}, Integer]
@@ -194,7 +193,7 @@ termFromTTermDepth[t_TTerm, d_Integer] := Block[{tag, val, ext, cell},
             Term["ALO", TTermVal[THeapRead[val + 1]], termFromTTermDepth[THeapRead[val + 0], d - 1]],
         $TagUOP,
             Block[{opName = Lookup[$uopNames, ext, ext], arity = uopCellCountAt[$heapReadFn, ext, val]},
-                Term @@ Join[{"UOP", opName}, Table[termFromTTermDepth[THeapRead[val + i], d - 1], {i, 0, arity - 1}]]],
+                Term @@ Join[{"UOP", opName}, Table[termFromTTermDepth[TTerm[uopCellAt[$heapReadFn, ext, val, i]], d - 1], {i, 0, arity - 1}]]],
         _, Term[TTagName[tag], val, ext]]
 ]
 
@@ -353,7 +352,7 @@ snapshotImpl[rootRawOrMissing_] := Module[{
     ];
     bookCells = snapshotBookCells[remap];
     tensors = Association @ KeyValueMap[
-        {rid, slot} |-> slot -> $tensorReadFn[rid],
+        {rid, slot} |-> slot -> tensorRead[rid],
         remap
     ];
     defs = snapshotDefs[remap];

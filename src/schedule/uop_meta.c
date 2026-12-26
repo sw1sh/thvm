@@ -1,5 +1,5 @@
 // schedule/uop_meta.c - per-op arity, elementwise predicates, best-effort
-// shape, dtype and device inference, and the reduce-chain matcher.
+// shape, dtype and device inference.
 
 fn u8 uop_arity(u8 op) {
   switch (op) {
@@ -67,6 +67,12 @@ fn u8 uop_is_binary_elementwise(u8 op) {
 // it elementwise here does not touch them.
 fn u8 uop_is_ternary_elementwise(u8 op) {
   return op == UOP_IWHERE;
+}
+
+// tinygrad's GroupOp.Elementwise (uop/__init__.py:113).
+fn u8 uop_is_elementwise(u8 op) {
+  return uop_is_unary_elementwise(op) || uop_is_binary_elementwise(op) || uop_is_ternary_elementwise(op)
+      || op == UOP_CAST || op == UOP_BITCAST;
 }
 
 // Memo for one outermost term_shape_in call, without which the recursion
@@ -335,14 +341,23 @@ fn int term_dtype_in(Term t, u32 env_id, u32 *out) {
       Term num = heap_read(loc + 1);
       if (term_tag(num) == TAG_NUM) { *out = (u32)term_val(num); return 1; }
     }
-    // IWHERE has its then-branch's dtype, not the mask's.
-    if (uop_is_ternary_elementwise(op)) {
-      return term_dtype_in(heap_read(loc + 1), env_id, out);
+    // An element outside a PAD's window reads as 0 and has no dtype of its own.
+    if (op == UOP_INVALID) {
+      *out = DT_FP32;
+      return 0;
     }
-    // These take src[0]'s dtype (GATHER's src, SCATTER's base); binary
-    // operands must share it, as tinygrad's UOps do not promote.
-    if (uop_is_unary_elementwise(op) || uop_is_binary_elementwise(op)
-        || op == UOP_RESHAPE || op == UOP_PERMUTE || op == UOP_EXPAND
+    // IWHERE has its branches' dtype, not the mask's.
+    if (uop_is_ternary_elementwise(op)) {
+      return term_dtype_in(heap_read(loc + 1), env_id, out)
+          || term_dtype_in(heap_read(loc + 2), env_id, out);
+    }
+    // Binary operands share one dtype, as tinygrad's UOps do not promote.
+    if (uop_is_binary_elementwise(op)) {
+      return term_dtype_in(heap_read(loc), env_id, out)
+          || term_dtype_in(heap_read(loc + 1), env_id, out);
+    }
+    // These take src[0]'s dtype (GATHER's src, SCATTER's base).
+    if (uop_is_unary_elementwise(op) || op == UOP_RESHAPE || op == UOP_PERMUTE || op == UOP_EXPAND
         || op == UOP_PAD     || op == UOP_SHRINK  || op == UOP_FLIP
         || op == UOP_REDUCE  || op == UOP_LOAD    || op == UOP_ASSIGN
         || op == UOP_BUFFERIZE || op == UOP_COPY
@@ -416,157 +431,4 @@ fn i32 term_device_in(Term t) {
     if (d >= 0) return d;
   }
   return -1;
-}
-
-typedef struct {
-  Term src;
-  u32  kind;
-  u32  n_reduces;
-  u64  locs[MAX_DIM];
-  u32  axis_start;
-  u32  axis_end;
-  u32  inner;
-  u32  axis_size;
-  u64  out_numel;
-  u8   src_ndim;
-  u8   out_ndim;
-  u8   n_reduce_axes;
-  u32  src_dims[MAX_DIM];
-  u32  out_dims[MAX_DIM];
-  u8   reduce_axes[MAX_DIM];
-} ReduceChainInfo;
-
-// u64: a numel can pass 2^32, so callers range-check before narrowing.
-static u64 shape_numel_u32(Shape const *s) {
-  u64 n = 1;
-  for (u32 i = 0; i < s->ndim; i++) n *= (u64)s->dims[i];
-  return n;
-}
-
-// Describes in *out the single REDUCE equivalent to the chain of same-kind
-// REDUCEs at root, which is then emitted as one kernel; 0 when there is none.  A SUM or PROD chain must consume its axes inner to outer,
-// so the fused loop keeps the chain's row-major combine order.
-static int reduce_chain_collect(Term root, ReduceChainInfo *out) {
-  memset(out, 0, sizeof(*out));
-  root = term_resolve(root);
-  if (term_tag(root) != TAG_UOP || term_ext(root) != UOP_REDUCE) return 0;
-
-  Term cur = root;
-  u32  axes_outer[MAX_DIM] = {0};
-  u32  n = 0;
-  u32  kind = 0xFFFFFFFFu;
-  while (term_tag(cur) == TAG_UOP && term_ext(cur) == UOP_REDUCE) {
-    if (n >= MAX_DIM) return 0;
-    u64 loc = term_val(cur);
-    Term k_term = heap_read(loc + 1);
-    if (term_tag(k_term) != TAG_NUM) return 0;
-    u32 k = (u32)term_val(k_term);
-    if (kind == 0xFFFFFFFFu) kind = k;
-    else if (kind != k) return 0;
-    // A multi-axis REDUCE adds its axes in builder order, as one block of
-    // the outer-to-inner list.
-    u32 cur_n = uop_reduce_n_axes(cur);
-    for (u32 ai = 0; ai < cur_n; ai++) {
-      if (n >= MAX_DIM) return 0;
-      out->locs[n] = loc;
-      axes_outer[n] = uop_reduce_axis(cur, ai);
-      n++;
-    }
-    cur = term_resolve(heap_read(loc));
-  }
-  if (n < 2) return 0;
-
-  Shape src_shape = {0};
-  Shape out_shape = {0};
-  if (!term_shape_in(cur, 0, &src_shape))  return 0;
-  if (!term_shape_in(root, 0, &out_shape)) return 0;
-  if (src_shape.ndim > MAX_DIM || out_shape.ndim > MAX_DIM) return 0;
-
-  u32 live_axes[MAX_DIM] = {0};
-  for (u32 i = 0; i < src_shape.ndim; i++) live_axes[i] = i;
-  u32 live_n = src_shape.ndim;
-  u32 removed[MAX_DIM] = {0};
-  for (u32 oi = 0; oi < n; oi++) {
-    u32 ri = n - 1 - oi;
-    u32 axis = axes_outer[ri];
-    if (live_n == 0 || axis >= live_n) return 0;
-    removed[oi] = live_axes[axis];
-    for (u32 j = axis + 1; j < live_n; j++) {
-      live_axes[j - 1] = live_axes[j];
-    }
-    live_n--;
-  }
-
-  if (live_n != out_shape.ndim) return 0;
-  for (u32 i = 0; i < live_n; i++) {
-    if (src_shape.dims[live_axes[i]] != out_shape.dims[i]) return 0;
-  }
-
-  u32 min_axis = removed[0];
-  u32 max_axis = removed[0];
-  for (u32 i = 1; i < n; i++) {
-    if (removed[i] < min_axis) min_axis = removed[i];
-    if (removed[i] > max_axis) max_axis = removed[i];
-  }
-  u8 seen[MAX_DIM] = {0};
-  for (u32 i = 0; i < n; i++) {
-    if (removed[i] >= MAX_DIM || seen[removed[i]]) return 0;
-    seen[removed[i]] = 1;
-  }
-  // Only a chain over the contiguous trailing axes of its source fuses
-  // (batchnorm's reduce over axes {0,2,3} of {B,C,H,W} does not); any other
-  // chain emits one kernel per REDUCE.
-  if (max_axis - min_axis + 1 != n) return 0;
-  if (max_axis != src_shape.ndim - 1) return 0;
-
-  if (kind != REDUCE_MAX) {
-    for (u32 i = 1; i < n; i++) {
-      if (removed[i - 1] <= removed[i]) return 0;
-    }
-  }
-
-  u64 axis_size = 1;
-  for (u32 i = 0; i < n; i++) axis_size *= src_shape.dims[removed[i]];
-  u64 inner = 1;
-  for (u32 i = max_axis + 1; i < src_shape.ndim; i++) inner *= src_shape.dims[i];
-  u64 out_numel = shape_numel_u32(&out_shape);
-  u64 src_numel = shape_numel_u32(&src_shape);
-  if (axis_size == 0 || inner == 0 || inner > 0x00FFFFFFu) return 0;
-  if (out_numel == 0 || axis_size * out_numel != src_numel) return 0;
-  if (axis_size > UINT32_MAX || out_numel > UINT32_MAX) return 0;
-
-  out->src        = cur;
-  out->kind       = kind;
-  out->n_reduces  = n;
-  out->axis_start = min_axis;
-  out->axis_end   = max_axis + 1;
-  out->inner      = (u32)inner;
-  out->axis_size  = (u32)axis_size;
-  out->out_numel  = out_numel;
-  out->src_ndim   = (u8)src_shape.ndim;
-  out->out_ndim   = (u8)out_shape.ndim;
-  out->n_reduce_axes = (u8)n;
-  for (u32 i = 0; i < src_shape.ndim; i++) {
-    out->src_dims[i] = src_shape.dims[i];
-  }
-  for (u32 i = 0; i < out_shape.ndim; i++) {
-    out->out_dims[i] = out_shape.dims[i];
-  }
-  u32 sorted_axes[MAX_DIM];
-  for (u32 i = 0; i < n; i++) {
-    sorted_axes[i] = removed[i];
-  }
-  for (u32 i = 0; i < n; i++) {
-    for (u32 j = i + 1; j < n; j++) {
-      if (sorted_axes[j] < sorted_axes[i]) {
-        u32 tmp = sorted_axes[i];
-        sorted_axes[i] = sorted_axes[j];
-        sorted_axes[j] = tmp;
-      }
-    }
-  }
-  for (u32 i = 0; i < n; i++) {
-    out->reduce_axes[i] = (u8)sorted_axes[i];
-  }
-  return 1;
 }

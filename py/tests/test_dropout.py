@@ -32,6 +32,15 @@ class TestDropout(unittest.TestCase):
         np.testing.assert_allclose(out[kept], X[kept] / 0.75, rtol=1e-6)
         np.testing.assert_allclose(g, kept / 0.75, rtol=1e-6)
 
+    def test_rate_one_has_a_zero_gradient(self):
+        # tinygrad test_dropout_rate_one_backward (test/runtime/test_edgecases.py at 3f62a5df).
+        x = Tensor.ones(3)
+        with Context(TRAINING=1):
+            y = x.dropout(1.0)
+            y.sum().backward()
+        np.testing.assert_array_equal(y.numpy(), np.zeros(3, np.float32))
+        np.testing.assert_array_equal(x.grad.numpy(), np.zeros(3, np.float32))
+
     def test_attention_dropout(self):
         q, k, v = (Tensor(np.random.default_rng(i).standard_normal((2, 3, 5, 8)).astype(np.float32)) for i in range(3))
         want = q.scaled_dot_product_attention(k, v, is_causal=True).numpy()

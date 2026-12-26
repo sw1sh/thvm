@@ -23,6 +23,8 @@ left out.
 Kernels also accumulate. [Accumulation](#accumulation) proves the error of
 a sum or a dot product of any length, added in any order, from the same
 standard model, and checks thvm's SUM and matmul kernels against it.
+[Fused dot products](#fused-dot-products) proves the error of a hardware
+unit that adds several products at once, such as Vortex's.
 
 ## The formats
 
@@ -183,21 +185,95 @@ its own. It uses four patterns:
 
 | Kernel | Shapes | Terms | Worst error, as a fraction of the bound |
 | --- | --- | --- | --- |
-| SUM of one row | 1 x n | 2 to 16 | 0.705 (absorb, 7 terms) |
-| SUM of one row | 1 x n | 100, 1000, 4096 | 0.514, 0.384, 0.638 (absorb) |
-| SUM split in two | 1 x n | 65,536 and 1,048,576 | 0.0017, 0.0025 (absorb) |
-| SUM over either axis | 64 x 1000, 1000 x 64, 3 x 70000 | 1000 to 70,000 | 0.486 (absorb, 64 x 1000) |
+| SUM of one row, in order | 1 x n | 2, 3, 7 | 0.705 (absorb, 7 terms) |
+| SUM of one row, in 16 parts | 1 x n | 16, 100, 1000, 4096 | 0.031, 0.040, 0.025, 0.040 |
+| the same, split in two | 1 x n | 65,536 and 1,048,576 | 0.00013, 0.00016 (absorb) |
+| SUM along the rows, in 16 parts | 64 x 1000, 3 x 70000 | 1000 and 70,000 | 0.030, 0.00012 (absorb) |
+| SUM down the columns, in order | 1000 x 64 | 1000 | 0.441 (absorb) |
 | matmul | 1 x 2 x 1 to 33 x 257 x 31 | 2 to 1024 | 0.380 (positive, 2 terms) |
 
-No output of the 72 cases exceeds its bound, and the results are the same
-with kernel opts off (`NOOPT=1`), in the UOp walker instead of the JIT
-(`THVM_CPU_JIT_WARMUP=1000000000`) and without BLAS
-(`THVM_CPU_BLAS_DISABLE=1`). Up to 4096 terms the absorbing sums come
-within a factor of three of the bound: their error grows with n, as the
-bound does. thvm splits
-a reduction of 32,768 terms or more in two, as tinygrad's `split_reduceop`
-does, and then most small terms are added to each other before the large
-one, so the error falls to a few thousandths of the bound.
+No output of the 72 cases exceeds its bound. The results are the same with
+kernel opts off (`NOOPT=1`) and in the UOp walker instead of the JIT
+(`THVM_CPU_JIT_WARMUP=1000000000`). Without BLAS (`THVM_CPU_BLAS_DISABLE=1`)
+the matmuls add in another order, and stay within the bound too. Added in
+order, the absorbing sums come within a factor of three of the bound: their
+error grows with n, as the bound does. A float32 sum of 16 or more elements
+that lie side by side is 16 partial sums ([cpu.md](../NN/cpu.md)). An element
+then passes through at most ceil(n/16) + 3 rounded additions, so by the same
+induction the sum is within gamma(ceil(n/16) + 3) A. The table measures
+every sum against gamma(n - 1) A, and these come to a few hundredths of it.
+thvm splits a reduction of 32,768 terms or more in two, as tinygrad's
+`split_reduceop` does, which shortens the longest path again: their error is
+below two ten-thousandths of the bound.
+
+## Fused dot products
+
+A tensor core adds several products in one operation. Vortex's unit, whose
+RTL [rtl.md](rtl.md) proves equal to a written contract, returns `r` for
+`x = c + a1 b1 + ... + an bn` with half precision factors, n = 4 at its
+default size: it cuts every term at one unit g of a window that starts at
+the largest exponent, adds what is left exactly, and rounds once to f32.
+
+The term with the largest exponent is not cut, and when its factors are
+normal numbers it is at least 2^24 g. `FusedDotProduct.wl` proves from this
+that, with A the sum of the terms' magnitudes and u = 2^-24,
+
+```
+|r - x| <= (n + 1) u A
+```
+
+for a result in f32's normal range: n cuts of at most g each, and one
+rounding of at most u A.
+
+| Theorem | Statement |
+| --- | --- |
+| `fdpCut`, `fdpSize`, `fdpStart` | n cut terms change the sum by at most n g; a sum is at most A; A is at least its first term |
+| `fdpError` | the bound above, and `(e n + 1) u A` when the largest term is only known to be at least 2^24 g / e |
+| `fdpLanes`, `fdpLaneError` | `(e n + 1 + v) u A` when each term is itself a rounded value, off by at most v u of its magnitude: 8-bit factors, below |
+| `fdpMerge` | one operation on a computed accumulator: `(1 + u)` becomes `1 + (n + 1) u` in the invariant of [Accumulation](#accumulation) |
+| `fdpRunning` | k operations in a row: `|c - s| <= ((1 + (n + 1) u)^k - 1) A` |
+
+The theorems start from the cuts and the rounding as hypotheses. That the
+unit's contract meets them is the argument above, not a machine-checked
+step; `evaluate.py` checks the bound itself on the unit's netlist, on some
+15,000 inputs.
+
+The bound is tight. For `c = 1 + 2^-23` and four products that together
+subtract just under `5 * 2^-24`, every cut and the rounding go the same
+way, and the unit returns `c` itself, with an error of 4.9976 u A.
+
+So a half precision dot product of 4 k terms is within about 5 k u A. A
+chain of f32 multiply-adds that round once each is within about 4 k u A of
+the same sum (`accRunningSum` with e = 0). The unit rounds a quarter as
+often, but its cuts count as much as roundings do, so its worst case is 5/4
+of the chain's.
+
+A subnormal factor breaks the hypothesis, because the unit takes a term's
+exponent from the fields and not from the leading digit. The sum can then
+lose far more, without any cancellation: with one product of two least
+FP16 subnormals, 2^-48, and `c = 0x257fffff`, just under 2^-52, the result
+is 5.9% off.
+
+### 8-bit factors
+
+With FP8 factors (E4M3 or E5M2) the unit adds twice as many products, in n
+lanes of two. A lane first adds its two products in 24 bits: it cuts the
+one with the smaller exponent 22 bits below the larger exponent k, drops
+the lowest bit of the sum, and records neither loss. This costs less than
+`2^(k-21)`, which is at most `8 u` of the product with exponent k. The
+lane's own exponent is k + 1, so the largest term is only known to be at
+least `2^24 g / 2`. With e = 2 and v = 8,
+
+```
+|r - x| <= (2 n + 9) u A
+```
+
+which is 17 u A at the default size, where A counts all eight products and
+c. The unit's netlist reaches 15.41 u A with E4M3 factors and 15.12 with
+E5M2, on inputs built to lose in every place at once. Eight products that
+are added exactly to an f32 one at a time are within about 8 u A, so here
+the fused operation has the larger worst case, about twice as large. Both
+are far below the error of rounding the factors to 8 bits.
 
 ## What is trusted
 
@@ -243,4 +319,5 @@ TYPETHEORY=/path/to/TypeTheory wolframscript -f run.wls
 ```
 
 Run the TypeTheory check memory-capped; it takes about a minute and checks
-every theorem of `SmallFloats.wl` and `Accumulation.wl`.
+every theorem of `SmallFloats.wl`, `Accumulation.wl` and
+`FusedDotProduct.wl`.

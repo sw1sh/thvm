@@ -19,42 +19,66 @@
   #define THVM_HAVE_FLOAT16_BUILTIN 0
 #endif
 
-// === fp16 (IEEE-754 half: 1 sign / 5 exp / 10 mantissa) =============
+// One text is both compiled here and written into each C kernel's prologue
+// (THVM_HALF_SRC), so a kernel and the walker convert alike; no branch, so clang
+// vectorizes it.
+#define THVM_HALF_TEXT(...) __VA_ARGS__ static char const THVM_HALF_SRC[] = #__VA_ARGS__;
 
-// The manual decode fp16_to_f32 falls back to without _Float16.  Built
-// on every platform so tests can hold it to the builtin.
+// fp16 (1 sign / 5 exp / 10 mantissa).  Decoding: a subnormal is mant * 2^-24.
+// Encoding: 0.5 has 2^-24 as its last place, so adding it rounds a subnormal result
+// to nearest even; a normal one rounds in the integer add, whose carry bumps the
+// exponent, up to inf.  A NaN keeps its top payload bits and comes out quiet, as the
+// hardware conversions (x86 F16C, arm64 FCVT) deliver it.
+// bf16 (1 sign / 8 exp / 7 mantissa) is the high half of an f32; encoding rounds to
+// nearest even (tinygrad/dtype.py:221-225), any NaN to the quiet one of its sign.
+THVM_HALF_TEXT(
+static inline float thvm_h2f_bits(unsigned short h) {
+  unsigned m = h & 0x7fffu, b;
+  float    f = (float)(int)m * 0x1p-24f;
+  memcpy(&b, &f, sizeof b);
+  b = m < 0x400u ? b : (m << 13) + 0x38000000u;
+  b = m < 0x7c00u ? b : (m << 13) | 0x7f800000u | (m > 0x7c00u ? 0x400000u : 0u);
+  b |= (h & 0x8000u) << 16;
+  memcpy(&f, &b, sizeof f);
+  return f;
+}
+static inline unsigned short thvm_f2h_bits(float f) {
+  unsigned x, a, s, n;
+  float    m;
+  memcpy(&x, &f, sizeof x);
+  a = x & 0x7fffffffu;
+  s = a < 0x38800000u ? a : 0u;
+  memcpy(&m, &s, sizeof m);
+  m += 0.5f;
+  memcpy(&s, &m, sizeof s);
+  n = (a - 0x38000000u + 0xfffu + ((a >> 13) & 1u)) >> 13;
+  n = a < 0x38800000u ? s - 0x3f000000u : n;
+  n = a < 0x47800000u ? n : 0x7c00u;
+  n = a > 0x7f800000u ? 0x7e00u | ((a >> 13) & 0x3ffu) : n;
+  return (unsigned short)(n | ((x >> 16) & 0x8000u));
+}
+static inline float thvm_bf2f(unsigned short h) {
+  unsigned b = (unsigned)h << 16;
+  float    f;
+  memcpy(&f, &b, sizeof f);
+  return f;
+}
+static inline unsigned short thvm_f2bf(float f) {
+  unsigned x;
+  memcpy(&x, &f, sizeof x);
+  return (unsigned short)((x & 0x7fffffffu) > 0x7f800000u ? ((x >> 16) & 0x8000u) | 0x7fc0u
+                                                          : (x + 0x7fffu + ((x >> 16) & 1u)) >> 16);
+}
+)
+
+// The conversions fp16_to_f32 and f32_to_fp16 fall back to without _Float16, built on
+// every platform so tests can hold them to the builtin.
 f32 fp16_to_f32_manual(u16 h) {
-  u32 sign = (u32)(h >> 15) & 0x1u;
-  u32 exp  = (u32)(h >> 10) & 0x1Fu;
-  u32 mant = (u32)h & 0x3FFu;
-  u32 f32_bits;
-  if (exp == 0) {
-    if (mant == 0) {
-      f32_bits = sign << 31;
-    } else {
-      // Subnormal: mant * 2^-24.  Shifting the leading one up to the
-      // implicit bit (bit 10) leaves 1.mant * 2^(-14 - shifts).
-      u32 shifts = 0;
-      while ((mant & 0x400u) == 0) {
-        mant <<= 1;
-        shifts++;
-      }
-      mant &= 0x3FFu;
-      u32 f32_exp = 127 - 14 - shifts;
-      f32_bits = (sign << 31) | (f32_exp << 23) | (mant << 13);
-    }
-  } else if (exp == 0x1F) {
-    // inf, or a NaN that keeps its payload and comes out quiet, as the
-    // hardware conversions (x86 VCVTPH2PS, arm64 FCVT) deliver it.
-    u32 quiet = (mant != 0) ? 0x00400000u : 0u;
-    f32_bits = (sign << 31) | (0xFFu << 23) | quiet | (mant << 13);
-  } else {
-    u32 f32_exp = exp - 15 + 127;
-    f32_bits = (sign << 31) | (f32_exp << 23) | (mant << 13);
-  }
-  f32 r;
-  memcpy(&r, &f32_bits, sizeof(r));
-  return r;
+  return thvm_h2f_bits(h);
+}
+
+u16 f32_to_fp16_manual(f32 v) {
+  return thvm_f2h_bits(v);
 }
 
 f32 fp16_to_f32(u16 h) {
@@ -65,50 +89,6 @@ f32 fp16_to_f32(u16 h) {
 #else
   return fp16_to_f32_manual(h);
 #endif
-}
-
-// The manual encode f32_to_fp16 falls back to without _Float16, built on
-// every platform like fp16_to_f32_manual.  Rounds to nearest even.
-u16 f32_to_fp16_manual(f32 v) {
-  u32 f32_bits;
-  memcpy(&f32_bits, &v, sizeof(f32_bits));
-  u32 sign = (f32_bits >> 16) & 0x8000u;
-  u32 exp  = (f32_bits >> 23) & 0xFFu;
-  u32 mant = f32_bits & 0x7FFFFFu;
-  if (exp == 0xFF) {
-    // inf, or a NaN that keeps its top payload bits and comes out quiet,
-    // as the hardware conversions (x86 VCVTPS2PH, arm64 FCVT) deliver it.
-    u32 nan = (mant != 0) ? 0x200u | (mant >> 13) : 0u;
-    return (u16)(sign | 0x7C00u | nan);
-  }
-  if (exp >= 127 + 16) {
-    return (u16)(sign | 0x7C00u);
-  }
-  if (exp >= 127 - 14) {
-    // Normal.  A carry out of the mantissa bumps the exponent, up to inf.
-    u32 h     = ((exp - 127 + 15) << 10) | (mant >> 13);
-    u32 round = mant & 0x1FFFu;
-    if (round > 0x1000u || (round == 0x1000u && (h & 1u))) {
-      h++;
-    }
-    return (u16)(sign | h);
-  }
-  if (exp < 127 - 25) {
-    return (u16)sign;
-  }
-  // Subnormal, in units of 2^-24: (mant | 1 << 23) * 2^(exp - 126).  The
-  // whole remainder takes part in the rounding, so a value just above
-  // half a unit rounds up (half of 2^-24 itself ties to zero); rounding
-  // up from 1023 lands on the smallest normal, 0x0400.
-  u32 m     = mant | 0x800000u;
-  u32 shift = 126 - exp;
-  u32 h     = m >> shift;
-  u32 rem   = m & ((1u << shift) - 1u);
-  u32 half  = 1u << (shift - 1u);
-  if (rem > half || (rem == half && (h & 1u))) {
-    h++;
-  }
-  return (u16)(sign | h);
 }
 
 u16 f32_to_fp16(f32 v) {
@@ -122,30 +102,10 @@ u16 f32_to_fp16(f32 v) {
 #endif
 }
 
-// === bfloat16 (1 sign / 8 exp / 7 mantissa: same exp range as f32) ==
-
 f32 bf16_to_f32(u16 b) {
-  // bf16 = high 16 bits of f32 layout.  Lower 16 bits are zero.
-  u32 bits = (u32)b << 16;
-  f32 r;
-  memcpy(&r, &bits, sizeof(r));
-  return r;
+  return thvm_bf2f(b);
 }
 
 u16 f32_to_bf16(f32 v) {
-  u32 bits;
-  memcpy(&bits, &v, sizeof(bits));
-  // NaN: preserve as a quiet NaN; flag via the canonical mantissa MSB.
-  u32 exp  = (bits >> 23) & 0xFFu;
-  u32 mant = bits & 0x7FFFFFu;
-  if (exp == 0xFFu && mant != 0u) {
-    // any NaN -> quiet bf16 NaN with the sign + qbit; matches
-    // the common "preserve NaN-ness only" convention.
-    u32 sign = bits & 0x80000000u;
-    return (u16)(((sign | (0xFFu << 23) | (1u << 22)) >> 16));
-  }
-  // Round-to-nearest-even via banker's rounding on the truncated
-  // 16 trailing mantissa bits (matches tinygrad/dtype.py:221-225).
-  u32 rounded = (bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u;
-  return (u16)(rounded >> 16);
+  return thvm_f2bf(v);
 }

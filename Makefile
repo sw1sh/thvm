@@ -53,6 +53,7 @@ TESTS := \
   $(BIN)/test_sym_kvcache \
   $(BIN)/test_sym_kvcache_append \
   $(BIN)/test_sym_kvcache_jit \
+  $(BIN)/test_jit_plan \
   $(BIN)/test_sym_kvbegin_read \
   $(BIN)/test_sym_decode_step \
   $(BIN)/test_sym_pad \
@@ -97,6 +98,7 @@ TESTS := \
   $(BIN)/test_realize_assign_chain \
   $(BIN)/test_contiguous_stage \
   $(BIN)/test_realize_abort \
+  $(BIN)/test_packed_int4 \
   $(BIN)/test_autotune_correctness_gate \
   $(BIN)/test_autotune_iso_scratch \
   $(BIN)/test_autotune_iso_extent \
@@ -162,6 +164,8 @@ TESTS := \
   $(BIN)/test_reduce_held_values \
   $(BIN)/test_nested_reduce_unroll \
   $(BIN)/test_row_store \
+  $(BIN)/test_blas_slices \
+  $(BIN)/test_sum_parts \
   $(BIN)/test_full_unroll_repro \
   $(BIN)/test_render_c_slot_hole \
   $(BIN)/test_render_reduce_chain \
@@ -212,9 +216,9 @@ METAL_TESTS := $(addprefix $(BIN)/,test_metal_real test_metal_pad_softmax \
   test_metal_mixed_input test_metal_tc_transpose test_metal_fuse_matmul_input \
   test_metal_fuse_matmul_compile test_metal_copy_retarget test_metal_group_local \
   test_aot_metal test_aot_metal_run test_metal_serial_zero \
-  test_metal_disk_read)
+  test_metal_disk_read test_metal_kvar_runtime)
 CUDA_TESTS  := $(addprefix $(BIN)/,test_cuda_backend test_cuda_mixed \
-  test_custom_kernel_cuda)
+  test_custom_kernel_cuda test_cuda_kvar_runtime)
 
 # === Metal backend (Darwin with the Metal toolchain) =================
 # src/backend/metal/_.m compiles separately into build/backend_metal.o.
@@ -318,7 +322,7 @@ $(WL_LIB_DIR):
 WL_TRACE      ?= 1
 WL_TRACE_DEF  := $(if $(filter-out 0,$(WL_TRACE)),-DTHVM_TRACE,)
 
-$(WL_LIB): $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(METAL_OBJ) $(METAL_LIBPATH) build/thvm_runtime_blob.c | $(WL_LIB_DIR)
+$(WL_LIB): $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(METAL_OBJ) $(METAL_LIBPATH) build/aot_module_blob.c | $(WL_LIB_DIR)
 	@if [ ! -d "$(WL_INCLUDE)" ]; then \
 	  echo "ERROR: LibraryLink headers not found at $(WL_INCLUDE).  Set WOLFRAM_APP to a Wolfram install, or WL_INCLUDE to the directory holding WolframLibrary.h"; \
 	  exit 1; \
@@ -330,7 +334,7 @@ $(WL_LIB): $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(METAL_OBJ) $(METAL_LI
 	  $(WL_ATP_DEFINES) \
 	  -I"$(WL_INCLUDE)" \
 	  $(if $(METAL_OBJ),-DTHVM_HAS_METAL,) \
-	  -o $@ $(WL_SRC) build/thvm_runtime_blob.c $(METAL_OBJ) $(METAL_LDFLAGS) \
+	  -o $@ $(WL_SRC) build/aot_module_blob.c $(METAL_OBJ) $(METAL_LDFLAGS) \
 	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl)
 	$(if $(METAL_LIBPATH),cp $(METAL_LIBPATH) $(WL_LIB_DIR)/default.metallib)
 ifeq ($(UNAME_S),Darwin)
@@ -346,7 +350,7 @@ wl-findproof: bin/FindProof
 	cp bin/FindProof $(WL_LIB_DIR)/FindProof
 
 # The runtime source embedded for the ahead-of-time compiler (AOT_BLOB below).
-WL_BLOB := $(if $(filter Darwin,$(UNAME_S)),build/thvm_runtime_blob.c,build/thvm_runtime_blob_elf.c)
+WL_BLOB := $(if $(filter Darwin,$(UNAME_S)),build/aot_module_blob.c,build/aot_module_blob_elf.c)
 
 # These executables use the ATP LibraryLink entries only. Discarding the other
 # entries also removes the ahead-of-time compiler's embedded runtime source.
@@ -436,7 +440,7 @@ $(WL_RES)/%/FindProof: $(WL_FP_SRC)
 # Mirrors the $(WL_LIB) recipe but dual-arch; ships default.metallib
 # alongside so the GPU path (DEV=metal) works after installation. metal_init
 # resolves it relative to the loaded dylib (see backend/metal/_.m).
-wl-mac: $(WL_SRC) $(WL_TPTP_SRC) $(SRC) $(METAL_LIBPATH) build/thvm_runtime_blob.c
+wl-mac: $(WL_SRC) $(WL_TPTP_SRC) $(SRC) $(METAL_LIBPATH) build/aot_module_blob.c
 	@if [ -z "$(WOLFRAM_APP)" ] || [ ! -d "$(WL_INCLUDE)" ]; then \
 	  echo "ERROR: Wolfram install not found.  Set WOLFRAM_APP=/Applications/Wolfram*.app"; exit 1; fi
 	@mkdir -p $(WL_RES)/MacOSX-ARM64 $(WL_RES)/MacOSX-x86-64
@@ -446,36 +450,36 @@ wl-mac: $(WL_SRC) $(WL_TPTP_SRC) $(SRC) $(METAL_LIBPATH) build/thvm_runtime_blob
 	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -DTHVM_HAS_METAL \
 	  -I"$(WL_INCLUDE)" \
 	  -o $(WL_RES)/MacOSX-ARM64/THVMLink.dylib \
-	  $(WL_SRC) build/thvm_runtime_blob.c build/backend_metal_univ.o \
+	  $(WL_SRC) build/aot_module_blob.c build/backend_metal_univ.o \
 	  -framework Metal -framework Foundation -framework MetalPerformanceShaders -framework Accelerate
 	codesign --force --sign - $(WL_RES)/MacOSX-ARM64/THVMLink.dylib
 	cp $(WL_RES)/MacOSX-ARM64/THVMLink.dylib $(WL_RES)/MacOSX-x86-64/THVMLink.dylib
 	cp $(METAL_LIBPATH) $(WL_RES)/MacOSX-ARM64/default.metallib
 	cp $(METAL_LIBPATH) $(WL_RES)/MacOSX-x86-64/default.metallib
 
-wl-linux-x64: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
+wl-linux-x64: build/aot_module_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
 	@mkdir -p $(WL_RES)/Linux-x86-64
 	$(ZIG) cc -target x86_64-linux-gnu $(WL_XCC_FLAGS) -fPIC -shared -mtls-dialect=gnu2 \
 	  -o $(WL_RES)/Linux-x86-64/THVMLink.so \
-	  $(WL_SRC) build/thvm_runtime_blob_elf.c -lm
+	  $(WL_SRC) build/aot_module_blob_elf.c -lm
 
-wl-linux-arm64: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
+wl-linux-arm64: build/aot_module_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
 	@mkdir -p $(WL_RES)/Linux-ARM64
 	$(ZIG) cc -target aarch64-linux-gnu $(WL_XCC_FLAGS) -fPIC -shared \
 	  -o $(WL_RES)/Linux-ARM64/THVMLink.so \
-	  $(WL_SRC) build/thvm_runtime_blob_elf.c -lm
+	  $(WL_SRC) build/aot_module_blob_elf.c -lm
 
-wl-win-x64: build/thvm_runtime_blob_coff.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
+wl-win-x64: build/aot_module_blob_coff.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
 	@mkdir -p $(WL_RES)/Windows-x86-64
 	$(ZIG) cc -target x86_64-windows-gnu $(WL_XCC_FLAGS) -shared \
 	  -o $(WL_RES)/Windows-x86-64/THVMLink.dll \
-	  $(WL_SRC) build/thvm_runtime_blob_coff.c
+	  $(WL_SRC) build/aot_module_blob_coff.c
 
 # Build THVMLink-cuda.so on Linux with the CUDA toolkit and LibraryLink
 # headers. The loader prefers it when libcuda loads and otherwise uses
 # the CPU library from wl-linux-x64.
 #   Build:  make wl-linux-cuda WOLFRAM_APP=/usr/local/Wolfram/WolframEngine/15.0
-wl-linux-cuda: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC)
+wl-linux-cuda: build/aot_module_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC)
 	@if [ -z "$(HAVE_CUDA)" ]; then echo "ERROR: CUDA toolkit not found under $(CUDA_HOME) (set CUDA_HOME)"; exit 1; fi
 	@if [ ! -d "$(WL_INCLUDE)" ]; then echo "ERROR: Wolfram LibraryLink headers not found at $(WL_INCLUDE) (set WOLFRAM_APP)"; exit 1; fi
 	@mkdir -p $(WL_RES)/Linux-x86-64
@@ -483,7 +487,7 @@ wl-linux-cuda: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC)
 	  $(ATP_DEFINES) $(WL_ATP_DEFINES) \
 	  -I"$(WL_INCLUDE)" \
 	  -o $(WL_RES)/Linux-x86-64/THVMLink-cuda.so \
-	  $(WL_SRC) build/thvm_runtime_blob_elf.c $(CUDA_LDFLAGS) -lm -ldl
+	  $(WL_SRC) build/aot_module_blob_elf.c $(CUDA_LDFLAGS) -lm -ldl
 	@echo "[wl-linux-cuda] built $(WL_RES)/Linux-x86-64/THVMLink-cuda.so (CUDA-enabled)"
 
 
@@ -554,27 +558,28 @@ define generate
 	  fi
 endef
 
-build/thvm_inline.c: $(SRC) tools/build/inline_includes.py FORCE | $(BUILD)
-	$(call generate,python3 tools/build/inline_includes.py src/thvm.c)
+build/aot_module.c: $(SRC) tools/build/inline_includes.py FORCE | $(BUILD)
+	$(call generate,python3 tools/build/inline_includes.py src/aot/module.c)
 
 # The inline assembler section and symbol prefixes depend on the target.
-build/thvm_runtime_blob.c: BLOB_FORMAT := $(WL_BLOB_FMT)
-build/thvm_runtime_blob_elf.c: BLOB_FORMAT := elf
-build/thvm_runtime_blob_coff.c: BLOB_FORMAT := coff
-build/thvm_runtime_blob.c build/thvm_runtime_blob_elf.c build/thvm_runtime_blob_coff.c: build/thvm_inline.c tools/build/embed_blob.py FORCE
-	$(call generate,python3 tools/build/embed_blob.py $< thvm_runtime_src $(BLOB_FORMAT))
+build/aot_module_blob.c: BLOB_FORMAT := $(WL_BLOB_FMT)
+build/aot_module_blob_elf.c: BLOB_FORMAT := elf
+build/aot_module_blob_coff.c: BLOB_FORMAT := coff
+build/aot_module_blob.c build/aot_module_blob_elf.c build/aot_module_blob_coff.c: build/aot_module.c tools/build/embed_blob.py FORCE
+	$(call generate,python3 tools/build/embed_blob.py $< thvm_aot_module_src $(BLOB_FORMAT))
 
 # AOT-using test binaries link the runtime blob so the extern
-# thvm_runtime_src symbol resolves: the Mach-O blob on macOS, the ELF one
-# elsewhere.  A loaded AOT module resolves thvm_pri_wl_invoke_returning
-# against the test binary, which on Linux exports it only with -rdynamic.
+# thvm_aot_module_src symbol resolves: the Mach-O blob on macOS, the ELF one
+# elsewhere.  The end-to-end tests compile src/thvm.c themselves, with the defines
+# it needs.
 AOT_TESTS   := $(BIN)/test_aot_emit $(BIN)/test_aot_e2e \
                $(BIN)/test_aot_e2e_bench $(BIN)/test_aot_build
 AOT_BLOB    := $(WL_BLOB)
-AOT_LDFLAGS := $(if $(filter Darwin,$(UNAME_S)),,-rdynamic)
+AOT_LIBS    := $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm)
 
 $(AOT_TESTS): $(BIN)/test_%: tests/test_%.c $(SRC) $(AOT_BLOB) | $(BIN)
-	$(CC) $(CFLAGS) $(TEST_DEFINES) -o $@ $< $(AOT_BLOB) $(TEST_LDFLAGS) $(AOT_LDFLAGS)
+	$(CC) $(CFLAGS) $(TEST_DEFINES) -DAOT_TEST_DEFINES='"$(ATP_DEFINES) "' -DAOT_TEST_LIBS='"$(AOT_LIBS)"' \
+	  -o $@ $< $(AOT_BLOB) $(TEST_LDFLAGS)
 
 $(METAL_TESTS): $(BIN)/%: tests/%.c $(SRC) $(METAL_OBJ) $(METAL_LIBPATH) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) -DTHVM_HAS_METAL -o $@ $< $(METAL_OBJ) $(METAL_LDFLAGS) $(TEST_LDFLAGS)

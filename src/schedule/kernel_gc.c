@@ -78,7 +78,7 @@ fn u32 kernel_gc_sweep(Term result) {
       // An in-place store's output is its assign's target, which outlives it:
       // the kernel is dead once no root reaches its term, when the output it
       // replaced would have died (materialize_store_target).
-      if (!ke->stores_target || !ke->dispatched || gc_mark_kernel_reached(kid)) {
+      if (!ke->stores_target || !ke->dispatched || ke->captures != 0 || gc_mark_kernel_reached(kid)) {
         continue;
       }
     }

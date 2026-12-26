@@ -121,7 +121,7 @@ static int compile_e2e_binary(const char *emit_src,
   snprintf(cmd, sizeof cmd,
     "%s -O0 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
     "-o '%s' '%s' %s 2>&1",
-    cpu_cc(), aot_host_defines(), out_bin_path, src_path, aot_exe_link_flags());
+    cpu_cc(), AOT_TEST_DEFINES, out_bin_path, src_path, AOT_TEST_LIBS);
 
   FILE *p = popen(cmd, "r");
   if (!p) return -1;
@@ -323,7 +323,7 @@ int main(void) {
     snprintf(cmd, sizeof cmd,
       "%s -O0 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
       "-o /tmp/aot_e2e_count /tmp/aot_e2e_count.c %s 2>&1",
-      cpu_cc(), aot_host_defines(), aot_exe_link_flags());
+      cpu_cc(), AOT_TEST_DEFINES, AOT_TEST_LIBS);
     FILE *p = popen(cmd, "r");
     CHECK(p != NULL);
     char line[1024];
@@ -463,7 +463,7 @@ int main(void) {
     snprintf(cmd, sizeof cmd,
       "%s -O0 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
       "-o /tmp/aot_e2e_fib /tmp/aot_e2e_fib.c %s 2>&1",
-      cpu_cc(), aot_host_defines(), aot_exe_link_flags());
+      cpu_cc(), AOT_TEST_DEFINES, AOT_TEST_LIBS);
     FILE *p = popen(cmd, "r");
     CHECK(p != NULL);
     char line[1024];
@@ -523,7 +523,7 @@ int main(void) {
       snprintf(cmd, sizeof cmd,
         "%s -O0 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
         "-o /tmp/aot_e2e_ctr6 /tmp/aot_e2e_ctr6.c %s 2>&1",
-        cpu_cc(), aot_host_defines(), aot_exe_link_flags());
+        cpu_cc(), AOT_TEST_DEFINES, AOT_TEST_LIBS);
       FILE *p = popen(cmd, "r");
       CHECK(p != NULL);
       if (p != NULL) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env wolframscript
-(* run.wls: check the small-float theorems of SmallFloats.wl and the accumulation theorems of Accumulation.wl in
-   TypeTheory.
+(* run.wls: check the small-float theorems of SmallFloats.wl, the accumulation theorems of Accumulation.wl and the
+   fused dot product theorems of FusedDotProduct.wl in TypeTheory.
 
      wolframscript -f run.wls
 
@@ -12,6 +12,7 @@ Block[{t0 = AbsoluteTime[], dir = DirectoryName[$InputFileName], rows = {}, repo
 	Needs["WolframInstitute`TypeTheory`"];
 	Get[FileNameJoin[{dir, "SmallFloats.wl"}]];
 	Get[FileNameJoin[{dir, "Accumulation.wl"}]];
+	Get[FileNameJoin[{dir, "FusedDotProduct.wl"}]];
 	Do[
 		report = MemoryConstrained[run[], 6*^9, $Failed];
 		If[report === $Failed, Print["out of memory"]; Exit[1]];
@@ -19,7 +20,8 @@ Block[{t0 = AbsoluteTime[], dir = DirectoryName[$InputFileName], rows = {}, repo
 			Print[#[[1]], "\t", If[StringQ[#[[2]]], #[[2]], ToString[Short[InputForm[#[[2]]], 12]]], "\t", ToString[NumberForm[#[[3]], {4, 2}]], " s"] &,
 			report["Rows"]];
 		rows = Join[rows, report["Rows"]],
-		{run, {SmallFloats`SmallFloatReport, Accumulation`AccumulationReport}}];
+		{run, {SmallFloats`SmallFloatReport, Accumulation`AccumulationReport,
+			FusedDotProduct`FusedDotProductReport[report["Environment"]] &}}];
 	failed = Count[rows, {_, _Failure, _}];
 	Print[Length[rows], " declarations, ", failed, " failed, ", Round[AbsoluteTime[] - t0], " s"];
 	Exit[If[failed == 0, 0, 1]]

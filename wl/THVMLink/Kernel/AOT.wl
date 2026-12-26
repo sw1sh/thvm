@@ -1,5 +1,5 @@
 (* ::Package:: *)
-(* AOT.wl -- WL surface for ahead-of-time compilation.
+(* AOT.wl - WL surface for ahead-of-time compilation.
 
    The Bend2-style fork-emitting AOT lives in src/aot/: the runtime
    (Task / Result / cont / worker) and the emitter that translates a
@@ -17,15 +17,12 @@
          TLam[ig, TEra[]]][n]]];
 
        src = TAOTEmit["count"];
-       (* `src` is the C source string -- inspect, save, or compile
+       (* `src` is the C source string - inspect, save, or compile
           via tests/test_aot_e2e.c-style harness.  See docs/core/aot.md. *)
 
-   TAOTCompile (compile + dlopen + run in-process) lands once the
-   runtime-OPS ABI is in place -- without it, the dylib's #include
-   "thvm.c" gets its own copy of every global (HEAP, DEFS, ...) and
-   the host can't share heap state.  For now TAOTEmit returns the
-   source and tests can verify it via the standalone-binary path
-   proven in tests/test_aot_e2e.c.
+   TAOTCompile compiles the emitted source to a library after a small module
+   runtime (src/aot/module.c), and TAOTRun runs it on this kernel's heap, with
+   this library's evaluator.
 *)
 
 BeginPackage["WolframInstitute`THVMLink`", {"GeneralUtilities`"}];
@@ -33,13 +30,13 @@ BeginPackage["WolframInstitute`THVMLink`", {"GeneralUtilities`"}];
 SetUsage[TAOTEmit, "TAOTEmit[name$] returns the C source string that thvm_aot_emit_program produces for the def registered under name$.
 Inspect, save, or compile manually; TAOTCompile and TAOTRun automate those steps on top of this lower-level surface."];
 
-SetUsage[TAOTCompile, "TAOTCompile[name$] emits the def under name$, wraps it with the thvm runtime plus an aot_program_<name>_run entry, invokes the C compiler to produce a dylib, stashes the path so TAOTRun can dlopen it, and returns the dylib path string.
+SetUsage[TAOTCompile, "TAOTCompile[name$] emits the def under name$, adds the module runtime and an aot_program_<name>_run entry, invokes the C compiler to produce a dylib, stashes the path so TAOTRun can dlopen it, and returns the dylib path string.
 Caching is by content, so an unchanged source reuses the same path and skips the compiler call."];
 
 SetUsage[TAOTRun, "TAOTRun[name$, input$] dlopens the AOT'd dylib for name$ (TAOTCompile'd first), invokes its run entry with input$ as the argument Term, and returns the result wrapped as a TTerm. input$ may be a TTerm or a raw Integer (wrapped as TNum).
 TAOTRun[name$, {arg$1, arg$2, $$}] runs a multi-argument def (up to 4 args); missing slots default to 0.
 TAOTRun[name$, args$, Method \[Rule] spec$] routes to a backend: spec$ is \"CPU\", \"Metal\", or a list head with options such as {\"CPU\", \"NumThreads\" \[Rule] n$}.
-NUM-reducing programs return a self-contained TTerm carrying the scalar; CTR-returning programs reference the dylib heap and need TAOTEmit plus a custom harness to decode host-side."];
+The result lives on this kernel's heap, so it can be read, reduced or passed to another TAOTRun like any term."];
 
 SetUsage[TAOTPath, "TAOTPath[name$] returns the dylib path stashed by TAOTCompile[name$], or Missing[\"NotCompiled\"] if the def has never been TAOTCompile'd."];
 
@@ -73,7 +70,7 @@ Amortizes Metal kernel-launch overhead across many independent OP2 folds. Build 
 Begin["`Private`"];
 
 (* Lazy-loaded library functions (matches the pattern used by every
-   other Kernel/*.wl file -- `load` is shared from THVMLink.wl via
+   other Kernel/*.wl file - `load` is shared from THVMLink.wl via
    the WolframInstitute`THVMLink`Private namespace). *)
 $aotEmitFn := $aotEmitFn = load["thvm_wl_aot_emit_program", {Integer, "UTF8String"}, "UTF8String"]
 $aotCompileFn := $aotCompileFn = load["thvm_wl_aot_compile", {Integer, "UTF8String"}, "UTF8String"]
@@ -166,14 +163,12 @@ TAOTRun::noterm = "The run of `1` returned no term: it failed, or its backend is
    above (the default CPU/dlopen path).
 
    Method spec shapes:
-     "Metal"                          -- GPU path: emit MSL,
+     "Metal"                          - GPU path: emit MSL,
                                           xcrun metallib, dispatch.
-     "CPU"                            -- single-thread native (current
+     "CPU"                            - single-thread native (current
                                           dlopen'd C path).
-     {"CPU", "NumThreads" -> n}       -- worker-pool parallel CPU.
+     {"CPU", "NumThreads" -> n}       - worker-pool parallel CPU.
 *)
-
-$aotMetalRun4Fn := $aotMetalRun4Fn = load["thvm_wl_aot_metal_run4", {Integer, "UTF8String", Integer, Integer, Integer, Integer}, Integer];
 
 (* Variable-arity dispatch: defs with >4 args run via Method ->
    "Metal".  Args are packed into an Integer rank-1 MTensor and the
@@ -271,7 +266,7 @@ aotMetalRunImpl[name_String, input_TTerm] := aotMetalRunImpl[name, {input}]
 aotMetalRunImpl[name_String, input_Integer] := aotMetalRunImpl[name, {TNum[input]}]
 
 (* Generic per-def runner via the static aot_ic_def_run PSO.  No
-   per-def MSL emit / xcrun roundtrip -- one PSO across all defs.
+   per-def MSL emit / xcrun roundtrip - one PSO across all defs.
    Used when Method spec is {"Metal", "Generic" -> True} or as the
    fallback when the per-def emit would be too large to compile (the
    threshold is set at the WL surface for now). *)

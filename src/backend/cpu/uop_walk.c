@@ -5,7 +5,8 @@
 // A subterm walks in the evaluator its rendered C type picks (uwalk_term_dtype):
 // a float op computes in a double and rounds a float result to f32, as C does.
 
-// Limit: an int ALU result stays i64 until a CAST, REDUCE or store wraps it.
+// An int ADD, MUL or NEG computes in an i64 and wraps to its dtype once, at the root of
+// the arithmetic.
 
 #define UWALK_MAX_RANGES   32
 #define UWALK_MAX_REDUCES  64
@@ -68,6 +69,12 @@ typedef struct {
   u32   split_aid  [UWALK_MAX_RANGES];
   Term  split_owner[UWALK_MAX_RANGES];
   u32   n_split;
+  // The store's reduces met so far, and whether each sums in parts, as the
+  // renderer does where it does not run the store in rows.
+  Term  part_red [UWALK_MAX_REDUCES];
+  u8    has_parts[UWALK_MAX_REDUCES];
+  u32   n_part_reds;
+  Term  store;
   // Per input slot, on the heap so any input count fits.
   Term  *in_terms;
   void **in_ptrs;
@@ -278,7 +285,7 @@ static double uwalk_round(u32 dt, double v) {
 }
 
 // A CAST to a 16- or 8-bit float rounds through its storage, as the store
-// encoders narrow it and tinygrad's kernel casts do; C declines the kernel.  A
+// encoders narrow it and tinygrad's kernel casts do.  A
 // NaN passes as is, so a store encodes its payload once.
 static double uwalk_narrow(u32 dt, double v) {
   f32 f = (f32)v;
@@ -356,14 +363,14 @@ static u32 uwalk_c_dtype(u32 dt) {
   return (dt == DT_FP64) ? DT_FP64 : DT_FP32;
 }
 
-// The C type of the expression the C render emits for `t`: a non-f32 float
-// CONST is a double literal, and EXP2, LOG2 and SQRT call math.h's doubles.
+// The C type of the expression the C render emits for `t`: an f64 CONST is a double
+// literal, and EXP2, LOG2 and SQRT of an f64 or an int call math.h's doubles.
 static u32 uwalk_term_dtype_of(UWalkCtx *c, Term t) {
   u64 loc = term_val(t);
   switch (term_ext(t)) {
     case UOP_CONST: {
       u32 dt = term_ext(heap_read(loc));
-      return (uwalk_dtype_is_float(dt) && dt != DT_FP32) ? DT_FP64 : dt;
+      return uwalk_c_dtype(dt);
     }
     case UOP_DEFINE_VAR:
       return DT_INT32;
@@ -390,12 +397,12 @@ static u32 uwalk_term_dtype_of(UWalkCtx *c, Term t) {
     case UOP_RECIP:
       return (uwalk_term_dtype(c, heap_read(loc)) == DT_FP64) ? DT_FP64 : DT_FP32;
     case UOP_EXP2: case UOP_LOG2: case UOP_SQRT: case UOP_SIN: {
-      // A float32 one is a float, as the renderer's rmu_dtype_of picks it and
-      // its kernels round it (exp2 is thvm_xexp2f, codegen/xexp2f.c); any other
-      // is libm's double.
+      // A float32 or narrower one is a float, as the renderer's rmu_dtype_of picks it
+      // and its kernels round it (exp2 is thvm_xexp2f, codegen/xexp2f.c); any other is
+      // libm's double.
       u32 dt = DT_FP32;
       (void)term_dtype_in(t, 0, &dt);
-      return (dt == DT_FP32) ? DT_FP32 : DT_FP64;
+      return (dtype_is_float(dt) && dt != DT_FP64) ? DT_FP32 : DT_FP64;
     }
     case UOP_NEG: case UOP_OPT:
       return uwalk_term_dtype(c, heap_read(loc));
@@ -651,6 +658,12 @@ static int uwalk_cond_truth(UWalkCtx *c, Term cterm) {
   return uwalk_eval_int(c, cterm) != 0;
 }
 
+// `v`, computed by uwalk_int_arith, as its dtype `dt` holds it.  A sum of bools stays a
+// count, as C's does.
+static i64 uwalk_arith_wrap(u32 dt, i64 v) {
+  return dtype_is_bool(dt) ? v : uwalk_int_wrap(dt, v);
+}
+
 static int uwalk_is_arith(Term x) {
   if (term_tag(x) != TAG_UOP) {
     return 0;
@@ -673,9 +686,9 @@ static i64 uwalk_int_arith(UWalkCtx *c, Term t) {
   return (term_ext(t) == UOP_ADD) ? a + b : a * b;
 }
 
-// The value of `x`, whose C type the caller knows is an int or bool.
-static i64 uwalk_eval_known_int(UWalkCtx *c, Term x) {
-  return uwalk_is_arith(x) ? uwalk_int_arith(c, x) : uwalk_eval_int(c, x);
+// The value of `x`, whose dtype the caller knows is `dt`, an int or bool.
+static i64 uwalk_eval_known_int(UWalkCtx *c, Term x, u32 dt) {
+  return uwalk_is_arith(x) ? uwalk_arith_wrap(dt, uwalk_int_arith(c, x)) : uwalk_eval_int(c, x);
 }
 
 // `t` as a double, `dt` its C type (a float value is an f32 value); an
@@ -706,7 +719,7 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
     }
     case UOP_ADD: case UOP_MUL: {
       if (!uwalk_dtype_is_float(dt)) {
-        return uwalk_int_to_f64(dt, uwalk_int_arith(c, t));
+        return uwalk_int_to_f64(dt, uwalk_eval_int(c, t));
       }
       double a = uwalk_cast_float(c, heap_read(loc + 0), dt);
       double b = uwalk_cast_float(c, heap_read(loc + 1), dt);
@@ -716,7 +729,7 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
       return uwalk_compare(c, op, heap_read(loc + 0), heap_read(loc + 1));
     case UOP_NEG:
       if (!uwalk_dtype_is_float(dt)) {
-        return uwalk_int_to_f64(dt, uwalk_int_arith(c, t));
+        return uwalk_int_to_f64(dt, uwalk_eval_int(c, t));
       }
       return -uwalk_eval_float(c, heap_read(loc + 0), dt);
     case UOP_RECIP:
@@ -770,8 +783,12 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
       }
       return uwalk_cast_float(c, v, dt);
     }
-    case UOP_REDUCE:
-      return uwalk_reduce_value(c, t).f;
+    case UOP_REDUCE: {
+      // A 16- or 8-bit float rounds to its dtype, as in the renderers.
+      u32 rdt = DT_FP32;
+      (void)term_dtype_in(t, 0, &rdt);
+      return uwalk_narrow(rdt, uwalk_reduce_value(c, t).f);
+    }
     case UOP_OPT:
       return uwalk_eval_float(c, heap_read(loc + 0), dt);
     case UOP_RANGE: case UOP_DEFINE_VAR:
@@ -785,6 +802,47 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
       uwalk_mark_bad(c, op);
       return 0.0;
   }
+}
+
+// BITCAST(src, dst) in the int evaluator, before it wraps to dst.
+static i64 uwalk_bitcast_int(UWalkCtx *c, Term src, u32 dst) {
+  if (dst == DT_INT32 || dst == DT_UINT32) {
+    // An int source passes its bits through; a trip through the float
+    // evaluator would turn 1u into the bits of 1.0f.
+    u32 sdt = uwalk_term_dtype(c, src);
+    if (!uwalk_dtype_is_float(sdt)) {
+      return uwalk_eval_int(c, src);
+    }
+    double f = uwalk_eval_float(c, src, sdt);
+    union { u32 b; f32 f; } pun;
+    pun.f = (f32)f;
+    return (i64)(i32)pun.b;
+  }
+  // A direct load reads raw bytes: uwalk_load_i64 converts a narrow
+  // float's value and would lose its bits.
+  if (term_tag(src) == TAG_UOP && term_ext(src) == UOP_INDEX_E) {
+    u64 iloc = term_val(src);
+    Term buf = heap_read(iloc + 0);
+    Term addr = heap_read(iloc + 1);
+    void *bp; u32 bdt;
+    if (uwalk_resolve_buf(c, buf, &bp, &bdt)) {
+      i64 off = uwalk_eval_int(c, addr);
+      u32 sz = dtype_itemsize(bdt);
+      if (sz == 1) return (i64)((u8  *)bp)[off];
+      if (sz == 2) return (i64)((u16 *)bp)[off];
+      if (sz == 4) return (i64)((u32 *)bp)[off];
+      if (sz == 8) return (i64)((u64 *)bp)[off];
+    }
+  }
+  // A computed 16- or 8-bit float gives the bits its storage would hold.
+  u32 sdt = DT_FP32;
+  (void)term_dtype_in(src, 0, &sdt);
+  if (uwalk_dtype_is_float(sdt) && dtype_itemsize(sdt) < 4) {
+    u64 bits = 0;
+    uwalk_store_f64(&bits, 0, sdt, uwalk_eval_float(c, src, uwalk_term_dtype(c, src)));
+    return (i64)bits;
+  }
+  return uwalk_eval_int(c, src);
 }
 
 static i64 uwalk_eval_int(UWalkCtx *c, Term t) {
@@ -830,13 +888,13 @@ static i64 uwalk_eval_int(UWalkCtx *c, Term t) {
                                 (u64)uwalk_eval_int(c, heap_read(loc + 1)));
     case UOP_IDIV: case UOP_IMOD: {
       // As the renderer: a value divide in its own int dtype, unsigned for an
-      // unsigned one, and 0 for a zero divisor.
+      // unsigned one; a / 0 is 0 and a % 0 is a.
       u32 dt = DT_FP32;
       (void)term_dtype_in(t, 0, &dt);
       if (!dtype_is_int(dt) || dtype_is_bool(dt)) dt = DT_INT64;
       i64 a = uwalk_int_wrap(dt, uwalk_eval_int(c, heap_read(loc+0)));
       i64 b = uwalk_int_wrap(dt, uwalk_eval_int(c, heap_read(loc+1)));
-      if (b == 0) return 0;
+      if (b == 0) return op == UOP_IDIV ? 0 : a;
       if (!dtype_is_signed(dt)) {
         return uwalk_int_wrap(dt, (i64)(op == UOP_IDIV ? (u64)a / (u64)b : (u64)a % (u64)b));
       }
@@ -883,45 +941,9 @@ static i64 uwalk_eval_int(UWalkCtx *c, Term t) {
       return uwalk_cast_int(c, src, dst);
     }
     case UOP_BITCAST: {
-      Term src = heap_read(loc + 0);
-      u32  dst = term_val(heap_read(loc + 1));
-      if (dst == DT_INT32 || dst == DT_UINT32) {
-        // An int source passes its bits through; a trip through the float
-        // evaluator would turn 1u into the bits of 1.0f.
-        u32 sdt = uwalk_term_dtype(c, src);
-        if (!uwalk_dtype_is_float(sdt)) {
-          return uwalk_eval_int(c, src);
-        }
-        double f = uwalk_eval_float(c, src, sdt);
-        union { u32 b; f32 f; } pun;
-        pun.f = (f32)f;
-        return (i64)(i32)pun.b;
-      }
-      // A direct load reads raw bytes: uwalk_load_i64 converts a narrow
-      // float's value and would lose its bits.
-      if (term_tag(src) == TAG_UOP && term_ext(src) == UOP_INDEX_E) {
-        u64 iloc = term_val(src);
-        Term buf = heap_read(iloc + 0);
-        Term addr = heap_read(iloc + 1);
-        void *bp; u32 bdt;
-        if (uwalk_resolve_buf(c, buf, &bp, &bdt)) {
-          i64 off = uwalk_eval_int(c, addr);
-          u32 sz = dtype_itemsize(bdt);
-          if (sz == 1) return (i64)((u8  *)bp)[off];
-          if (sz == 2) return (i64)((u16 *)bp)[off];
-          if (sz == 4) return (i64)((u32 *)bp)[off];
-          if (sz == 8) return (i64)((u64 *)bp)[off];
-        }
-      }
-      // A computed 16- or 8-bit float gives the bits its storage would hold.
-      u32 sdt = DT_FP32;
-      (void)term_dtype_in(src, 0, &sdt);
-      if (uwalk_dtype_is_float(sdt) && dtype_itemsize(sdt) < 4) {
-        u64 bits = 0;
-        uwalk_store_f64(&bits, 0, sdt, uwalk_eval_float(c, src, uwalk_term_dtype(c, src)));
-        return (i64)bits;
-      }
-      return uwalk_eval_int(c, src);
+      u32 dst = term_val(heap_read(loc + 1));
+      i64 v   = uwalk_bitcast_int(c, heap_read(loc + 0), dst);
+      return dtype_is_int(dst) ? uwalk_int_wrap(dst, v) : v;
     }
     case UOP_OPT:
       return uwalk_eval_int(c, heap_read(loc + 0));
@@ -936,7 +958,7 @@ static i64 uwalk_eval_int(UWalkCtx *c, Term t) {
       if (uwalk_dtype_is_float(dt)) {
         return uwalk_f64_to_int(DT_INT64, uwalk_eval_float(c, t, dt));
       }
-      return uwalk_int_arith(c, t);
+      return uwalk_arith_wrap(dt, uwalk_int_arith(c, t));
     }
     case UOP_CMPLT: case UOP_CMPEQ:
       return uwalk_compare(c, op, heap_read(loc + 0), heap_read(loc + 1));
@@ -1035,9 +1057,8 @@ static void uwalk_collect_reduces(Term t, Term *reduces, u32 *n_out) {
 }
 
 // Collect every REDUCE under `t`, nested reduce bodies included.
-static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out,
-                                      u32 depth) {
-  if (depth > 256 || term_tag(t) != TAG_UOP || *n_out >= UWALK_MAX_REDUCES) {
+static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out) {
+  if (term_tag(t) != TAG_UOP || *n_out >= UWALK_MAX_REDUCES) {
     return;
   }
   u32 op = term_ext(t);
@@ -1049,7 +1070,7 @@ static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out,
       }
     }
     reduces[(*n_out)++] = t;
-    uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out, depth + 1);
+    uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out);
     return;
   }
   switch (op) {
@@ -1058,19 +1079,19 @@ static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out,
     case UOP_ISHR: case UOP_ISHL:
     case UOP_ADD:  case UOP_MUL:  case UOP_CMPLT: case UOP_CMPEQ: case UOP_POW: case UOP_THREEFRY:
     case UOP_INDEX_E:
-      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out, depth + 1);
-      uwalk_collect_all_reduces(heap_read(loc + 1), reduces, n_out, depth + 1);
+      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out);
+      uwalk_collect_all_reduces(heap_read(loc + 1), reduces, n_out);
       return;
     case UOP_NEG:   case UOP_RECIP: case UOP_EXP2:
     case UOP_LOG2:  case UOP_SQRT:  case UOP_SIN:
     case UOP_CAST:  case UOP_BITCAST:
     case UOP_OPT:
-      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out, depth + 1);
+      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out);
       return;
     case UOP_IWHERE:
-      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out, depth + 1);
-      uwalk_collect_all_reduces(heap_read(loc + 1), reduces, n_out, depth + 1);
-      uwalk_collect_all_reduces(heap_read(loc + 2), reduces, n_out, depth + 1);
+      uwalk_collect_all_reduces(heap_read(loc + 0), reduces, n_out);
+      uwalk_collect_all_reduces(heap_read(loc + 1), reduces, n_out);
+      uwalk_collect_all_reduces(heap_read(loc + 2), reduces, n_out);
       return;
     default:
       return;
@@ -1079,9 +1100,8 @@ static void uwalk_collect_all_reduces(Term t, Term *reduces, u32 *n_out,
 
 // The RANGEs under `t` that uop_dag_apply_split minted as a split's inner half
 // (OPT(UNROLL|UPCAST)-wrapped), nested reduce bodies included.
-static void uwalk_collect_split_ranges(Term t, Term *ranges, u32 *n_out,
-                                       u32 depth) {
-  if (depth > 256 || term_tag(t) != TAG_UOP || *n_out >= UWALK_MAX_RANGES) {
+static void uwalk_collect_split_ranges(Term t, Term *ranges, u32 *n_out) {
+  if (term_tag(t) != TAG_UOP || *n_out >= UWALK_MAX_RANGES) {
     return;
   }
   u32 op = term_ext(t);
@@ -1101,7 +1121,7 @@ static void uwalk_collect_split_ranges(Term t, Term *ranges, u32 *n_out,
         ranges[(*n_out)++] = tgt;
         return;
       }
-      uwalk_collect_split_ranges(tgt, ranges, n_out, depth + 1);
+      uwalk_collect_split_ranges(tgt, ranges, n_out);
       return;
     }
     case UOP_IADD: case UOP_ISUB: case UOP_IMUL: case UOP_IDIV:
@@ -1109,19 +1129,19 @@ static void uwalk_collect_split_ranges(Term t, Term *ranges, u32 *n_out,
     case UOP_ISHR: case UOP_ISHL:
     case UOP_ADD:  case UOP_MUL:  case UOP_CMPLT: case UOP_CMPEQ: case UOP_POW: case UOP_THREEFRY:
     case UOP_INDEX_E:
-      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out, depth + 1);
-      uwalk_collect_split_ranges(heap_read(loc + 1), ranges, n_out, depth + 1);
+      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out);
+      uwalk_collect_split_ranges(heap_read(loc + 1), ranges, n_out);
       return;
     case UOP_NEG:   case UOP_RECIP: case UOP_EXP2:
     case UOP_LOG2:  case UOP_SQRT:  case UOP_SIN:
     case UOP_CAST:  case UOP_BITCAST:
     case UOP_REDUCE:
-      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out, depth + 1);
+      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out);
       return;
     case UOP_IWHERE:
-      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out, depth + 1);
-      uwalk_collect_split_ranges(heap_read(loc + 1), ranges, n_out, depth + 1);
-      uwalk_collect_split_ranges(heap_read(loc + 2), ranges, n_out, depth + 1);
+      uwalk_collect_split_ranges(heap_read(loc + 0), ranges, n_out);
+      uwalk_collect_split_ranges(heap_read(loc + 1), ranges, n_out);
+      uwalk_collect_split_ranges(heap_read(loc + 2), ranges, n_out);
       return;
     default:
       return;
@@ -1134,14 +1154,14 @@ static void uwalk_split_axes_init(UWalkCtx *c, Term store_addr, Term value) {
   c->n_split = 0;
   Term reds[UWALK_MAX_REDUCES];
   u32  n_reds = 0;
-  uwalk_collect_all_reduces(value, reds, &n_reds, 0);
+  uwalk_collect_all_reduces(value, reds, &n_reds);
   if (n_reds == 0) {
     return;
   }
   Term split[UWALK_MAX_RANGES];
   u32  n_split = 0;
   for (u32 i = 0; i < n_reds; i++) {
-    uwalk_collect_split_ranges(uop_reduce_src(reds[i]), split, &n_split, 0);
+    uwalk_collect_split_ranges(uop_reduce_src(reds[i]), split, &n_split);
   }
   Term addr_ranges[UWALK_MAX_RANGES];
   u32  n_addr = 0;
@@ -1237,6 +1257,30 @@ static int uwalk_odometer_next(UWalkCtx *c, u32 slot0, u32 const *extents,
   return 0;
 }
 
+// 1 if the compiled kernel sums `red` in parts (rmu_emit_one_reduce_lb).
+static int uwalk_sums_in_parts(UWalkCtx *c, Term red) {
+  for (u32 i = 0; i < c->n_part_reds; i++) {
+    if (c->part_red[i] == red) {
+      return c->has_parts[i];
+    }
+  }
+  RmuRow row;
+  int    yes = rmu_sums_in_parts(red) && !rmu_store_row(c->store, &row);
+  Term   ranges[UWALK_MAX_RANGES];
+  u32    n = 0;
+  if (yes) {
+    uwalk_collect_ranges(uop_reduce_src(red), ranges, &n);
+  }
+  for (u32 i = 0; i < n && yes; i++) {
+    yes = !uwalk_reduce_folds_split(c, red, uop_range_axis_id(ranges[i]), ranges, n);
+  }
+  if (c->n_part_reds < UWALK_MAX_REDUCES) {
+    c->part_red [c->n_part_reds]   = red;
+    c->has_parts[c->n_part_reds++] = (u8)yes;
+  }
+  return yes;
+}
+
 // A REDUCE and its chain of same-kind REDUCE shells run as one odometer over
 // all their axes (tinygrad schedule/indexing.py:94), not a walk per shell.
 
@@ -1258,7 +1302,7 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
   while (term_tag(cur) == TAG_UOP && term_ext(cur) == UOP_REDUCE
          && chain_len < UWALK_MAX_RANGES) {
     u32 ckind = uop_reduce_kind(cur);
-    if (ckind != kind) break;
+    if (ckind != kind || (cur != red && uwalk_sums_in_parts(c, cur))) break;
     u32 cn = uop_reduce_n_axes(cur);
     Term csrc = uop_reduce_src(cur);
     Term src_ranges[UWALK_MAX_RANGES];
@@ -1329,7 +1373,7 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
       if (body_float) {
         acc = uwalk_int_combine_f64(kind, dt, bdt, acc, uwalk_eval_float(c, body, bdt));
       } else {
-        acc = uwalk_int_combine(kind, dt, acc, uwalk_eval_known_int(c, body));
+        acc = uwalk_int_combine(kind, dt, acc, uwalk_eval_known_int(c, body, bdt));
       }
     } while (!c->bad && uwalk_odometer_next(c, slot0, extents, chain_len));
     c->n_ranges -= chain_len;
@@ -1342,18 +1386,30 @@ static UWalkRed uwalk_run_reduce(UWalkCtx *c, Term red) {
   u32    adt = uwalk_term_dtype(c, red);
   u32    sdt = (kind == REDUCE_MAX) ? DT_FP64 : uwalk_dtype_promote(adt, bdt);
   double acc = identity.f;
+  double part[RMU_PARTS] = {0};
+  u32    last  = slot0 + chain_len - 1;
+  int    parts = uwalk_sums_in_parts(c, red);
   int    mac = bdt == DT_FP32 && rmu_is_f32_mac(kind, adt, body) && cpu_jit_fma();   // THVM_MAC
   do {
+    double *to = parts ? &part[c->iter[last] % RMU_PARTS] : &acc;
     if (mac) {
       f32 a = (f32)uwalk_cast_float(c, heap_read(term_val(body) + 0), DT_FP32);
       f32 b = (f32)uwalk_cast_float(c, heap_read(term_val(body) + 1), DT_FP32);
-      acc   = fmaf(a, b, (f32)acc);
+      *to   = fmaf(a, b, (f32)*to);
       continue;
     }
     double v = uwalk_convert_float(c, body, bdt, sdt);
-    acc = uwalk_round(adt, (kind == REDUCE_MAX)  ? ((v > acc) ? v : acc)
-                         : (kind == REDUCE_PROD) ? acc * v : acc + v);
+    *to = uwalk_round(adt, (kind == REDUCE_MAX)  ? ((v > *to) ? v : *to)
+                         : (kind == REDUCE_PROD) ? *to * v : *to + v);
   } while (!c->bad && uwalk_odometer_next(c, slot0, extents, chain_len));
+  for (u32 half = RMU_PARTS / 2; parts && half > 0; half /= 2) {
+    for (u32 i = 0; i < half; i++) {
+      part[i] = uwalk_round(adt, part[i] + part[i + half]);
+    }
+  }
+  if (parts) {
+    acc = part[0];
+  }
   c->n_ranges -= chain_len;
   UWalkRed r = { acc, 0, 0 };
   return r;
@@ -1450,7 +1506,7 @@ static void uwalk_loop_and_store(UWalkCtx *c,
         uwalk_store_i64(out_p, addr_v, out_dt, v);
       }
     } else {
-      i64 v = uwalk_eval_known_int(c, store_value);
+      i64 v = uwalk_eval_known_int(c, store_value, c->store_dt);
       if (!c->bad) {
         uwalk_store_i64(out_p, addr_v, out_dt, v);
       }
@@ -1526,6 +1582,8 @@ static int uwalk_emit_store(UWalkCtx *c, Term store) {
   }
   // Split-inner axes are iterated inside their owning reduce.
   uwalk_split_axes_init(c, store_addr, value_for_emit);
+  c->store       = store;
+  c->n_part_reds = 0;
   for (u32 i = 0; i < c->n_split; i++) {
     reduce_axes[n_reduce_axes++] = c->split_aid[i];
   }

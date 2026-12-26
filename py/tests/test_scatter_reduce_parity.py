@@ -1,23 +1,25 @@
-"""Tensor.scatter_reduce ("sum", "mean") and Tensor.scatter against
+"""Tensor.scatter_reduce ("sum", "prod", "mean") and Tensor.scatter against
 tinygrad's semantics (master 365f87a8a).
 
 tinygrad builds both from a one-hot mask (tinygrad/mixin/op.py):
   _pre_scatter         the checks, then src.shrink_to(index.shape)   :1077-1093
   scatter_reduce sum   S + self, or S + (self where nothing lands)   :1127
+  scatter_reduce prod  the same with * for +                         :1128
   scatter_reduce mean  that sum / (hits + 1), or / (hits + 1 where
                        nothing lands) without include_self           :1131-1133
   scatter              reduce=None keeps the last write along dim    :1162-1168
 where S sums src over the valid positions that land on an output position.
 On the CPU backend thvm runs them as native UOP_SCATTER kernels and
-differentiates them with the C rules: src gets the cotangent gathered back,
+differentiates them with the C rules: src gets the cotangent gathered back
+(times the other factors for prod, and only at the last write for scatter),
 self gets it whole, or with the written positions zeroed.
 
 Ports, with numpy as the reference where tinygrad's tests use torch (and
 tinygrad master itself when it is importable):
   - test/runtime/test_ops.py:3008 test_scatter (forward and error types);
   - :3041 test_scatter_add (inf and nan sources);
-  - :3066 test_scatter_reduce for sum and mean x dims x include_self, plus the
-    backward those tests skip (forward_only): against tinygrad's autograd
+  - :3066 test_scatter_reduce for sum, prod and mean x dims x include_self, plus
+    the backward those tests skip (forward_only): against tinygrad's autograd
     through its own one-hot formulation, an analytic numpy gradient and
     central finite differences of a quadratic loss.
 Then the ATP trainers' patterns (tools/atp_enigma): history_net.py's
@@ -114,6 +116,21 @@ def np_scatter_reduce_grad(shape, dim, idx, reduce, include_self, gout):
     return g_self, g_src
 
 
+def np_scatter_replace_grad(shape, dim, idx, gout):
+    """Gradients of <scatter(reduce=None), gout> with respect to (self, src): a src
+    that is the last write at its target gets gout there, any other 0."""
+    d = dim % len(shape)
+    last = {}
+    for p in np.ndindex(*idx.shape):
+        i = int(idx[p])
+        if 0 <= i < shape[d]:
+            last[_target(p, d, i)] = p
+    g_self, g_src = gout.astype(np.float64).copy(), np.zeros(idx.shape)
+    for t, p in last.items():
+        g_src[p], g_self[t] = gout[t], 0.0
+    return g_self, g_src
+
+
 def fd_grad(f, x, eps=1e-2):
     """Central finite differences of f at x, in float64.  The losses below are
     quadratic in x, so the differences are exact up to rounding."""
@@ -155,9 +172,10 @@ def case_reduce(reduce, dim, include_self, seed=0):
     np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-6)
     gout = 2.0 * w0.astype(np.float64) * np_scatter_reduce(
         x0.astype(np.float64), dim, b, s0.astype(np.float64), reduce, include_self)
-    g_self, g_src = np_scatter_reduce_grad(x0.shape, dim, b, reduce, include_self, gout)
-    np.testing.assert_allclose(x.grad.numpy(), g_self, rtol=1e-5, atol=1e-5)
-    np.testing.assert_allclose(src.grad.numpy(), g_src, rtol=1e-5, atol=1e-5)
+    if reduce != "prod":
+        g_self, g_src = np_scatter_reduce_grad(x0.shape, dim, b, reduce, include_self, gout)
+        np.testing.assert_allclose(x.grad.numpy(), g_self, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(src.grad.numpy(), g_src, rtol=1e-5, atol=1e-5)
 
     def loss(xv, sv):
         y = np_scatter_reduce(xv, dim, b, sv, reduce, include_self)
@@ -277,6 +295,73 @@ def case_scatter_replace(seed=3):
     np.testing.assert_array_equal(got, np_scatter_replace(x0, 1, b, np.full(b.shape, 3.0)))
 
 
+def case_scatter_replace_grad(seed=15):
+    """The backward of scatter with reduce=None, ids out of range and repeated ones
+    included: exact, as every gradient is a copy of a cotangent or a 0."""
+    rng = np.random.default_rng(seed)
+    x0 = rng.standard_normal((4, 5, 6)).astype(np.float32)
+    s0 = rng.standard_normal((4, 5, 6)).astype(np.float32)
+    g0 = rng.standard_normal((4, 5, 6)).astype(np.float32)
+    b = rng.integers(-1, 5, (3, 4, 5)).astype(np.int32)
+    for dim in (0, 1, 2):
+        x, src = Tensor(x0), Tensor(s0)
+        (x.scatter(dim, Tensor(b), src) * Tensor(g0)).sum().backward()
+        g_self, g_src = np_scatter_replace_grad(x0.shape, dim, b, g0)
+        np.testing.assert_array_equal(x.grad.numpy(), g_self)
+        np.testing.assert_array_equal(src.grad.numpy()[:3, :4, :5], g_src)
+        assert np.count_nonzero(src.grad.numpy()) == np.count_nonzero(g_src)
+
+
+def prod_with_zeros(seed=16):
+    """(self, index, src, cotangent) of a (6, 4) product scatter along dim 0 whose
+    positions hold no zero, one or several, in src and in self."""
+    rng = np.random.default_rng(seed)
+    x0 = rng.uniform(0.5, 2, (6, 4)).astype(np.float32)
+    s0 = rng.uniform(0.5, 2, (12, 4)).astype(np.float32)
+    s0[rng.random(s0.shape) < 0.3] = 0.0
+    x0[2, 1] = x0[4, 3] = 0.0
+    return x0, rng.integers(-1, 7, (12, 4)).astype(np.int32), s0, \
+        rng.standard_normal((6, 4)).astype(np.float32)
+
+
+def case_prod_zeros_grad(include_self):
+    """A src that is the only zero of its position gets the product of the others, one
+    of several gets 0: each gradient is a difference of two forwards, as a product is
+    linear in each factor."""
+    x0, idx, s0, g0 = prod_with_zeros()
+    x, src = Tensor(x0), Tensor(s0)
+    out = x.scatter_reduce(0, Tensor(idx), src, "prod", include_self=include_self)
+    (out * Tensor(g0)).sum().backward()
+
+    def loss(xv, sv):
+        return float((g0 * np_scatter_reduce(xv, 0, idx, sv, "prod", include_self)).sum())
+    x64, s64 = x0.astype(np.float64), s0.astype(np.float64)
+    np.testing.assert_allclose(x.grad.numpy(), fd_grad(lambda v: loss(v, s64), x64, 0.5),
+                               rtol=1e-5, atol=1e-6)
+    np.testing.assert_allclose(src.grad.numpy(), fd_grad(lambda v: loss(x64, v), s64, 0.5),
+                               rtol=1e-5, atol=1e-6)
+
+
+def case_jit_replace_grad(seed=17):
+    """TinyJit replays the backward of a scatter with a fresh index per call: the last
+    write is found again in each."""
+    rng = np.random.default_rng(seed)
+    N, M, D = 5, 9, 3
+    g0 = rng.standard_normal((N, D)).astype(np.float32)
+    x, gt = Tensor(np.zeros((N, D), np.float32)).realize(), Tensor(g0).realize().detach()
+
+    @TinyJit
+    def f(idx, src):
+        g_self, g_src = (x.scatter(0, idx, src) * gt).sum().gradient(x, src)
+        return g_self.realize(), g_src.realize()
+
+    for _ in range(5):
+        idx = np.repeat(rng.integers(-1, N + 1, M)[:, None], D, 1).astype(np.int32)
+        got = f(Tensor(idx), Tensor(rng.standard_normal((M, D)).astype(np.float32)))
+        for g, want in zip(got, np_scatter_replace_grad((N, D), 0, idx, g0)):
+            np.testing.assert_array_equal(g.numpy(), want)
+
+
 def case_scatter_add_inf_nan(seed=4):
     """test_ops.py:3041: a scalar inf or nan src added where an index lands;
     positions no valid index names keep self, finite."""
@@ -357,7 +442,13 @@ ROUTE_CASES = [
     ("padded-mean-self", lambda: case_padded_indices("mean", True)),
     ("aggregation", case_aggregation),
     ("segment-lse", case_segment_lse),
+    ("prod-dim1-self", lambda: case_reduce("prod", 1, True)),
+    ("prod-dim-1-noself", lambda: case_reduce("prod", -1, False)),
+    ("prod-zeros-self", lambda: case_prod_zeros_grad(True)),
+    ("prod-zeros-noself", lambda: case_prod_zeros_grad(False)),
     ("replace", case_scatter_replace),
+    ("replace-grad", case_scatter_replace_grad),
+    ("jit-replace-grad", case_jit_replace_grad),
     ("add-inf-nan", case_scatter_add_inf_nan),
     ("jit-mean-noself", lambda: case_jit_fresh_index("mean", False)),
     ("jit-train-aggregation", case_jit_train_aggregation),
@@ -368,9 +459,9 @@ ROUTE_CASES = [
 
 @unittest.skipUnless(NATIVE, "native scatter runs on the CPU backend")
 class TestScatterReduce(unittest.TestCase):
-    # test_ops.py:3066, sum and mean, with the backward.
+    # test_ops.py:3066, sum, prod and mean, with the backward.
     def test_scatter_reduce(self):
-        for reduce in ("sum", "mean"):
+        for reduce in ("sum", "prod", "mean"):
             for dim in (-1, 1, -3):
                 for include_self in (True, False):
                     with self.subTest(reduce=reduce, dim=dim, include_self=include_self):
@@ -480,7 +571,7 @@ class TestScatterReduce(unittest.TestCase):
         x0 = rng.uniform(-2, 2, (3, 4, 5)).astype(np.float32)
         s0 = rng.uniform(-2, 2, (3, 4, 5)).astype(np.float32)
         w0 = rng.uniform(-1, 1, (3, 4, 5)).astype(np.float32)
-        for reduce in ("sum", "mean"):
+        for reduce in ("sum", "prod", "mean"):
             for dim in (-1, 1, -3):
                 for include_self in (True, False):
                     with self.subTest(reduce=reduce, dim=dim, include_self=include_self):
@@ -598,13 +689,54 @@ class TestScatter(unittest.TestCase):
                 got, np_scatter_reduce(x0, 1, b, np.full(b.shape, v, np.float32), "sum"))
         case_scatter_add_inf_nan()
 
-    def test_scatter_backward_raises(self):
-        # The REPLACE scatter has no gradient rule yet (plan step C3).
-        x = Tensor(np.zeros((4, 2), np.float32))
-        src = Tensor(np.ones((3, 2), np.float32))
-        idx = Tensor(np.array([[0, 1], [2, 3], [1, 1]], np.int32))
-        with self.assertRaisesRegex(RuntimeError, "replace"):
-            x.scatter(0, idx, src).sum().backward()
+    def test_scatter_backward(self):
+        case_scatter_replace_grad()
+
+    def test_prod_backward_with_zeros(self):
+        for include_self in (True, False):
+            with self.subTest(include_self=include_self):
+                case_prod_zeros_grad(include_self)
+
+    @unittest.skipUnless(helpers.have_tinygrad(), "tinygrad not on path")
+    def test_int64_index_matches_tinygrad(self):
+        # An index past int32 is out of range, whatever its low 32 bits say.
+        from tinygrad import Tensor as TgTensor
+        x0, idx, s0, g0 = prod_with_zeros()
+        wide = idx.astype(np.int64)
+        wide[::3] += 2 ** 32
+        wide[1::5] -= 2 ** 40
+        def run(T, f):
+            x, src = T(x0), T(s0)
+            out = f(x, T(wide), src)
+            (out * T(g0 if out.shape == g0.shape else s0 + 1)).sum().backward()
+            return [t.numpy() for t in (out, x.grad, src.grad) if t is not None]
+        for what, f in [("gather", lambda x, i, s: x.gather(0, i) * s),
+                        ("sum", lambda x, i, s: x.scatter_reduce(0, i, s, "sum")),
+                        ("amax", lambda x, i, s: x.scatter_reduce(0, i, s, "amax")),
+                        ("prod", lambda x, i, s: x.scatter_reduce(0, i, s, "prod")),
+                        ("replace", lambda x, i, s: x.scatter(0, i, s))]:
+            with self.subTest(what):
+                got, want = run(Tensor, f), run(TgTensor, f)
+                self.assertEqual(len(got), len(want))
+                for a, b in zip(got, want):
+                    np.testing.assert_allclose(a, b, rtol=1e-6, atol=1e-7)
+
+    @unittest.skipUnless(helpers.have_tinygrad(), "tinygrad not on path")
+    def test_backward_matches_tinygrad(self):
+        # scatter (reduce=None), and prod where zeros meet, through tinygrad's one-hot forms.
+        from tinygrad import Tensor as TgTensor
+        x0, idx, s0, g0 = prod_with_zeros()
+        def grads(T, f):
+            x, src = T(x0), T(s0)
+            (f(x, T(idx), src) * T(g0)).sum().backward()
+            return x.grad.numpy(), src.grad.numpy()
+        for what, f in [("replace", lambda x, i, s: x.scatter(0, i, s)),
+                        ("prod", lambda x, i, s: x.scatter_reduce(0, i, s, "prod")),
+                        ("prod, no self",
+                         lambda x, i, s: x.scatter_reduce(0, i, s, "prod", include_self=False))]:
+            with self.subTest(what):
+                for got, want in zip(grads(Tensor, f), grads(TgTensor, f)):
+                    np.testing.assert_allclose(got, want, rtol=1e-6, atol=1e-7)
 
     @unittest.skipUnless(helpers.have_tinygrad(), "tinygrad not on path")
     def test_scatter_matches_tinygrad(self):
@@ -699,13 +831,16 @@ class TestScatterJit(unittest.TestCase):
                 with self.subTest(reduce=reduce, include_self=include_self):
                     case_jit_fresh_index(reduce, include_self)
 
+    def test_jit_replace_grad(self):
+        case_jit_replace_grad()
+
     def test_jit_train_aggregation(self):
         case_jit_train_aggregation()
 
 
 class TestHostFallback(unittest.TestCase):
-    # Off the CPU backend scatter runs on the host, as gather does, and
-    # carries no gradient; its values match the native kernels.
+    # Off the CPU backend scatter is tinygrad's one-hot form; its values and gradients
+    # match the native kernels'.
     def test_host_values(self):
         rng = np.random.default_rng(12)
         x0 = rng.standard_normal((5, 3)).astype(np.float32)
@@ -729,6 +864,9 @@ class TestHostFallback(unittest.TestCase):
             self.assertEqual(out.dtype, dtypes.float32)
             np.testing.assert_allclose(out.numpy(), np_scatter_reduce(ib, 0, ii, ib * 3, "mean"),
                                        rtol=1e-6)
+            case_scatter_replace_grad()
+            case_prod_zeros_grad(True)
+            case_prod_zeros_grad(False)
         finally:
             thvm_tensor._native_indexing = saved
 

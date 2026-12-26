@@ -307,3 +307,20 @@ VerificationTest[
     {False, "f32", {{1.5, -2.}, {0.25, 8.}}, "i32", {{1, -2}, {3, 4}}, "f32", {1., 2.5}, "f32", {{1., -2.}, {3., 4.}}},
     TestID -> "TTensorCreate/an-unpacked-list-is-its-packed-form"
 ]
+
+(* A tensor's infinities and NaNs read back as Infinity and Indeterminate, at every float dtype and shape,
+   and an array of them is a tensor again; an unsigned tensor keeps numbers that are the bits of an infinity.
+   Normal of an array with an infinity is a packed list, never the same expression as a written one: the
+   elements are compared. *)
+VerificationTest[
+    Map[Identity, #, {-1}] & @ With[{w = TRealize[TWhere[TTensorCreate[{{1., -2.}, {3., 4.}}] < 0, -Infinity, TTensorCreate[{{1., -2.}, {3., 4.}}]]]},
+        {
+            NumericArrayType[TTensorData[w]], Normal[w],
+            Normal[TRealize[TUOpCast[w, #]]] & /@ {"f64", "f16", "bf16"},
+            Normal[TRealize[Sqrt[TTensorCreate[{-1., 4.}]]]],
+            Normal[TRealize[TTensorCreate[TTensorData[w]]]],
+            Normal[TTensorCreate[NumericArray[{4286578688, 1}, "UnsignedInteger32"]]]
+        }],
+    With[{read = {{1., -Infinity}, {3., 4.}}}, {"Real32", read, {read, read, read}, {Indeterminate, 2.}, read, {4286578688, 1}}],
+    TestID -> "tensors/infinities-and-nans-read-back"
+]

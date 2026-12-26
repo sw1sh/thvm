@@ -2944,18 +2944,17 @@ static int metal_tile_jit_encode_on(id<MTLComputeCommandEncoder> enc,
   }
   // kvar wedge: walk the kernel's scalar arena for any RANGE leaf
   // whose extent is variable-bound, then setBytes: each var's
-  // per-dispatch runtime value as a `constant uint` kernel arg.
+  // runtime value (kvar_runtime) as a `constant uint` kernel arg.
   // Buffer indices land after inputs (+ optional conv cfg), in
   // stable ascending-var-id order so the renderer's signature stays
-  // in lockstep.  Missing bindings fall back to kvar_hi(id) (worst-
-  // case static upper bound).
+  // in lockstep.
   {
     u32 used_vars[KVAR_USED_CAP];
     u32 n_vars = kvar_collect_from_dag(ke->cached_lift.store_root,
                                        used_vars, KVAR_USED_CAP);
     u32 base = 1 + ke->n_inputs + (is_conv ? 1u : 0u);
     for (u32 i = 0; i < n_vars; i++) {
-      u32 v = kernel_kvar_value(ke, used_vars[i]);
+      u32 v = kvar_runtime(used_vars[i]);
       [enc setBytes:&v length:sizeof(v) atIndex:(base + i)];
     }
   }

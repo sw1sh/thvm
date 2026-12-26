@@ -323,6 +323,9 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
                              // n_axes==1 case retains 4-cell layout
                              // [src, kind, n_axes=1, axis_0] -- builder
                              // uop_reduce(kind, axis, src) wraps n=1.
+                             // A REDUCE of a same-kind one holds spare axis
+                             // cells, counted from bit 8 of the n_axes cell
+                             // (uop/reduce.c).
                              // In a kernel the axis cells hold the RANGEs
                              // themselves (uop_reduce_ranges).
 // UOP_DEFINE_VAR: the runtime value of a symbolic (kvar) extent, an int.
@@ -378,8 +381,8 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
 #define UOP_IADD        27   // heap = [a, b]; signed integer add.
 #define UOP_ISUB        28   // heap = [a, b]; signed integer subtract.
 #define UOP_IMUL        29   // heap = [a, b]; signed integer multiply.
-#define UOP_IDIV        30   // heap = [a, b]; truncating signed divide.
-#define UOP_IMOD        31   // heap = [a, b]; signed modulo.
+#define UOP_IDIV        30   // heap = [a, b]; truncating signed divide, 0 for b = 0.
+#define UOP_IMOD        31   // heap = [a, b]; signed modulo, a for b = 0.
 #define UOP_ILT         32   // heap = [a, b]; less-than -> 0/1.
 #define UOP_IAND        33   // heap = [a, b]; bitwise AND (boolean conjunction on 0/1).
 #define UOP_IOR         41   // heap = [a, b]; bitwise OR.
@@ -670,13 +673,6 @@ typedef struct {
 
 // Forward declaration for the dispatch callback.
 struct KernelEntry;
-
-// === kvar visible-from-KernelEntry forward block =====================
-// The per-kernel runtime-binding tables embedded in KernelEntry need
-// KVAR_USED_CAP at type-definition time.  Hoist just the cap up here;
-// the rest of the kvar surface (`KVAR_BASE`, the helper fn decls)
-// stays in the schedule section below so it sits next to its module.
-#define KVAR_USED_CAP 8
 
 // === KpSchedule ===
 // Axis-typed scheduling structure carried per-KernelEntry, mirroring
@@ -1020,6 +1016,10 @@ typedef struct KernelEntry {
   // frees it.
   Term              est_root;
   struct CgEstForm *est_form;
+  // How the CPU runs the kernel with BLAS slice by slice (backend/cpu/blas_slices.c),
+  // built from blas_slices_root and owned as est_form is.
+  Term                  blas_slices_root;
+  struct CpuBlasSlices *blas_slices;
 
   // Snapshot of cached_lift.store_root at materialize time, before any
   // kernel_apply_opt DAG mutations.  axes_reset_to_default restores
@@ -1047,6 +1047,8 @@ typedef struct KernelEntry {
                                    // stale reference (kernel_fire_by_id).
   u8        dispatched;            // a dispatch has written the output, so
                                    // kernel_gc_sweep may take it as committed.
+  u32       captures;              // the captured ops that replay it: none of its
+                                   // terms may be left, so kernel_gc_sweep asks.
   u8        stores_target;         // the output is an ASSIGN's target, which
                                    // the kernel writes in place
                                    // (materialize_store_target).
@@ -1076,18 +1078,6 @@ typedef struct KernelEntry {
   // below (each kernel owns its own plan).
   KpSchedule  *schedule;
   KpSchedule   _local_schedule;
-
-  // kvar wedge: per-dispatch runtime values for any symbolic-shape
-  // Variables bound to RANGE leaves in this kernel.  Sparse: each
-  // slot (kvar_runtime_ids[i], kvar_runtime_vals[i]) binds one var
-  // id to its current runtime value (e.g. BS=4 or BS=32).  The Metal
-  // encoder iterates over the kvars referenced by this kernel in
-  // sorted-id order and looks up each id here; missing entries fall
-  // back to kvar_hi(id) so non-symbolic kernels keep working.
-  // Caller stamps these before each dispatch.
-  u8         n_kvar_runtime;
-  u32        kvar_runtime_ids [KVAR_USED_CAP];
-  u32        kvar_runtime_vals[KVAR_USED_CAP];
 
   // === Raw custom-kernel program (injection bridge) ===================
   // Non-NULL custom_program marks this entry as a hand-written kernel
@@ -1143,7 +1133,6 @@ typedef struct {
   u32   refcount;
   u8    owns_data;
   u8    preserved;
-  u8    freeable;
   // skip_freelist: when set, cpu_buf_pool_rollback_with_preserve
   // real-frees this buf via cpu_buf_free instead of parking it on
   // CPU_FREELIST.  Set on per-realize arena CpuBufs (each one is a
@@ -1544,7 +1533,6 @@ fn int  gc_enabled(void);
 fn u64  gc_from_start(void);
 fn u64  gc_from_end(void);
 fn u64  heap_end(void);
-fn void heap_host_end_set(u64 end);
 fn void thvm_register_core_prims(void);
 // First cell of the live heap: the active semi-space's first node cell, 0
 // without the collector.  After an odd number of collections the live cells
@@ -1592,23 +1580,17 @@ typedef Term (*PrimFn)(Term *args);
 // stay below KVAR_BASE: nn_call, THVMLink and py refuse a shape past it.
 #define KVAR_BASE     0xF0000000u
 #define KVAR_ID_MASK  0x0FFFFFFFu
-// KVAR_USED_CAP is hoisted near `struct KernelEntry;` above so the
-// per-kernel binding tables can use it at type-definition time.
-//
+#define KVAR_USED_CAP 8   // kvars one kernel may reference
 // These are PLAIN (non-`fn`) functions -- defined in
 // src/schedule/kvar.c -- because the Metal backend (a separate TU)
 // calls a few of them; `static inline` wouldn't link cross-TU.
-// `struct KernelEntry` is the same type as the `KernelEntry` typedef
-// further down (forward-decl + `typedef struct KernelEntry { ... }`),
-// used in the struct-tag form so the signatures compile before the
-// full body is seen.
 u32          kvar_pack_extent(u32 var_id);
 int          kvar_extent_is_var(u32 packed_extent);
 u32          kvar_extent_var_id(u32 packed_extent);
 u32          kvar_extent_static(u32 packed_extent);
 u32          kvar_extent_runtime(u32 packed_extent);
 u32          kvar_collect_from_dag(Term root, u32 *out_ids, u32 cap);
-u32          kernel_kvar_value(struct KernelEntry const *ke, u32 var_id);
+u32          kvar_runtime(u32 id);
 
 // === schedule ===
 // bufferize_classify walks the UOp DAG rooted at `root`, seeds the nodes that
@@ -1644,25 +1626,18 @@ extern u32      CMAP_LL_LEN;
 #define BUFFERIZE_REASON_ROOT          (1u << 0)
 #define BUFFERIZE_REASON_REDUCE        (1u << 1)
 #define BUFFERIZE_REASON_MATMUL        (1u << 2)
-// The activation a REDUCE_MAX reduces: the window max and the backward argmax mask
-// (CMPEQ) must read one buffer, or a tie counts 0 and RECIP(0) is NaN.
-#define BUFFERIZE_REASON_MAXPOOL_INPUT (1u << 3)
-// The argmax mask CMPEQ(a, lift(MAX(a))) and its mask_norm (mask * RECIP(count)):
-// fused into a conv weight's gradient at batch 1, the walker reads the count over the
-// size-1 batch axis, the mask matches nothing, and the gradient is zero.
-#define BUFFERIZE_REASON_MAXPOOL_MASK  (1u << 4)
 // An fp8 weight's cast to bf16 under a matmul (bufferize_fp8_cast_feeds_matmul):
 // fused, the matmul decodes each weight once per row.  Emit records the buffer in
 // FP8_TRANSIENT_TIDS and the end of the realize frees it, as the matmul is its only
 // reader; without that Metal keeps it for good.
-#define BUFFERIZE_REASON_FP8_TRANSIENT (1u << 5)
+#define BUFFERIZE_REASON_FP8_TRANSIENT (1u << 3)
 // A storage operand of an indexed op (GATHER slot 0, SCATTER slots 1 and 2), read at
 // an address the op computes (ru_index_leaf): a leaf under views
 // (uop_indexed_operand_is_structural) or a buffer.
-#define BUFFERIZE_REASON_INDEXED_SRC   (1u << 6)
+#define BUFFERIZE_REASON_INDEXED_SRC   (1u << 4)
 // A SCATTER, its own kernel: a serial read-modify-write of its output
 // (ru_lower_scatter).
-#define BUFFERIZE_REASON_SCATTER       (1u << 7)
+#define BUFFERIZE_REASON_SCATTER       (1u << 5)
 
 // Leaf utilities other compilation units (realize_classify,
 // gc_mark, wnf/redex, interact/uop_kernel) reference.
@@ -1670,6 +1645,7 @@ fn u8   uop_arity(u8 op);
 fn u8   uop_is_unary_elementwise(u8 op);
 fn u8   uop_is_binary_elementwise(u8 op);
 fn u8   uop_is_ternary_elementwise(u8 op);
+fn u8   uop_is_elementwise(u8 op);
 fn int  term_shape_in(Term t, u32 env_id, Shape *out);
 fn int  term_dtype_in(Term t, u32 env_id, u32 *out);
 
@@ -1864,6 +1840,7 @@ fn u32  uop_reduce_n_axes (Term red);
 fn u32  uop_reduce_axis   (Term red, u32 i);   // i in [0..n_axes)
 fn Term uop_reduce_ranges (u32 kind, u32 n, Term const *ranges, Term src);
 fn int  uop_reduce_is_ranged(Term red);
+fn int  uop_reduce_is_tensor_of(Term t, u32 kind);
 fn Term uop_reduce_slot   (Term red, u32 i);
 fn Term uop_reduce_range  (Term red, u32 i);
 fn Term uop_reduce_src    (Term red);
@@ -1906,7 +1883,11 @@ fn void run_rangeify_unified                   (Term root);
 // bufferize_classify; split_reduceop_keeps names the first REDUCEs it made.
 fn void split_reduceop                         (Term root);
 fn int  split_reduceop_keeps                   (u64 loc);
-// materialize.c: whether another root of the realize reads loc.
+// src/schedule/fuse_reduceop.c, run by split_reduceop at each REDUCE.
+fn int  fuse_reduceop                          (Term root, Term red);
+// materialize.c: the UOps that read loc over every root of the realize, 0 when
+// none was counted, and whether another root than the current one reads it.
+fn u32  xpass_readers                          (u64 loc);
 fn int  xpass_read_elsewhere                   (u64 loc, u32 here);
 // THVM_FUSE_MATMUL_INPUT gate (default OFF): fuse a single-consumer elementwise
 // producer into its consuming matmul's reduce/A-staging load.  Read by both the
@@ -2007,8 +1988,6 @@ void uop_dag_decode_addr_coeffs(Term addr, UopDagAddrCoeffsView *out);
 u32  uop_dag_addr_coeff_lookup (UopDagAddrCoeffsView const *a, u32 axis_id);
 // The distinct INDEX_E and STORE addresses under `root`, tinygrad's bufs.
 u32  uop_dag_collect_buf_addrs (Term root, Term *out_addrs, u32 cap);
-// 1 iff `root` holds a CAST to a 16- or 8-bit float.
-fn int uop_dag_has_narrow_cast(Term root);
 
 // Should this kernel get the hand-coded opt heuristic on its next
 // fire?  True iff the env opt-in is on (default ON; HAND_CODED_OPTS=0
@@ -2063,162 +2042,10 @@ typedef struct {
 int uop_dag_classify_matmul_shape(Term root,
                                   struct KernelEntry const *ke,
                                   UopDagGemmShape *out);
-// The same for a matmul whose M, N or K runs over several axes, or whose operand
-// is read through a reshape; BLAS only.
-int uop_dag_classify_folded_gemm(Term root,
-                                 struct KernelEntry const *ke,
-                                 UopDagGemmShape *out);
 
 // The bytes a STORE writes when it writes every element of its BUFFER exactly
 // once, else 0 (uop/dag_scan.c).
 u64 uop_dag_store_full_bytes(Term store);
-
-// TRUE batched matmul: A{batch,M,K} . B{batch,K,N} -> C{batch,M,N}, the batch
-// axis present in A, B, AND the output (each batch an independent gemm) --
-// distinct from the conv-contraction's A-shared / M-side batch.  Operands may
-// be PERMUTED views (the attention heads), so ld/trans/batch-stride are read
-// straight from the per-axis address coefficients (no canonical-layout check).
-// *_span = per-batch element span (max addressed index + 1) for buffer-size
-// validation.  Routed to a loop of cblas_sgemm by blas_try_batched_gemm.
-typedef struct {
-  u32 dtype;
-  u32 a_input, b_input;
-  u32 M, N, K, batch;
-  u32 ldA, ldB, ldC;
-  u32 transA, transB;
-  u32 batch_stride_a, batch_stride_b, batch_stride_c;
-  u32 a_span, b_span, c_span;
-} UopDagBatchedGemmShape;
-
-int uop_dag_classify_batched_gemm(Term root,
-                                  struct KernelEntry const *ke,
-                                  UopDagBatchedGemmShape *out);
-
-// === Generalized contraction-shape extractor ==========================
-//
-// Covers a generalized tensor contraction of the form
-//
-//   out[M_axes, N_axes] = sum_{K} A[K_axis, N_axes] * B[M_axes, K_axis]
-//
-// (with M_axes and N_axes being compound, axis ordering arbitrary on
-// each operand).  The conv-backward x-gradient kernel
-// `out[a0,a1,a2,a3,a4,a5] = sum_{a6} W[a6,a3,a4,a5] * G[a0,a6,a1,a2]`
-// is the canonical instance: M=(a0,a1,a2), N=(a3,a4,a5), K=a6.  When
-// the strides on each side compose as a contiguous nest with at most
-// ONE outer "batch" M-axis (whose stride in B is K*inner_M, separating
-// the inner-M block from K), this dispatches as a batched cblas_sgemm
-// without materializing any permuted operand.
-//
-// Per-call GEMM layout (after batching over `batch`):
-//   sub_A : shape (K, N)                stride (ldA, 1)   -- W slice
-//   sub_B : shape (K, inner_M)          stride (ldB, 1)   -- G slice
-//   sub_C : shape (inner_M, N)          stride (ldC, 1)   -- out slice
-//   cblas_sgemm(RowMajor, Trans, NoTrans, inner_M, N, K,
-//               1, sub_B, ldB, sub_A, ldA, 0, sub_C, ldC)
-typedef struct {
-  u32 dtype;
-  u32 a_input;            // L (typically weights / "(K, N)")
-  u32 b_input;            // R (typically activations / "(M, K)" possibly batched)
-  u32 K;                  // reduce extent
-  u32 N;                  // product of N-axis extents (axes in A only)
-  u32 inner_M;            // product of M-axis extents excluding the batch axis
-  u32 batch;              // outer-loop iteration count (1 when no batch axis)
-  u32 ldA;                // leading dim for A's (K, N) slice    (== N here)
-  u32 ldB;                // leading dim for B's (K, inner_M) slice (== inner_M)
-  u32 ldC;                // leading dim for C's (inner_M, N) slice (== N)
-  u32 batch_stride_a;     // element-stride between A batches (0 if A has no batch axis)
-  u32 batch_stride_b;     // element-stride between B batches
-  u32 batch_stride_c;     // element-stride between C batches
-  u32 flags;              // reserved
-} UopDagContractionShape;
-
-int uop_dag_classify_contraction_shape(Term root,
-                                       struct KernelEntry const *ke,
-                                       UopDagContractionShape *out);
-
-// === im2col conv contraction extractor ================================
-//
-// Covers two duals of the same im2col fingerprint:
-//
-//   (A) BACKWARD weight-grad:
-//       dW[Cout, Cin, KH, KW] = sum_{B, OH, OW}
-//                                dY[B, Cout, OH, OW] * X[B, Cin, OH+KH, OW+KW]
-//
-//   (B) FORWARD conv:
-//       out[B, Cout, OH, OW] = sum_{Cin, KH, KW}
-//                                X[B, Cin, OH+KH, OW+KW] * W[Cout, Cin, KH, KW]
-//
-// In both cases two of the reduce K-axes share their stride coefficient
-// in operand A (X) with a non-reduce output axis.  C7.1 extends
-// uop_dag_decode_addr_coeffs to distribute IMUL over IADD so the
-// `(OH+KH)*W` and `(OW+KW)*1` address arms expand and each axis -- K
-// AND patch-M -- gets its own coefficient entry.  The classifier picks
-// the patch-M axes out of the output axes (any output axis whose
-// A-stride matches one of the K-axes is reclassified from N-axis to
-// patch-M).
-//
-// The two forms differ only in which axis plays the "outer batch" role:
-//   (A) BWD: B is a K-axis (sum over batch), Cin is a clean N axis.
-//            The outer loop walks B and dW accumulates (beta=1 from b>0).
-//   (B) FWD: Cin is a K-axis (sum over channels), B is a clean N axis.
-//            The outer loop walks B and writes a different output slice
-//            each iteration (beta=0).
-//
-// Tinygrad lowers BOTH forms through the same `_pool` ShapeTracker view
-// (mixin/movement.py:569); thvm doesn't have a `_pool` lowering yet, so
-// this classifier-plus-dispatch combo is the equivalent shortcut.
-//
-// Per-call layouts:
-//   BWD: patches[Cin*KH*KW, OH*OW] from X[b]; sub_dY = dY[b] (Cout, OH*OW);
-//        sgemm(NoTrans, Trans, M=Cout, N=Cin*KH*KW, K=OH*OW, dY[b], patches,
-//              beta=(b==0?0:1), dW)  -- dW shape (Cout, Cin*KH*KW).
-//   FWD: patches[OH*OW, Cin*KH*KW] from X[b]; W (Cout, Cin*KH*KW);
-//        sgemm(NoTrans, Trans, M=Cout, N=OH*OW, K=Cin*KH*KW, W, patches,
-//              beta=0, out[b])  -- out[b] shape (Cout, OH*OW).
-typedef struct {
-  u32 dtype;
-  u32 a_input;            // X (the im2col operand) -- both forms
-  u32 b_input;            // dY (BWD) or W (FWD)    -- the clean operand
-  u32 M;                  // GEMM M = Cout-style axis (output axis with bc!=0)
-  u32 N_patchless;        // BWD: product of non-patch clean-N axes (Cin)
-                          // FWD: product of non-patch unpaired-K axes (Cin)
-  u32 KH_total;           // product of patch-M extents (KH*KW)
-  u32 N;                  // sgemm-N in BWD = N_patchless * KH_total = Cin*KH*KW
-                          // sgemm-N in FWD = K_row * K_col = OH*OW
-                          // (kept for backward-compat: BWD-only field)
-  u32 K_row;              // OH-style patch-paired output axis extent
-  u32 K_col;              // OW-style patch-paired output axis extent (innermost K)
-  u32 K_outer;            // BWD: B-style outer-K extent (loop bound)
-                          // FWD: Cin-style outer-K extent (inner sgemm-K factor)
-  u32 X_W;                // X width stride (a-stride of K_row patch axis)
-  u32 X_H;                // X height (inferred from X_Cin_stride / X_W)
-  u32 X_Cin_stride;       // X's Cin stride (a-stride of the unpaired K axis in FWD
-                          // or of the clean-N axis in BWD; equals H*W either way)
-  u32 X_outer_stride;     // X's batch stride
-                          // BWD: a-stride of K_outer (= N_extent_used * X_Cin_stride)
-                          // FWD: a-stride of N_outer (= K_outer.extent * X_Cin_stride)
-  u32 Y_outer_stride;     // BWD: dY's batch stride (b-stride of K_outer)
-                          // FWD: 0 (W has no batch axis)
-  u32 Y_M_stride;         // b-stride of M-axis in operand B
-                          // BWD: dY's Cout stride = OH*OW
-                          // FWD: W's   Cout stride = Cin*KH*KW
-  u32 out_M_stride;       // out's M-axis stride
-                          // BWD: dW's   Cout stride = Cin*KH*KW (= N)
-                          // FWD: out's Cout stride = OH*OW
-  u32 patch_n;            // number of patch axes (2 for KH+KW)
-  u32 patch_extent[8];    // per-patch-axis extent (KH first, then KW)
-  u32 patch_out_coeff[8]; // per-patch-axis out-coeff
-  u32 patch_a_stride[8];  // per-patch-axis a-stride (gathered into patches)
-  u32 forward_conv;       // 0 = BWD weight-grad (default), 1 = FWD conv
-  u32 N_outer_extent;     // FWD only: B's extent (clean-N axis = outer loop bound)
-                          // BWD: equal to K_outer (B's extent)
-  u32 N_outer_out_stride; // FWD only: B's out-stride (= Cout*OH*OW)
-                          // BWD: 0 (dW has no batch dimension; same slot every iter)
-} UopDagIm2colShape;
-
-int uop_dag_classify_im2col_contraction(Term root,
-                                        struct KernelEntry const *ke,
-                                        UopDagIm2colShape *out);
 
 // === conv2d-flat full-shape extractor ==================================
 // Inverts the conv2d-flat IDIV/IMOD address decomposition so the
