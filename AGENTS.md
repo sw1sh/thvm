@@ -63,8 +63,9 @@ disagree, the page wins and the comment is fixed.
 
 ### Single translation unit
 
-`src/thvm.c` `#include`s every `.c` file in build order. Every artifact is one
-TU over it: each C test, the THVMLink library
+`src/thvm.c` `#include`s every `.c` file in build order, except
+`src/aot/module.c`, the root of the small source an ahead-of-time module
+compiles. Every artifact is one TU over it: each C test, the THVMLink library
 (`wl/THVMLink/CSource/thvmlink.c`), the Python library
 (`py/csource/thvm_py.c`), and `bin/FindProof` (`tools/thvm_atp_cli.c`). Add a
 source file by including it from `src/thvm.c`, never by editing the Makefile.

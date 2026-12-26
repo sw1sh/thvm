@@ -8,7 +8,7 @@ __thread u64 aot_tl_chunk_hi = 0;
 
 // heap_next goes from `from` to `to` unless another allocation moved it.
 static void aot_heap_next_back(u64 from, u64 to) {
-  __atomic_compare_exchange_n(&CURRENT_CTX->heap_next, &from, to, 0,
+  __atomic_compare_exchange_n(&HEAP_NEXT, &from, to, 0,
                               __ATOMIC_RELAXED, __ATOMIC_RELAXED);
 }
 
@@ -20,7 +20,7 @@ fn void aot_heap_chunk(u64 size) {
     end = AOT_HEAP_LOC_END;
   }
   u64 cells = size > AOT_HEAP_CHUNK_CELLS ? size : AOT_HEAP_CHUNK_CELLS;
-  u64 lo    = (u64)__atomic_fetch_add(&CURRENT_CTX->heap_next, cells, __ATOMIC_RELAXED);
+  u64 lo    = (u64)__atomic_fetch_add(&HEAP_NEXT, cells, __ATOMIC_RELAXED);
   u64 hi    = lo + cells;
   if (lo + size > end) {
     aot_heap_next_back(hi, lo);

@@ -115,6 +115,23 @@ static u32 build_operand_def(u32 slot) {
   return slot;
 }
 
+#define PRIM_LESS_ONE 40u
+
+static Term prim_less_one(Term *args) {
+  return num((u32)term_val(wnf(args[0])) - 1);
+}
+
+// n |-> (0 -> 7, _ -> 9)(less_one(n)), a primitive that this test registers
+static u32 build_prim_def(u32 slot) {
+  prim_register(PRIM_LESS_ONE, prim_less_one, 1);
+  u64  ig    = heap_alloc(1);
+  Term match = node2(TAG_MAT, 0, num(7), lam(ig, num(9)));
+  u64  n     = heap_alloc(1);
+  Term less  = node2(TAG_APP, 0, term_new_pri(PRIM_LESS_ONE), term_new(0, TAG_VAR, 0, n));
+  thvm_def_register(slot, lam(n, node2(TAG_APP, 0, match, less)));
+  return slot;
+}
+
 static u32 num_of(Term r) {
   return term_tag(r) == TAG_NUM ? (u32)term_val(r) : ~0u;
 }
@@ -309,6 +326,31 @@ int main(void) {
     CHECK(path != NULL);
     CHECK_EQ(run_num(path, "operand", 0), 7u);
     CHECK_EQ(run_num(path, "operand", 5), 14u);
+    free(path);
+  }
+
+  TEST_BEGIN("load_and_run: a module evaluates with the host's evaluator");
+  {
+    thvm_free(); thvm_init();
+    char *path = thvm_aot_compile_to_dylib(build_prim_def(1), "prim");
+    CHECK(path != NULL);
+    u64 itrs = ITRS;
+    CHECK_EQ(run_num(path, "prim", 1), 7u);
+    CHECK_EQ(run_num(path, "prim", 5), 9u);
+    CHECK_EQ(run_num_pooled(path, "prim", 2, 5), 9u);
+    CHECK(ITRS > itrs);
+    free(path);
+  }
+
+  TEST_BEGIN("a pooled run keeps the caller's fatal-error frame");
+  {
+    thvm_free(); thvm_init();
+    char *path = thvm_aot_compile_to_dylib(build_fib_def(1), "fib");
+    jmp_buf jb;
+    thvm_heap_exhaust_jmp = &jb;
+    CHECK_EQ(run_num_pooled(path, "fib", 2, 10), 55u);
+    CHECK(thvm_heap_exhaust_jmp == &jb);
+    thvm_heap_exhaust_jmp = NULL;
     free(path);
   }
 

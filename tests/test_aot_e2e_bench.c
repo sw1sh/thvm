@@ -200,7 +200,7 @@ static int compile_emitted_count_bench(const char *out_bin) {
   snprintf(cmd, sizeof cmd,
     "%s -O2 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
     "-o '%s' '%s' %s 2>&1",
-    cpu_cc(), aot_host_defines(), out_bin, src_path, aot_exe_link_flags());
+    cpu_cc(), AOT_TEST_DEFINES, out_bin, src_path, AOT_TEST_LIBS);
 
   FILE *pp = popen(cmd, "r");
   if (!pp) return -1;

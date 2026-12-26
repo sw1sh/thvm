@@ -5,7 +5,7 @@
 # the original source checkout.
 #
 # Usage:
-#   python3 tools/build/inline_includes.py src/thvm.c > build/thvm_inline.c
+#   python3 tools/build/inline_includes.py src/aot/module.c > build/aot_module.c
 
 import sys
 import os

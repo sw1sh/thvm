@@ -473,26 +473,6 @@ fn Term aot_run_parallel(AotProgram *program, AotTask root_task,
   return program->result;
 }
 
-// What a module gets from the host: its copies of the runtime's globals are its
-// own, and only the TContext is shared.
-typedef struct {
-  TContext *ctx;
-  u64       heap_end;
-  jmp_buf  *exhaust_jmp;   // where the host's thvm_fatal returns to, or NULL
-} AotHost;
-
-// A module's entry.  A worker thread cannot jump to the host's frame, so a
-// fatal error returns to the host from a serial run alone.
-fn Term aot_run_hosted(AotProgram *program, const AotHost *host, AotTask root_task,
-                       u32 n_threads) {
-  CURRENT_CTX           = host->ctx;
-  CURRENT_WNF_STATE     = &CURRENT_CTX->wnf_state;
-  thvm_heap_exhaust_jmp = n_threads <= 1 ? host->exhaust_jmp : NULL;
-  heap_host_end_set(host->heap_end);
-  thvm_register_core_prims();
-  return aot_run_parallel(program, root_task, n_threads);
-}
-
 fn Term aot_run(AotProgram *program, AotTask root_task) {
   const char *env = getenv("AOT_THREADS");
   u32 n = (env && env[0]) ? (u32)atoi(env) : 1;
