@@ -262,7 +262,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     """A thvm term (a lazy UOp graph or a realized TAG_TEN) plus its dtype and shape."""
 
     __slots__ = ("term", "_dtype", "_shape", "is_param", "grad",
-                 "_pin_id", "_view", "__weakref__")
+                 "_pin_id", "_view", "_weak", "__weakref__")
 
     # Identity hashing: __eq__ is overridden to build an elementwise mask
     # (tinygrad semantics), which would otherwise make Tensor unhashable.
@@ -317,6 +317,9 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         self.grad: Tensor | None = None
         self._pin_id = 0
         self._view = None
+        # Tensor(5) and Tensor(1.5) have a weak dtype in tinygrad; here the default one, and assign
+        # asks this flag.
+        self._weak = dtype is None and isinstance(data, (int, float)) and not isinstance(data, bool)
         _LIVE_ADD(self)
         self._pin()
 
@@ -337,6 +340,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         t.grad = None
         t._pin_id = 0
         t._view = None
+        t._weak = False
         _LIVE_ADD(t)
         t._pin()
         return t
@@ -563,6 +567,12 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         x = x if isinstance(x, Tensor) else Tensor(x, dtype=self._dtype)
         if int(x.term) == int(self.term):
             return self
+        # A weak dtype takes self's, unless a float meets an integer or a number a bool
+        # (tensor.py:298-299 at 3f62a5df).
+        if x._weak and (dtypes.is_float(self._dtype) or dtypes.is_int(self._dtype) and dtypes.is_int(x._dtype)):
+            x = x.cast(self._dtype)
+        if x._dtype != self._dtype:
+            raise RuntimeError(f"assign dtype mismatch {self._dtype} != {x._dtype}")
         x = x._broadcast_to(self._shape)
         # A view of a buffer (the kv-cache write `cache[:, :, p:p+n].assign(...)`) stores x through
         # the view, as tinygrad's (tensor.py:250-267): the buffer becomes AFTER(buffer, ASSIGN(view,
@@ -570,7 +580,6 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         # the write.  A view that is not one alias of the buffer (through a bitcast or a detach, a
         # packed dtype) has its base take x where the view reads it, writing the whole buffer.
         if self._view is not None:
-            xv = x.cast(self._dtype)
             root = self
             while root._view is not None:
                 root = root._view[0]
@@ -582,14 +591,14 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 # A pending contiguous() gets explicit storage holding its src, tinygrad's clone for
                 # a partial write (tensor.py:261-262).
                 root._take_storage(_TH.stage_src(root.term))
-            after = _TH.view_store(self.term, root.term, xv.term)
+            after = _TH.view_store(self.term, root.term, x.term)
             if after is not None:
                 root.term = after
                 _PENDING_ASSIGNS[id(root)] = root
                 _refresh_views(root)
                 return self
             base, fwd, inv = self._view
-            xb, inside = inv(xv)
+            xb, inside = inv(x)
             base.assign(xb if inside is None else inside.where(xb, base))
             self.term = fwd(base).term
             _refresh_views(base)

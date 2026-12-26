@@ -231,9 +231,11 @@ differ it stores the source values
 at the destination dtype as a CAST kernel would (`tensor_assign` in
 [src/tensor/assign.c](../../src/tensor/assign.c)): it reads each value in
 the source's lane, so a float stored into a bool is x != 0 and an int
-reaches a float rounded once.  tinygrad casts a weak (Python-scalar)
-value before assigning and raises on any other mismatch
-(tensor.py:243-244).
+reaches a float rounded once.  This is the runtime's rule, and
+Wolfram's; the Python `Tensor.assign` raises on a mismatch before it
+gets there, as tinygrad's does (tensor.py:298-299 at 3f62a5df), and
+only a Python number takes the destination's dtype.  The optimizers
+cast each update to its parameter's dtype.
 
 A CONST's payload is a u32, or a u64 for an int64 or uint64 CONST,
 whose second heap cell holds the high 32 bits (`uop_const64`; read any

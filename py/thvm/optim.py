@@ -16,6 +16,16 @@ def _dedup(xs):
     return out
 
 
+def _apply_update(p, up):
+    """p takes p - up in its own dtype (tinygrad nn/optim.py:58, 128, 181 at 3f62a5df)."""
+    p.assign(p - up.cast(p.dtype))
+
+
+def _accumulate(state, x):
+    """state, a moment or a momentum, takes x in its own dtype (nn/optim.py:167-168)."""
+    state.assign(x.cast(state.dtype))
+
+
 class Optimizer:
     def __init__(self, params, lr: float):
         if lr < 0:
@@ -78,10 +88,10 @@ class SGD(Optimizer):
             if self.wd:
                 g = g + p * self.wd
             if self.momentum:
-                self.b[i].assign(self.b[i] * self.momentum + g)
+                _accumulate(self.b[i], self.b[i] * self.momentum + g)
                 out.append(self.b[i])
                 g = (g + self.b[i] * self.momentum) if self.nesterov else self.b[i]
-            p.assign(p - g * self.lr)
+            _apply_update(p, g * self.lr)
             out.append(p)
         return out
 
@@ -114,8 +124,8 @@ class Adam(Optimizer):
             if g is None:
                 continue
             g = g.reshape(*p.shape) if p.shape else g
-            self.m[i].assign(self.m[i] * self.b1 + g * (1.0 - self.b1))
-            self.v[i].assign(self.v[i] * self.b2 + (g * g) * (1.0 - self.b2))
+            _accumulate(self.m[i], self.m[i] * self.b1 + g * (1.0 - self.b1))
+            _accumulate(self.v[i], self.v[i] * self.b2 + (g * g) * (1.0 - self.b2))
             mv += [self.m[i], self.v[i]]
         Tensor.realize(*mv)
         # tinygrad nn/optim.py:169-171, 178.
@@ -136,7 +146,7 @@ class Adam(Optimizer):
                 up = m_hat / (v_hat.sqrt() + self.eps) + p.detach() * self.wd
                 r1, r2 = p.detach().square().sum().sqrt(), up.square().sum().sqrt()
                 upd = up * (r1 > 0).where((r2 > 0).where(r1 / r2, 1.0), 1.0) * self.lr
-            p.assign(p - upd)
+            _apply_update(p, upd)
             out.append(p)
         # tinygrad nn/optim.py:179 returns b1_t and b2_t with the step's tensors.
         return out + [self.b1_t, self.b2_t]
@@ -210,7 +220,7 @@ class LARS(Optimizer):
             if self.classic:
                 g = (g * r * self.lr) if isinstance(r, Tensor) else (g * (r * self.lr))
             if self.momentum:
-                self.b[i].assign(self.b[i] * self.momentum + g)
+                _accumulate(self.b[i], self.b[i] * self.momentum + g)
                 moments.append(self.b[i])
             if ns:
                 pre.append((i, p, r, g))
@@ -221,7 +231,7 @@ class LARS(Optimizer):
             if not self.classic:
                 g = (g * r * self.lr) if isinstance(r, Tensor) else (g * (r * self.lr))
             g = self._post_wd(p, g)
-            p.assign(p - g)
+            _apply_update(p, g)
             if self.momentum:
                 out.append(self.b[i])
             out.append(p)
@@ -246,7 +256,7 @@ class LARS(Optimizer):
             if not self.classic:
                 g = (g * r * self.lr) if isinstance(r, Tensor) else (g * (r * self.lr))
             g = self._post_wd(p, g)
-            p.assign(p - g)
+            _apply_update(p, g)
             out.append(p)
         return out
 
