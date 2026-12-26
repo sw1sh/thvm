@@ -16,6 +16,15 @@ VerificationTest[
     TestID -> "TJit/each-call-computes-on-its-own-argument"
 ]
 
+(* An argument that the function returns is each call's own, not the recorded call's, as TinyJit has it. *)
+VerificationTest[
+    TInit[]; TReset[];
+    Module[{f = TJit[Function[x, <|"twice" -> TRealize[x * 2.], "x" -> {x}|>]]},
+        Normal /@ {#["twice"], First[#["x"]]} &[f[TTensorCreate[#]]] & /@ {{1., 2.}, {3., 4.}, {5., 6.}}],
+    {{{2., 4.}, {1., 2.}}, {{6., 8.}, {3., 4.}}, {{10., 12.}, {5., 6.}}},
+    TestID -> "TJit/a-returned-argument-is-each-call's-own"
+]
+
 (* A lazy argument, a cast of a tensor that changes between the calls: the replays compute on the new
    tensor, not on the one the capture saw. *)
 VerificationTest[

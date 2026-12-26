@@ -42,7 +42,7 @@ loader hub there is for LibraryFunctionLoad bindings only.
 | `Beam.wl`           | `TBeamPick` and friends: BEAM-style kernel-variant search that times candidates under `TJit` and replays the winner. |
 | `Einx.wl`           | `TEin*` einx-style index-pattern verbs (`TEinRearrange`, `TEinSum`, `TEinSoftmax`, ...) lowered to the UOp graph. |
 | `Expr.wl`           | `ToTTerm` / `FromTTerm`: WL expression <-> `TTerm` coercion. |
-| `Jit.wl`            | `TJit` capture/replay of a kernel-dispatch sequence, plus the `TJitCapture*` inspectors and `TJitDrop`. |
+| `Jit.wl`            | `TJit` capture/replay of a kernel-dispatch sequence, plus the `TJitCapture*` inspectors and `TJitDrop`; `TJitSave` and `TJitLoad`, a recording as a file (`src/jit/save.c`). |
 | `Lazy.wl`           | `TLazy*` streams (`TLazyRange`, `TLazyMap`, `TLazyTake`, ...) whose laziness comes from the IC reducer. |
 | `Multicomputation.wl` | `TMultiTrace`, `TMultiSteps`, `TMultiwayGraph`: WL surface for the MultiEvent reduction trace. |
 | `Pattern.wl`        | `TPatternMatch` and the `TMatch*` Match-object algebra over `TTerm` values. |

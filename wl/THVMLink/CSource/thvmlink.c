@@ -672,6 +672,73 @@ EXTERN_C DLLEXPORT int thvm_wl_jit_replay_with_inputs(WolframLibraryData libData
   return LIBRARY_NO_ERROR;
 }
 
+// The capture args[0] as the file args[3] (jit_save).  args[1] is the number of
+// results, the results' terms and the refs' terms; args[2] further metadata as
+// `,"key":"value"..`.  "", or why it cannot be saved.
+EXTERN_C DLLEXPORT int thvm_wl_jit_save(WolframLibraryData libData, mint argc,
+                                        MArgument *args, MArgument res) {
+  (void)argc;
+  MTensor     t    = MArgument_getMTensor(args[1]);
+  Term const *all  = (Term const *)libData->MTensor_getIntegerData(t);
+  u32         n    = (u32)libData->MTensor_getFlattenedLength(t);
+  u32         rets = (u32)all[0];
+  char       *more = MArgument_getUTF8String(args[2]);
+  char       *path = MArgument_getUTF8String(args[3]);
+  char const *why  = jit_save((u32)MArgument_getInteger(args[0]), all + 1, rets, all + 1 + rets, n - 1 - rets,
+                              more, path);
+  libData->UTF8String_disown(more);
+  libData->UTF8String_disown(path);
+  MArgument_setUTF8String(res, (char *)(why != NULL ? why : ""));
+  return LIBRARY_NO_ERROR;
+}
+
+static char const *JIT_LOAD_WHY = "";
+
+// The file args[0] in a new slot (jit_load).  args[1] is the number of results and
+// the refs' terms.  {slot, the results' terms..}; slot 0: thvm_wl_jit_load_error
+// says why.
+EXTERN_C DLLEXPORT int thvm_wl_jit_load(WolframLibraryData libData, mint argc,
+                                        MArgument *args, MArgument res) {
+  (void)argc;
+  char       *path = MArgument_getUTF8String(args[0]);
+  MTensor     t    = MArgument_getMTensor(args[1]);
+  Term const *all  = (Term const *)libData->MTensor_getIntegerData(t);
+  u32         refs = (u32)libData->MTensor_getFlattenedLength(t) - 1;
+  mint        n    = (mint)all[0] + 1;
+  MTensor     out;
+  libData->MTensor_new(MType_Integer, 1, &n, &out);
+  mint *dst = libData->MTensor_getIntegerData(out);
+  memset(dst, 0, (size_t)n * sizeof *dst);
+  u32         slot = 0;
+  char const *why  = jit_load(path, all + 1, refs, &slot, (Term *)dst + 1, (u32)n - 1);
+  dst[0]       = (mint)slot;
+  JIT_LOAD_WHY = why != NULL ? why : "";
+  libData->UTF8String_disown(path);
+  MArgument_setMTensor(res, out);
+  return LIBRARY_NO_ERROR;
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_jit_load_error(WolframLibraryData libData, mint argc,
+                                              MArgument *args, MArgument res) {
+  (void)libData; (void)argc; (void)args;
+  MArgument_setUTF8String(res, (char *)JIT_LOAD_WHY);
+  return LIBRARY_NO_ERROR;
+}
+
+// The words of tensor args[0]'s views (tensor_view_words).
+EXTERN_C DLLEXPORT int thvm_wl_tensor_view_words(WolframLibraryData libData, mint argc,
+                                                 MArgument *args, MArgument res) {
+  (void)argc;
+  i64  words[512];
+  mint n = (mint)tensor_view_words((u32)MArgument_getInteger(args[0]), words, 512);
+  MTensor out;
+  libData->MTensor_new(MType_Integer, 1, &n, &out);
+  mint *dst = libData->MTensor_getIntegerData(out);
+  for (mint i = 0; i < n; i++) dst[i] = (mint)words[i];
+  MArgument_setMTensor(res, out);
+  return LIBRARY_NO_ERROR;
+}
+
 EXTERN_C DLLEXPORT int thvm_wl_heap_alloc(WolframLibraryData libData, mint argc,
                                           MArgument *args, MArgument res) {
   (void)libData; (void)argc;

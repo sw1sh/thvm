@@ -120,6 +120,8 @@ THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an
 
 - `TGlorot` random weights for a layer, scaled by its number of inputs
 - `TJit` a closure that records the kernels a function dispatches and replays them
+- `TJitSave` the recording of a closure written to a file
+- `TJitLoad` a closure that replays the recording in a file
 - `TBench` timing and memory measurements of a training step
 - `TBenchReport` the result of `TBench` as a column of labeled lines
 - `TBenchExport` the report of a `TBench` result written to a text file

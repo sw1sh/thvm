@@ -5,7 +5,7 @@ Context: WolframInstitute`THVMLink`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/ref/TJit
 Keywords: [JIT, just-in-time, closure, capture, replay, dispatch]
-SeeAlso: [TRealize, TSet, TKernel, Function]
+SeeAlso: [TJitSave, TJitLoad, TRealize, TSet, TKernel, Function]
 RelatedGuides: [THVMLink]
 ---
 
@@ -21,7 +21,8 @@ RelatedGuides: [THVMLink]
 - The first application <code>*closure*[$x_1$, $x_2$, …]</code> evaluates <code>*f*[$x_1$, $x_2$, …]</code>, records every kernel it dispatches, and gives the result of *f*.
 - A later application with new tensors of the same shapes replays the recorded dispatches on the new tensors, without building or scheduling the graph again.
 - A tensor argument that is still lazy, such as a cast or a sum of another tensor, is computed before the recording or the replay, so each application runs on its own argument.
-- Every application gives the same result tensor, and each replay rewrites its buffer, so a result read after a later application shows the later values.
+- Every application gives the same result tensor, and each replay rewrites its buffer, so a result read after a later application shows the later values. An argument that *f* returns is each application's own.
+- <code>[TJitSave]()[*closure*, *file*]</code> writes the recording to a file, from which <code>[TJitLoad]()[*file*]</code> makes a closure in another session.
 - A closure of no arguments, built from <code>[Function]()[{}, …]</code>, replays on the current contents of the tensors it recorded, which <code>[TSet]()</code> changes in place.
 - The body of *f* must realize its result with <code>[TRealize]()</code>. A body that only builds a lazy graph dispatches nothing, and there is nothing to replay.
 - The recording keeps the shapes of the first application. `TJitDrop[`*closure*`]` releases it, so the next application records afresh. A recording that no copy of the closure can replay any more is released when the next one is made, and `TReset[]` releases all of them.
