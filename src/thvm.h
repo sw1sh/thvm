@@ -1044,6 +1044,8 @@ typedef struct KernelEntry {
                                    // stale reference (kernel_fire_by_id).
   u8        dispatched;            // a dispatch has written the output, so
                                    // kernel_gc_sweep may take it as committed.
+  u32       captures;              // the captured ops that replay it: none of its
+                                   // terms may be left, so kernel_gc_sweep asks.
   u8        stores_target;         // the output is an ASSIGN's target, which
                                    // the kernel writes in place
                                    // (materialize_store_target).

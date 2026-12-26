@@ -48,6 +48,8 @@ snapshots).
   forward-pass spec the port follows.
 - [NN/export.md](NN/export.md): a net as one C function without state
   (`export_model`).
+- [NN/saved_captures.md](NN/saved_captures.md): a captured function as a file
+  that another process replays (`jit_save`, `TJitSave`).
 - [NN/model_files.md](NN/model_files.md): where the example models' weights
   come from: pinned sources on HuggingFace, the fetch with progress and
   resume, and what unloading a model does.

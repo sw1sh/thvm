@@ -255,6 +255,8 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "tensor/release.c"
 #include "tensor/mark_buf_preserved.c"
 #include "tensor/view_of.c"
+#include "tensor/is_base.c"
+#include "tensor/view_words.c"
 #include "tensor/assign.c"
 
 // === uop/ ===
@@ -389,6 +391,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "jit/capture.c"
 #include "jit/plan.c"
 #include "jit/export.c"
+#include "jit/save.c"
 
 // === interact/ ===
 // Interaction rules.  uop_kernel.c needs the schedule pipeline above

@@ -613,6 +613,9 @@ static void jit_capture_clear_ops(JitCapture *c) {
       free(c->ops[i].gather_prior);
       c->ops[i].gather_prior = NULL;
     }
+    if (c->ops[i].kind == JIT_OP_DISPATCH && KERNELS != NULL && KERNELS[c->ops[i].kid].captures != 0) {
+      KERNELS[c->ops[i].kid].captures--;
+    }
   }
   c->n_ops = 0;
 }
@@ -1187,6 +1190,7 @@ fn void jit_capture_record(u32 kid, u32 const *in_buf_ids,
       op->heap_in_buf_ids[i] = in_buf_ids[i];
     }
   }
+  KERNELS[kid].captures++;
   jit_capture_retain_dispatch_bufs(c, op);
 }
 
@@ -2809,10 +2813,7 @@ static void jit_capture_build_input_sites(JitCapture *c) {
 // Write this call's input buffer ids into every site, then replay.  Sites are
 // positions, not ids, so each call overwrites from scratch (tinygrad
 // resolve_params, engine/jit.py:126).
-fn u32 jit_replay_with_inputs(u32 slot, u32 const *new_ids, u32 n) {
-  if (slot == 0 || slot >= JIT_CAPTURE_NSLOTS) return 0;
-  JitCapture *c = &JIT_CAPTURES[slot];
-  if (!c->in_use) return 0;
+static void jit_capture_bind_inputs(JitCapture *c, u32 const *new_ids, u32 n) {
   jit_capture_build_input_sites(c);
   if (n == c->n_inputs_decl && new_ids != NULL) {
     for (u32 s = 0; s < c->n_sites; s++) {
@@ -2839,6 +2840,13 @@ fn u32 jit_replay_with_inputs(u32 slot, u32 const *new_ids, u32 n) {
       }
     }
   }
+}
+
+fn u32 jit_replay_with_inputs(u32 slot, u32 const *new_ids, u32 n) {
+  if (slot == 0 || slot >= JIT_CAPTURE_NSLOTS) return 0;
+  JitCapture *c = &JIT_CAPTURES[slot];
+  if (!c->in_use) return 0;
+  jit_capture_bind_inputs(c, new_ids, n);
 #ifdef THVM_HAS_CUDA
   // Drop the CUDA graph when an input's device address moved since it was
   // baked (see graph_input_addrs); an input updated in place stays a hit.
