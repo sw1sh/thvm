@@ -314,6 +314,13 @@ int main(void) {
     Tensor none = {0};
     check(nn_scaled_dot_product_attention(leaf(2, d23, xs), leaf(2, d23, xs), leaf(2, d23, xs),
                                           none, 1), att, 6, 1e-5, "causal attention");
+    // A bool mask hides the keys where it is false.
+    u8 const seen[4] = {1, 0, 1, 1};
+    u32 seen_tid = tensor_alloc(&CPU_BACKEND, (Shape){2, {2, 2}}, DT_BOOL);
+    CPU_BACKEND.buf_write(TENS[seen_tid].buf_id, seen, sizeof seen);
+    Tensor lower = {term_new(0, TAG_TEN, DT_BOOL, seen_tid), DT_BOOL, {2, {2, 2}}};
+    check(nn_scaled_dot_product_attention(leaf(2, d23, xs), leaf(2, d23, xs), leaf(2, d23, xs),
+                                          lower, 0), att, 6, 1e-5, "attention under a bool mask");
     // The same over a symbolic number of tokens, up to 5 of width 2, at two of its values.
     f32 toks[10];
     for (u32 i = 0; i < 10; i++) {

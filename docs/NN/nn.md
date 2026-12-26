@@ -32,7 +32,7 @@ end that switches to an `nn_*` op keeps its kernel keys:
 | `nn_pow` | `pow`, `__pow__` (one `UOP_POW`, lowered at emit in `src/uop/sym.c`: an int pair wraps in its dtype) | mixin/elementwise.py:547-570 |
 | `nn_arange`, `nn_tri` | `arange` (a host-written leaf), `triu`, `tril` | mixin/op.py:166-195, 233-280 |
 | `nn_sparse_categorical_crossentropy` | `sparse_categorical_crossentropy` | mixin/op.py:1723-1746 |
-| `nn_scaled_dot_product_attention` | `scaled_dot_product_attention` (no dropout) | mixin/rand.py:298-327 |
+| `nn_scaled_dot_product_attention` | `scaled_dot_product_attention` (no dropout) | mixin/rand.py:315-329 at `3f62a5df` |
 
 The rest of tinygrad's Tensor API (compares, div / mod, pad modes, getitem, the
 cumulative, pool, sort and loss ops) is py/thvm/mixin.py, ported from tinygrad's
@@ -84,11 +84,12 @@ dtype from its graph.
 | `softmax` | x | axis, [1 for log_softmax] | |
 | `layernorm` | x | axes... | eps |
 | `batchnorm` | x, weight, bias, mean, invstd | axes... (none: axis 1) | |
-| `dot`, `linear` | x, w[, b] | | |
+| `dot` | x, w | [1 + the dtype to sum in, or 0 for the operands' own] | |
+| `linear` | x, w[, b] | | |
 | `arange` | | dtype | start, stop, step |
 | `tri` | x | diagonal, [1 for tril] | |
 | `sparse_categorical_crossentropy` | logits, int labels | axis | |
-| `scaled_dot_product_attention` | q, k, v, an additive mask | causal | |
+| `scaled_dot_product_attention` | q, k, v, an additive or bool mask | causal | |
 | `pool`, `max_pool2d` | x | kernel[nk], stride[nk], dilation[nk] | |
 | `conv2d` | x, w, b | groups, stride[n], dilation[n], (begin, end)[n] of padding, a negative side shrinking | |
 | `conv_transpose2d` | x, w (C_in, C_out / groups, *kernel), b | the same, then output_padding[n] | |

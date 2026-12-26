@@ -692,8 +692,8 @@ VerificationTest[
     TestID -> "nn/attention-identity-q-row-selection"
 ]
 
-(* A causal mask: row i is attention to the first i keys only, and equals the finite additive mask's.  A mask of
-   another kind is refused. *)
+(* A causal mask: row i is attention to the first i keys only, and equals the finite additive mask's and the boolean
+   mask's.  A mask of another kind is refused. *)
 VerificationTest[
     TInit[];
     qd = {{1., 0., 2.}, {0., 1., -1.}, {.5, -.5, 1.}};
@@ -703,8 +703,10 @@ VerificationTest[
     want = MapIndexed[With[{n = First[#2]}, With[{w = Exp[Take[#1, n]]}, w . Take[vd, n] / Total[w]]] &, qd . Transpose[kd] / Sqrt[3.]];
     causal = Normal @ TTensorData @ TRealize @ TAttention[q, k, v, "Mask" -> "Causal"];
     added = Normal @ TTensorData @ TRealize @ TAttention[q, k, v, "Mask" -> TCausalMask[3]];
-    {Max[Abs[causal - want]] < 1.*^-6, Max[Abs[added - want]] < 1.*^-6, FailureQ[TAttention[q, k, v, "Mask" -> "Diagonal"]]},
-    {True, True, True},
+    lower = TUOpCast[TTensorCreate[NumericArray[LowerTriangularize[ConstantArray[1., {3, 3}]], "Real32"]], "bool"];
+    hidden = Normal @ TTensorData @ TRealize @ TAttention[q, k, v, "Mask" -> lower];
+    {Max[Abs[# - want]] < 1.*^-6 & /@ {causal, added, hidden}, FailureQ[TAttention[q, k, v, "Mask" -> "Diagonal"]]},
+    {{True, True, True}, True},
     {TAttention::mask},
     TestID -> "nn/attention-causal-mask"
 ]
