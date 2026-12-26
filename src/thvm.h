@@ -1645,6 +1645,7 @@ fn u8   uop_arity(u8 op);
 fn u8   uop_is_unary_elementwise(u8 op);
 fn u8   uop_is_binary_elementwise(u8 op);
 fn u8   uop_is_ternary_elementwise(u8 op);
+fn u8   uop_is_elementwise(u8 op);
 fn int  term_shape_in(Term t, u32 env_id, Shape *out);
 fn int  term_dtype_in(Term t, u32 env_id, u32 *out);
 

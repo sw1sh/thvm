@@ -12,7 +12,7 @@ import unittest
 import numpy as np
 
 from helpers import BothRoutes, run_child
-from thvm import Tensor, dtypes
+from thvm import GlobalCounters, Tensor, dtypes
 
 HALVES = (dtypes.float16, dtypes.bfloat16)
 
@@ -204,6 +204,22 @@ for name, f in ROUTE_CASES:
 class TestCpuHalf(BothRoutes, unittest.TestCase):
     MODULE      = "test_cpu_half"
     ROUTE_CASES = ROUTE_CASES
+
+    def test_schedules_as_float32(self):
+        """A CAST ends ranges as any elementwise op does (indexing.py:271 at 365f87a8a): the convolution's
+        cotangent is stored, and BLAS computes the gradient.  A weight read as float32 is not copied."""
+        counts = {}
+        for dt in (dtypes.float32, *HALVES):
+            i, k, a, b = (Tensor.ones(*s, dtype=dt).contiguous().realize() for s in ((2, 8, 16, 16), (16, 8, 3, 3), (40, 64), (64, 48)))
+            loss = lambda: i.conv2d(k, padding=1).float().square().mean()
+            counts[dt] = []
+            for f in (lambda: loss().gradient(i)[0], lambda: loss().gradient(k)[0], lambda: a.float() @ b.float(),
+                      lambda: a.matmul(b, dtype=dtypes.float32), lambda: a.reshape(1, 40, 64).float().expand(3, 40, 64) @ b.float()):
+                t, before = f(), GlobalCounters.kernel_count
+                t.realize()
+                counts[dt].append(GlobalCounters.kernel_count - before)
+        self.assertEqual(counts[dtypes.float32], [3, 3, 1, 1, 1])
+        self.assertEqual(len({tuple(c) for c in counts.values()}), 1, counts)
 
     def test_routes_give_the_same_bits(self):
         outs = [run_child(BITS, 900, DEV="cpu", THVM_CPU_JIT_WARMUP=w, THVM_CPU_BLAS_DISABLE="1") for w in ("0", "1000000000")]

@@ -255,10 +255,7 @@ static int bufferize_reduce_feeds_scatter_reduce(u64 reduce_loc, u32 hop_cap) {
     int is_movement = (walk_op == UOP_RESHAPE || walk_op == UOP_PERMUTE
                     || walk_op == UOP_SHRINK  || walk_op == UOP_PAD
                     || walk_op == UOP_FLIP);
-    int is_elementwise = uop_is_unary_elementwise(walk_op)
-                      || uop_is_binary_elementwise(walk_op)
-                      || uop_is_ternary_elementwise(walk_op);
-    if (!is_movement && !is_elementwise) continue;
+    if (!is_movement && !uop_is_elementwise(walk_op)) continue;
     u64 next_cons[4];
     u32 nnc = bufferize_consumers_for_loc(cur, next_cons, 4);
     for (u32 c = 0; c < nnc && qt < 128; c++) {

@@ -803,9 +803,7 @@ static int rb_feeds_contraction(u32 node_idx) {
         continue;                          // any other reduce: hard boundary
       }
       int is_movement = uop_is_movement(cop);
-      int is_ew = uop_is_unary_elementwise(cop)
-               || uop_is_binary_elementwise(cop)
-               || uop_is_ternary_elementwise(cop);
+      int is_ew = uop_is_elementwise(cop);
       if (rb_node_realized(ci) && !(is_movement && view[at])) continue;
       if ((is_movement || is_ew) && qtail < RU_CONSRED_BFS_CAP) {
         view[qtail]    = is_movement && view[at];
@@ -908,11 +906,7 @@ static int rb_matmul_epilogue_fusable(u32 node_idx) {
     // A movement op re-indexes the value; rmu_epilogue_walk takes only
     // elementwise and cast hops.
     if (uop_is_movement(cop)) return 0;
-    int is_ew = uop_is_unary_elementwise(cop)
-             || uop_is_binary_elementwise(cop)
-             || uop_is_ternary_elementwise(cop)
-             || cop == UOP_CAST || cop == UOP_BITCAST;
-    if (!is_ew) return 0;                    // STORE/etc: not an elementwise epilogue
+    if (!uop_is_elementwise(cop)) return 0;  // STORE/etc: not an elementwise epilogue
     // A realized elementwise hop is the fused store target.
     if (rb_node_realized(ci)) return 1;
     cur = ci;
@@ -976,9 +970,7 @@ static int ru_walk(Term root) {
     // indexing.py:217-223: the consumers' ending ranges.  Those a broadcast ends
     // realize the REDUCE below it, but an elementwise op there only hands them on to
     // its sources (indexing.py:276), so -max(x) in x - max(x) is no buffer.
-    int is_elementwise = uop_is_unary_elementwise(info->op)
-                      || uop_is_binary_elementwise(info->op)
-                      || uop_is_ternary_elementwise(info->op);
+    int is_elementwise = uop_is_elementwise(info->op);
     RuEndingRanges broadcast = {0};
     u32 cidxs[RU_MAX_CONSUMERS];
     u32 nc = ru_consumers_for_node(node_idx, cidxs, RU_MAX_CONSUMERS);
@@ -1397,11 +1389,13 @@ static int ru_buffer_in_reduce(Term value, u32 *n_bufs) {
   return in;
 }
 
-// 1 iff node `i` is a chain of movement ops over a tensor or over a node that keeps
-// its buffer; the nodes below `i` are decided first.
+// 1 iff node `i` is a chain of movement ops and casts over a tensor or over a node that
+// keeps its buffer; the nodes below `i` are decided first.  A weight a matmul reads as
+// another dtype is one: a buffer of its own would be a second copy of the weight.
 static int ru_is_view_of_buffer(u32 i) {
   Term t = term_new(0, TAG_UOP, BUFFERIZE_NODES[i].op, BUFFERIZE_NODES[i].loc);
-  while (term_tag(t) == TAG_UOP && uop_is_movement(term_ext(t))) {
+  while (term_tag(t) == TAG_UOP
+         && (uop_is_movement(term_ext(t)) || term_ext(t) == UOP_CAST || term_ext(t) == UOP_BITCAST)) {
     t = term_resolve(heap_read(term_val(t)));
     u32 n = term_tag(t) == TAG_UOP ? bufferize_info_find(term_val(t)) : 0xFFFFFFFFu;
     if (term_tag(t) == TAG_TEN || (n != 0xFFFFFFFFu && RU_KERNEL[n])

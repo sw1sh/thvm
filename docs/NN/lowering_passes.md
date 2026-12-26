@@ -111,13 +111,14 @@ inner axes, and the gradients of the two readers meet at the inner sum's shape.
 
 The unified rangeify walk then gives each node its ranges and realizes more nodes,
 as tinygrad does (`schedule/indexing.py:189-320`): one whose readers index it
-differently, and an elementwise op or a REDUCE with ranges that an EXPAND above it
-ended (an elementwise op right below the EXPAND hands them on to its sources).  A
-realized node keeps its buffer only if recomputing it costs something
+differently, and an elementwise op (a CAST is one) or a REDUCE with ranges that an
+EXPAND above it ended (an elementwise op right below the EXPAND hands them on to its
+sources).  A realized node keeps its buffer only if recomputing it costs something
 (`ru_keeps_buffer`, tinygrad's `remove_bufferize`, `schedule/rangeify.py:46-102`):
 it reads more than three buffers, or holds a REDUCE of one.  A seed keeps its buffer
 too, and so does a computed operand of a matmul or a convolution
-(`rb_is_contraction`), which BLAS and the GPU tile kernels read.  Where the device
+(`rb_is_contraction`), which BLAS and the GPU tile kernels read; a CAST of a tensor is
+no computed operand, so a weight read in another dtype gets no copy.  Where the device
 limits a kernel's buffers (Metal, 31), a wider kernel's sources are then stored as
 well and the walk runs again (`ru_limit_bufs`).
 

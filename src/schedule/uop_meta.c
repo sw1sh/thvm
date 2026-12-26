@@ -69,6 +69,12 @@ fn u8 uop_is_ternary_elementwise(u8 op) {
   return op == UOP_IWHERE;
 }
 
+// tinygrad's GroupOp.Elementwise (uop/__init__.py:113).
+fn u8 uop_is_elementwise(u8 op) {
+  return uop_is_unary_elementwise(op) || uop_is_binary_elementwise(op) || uop_is_ternary_elementwise(op)
+      || op == UOP_CAST || op == UOP_BITCAST;
+}
+
 // Memo for one outermost term_shape_in call, without which the recursion
 // re-walks shared subgraphs exponentially.  Open-addressed and keyed by the
 // packed Term (the `loc` field); each outermost call starts a new
