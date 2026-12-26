@@ -4962,7 +4962,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     // The first-order phases share what the higher-order slots leave.
     double hol_wall = wall;
     if (hol_auto) {
-      wall -= hol_rounds_sec(HOL_SECOND) * wall / 15.0;
+      wall -= hol_rounds_sec(HOL_SECOND, HOL_ROUNDS) * wall / 15.0;
     }
     // The classic order is for the comprehension phase itself, so the short
     // attempt in its encoding must not decide first.

@@ -198,20 +198,22 @@ typedef struct {
   float       sec;
 } HolSlot;
 
-typedef enum { HOL_OPENING, HOL_SECOND, HOL_THIRD, HOL_ROUNDS } HolRound;
+// HOL_LAST is for the wall that is left when all else has run out of clauses.
+typedef enum { HOL_OPENING, HOL_SECOND, HOL_THIRD, HOL_ROUNDS, HOL_LAST = HOL_ROUNDS, HOL_ALL } HolRound;
 
-static const HolSlot HOL_SLOTS[HOL_ROUNDS][8] = {
+static const HolSlot HOL_SLOTS[HOL_ALL][8] = {
   {{"hol-base", 0.06f}, {"hol-abs", 0.05f}, {"hol-deep", 0.08f}, {"hol-lazy", 0.04f},
    {"hol-ground", 0.1f}},
   {{"hol-base", 0.35f}, {"hol-deep", 0.35f}, {"hol-abs", 0.35f}, {"hol-lazy,split=0", 0.35f},
    {"hol-ground", 0.3f}},
   {{"hol-abs,grow=1", 0.6f}, {"hol-deep", 0.6f}, {"hol-base,apply=1", 0.6f}, {"hol-lazy", 0.6f}},
+  {{"hol-base,test=1", 0.6f}, {"hol-deep,fluid=2", 0.6f}, {"hol-deep,test=1", 0.6f}},
 };
 
 // With this many formulas only the lanes with premise selection get anywhere.
 enum { HOL_LARGE = 256 };
 
-static const HolSlot HOL_LARGE_SLOTS[HOL_ROUNDS][8] = {
+static const HolSlot HOL_LARGE_SLOTS[HOL_ALL][8] = {
   {{"hol-lazy,split=0", 0.2f}, {"hol-abs,sine=2", 0.15f}},
   {{"hol-lazy,split=0", 0.6f}},
 };
@@ -339,7 +341,7 @@ static const HolCfg *hol_lane_by_name(const char *name) {
     HOL_FIELD(select),   HOL_FIELD(depth), HOL_FIELD(unifiers), HOL_FIELD(open),   HOL_FIELD(ext),
     HOL_FIELD(prim),     HOL_FIELD(prim_max), HOL_FIELD(flex),  HOL_FIELD(grow),   HOL_FIELD(cases),
     HOL_FIELD(unfold),   HOL_FIELD(abstract), HOL_FIELD(sine),  HOL_FIELD(support), HOL_FIELD(split), HOL_FIELD(ground),
-    HOL_FIELD(inverse),  HOL_FIELD(fluid), HOL_FIELD(apply),    HOL_FIELD(naming), HOL_FIELD(age),
+    HOL_FIELD(inverse),  HOL_FIELD(fluid), HOL_FIELD(test), HOL_FIELD(apply),    HOL_FIELD(naming), HOL_FIELD(age),
     HOL_FIELD(weight),
 #undef HOL_FIELD
   };
@@ -468,10 +470,10 @@ static int hol_reprove(const char *status, double deadline) {
   return done;
 }
 
-// Seconds of a wall of 15 s that the rounds from `from` on take.
-static double hol_rounds_sec(HolRound from) {
+// Seconds of a wall of 15 s that the rounds from `from` to `to` - 1 take.
+static double hol_rounds_sec(HolRound from, HolRound to) {
   double sum = 0;
-  for (int r = from; r < HOL_ROUNDS && g_hol_problem.h != NULL; r++) {
+  for (int r = from; r < (int)to && g_hol_problem.h != NULL; r++) {
     for (const HolSlot *s = hol_slots(g_hol_problem.h, (HolRound)r); s->lane != NULL; s++) {
       sum += s->sec;
     }
@@ -488,9 +490,9 @@ static const char *hol_run_rest(const char *text, double deadline) {
     hol_problem(text, 0.5 * (cli_wall_now() + deadline));
   }
   const char *status = NULL;
-  double      sum    = hol_rounds_sec(HOL_OPENING);
+  double      sum    = hol_rounds_sec(HOL_OPENING, HOL_ALL);
   double      wall   = sum > 0 ? 15.0 * (deadline - cli_wall_now()) / sum : 0;
-  for (int r = HOL_OPENING; r < HOL_ROUNDS && g_hol_problem.h != NULL && status == NULL; r++) {
+  for (int r = HOL_OPENING; r < HOL_ALL && g_hol_problem.h != NULL && status == NULL; r++) {
     status = hol_run_round((HolRound)r, text, wall, deadline);
   }
   return status;

@@ -23,12 +23,12 @@ enum { HOLP_CLAUSE, HOLP_INPUT, HOLP_SKOLEM, HOLP_HINT, HOLP_CHOICE };
 
 enum { HOLR_INPUT, HOLR_RESOLVE, HOLR_SUPERPOSE, HOLR_EQ_RESOLVE, HOLR_FACTOR, HOLR_EQ_FACTOR,
        HOLR_INSTANCE, HOLR_CHOICE, HOLR_SIMPLIFY, HOLR_INVERSE, HOLR_COMPONENT, HOLR_NO_MODEL,
-       HOLR_FLEX, HOLR_ARGUMENT };
+       HOLR_FLEX, HOLR_ARGUMENT, HOLR_TEST };
 
 static const char *const HOL_RULE_NAME[] = {
   "ho_clausify", "ho_resolution", "ho_superposition", "ho_equality_resolution", "ho_factoring",
   "ho_equality_factoring", "ho_instance", "ho_choice", "ho_simplify", "ho_inverse",
-  "ho_component", "ho_no_model", "ho_flex", "ho_argument_congruence",
+  "ho_component", "ho_no_model", "ho_flex", "ho_argument_congruence", "ho_if_then_else",
 };
 
 typedef struct {
@@ -825,7 +825,7 @@ static int hol_clausify(Hol *h, HolBuild *b) {
         l->t = 0;
         return 1;
       }
-      if (HARROW(ty) && (!l->pos || HK(l->s) == HOL_LAM || HK(l->t) == HOL_LAM)) {
+      if (HARROW(ty) && (!l->pos || HK(l->s) == HOL_LAM || HK(l->t) == HOL_LAM || h->cfg->fluid > 1)) {
         HolTy dom = h->type[ty].dom;
         HolTm bv  = hol_bv(h, 0, dom);
         HolTm e   = hol_eq(h, hol_app(h, hol_shift(h, l->s, 1, 0), bv),
@@ -928,7 +928,7 @@ static int hol_clausify(Hol *h, HolBuild *b) {
     const HolLit *l = &b->lit[i];
     if (l->t == 0 || l->pos) {
       if (l->t != 0 && HK(l->s) == HOL_APP && HK(l->t) == HOL_APP && HN(l->s).b == HN(l->t).b &&
-          HK(HN(l->s).b) == HOL_VAR) {
+          HK(HN(l->s).b) == HOL_VAR && h->cfg->fluid < 2) {
         // f X = g X with X nowhere else is f = g.
         u32   v    = HN(HN(l->s).b).a;
         HolTm f    = HN(l->s).a;

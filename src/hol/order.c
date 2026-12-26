@@ -1,7 +1,8 @@
 // Knuth-Bendix ordering on the applicative form of normal terms: every
 // symbol, variable and binder weighs one. Beta reduction can turn a
 // comparison around under a substitution for an applied variable, so users
-// compare the instance again.
+// compare the instance again. With cfg->fluid at 2 an applied variable stands
+// for any term: only a side that holds it too can be the larger one.
 
 enum { HOL_LT = -1, HOL_SAME = 0, HOL_GT = 1, HOL_NC = 2 };
 
@@ -62,6 +63,31 @@ static int hol_lex(Hol *h, HolTm s, HolTm t) {
   return HOL_NC;
 }
 
+static int hol_holds(Hol *h, HolTm s, HolTm t) {
+  for (; s != t; s = HN(s).a) {
+    if (HN(s).nv == 0 || (HK(s) != HOL_APP && HK(s) != HOL_LAM)) {
+      return 0;
+    }
+    if (HK(s) == HOL_APP && hol_holds(h, HN(s).b, t)) {
+      return 1;
+    }
+  }
+  return 1;
+}
+
+// 1 when s holds every applied variable of t.
+static int hol_covers(Hol *h, HolTm s, HolTm t) {
+  for (; HN(t).nv != 0 && (HK(t) == HOL_APP || HK(t) == HOL_LAM); t = HN(t).a) {
+    if (HK(t) == HOL_APP && HK(HN(t).head) == HOL_VAR) {
+      return hol_holds(h, s, t);
+    }
+    if (HK(t) == HOL_APP && !hol_covers(h, s, HN(t).b)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int hol_cmp(Hol *h, HolTm s, HolTm t) {
   if (s == t) {
     return HOL_SAME;
@@ -90,5 +116,9 @@ static int hol_cmp(Hol *h, HolTm s, HolTm t) {
     }
   }
   int r = hol_lex(h, s, t);
+  if (h->cfg != NULL && h->cfg->fluid > 1) {
+    gt = gt && hol_covers(h, s, t);
+    lt = lt && hol_covers(h, t, s);
+  }
   return r == HOL_GT ? (gt ? HOL_GT : HOL_NC) : r == HOL_LT ? (lt ? HOL_LT : HOL_NC) : r;
 }

@@ -59,6 +59,10 @@ equation or an atom.
   Cantor's theorem needs both.
 - **Choice**: each closed choice term that occurs gets its instance of the
   axiom of choice, and a function shown injective gets an inverse.
+- **If-then-else** (`test`): a function by cases needs a term that decides, and
+  most problems have none. For each type `t` that a function variable yields,
+  the witness of `? [Z] : ((A => (Z = X)) & (~A => (Z = Y)))` is such a term,
+  and the two clauses for `A` true and false follow from its axiom.
 - **Splitting**: clauses fall apart into components under a SAT solver, as
   in [avatar.md](avatar.md). The search ends when the propositional clauses
   have no model.
@@ -73,7 +77,11 @@ equation or an atom.
 
 The Knuth-Bendix order compares terms with applied variables as they stand,
 which substitution can turn around. Orientation is therefore checked again
-on each instance used for rewriting.
+on each instance used for rewriting. With `fluid=2` an applied variable stands
+for any term, so only a side that holds it can be the larger one, and an
+equation of functions keeps its arguments: `(d @ (e @ G) @ X) = (G @ X)` is
+then also used from right to left. Diagonal arguments over a coded function
+space need that (COM024^5, SYO219^5).
 
 ## Ground instances
 
@@ -106,10 +114,12 @@ The lanes also take the wall that nothing else can use (`hol_run_rest`): all
 rounds run again with their slots scaled to fill it, or until they run out of
 clauses themselves. That happens when the schedule ends early, as on small
 problems whose encodings all saturate, and when the first-order encoding is
-refused as too large, as on ITP problems
-whose beta normal form passes 4 million nodes (`TH_NODE_MAX`). A problem that
-the opening had no time to read then gets half of the remaining wall for it.
-`tests/atp/atp_inproc_thf_rest.sh` checks both.
+refused as too large, as on ITP problems whose beta normal form passes 4
+million nodes (`TH_NODE_MAX`). A problem that the opening had no time to read
+then gets half of the remaining wall for it. `tests/atp/atp_inproc_thf_rest.sh`
+checks both. A last round (`HOL_LAST`) follows with `test=1` and `fluid=2`,
+which the earlier rounds leave out: on the training problems that take the
+lanes over 2 s they prove nothing more in a second each.
 
 A refutation of the first-order encoding is a proof about the encoding's
 symbols, which strict replay knows only in the shapes of

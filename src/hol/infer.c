@@ -640,6 +640,62 @@ static void hol_choice_terms(Hol *h, HolTm t, u32 age) {
   }
 }
 
+// ite A X Y, the witness z of (A => z = X) & (~A => z = Y), as two clauses.
+static void hol_test_put(Hol *h, HolTy ty) {
+  HolTm a = hol_var(h, 0, h->o);
+  HolTm x = hol_var(h, 1, ty);
+  HolTm y = hol_var(h, 2, ty);
+  HolTm z = hol_bv(h, 0, ty);
+  HolTm p = hol_lam(h, ty, hol_app2(h, h->conj, hol_app2(h, h->imp, a, hol_eq(h, z, x)),
+                                    hol_app2(h, h->imp, hol_not(h, a), hol_eq(h, z, y))));
+  for (int k = 0; k < 2; k++) {
+    HolTm     v[2] = {p, k ? y : x};
+    HolBuild *b    = hol_build(h, HOLR_TEST);
+    b->nextv = 3;
+    HolTm t = hol_skolem(h, b, p);
+    hol_prem_add(h, b, HOLP_HINT, 0, v, 2);
+    hol_lit_add(h, b, t, v[1], 1);
+    hol_build_put(h, b, 0, k ? h->fls : h->tru);
+    hol_put(h, b);
+  }
+}
+
+// The same for each type that a function variable of the problem yields: the
+// number of types.
+static u32 hol_tests(Hol *h) {
+  HolTy ty[8];
+  HolTm vars[HOL_VARS];
+  u32   n    = 0;
+  u32   last = h->nclause;
+  for (u32 i = 1; i < last && !h->empty; i++) {
+    const HolClause *c = h->clause[i];
+    u32              m = 0;
+    for (u32 k = 0; k < c->n && !c->dead; k++) {
+      hol_vars(h, c->lit[k].s, vars, &m, HOL_VARS);
+      if (c->lit[k].t) {
+        hol_vars(h, c->lit[k].t, vars, &m, HOL_VARS);
+      }
+    }
+    for (u32 k = 0; k < m; k++) {
+      HolTy t = HN(vars[k]).ty;
+      int   f = HARROW(t);
+      while (HARROW(t)) {
+        t = h->type[t].cod;
+      }
+      for (u32 j = 0; j < n; j++) {
+        f = f && ty[j] != t;
+      }
+      if (f && t != h->o && n < 8) {
+        ty[n++] = t;
+      }
+    }
+  }
+  for (u32 k = 0; k < n && !h->empty && !h->full; k++) {
+    hol_test_put(h, ty[k]);
+  }
+  return n;
+}
+
 // \v[i]. ?? v[i+1] .. v[n-1]. g
 static HolTm hol_some(Hol *h, HolTm g, const HolTm *v, u32 i, u32 n) {
   for (u32 j = n; j > i; j--) {

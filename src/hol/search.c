@@ -723,6 +723,9 @@ static int hol_search(Hol *h, const HolCfg *cfg) {
   if (cfg->ground) {
     return h->empty != 0 || h->instances(h);
   }
+  if (cfg->test && hol_tests(h) == 0) {
+    return h->empty != 0;
+  }
   if (cfg->abstract) {
     hol_patterns(h);
   }

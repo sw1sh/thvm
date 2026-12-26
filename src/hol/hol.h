@@ -103,7 +103,10 @@ typedef struct {
   u8    support;   // only the goal's clauses start passive
   u8    ground;    // ground instances alone (Hol.instances)
   u8    split;     // split clauses into components under a SAT solver
-  u8    fluid;     // rewrite subterms with a variable at the head
+  u8    fluid;     // rewrite subterms with a variable at the head; 2 orders
+                   // nothing above an applied variable that it lacks and
+                   // keeps equations of functions applied, d (e G) X = G X
+  u8    test;      // if-then-else at the types that function variables yield
   u8    apply;     // try X a = f b with X the function part of the other side
   u8    inverse;   // an inverse for each function shown injective
   u8    naming;    // name a literal when its clause would give more clauses

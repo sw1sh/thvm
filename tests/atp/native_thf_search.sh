@@ -18,7 +18,7 @@ verdict() {
 solve() {
   local lane proved=0 wall=2
   [[ $2 == open ]] || wall=8
-  for lane in hol-base hol-deep hol-abs hol-lazy hol-ground; do
+  for lane in hol-base hol-deep hol-abs hol-lazy hol-ground hol-base,test=1 hol-deep,fluid=2; do
     THVM_TPTP_LANE=$lane "$prover" --proof --wall=$wall "$d/input" >"$d/out" 2>/dev/null || true
     grep -q '^% SZS status ' "$d/out" || { echo "$1: $lane died"; exit 1; }
     if grep -q '^% SZS status \(Theorem\|Unsatisfiable\)' "$d/out"; then
@@ -78,6 +78,30 @@ END
 solve swap theorem
 { cat "$d/cases"; echo 'thf(g,conjecture,? [H:$i>$i] : (((H @ c) = d) & ((H @ c) = c))).'; } > "$d/input"
 solve two_values open
+# The same without a function in the problem that decides: the axiom of a
+# witness gives one.
+cat > "$d/input" <<'END'
+thf(c,type,c:$i).
+thf(d,type,d:$i).
+thf(g,conjecture,? [H:$i>$i] : (((H @ c) = d) & ((H @ d) = c))).
+END
+solve swap_alone theorem
+cat > "$d/input" <<'END'
+thf(c,type,c:$i).
+thf(d,type,d:$i).
+thf(g,conjecture,? [H:$i>$i] : (((H @ c) = d) & ((H @ c) = c))).
+END
+solve two_values_alone open
+# Every function of a coded domain has a fixed point: the equation of the code
+# is used from its small side, on a function that is not yet known.
+cat > "$d/input" <<'END'
+thf(t,type,t:$i>$i>$i).
+thf(h,type,h:($i>$i)>$i).
+thf(f,type,f:$i>$i).
+thf(a,axiom,! [G:$i>$i] : ((t @ (h @ G)) = G)).
+thf(g,conjecture,? [N:$i] : ((f @ N) = N)).
+END
+solve fixed_point theorem
 # Rewriting with the axiom takes the hypothesis to itself: the instance of an
 # equation that applies a variable need not get smaller.
 cat > "$d/input" <<'END'
