@@ -484,18 +484,17 @@ fn int cpu_jit_kernel_dylib_path(KernelEntry const *ke, char *out, size_t cap) {
   return 1;
 }
 
-// The C render types a float under 4 bytes as float without converting at load
-// or store, so it would read the wrong width; the walker converts.
-static int cpu_jit_narrow_float(u32 dt) {
-  return dtype_is_float(dt) && dtype_itemsize(dt) < 4;
+// The C render has no fp8 conversions; the walker does.
+static int cpu_jit_is_fp8(u32 dt) {
+  return dt == DT_FP8E4M3 || dt == DT_FP8E5M2;
 }
 
 // Shared by cpu_jit_dispatch and the precompile pass.
 static int cpu_jit_eligible(KernelEntry const *ke) {
   if (ke->cached_lift.store_root == 0) return 0;
-  if (cpu_jit_narrow_float(ke->output_dtype)) return 0;
+  if (cpu_jit_is_fp8(ke->output_dtype)) return 0;
   for (u32 i = 0; i < ke->n_inputs; i++) {
-    if (ke->input_dtypes != NULL && cpu_jit_narrow_float(ke->input_dtypes[i]))
+    if (ke->input_dtypes != NULL && cpu_jit_is_fp8(ke->input_dtypes[i]))
       return 0;
   }
   return 1;

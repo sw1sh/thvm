@@ -195,13 +195,13 @@ VerificationTest[
 ]
 
 (* The C source is the one the CPU backend compiles, so a kernel it interprets has none:
-   C holds a 16-bit float as a float, and a cast to one would not round. *)
+   C has no conversion to an 8-bit float. *)
 VerificationTest[
     TInit[];
     xT = TTensorCreate @ N @ Range[16];
     sourceOf[expr_] := (TRealize[expr]; TKernelSource[TKernelCount[] - 1, "C"]);
-    {StringContainsQ[sourceOf[TUOpCast[xT, "i32"]], "void k("], sourceOf[TUOpCast[xT, "bf16"]]},
-    {True, ""},
+    {StringContainsQ[sourceOf[TUOpCast[xT, #]], "void k("] & /@ {"i32", "bf16"}, sourceOf[TUOpCast[xT, "fp8e4m3"]]},
+    {{True, True}, ""},
     TestID -> "kernel-opts/source-c-is-what-the-cpu-compiles"
 ]
 

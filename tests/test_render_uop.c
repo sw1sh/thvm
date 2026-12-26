@@ -1179,7 +1179,7 @@ int main(void) {
   Term ld_bC  = uop_index_e(in1, r_c);
   Term sumC   = uop_binary(UOP_ADD, ld_aC, ld_bC);
   Term st_c   = uop_store(out, r_c, sumC);
-  char bufc1[4096];
+  char bufc1[16384];
   fp = fmemopen(bufc1, sizeof(bufc1), "w");
   cg_render_uop_kernel_c_root(st_c, "kadd", fp);
   fclose(fp);
@@ -1192,7 +1192,8 @@ int main(void) {
   CHECK(contains(bufc1, "const float *in0 = (const float *)ins_v[0];"));
   // Body shares MSL emit; loops and loads compile as C99.
   CHECK(contains(bufc1, "for (uint a0 = 0; a0 < 32"));
-  CHECK(contains(bufc1, "(in0[a0] + in1[a0])"));
+  CHECK(contains(bufc1, "const unsigned short *in1 = (const unsigned short *)ins_v[1];"));
+  CHECK(contains(bufc1, "(in0[a0] + thvm_h2f(in1[a0]))"));
   CHECK(contains(bufc1, "out[a0] = "));
   // Header: typedef + math.h so the body emit's `uint` and `sqrt` work.
   CHECK(contains(bufc1, "typedef unsigned int uint;"));
@@ -1230,7 +1231,7 @@ int main(void) {
   // Validates the FULL F6 path (render -> clang -> dl -> invoke).
   TEST_BEGIN("render-uop-c/elementwise-add-runs-via-dlopen");
   {
-    char src[4096];
+    char src[16384];
     fp = fmemopen(src, sizeof(src), "w");
     cg_render_uop_kernel_c_root(st_c, "k", fp);
     fclose(fp);
@@ -1248,10 +1249,11 @@ int main(void) {
     typedef void (*KFn)(void *, const void *const *, unsigned, const unsigned *);
     KFn kfn = (KFn)dlsym(h, "k");
     CHECK(kfn != NULL);
-    float a[32], b[32], y[32];
+    float a[32], y[32];
+    u16   b[32];
     for (u32 i = 0; i < 32; i++) {
       a[i] = (float)i;
-      b[i] = 100.0f - (float)i;
+      b[i] = f32_to_fp16_manual(100.0f - (float)i);
     }
     const void *ins[2] = { a, b };
     unsigned numels[2] = { 32, 32 };
@@ -1583,17 +1585,17 @@ int main(void) {
   TEST_BEGIN("render-uop-c/bf16-const-folded-from-f32-renders-value");
   {
     // CAST(CONST f32 1.0, bf16) folds to a bf16 CONST whose payload is
-    // the f32 bits of 1.0, so the C literal is the value 1.0, a floating
-    // constant.
+    // the f32 bits of 1.0, so the C literal is the value 1.0, a float the
+    // store converts.
     u32 dimsH[1] = { 4 };
     Term outH = uop_buffer_inst(UOP_SCOPE_GLOBAL, DT_BF16, 1, dimsH, 0);
     Term rH   = uop_range(0, 0, 4);
     Term one  = uop_cast(uop_const(DT_FP32, 0x3F800000u), DT_BF16);
-    char src[4096];
+    char src[16384];
     fp = fmemopen(src, sizeof(src), "w");
     cg_render_uop_kernel_c_root(uop_store(outH, rH, one), "kh", fp);
     fclose(fp);
-    CHECK(contains(src, "out[a0] = 1.0;"));
+    CHECK(contains(src, "out[a0] = thvm_f2bf(1.0f);"));
   }
 
   TEST_BEGIN("render-uop/tc-tiled-heuristic-geometry");

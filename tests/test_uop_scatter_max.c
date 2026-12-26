@@ -240,17 +240,17 @@ static int check_bytes(void const *got, void const *want, u32 n, u32 dt,
 
 static u32 DISPATCHED = 0;
 
-// The CPU JIT declines a kernel with a narrow-float buffer
-// (cpu_jit_narrow_float, backend/cpu/jit.c), so the walker runs it in either
+// The CPU JIT declines a kernel with an fp8 buffer
+// (cpu_jit_is_fp8, backend/cpu/jit.c), so the walker runs it in either
 // mode; a bool input compiles (an unsigned char slot).
 static int jit_declines(u32 k) {
   u32 od = KERNELS[k].output_dtype;
-  if (dtype_is_float(od) && dtype_itemsize(od) < 4) {
+  if (dtype_is_float(od) && dtype_itemsize(od) == 1) {
     return 1;
   }
   for (u32 i = 0; i < KERNELS[k].n_inputs && KERNELS[k].input_dtypes != NULL; i++) {
     u32 d = KERNELS[k].input_dtypes[i];
-    if (dtype_is_float(d) && dtype_itemsize(d) < 4) {
+    if (dtype_is_float(d) && dtype_itemsize(d) == 1) {
       return 1;
     }
   }

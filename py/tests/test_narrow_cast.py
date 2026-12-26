@@ -1,8 +1,9 @@
 """A cast to a 16- or 8-bit float rounds inside a kernel, as tinygrad's does; arange takes its dtypes.
 
-C holds fp16, bf16 and the fp8s as a float, so x.cast(fp8).float() fused into one kernel read x
-back unrounded; the walker now rounds such a CAST through the dtype's storage, as its stores do,
-and the C renderer declines a kernel that holds one (src/uop/dag_has_narrow_cast.c).  Tensor.arange
+C computes fp16, bf16 and the fp8s in float, so x.cast(fp8).float() fused into one kernel read x
+back unrounded.  The walker rounds such a CAST through the dtype's storage, as its stores do, and so
+does a compiled kernel (THVM_HALF_SRC, src/dtype/fp_convert.c); one with an fp8 runs in the walker.
+Tensor.arange
 picks tinygrad's int dtype ladder (dtype.py:171-174) and raises OverflowError past its dtype
 (mixin/op.py:186-195), as tinygrad's test_arange and test_arange_low_precision_dtype check.
 

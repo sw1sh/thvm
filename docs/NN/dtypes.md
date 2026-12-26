@@ -4,9 +4,8 @@ THVM mirrors tinygrad's full dtype set (15 concrete dtypes) plus
 packed `int4` / `uint4` for modern quantization, which the scheduler
 turns into bytes (see ALU strategy).  Every dtype runs end to end on
 the CPU and through the WL bridge.  The CPU JIT compiles kernels of
-all of them, except that it declines a kernel with an f16, bf16 or fp8
-buffer or a CAST to one of those; such a kernel runs in the UOp walker
-instead.  BLAS and Metal cover narrower sets (see
+all of them but fp8: a kernel with an fp8 buffer or a CAST to fp8 runs
+in the UOp walker instead.  BLAS and Metal cover narrower sets (see
 Backend coverage).
 
 Reference:
@@ -64,9 +63,9 @@ The CPU UOp walker
 ([src/backend/cpu/uop_walk.c](../../src/backend/cpu/uop_walk.c)) gives
 each subterm the C type the C emit renders for it and computes
 in that type, so it agrees with the CPU JIT.  An f32 value is a
-`float`, as are f16, bf16 and fp8 values; an f64 value, a CONST of
-another float dtype (a double literal) and EXP2 / LOG2 / SQRT (math.h's
-double functions) are `double`s.  The float evaluator carries each
+`float`, as are f16, bf16 and fp8 values, their CONSTs and the EXP2 /
+LOG2 / SQRT of one; an f64 value, and the EXP2 / LOG2 / SQRT of an f64
+or an int (math.h's double functions), are `double`s.  The float evaluator carries each
 value in a double and rounds every float result to f32, which gives
 the float operation's result.  An op over mixed types converts as C's
 usual arithmetic conversions do: an int operand of a float op reaches
@@ -85,19 +84,22 @@ C kernels leave the carry to a cast or a compare fused with it; the
 walker computes in i64 and wraps where the value is read.  An int
 divided by zero is 0 and its remainder is the dividend, tinygrad's
 guard_zero_divisor (codegen/__init__.py:242-245 at 3f62a5df); a
-divisor that is a nonzero CONST carries no test.  One gap remains.  A compiler that fuses `a * b + c` into one multiply-add (clang
-does on arm64 by default) rounds once where the walker rounds twice.
+divisor that is a nonzero CONST carries no test.  One gap remains.  A
+compiler that fuses `a * b + c` into one multiply-add (clang does on
+arm64 by default) rounds once where the walker rounds twice.
 
 Promote-to-f32 lanes - f16, bf16, fp8e4m3, fp8e5m2.  No native ALU
-on the CPU.  The CPU JIT declines any kernel with a buffer of these
-dtypes (`cpu_jit_narrow_float` in
-[src/backend/cpu/jit.c](../../src/backend/cpu/jit.c)), so the kernel runs
-in the UOp walker
-([src/backend/cpu/uop_walk.c](../../src/backend/cpu/uop_walk.c)): each
-load decodes to f32, the ALU computes in the C emit's types (a float,
-or a double for exp2, log2 and sqrt), and each store narrows through
-f32.  bf16 and fp8 round-trip exact for their representable values,
-and f16 overflow saturates to inf.
+on the CPU: a load decodes to f32, the ALU computes in floats, and a
+store, a CAST and a REDUCE round to the dtype.  A compiled kernel holds
+an f16 or bf16 buffer as unsigned shorts and converts them with the
+functions of [src/dtype/fp_convert.c](../../src/dtype/fp_convert.c),
+one text for the runtime and the kernels (`THVM_HALF_SRC`); clang
+converts a vector of f16 in one instruction on arm64 and on x86-64 with
+F16C.  C has no fp8 conversions: the CPU JIT declines a kernel with an
+fp8 buffer (`cpu_jit_is_fp8` in
+[src/backend/cpu/jit.c](../../src/backend/cpu/jit.c)), and the UOp
+walker runs it.  bf16 and fp8 round-trip exact for their representable
+values, and f16 overflow saturates to inf.
 
 fp8 has two encodings, as in tinygrad.  Host-side encoding is
 tinygrad's `float_to_fp8` (dtype.py:245-268), in `f32_to_fp8e4m3` /
@@ -203,13 +205,10 @@ source value as a C cast does, which is what the C emit renders: a
 float truncates toward zero into an int, an int wraps into a narrower
 int, a cast to bool is `!= 0` (tinygrad's bool(x)), an int reaches f32
 rounded once and an f64 value cast to f32 rounds.  The walker
-evaluates the source in its own C type first, to match.  The C emit
-renders a CAST to f16, bf16 or fp8 as `(float)x`, so on both routes
-the value rounds to f32 there and to the narrow dtype only at the
-store: a CAST to one of those that feeds more arithmetic in the same
-kernel is not rounded to it, where tinygrad rounds, and an fp8
-destination takes the store rule above.  A CAST of a float CONST folds
-on the host (below).
+evaluates the source in its own C type first, to match.  A CAST to
+f16, bf16 or fp8 rounds to it, also inside a kernel, as tinygrad's
+does; an fp8 destination takes the store rule above.  A CAST of a float
+CONST folds on the host (below).
 
 BITCAST is bit-level reinterpret; source and destination must share
 itemsize.  Implementation is a memcpy.  Width mismatch is caught at
@@ -299,7 +298,7 @@ a view-only no-op when contiguous-compatible).
 | Path        | Wired dtypes |
 |-------------|--------------|
 | CPU UOp walker (`uop_walk.c`) | all |
-| CPU JIT (`jit.c`, any C compiler) | all but f16 / bf16 / fp8 buffers (`cpu_jit_narrow_float`) and casts to them (`cg_render_uop_kernel_c_root`) |
+| CPU JIT (`jit.c`, any C compiler) | all but fp8 buffers (`cpu_jit_is_fp8`) and casts to or from fp8 (`cg_render_uop_kernel_c_root`) |
 | CPU BLAS (Accelerate, OpenBLAS / BLIS) | f32 and f64 matmuls, batched ones and convolutions; matvec and dot run in the JIT |
 | Metal generated MSL | the types `rmu_msl_type_name` maps: f32, f16 (`half`), bf16 (`bfloat`), fp8 (bytes decoded to float), i8 / u8 / i32 / i64 |
 | Metal shader library (DAG encoder) | f32 / i32 (`metal_kernel_supported`) |

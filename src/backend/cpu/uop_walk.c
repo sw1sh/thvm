@@ -285,7 +285,7 @@ static double uwalk_round(u32 dt, double v) {
 }
 
 // A CAST to a 16- or 8-bit float rounds through its storage, as the store
-// encoders narrow it and tinygrad's kernel casts do; C declines the kernel.  A
+// encoders narrow it and tinygrad's kernel casts do.  A
 // NaN passes as is, so a store encodes its payload once.
 static double uwalk_narrow(u32 dt, double v) {
   f32 f = (f32)v;
@@ -363,14 +363,14 @@ static u32 uwalk_c_dtype(u32 dt) {
   return (dt == DT_FP64) ? DT_FP64 : DT_FP32;
 }
 
-// The C type of the expression the C render emits for `t`: a non-f32 float
-// CONST is a double literal, and EXP2, LOG2 and SQRT call math.h's doubles.
+// The C type of the expression the C render emits for `t`: an f64 CONST is a double
+// literal, and EXP2, LOG2 and SQRT of an f64 or an int call math.h's doubles.
 static u32 uwalk_term_dtype_of(UWalkCtx *c, Term t) {
   u64 loc = term_val(t);
   switch (term_ext(t)) {
     case UOP_CONST: {
       u32 dt = term_ext(heap_read(loc));
-      return (uwalk_dtype_is_float(dt) && dt != DT_FP32) ? DT_FP64 : dt;
+      return uwalk_c_dtype(dt);
     }
     case UOP_DEFINE_VAR:
       return DT_INT32;
@@ -397,12 +397,12 @@ static u32 uwalk_term_dtype_of(UWalkCtx *c, Term t) {
     case UOP_RECIP:
       return (uwalk_term_dtype(c, heap_read(loc)) == DT_FP64) ? DT_FP64 : DT_FP32;
     case UOP_EXP2: case UOP_LOG2: case UOP_SQRT: case UOP_SIN: {
-      // A float32 one is a float, as the renderer's rmu_dtype_of picks it and
-      // its kernels round it (exp2 is thvm_xexp2f, codegen/xexp2f.c); any other
-      // is libm's double.
+      // A float32 or narrower one is a float, as the renderer's rmu_dtype_of picks it
+      // and its kernels round it (exp2 is thvm_xexp2f, codegen/xexp2f.c); any other is
+      // libm's double.
       u32 dt = DT_FP32;
       (void)term_dtype_in(t, 0, &dt);
-      return (dt == DT_FP32) ? DT_FP32 : DT_FP64;
+      return (dtype_is_float(dt) && dt != DT_FP64) ? DT_FP32 : DT_FP64;
     }
     case UOP_NEG: case UOP_OPT:
       return uwalk_term_dtype(c, heap_read(loc));
@@ -783,8 +783,12 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
       }
       return uwalk_cast_float(c, v, dt);
     }
-    case UOP_REDUCE:
-      return uwalk_reduce_value(c, t).f;
+    case UOP_REDUCE: {
+      // A 16- or 8-bit float rounds to its dtype, as in the renderers.
+      u32 rdt = DT_FP32;
+      (void)term_dtype_in(t, 0, &rdt);
+      return uwalk_narrow(rdt, uwalk_reduce_value(c, t).f);
+    }
     case UOP_OPT:
       return uwalk_eval_float(c, heap_read(loc + 0), dt);
     case UOP_RANGE: case UOP_DEFINE_VAR:
