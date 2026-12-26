@@ -813,13 +813,15 @@ class OpMixin:
         return (-((1 if pos_weight is None else pos_weight) * Y * log_p + (1 - Y) * log_1_minus_p))._do_reduction(reduction)
 
     def _sparse_categorical_crossentropy(self, Y, ignore_index=-1, label_smoothing=0.0, reduction="mean"):
-        # op.py:1760-1783, the form with an ignore_index, smoothing or reduction.
+        # op.py:1759-1785, the form with an ignore_index, smoothing or reduction.
         assert 0.0 <= label_smoothing <= 1.0, "label_smoothing must be in [0.0, 1.0]"
         log_probs = self.log_softmax()
-        loss_mask = Y.ne(ignore_index) if ignore_index != -1 else Y.const_like(True, dtypes.bool)
-        y = Y.unsqueeze(-1)._one_hot_along_dim(self.shape[-1], dim=-1) * loss_mask.unsqueeze(-1)
-        smoothing = label_smoothing * (log_probs.mean(-1) * loss_mask)
-        unreduced = ((1 - label_smoothing) * (log_probs * y).sum(-1) + smoothing)
+        loss_mask = Y.ne(ignore_index)
+        y = Y.unsqueeze(-1)._one_hot_along_dim(self.shape[-1], dim=-1)
+        loss = (log_probs * y).sum(-1)
+        if label_smoothing > 0:
+            loss = (1 - label_smoothing) * loss + label_smoothing * log_probs.mean(-1)
+        unreduced = loss_mask.where(loss, 0)
         return -unreduced.sum() / loss_mask.sum() if reduction == "mean" else -unreduced._do_reduction(reduction)
 
     def cross_entropy(self, Y, reduction: str = "mean", label_smoothing: float = 0.0):
@@ -829,7 +831,10 @@ class OpMixin:
             if self.max(classes_dim).shape != Y.shape:
                 raise RuntimeError(f"shape mismatch: {self.shape=}, {Y.shape=}")
             Y = Y.unsqueeze(classes_dim)._one_hot_along_dim(num_classes=self.shape[classes_dim], dim=classes_dim)
-        Y = (1 - label_smoothing) * Y + label_smoothing / int(Y.shape[classes_dim])
+        if label_smoothing > 0:
+            # In self's float, where tinygrad's smoothed one-hot is weak.
+            Y = Y.cast(self.dtype) if dtypes.is_float(self.dtype) and not dtypes.is_float(Y.dtype) else Y
+            Y = (1 - label_smoothing) * Y + label_smoothing / int(Y.shape[classes_dim])
         return -self.log_softmax(classes_dim).mul(Y).sum(classes_dim)._do_reduction(reduction)
 
     def nll_loss(self, Y, weight=None, ignore_index=None, reduction: str = "mean"):

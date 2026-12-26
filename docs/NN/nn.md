@@ -31,7 +31,7 @@ end that switches to an `nn_*` op keeps its kernel keys:
 | `nn_conv_transpose2d` | `conv_transpose2d` | mixin/op.py:1607-1645 |
 | `nn_pow` | `pow`, `__pow__` (one `UOP_POW`, lowered at emit in `src/uop/sym.c`: an int pair wraps in its dtype) | mixin/elementwise.py:547-570 |
 | `nn_arange`, `nn_tri` | `arange` (a host-written leaf), `triu`, `tril` | mixin/op.py:166-195, 233-280 |
-| `nn_sparse_categorical_crossentropy` | `sparse_categorical_crossentropy` | mixin/op.py:1723-1746 |
+| `nn_sparse_categorical_crossentropy` | `sparse_categorical_crossentropy` (the mean over the labels that are not -1) | mixin/op.py:1759-1785 at `3f62a5df` |
 | `nn_scaled_dot_product_attention` | `scaled_dot_product_attention` (no dropout) | mixin/rand.py:315-329 at `3f62a5df` |
 
 The rest of tinygrad's Tensor API (compares, div / mod, pad modes, getitem, the

@@ -1166,7 +1166,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def sparse_categorical_crossentropy(self, Y: "Tensor", ignore_index: int = -1,
                                         label_smoothing: float = 0.0, reduction: str = "mean",
                                         axis: int = -1) -> "Tensor":
-        """Mean NLL of log_softmax(self) at the int labels Y (src/nn/
+        """Mean NLL of log_softmax(self) at the int labels Y that are not ignore_index (src/nn/
         sparse_categorical_crossentropy.c), the one-hot an in-graph compare, so a TinyJit replay
         reads each step's labels; other arguments take tinygrad's composition."""
         if ignore_index != -1 or label_smoothing != 0.0 or reduction != "mean":

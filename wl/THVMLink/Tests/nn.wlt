@@ -785,6 +785,17 @@ VerificationTest[
     TestID -> "nn/sparse-ce-rank2-int-labels-batch-mean"
 ]
 
+(* A label of -1 is left out of the mean. *)
+VerificationTest[
+    TInit[];
+    logitsH = N @ {{1, 2, 3}, {2, 1, 0}, {0, 1, 5}};
+    loss = First @ Normal @ TTensorData @ TRealize @ TSparseCategoricalCrossEntropy[
+        TTensorCreate @ NumericArray[logitsH, "Real32"], TTensorCreate @ NumericArray[{1, -1, 2}, "Integer32"]];
+    Abs[loss - Mean[Log[Total[Exp[logitsH[[{1, 3}]]], {2}]] - {2., 5.}]] < 1.*^-5,
+    True,
+    TestID -> "nn/sparse-ce-label-minus-one"
+]
+
 (* The squares of 512 numbers near 300 sum past f16's largest value, their mean does not. *)
 VerificationTest[
     TInit[];

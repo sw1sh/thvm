@@ -124,6 +124,47 @@ class TestWiderSums(unittest.TestCase):
                                    (lambda i: (i - i.mean(-1, keepdims=True)) / np.sqrt(i.var(-1, keepdims=True) + 1e-5))(np.trunc(x).astype(np.float64)), atol=1e-3)
 
 
+class TestLosses(unittest.TestCase):
+    def setUp(self):
+        self.x = np.random.default_rng(0).normal(size=(5, 4)).astype(np.float32)
+        self.y = np.array([1, -1, 3, -1, 0], np.int32)
+        lp = self.x - np.log(np.exp(self.x.astype(np.float64)).sum(-1, keepdims=True))
+        self.kept = self.y >= 0
+        self.nll = -lp[np.arange(5), self.y] * self.kept
+        self.grad = (np.exp(lp) - np.eye(4)[self.y]) * self.kept[:, None] / self.kept.sum()
+
+    def test_labels_of_minus_one_are_ignored(self):
+        x = Tensor(self.x).realize()
+        for name in INTS[::2]:
+            y = ints(self.y, name)
+            self.assertAlmostEqual(x.sparse_categorical_crossentropy(y).item(), self.nll.sum() / 3, places=5)
+        g, = x.sparse_categorical_crossentropy(Tensor(self.y)).gradient(x)
+        np.testing.assert_allclose(g.numpy(), self.grad, atol=1e-6)
+        np.testing.assert_allclose(x.sparse_categorical_crossentropy(Tensor(self.y), reduction="none").numpy(), self.nll, atol=1e-5)
+        self.assertAlmostEqual(x.sparse_categorical_crossentropy(Tensor(self.y), reduction="sum").item(), self.nll.sum(), places=5)
+
+    def test_every_label_kept(self):
+        x, y = Tensor(self.x).realize(), np.array([1, 2, 3, 3, 0])
+        lp = self.x - np.log(np.exp(self.x.astype(np.float64)).sum(-1, keepdims=True))
+        for name in INTS:
+            self.assertAlmostEqual(x.sparse_categorical_crossentropy(ints(y, name)).item(), -lp[np.arange(5), y].mean(), places=5)
+
+    def test_minus_infinity_beside_the_label(self):
+        x = self.x.copy()
+        x[:, 2] = -np.inf
+        y = np.array([1, 0, 3, 3, 0], np.int32)
+        k = np.delete(x, 2, 1).astype(np.float64)
+        lp = np.where(np.isfinite(x), x, 0) - np.log(np.exp(k).sum(-1, keepdims=True))
+        self.assertAlmostEqual(Tensor(x).sparse_categorical_crossentropy(Tensor(y)).item(), -lp[np.arange(5), y].mean(), places=5)
+
+    def test_half_logits_give_a_half_loss(self):
+        y = Tensor(np.array([1, 2, 3, 3, 0], np.int32))
+        for dt in HALVES:
+            x = Tensor(self.x).cast(dt).contiguous().realize()
+            for loss in (x.sparse_categorical_crossentropy(y), x.cross_entropy(y), x.cross_entropy(y, label_smoothing=0.1)):
+                self.assertEqual(loss.dtype, dt)
+
+
 class TestDtypes(unittest.TestCase):
     def test_inverse_functions_keep_a_half(self):
         v = np.array([-0.7, 0.0, 0.3], np.float32)

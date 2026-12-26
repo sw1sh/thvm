@@ -411,6 +411,17 @@ int main(void) {
     }
     f32 const ce[1] = {(f32)nll};
     check(nn_sparse_categorical_crossentropy(leaf(2, d23, xs), y, -1), ce, 1, 1e-6, "sparse ce");
+    // Labels {-1, 0}: the mean is over the second row alone.
+    u32 pad_tid = tensor_alloc(&CPU_BACKEND, (Shape){1, {2}}, DT_INT32);
+    i32 const padded[2] = {-1, 0};
+    CPU_BACKEND.buf_write(TENS[pad_tid].buf_id, (void *)padded, sizeof padded);
+    Tensor yp = {term_new(0, TAG_TEN, DT_INT32, pad_tid), DT_INT32, {1, {2}}};
+    double mx = fmax(fmax(xs[3], xs[4]), xs[5]), z = 0;
+    for (u32 c = 0; c < 3; c++) {
+      z += exp(xs[3 + c] - mx);
+    }
+    f32 const kept[1] = {(f32)(log(z) + mx - xs[3])};
+    check(nn_sparse_categorical_crossentropy(leaf(2, d23, xs), yp, -1), kept, 1, 1e-6, "sparse ce, a label of -1");
     // max_pool2d of (1, 4, 4): 2x2 tiles (the reshape path) and 3x3 stride 1 (the unfold).
     f32 img[16];
     for (u32 i = 0; i < 16; i++) {
