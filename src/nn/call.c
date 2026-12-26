@@ -25,6 +25,8 @@
 //   CONV_TRANSPOSE2D  the same, then output_padding[n]
 //   POW          t: base, exponent
 //   GATHER       t: x, int index; ia: axis
+//   SCATTER      t: x, int index, src; ia: axis, a SCATTER_* kind or NN_SCATTER_MEAN,
+//                [0 to leave x's own value out of a written element]
 //   exp, log, sigmoid, tanh, relu, gelu, gelu_erf, erf, rsqrt, square, sign, abs
 //                t: x (ids NN_OP_COUNT + NN_EXP ..)
 // with n = rank(w) - 2 spatial axes; a negative axis counts from the end.  A
@@ -35,7 +37,7 @@ static char const *const NN_OP_NAMES[NN_OP_COUNT + NN_ELEMENTWISE_COUNT] = {
   "move", "cast", "full", "binop", "reduce", "where", "maximum", "softmax", "layernorm",
   "batchnorm", "dot", "linear", "arange", "tri", "sparse_categorical_crossentropy",
   "scaled_dot_product_attention", "pool", "max_pool2d", "conv2d", "conv_transpose2d", "pow",
-  "gather",
+  "gather", "scatter",
   "exp", "log", "sigmoid", "tanh", "relu", "gelu", "gelu_erf", "erf", "rsqrt", "square",
   "sign", "abs",
 };
@@ -70,7 +72,7 @@ static int nn_call_axes(Tensor const *x, u32 n, i32 const *ia, u32 *out) {
 fn Tensor nn_call(u32 op, Tensor const *t, u32 nt, i32 const *ia, u32 ni, double const *ra,
                   u32 nr) {
   static u32 const need_t[NN_OP_COUNT] = {1, 1, 0, 2, 1, 3, 2, 1, 1, 5, 2, 3, 0, 1, 2, 4,
-                                          1, 1, 3, 3, 2, 2};
+                                          1, 1, 3, 3, 2, 2, 3};
   Tensor fail = {0, DT_FP32, {0, {0}}};
   if (op >= NN_OP_COUNT && op < NN_OP_COUNT + NN_ELEMENTWISE_COUNT) {
     return nt >= 1 && t[0].t != 0 ? nn_elementwise(op - NN_OP_COUNT, t[0]) : fail;
@@ -250,6 +252,12 @@ fn Tensor nn_call(u32 op, Tensor const *t, u32 nt, i32 const *ia, u32 ni, double
         return fail;
       }
       return nn_gather(t[0], t[1], ax[0]);
+    }
+    case NN_OP_SCATTER: {
+      if (ni < 2 || !nn_call_axes(&t[0], 1, ia, ax)) {
+        return fail;
+      }
+      return nn_scatter(t[0], t[1], t[2], ax[0], (u32)ia[1], ni < 3 || ia[2] != 0);
     }
     default: {
       return fail;

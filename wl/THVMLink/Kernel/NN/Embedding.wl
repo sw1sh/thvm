@@ -18,16 +18,25 @@ Begin["`Private`"];
    positions that each stand for a whole slice. *)
 gather[head_, x_, axis_, index_] := nnCall[head, "gather", {x, index}, {axis}]
 
-(* The slices of x at the positions along axis that the int tensor index holds, whose own axes take
-   the place of that one. *)
-slicesAt[head_, x_, axis_, index_] := With[{shape = tUopShape[x], at = tUopShape[index]},
-    With[{n = Times @@ at},
-        TUOpReshape[
-            gather[head, x, axis,
-                TUOpExpand[
-                    TUOpReshape[index, ReplacePart[ConstantArray[1, Length[shape]], axis + 1 -> n]],
-                    ReplacePart[shape, axis + 1 -> n]]],
-            Join[Take[shape, axis], at, Drop[shape, axis + 1]]]]]
+(* A position for each element of whole slices of a tensor of this shape, from the int tensor index
+   of their places along axis. *)
+sliceIndex[shape_, axis_, index_] := With[{n = Times @@ tUopShape[index]},
+    TUOpExpand[
+        TUOpReshape[index, ReplacePart[ConstantArray[1, Length[shape]], axis + 1 -> n]],
+        ReplacePart[shape, axis + 1 -> n]]]
+
+(* The slices of x at those places, the axes of index in the place of that one. *)
+slicesAt[head_, x_, axis_, index_] := With[{shape = tUopShape[x]},
+    TUOpReshape[
+        gather[head, x, axis, sliceIndex[shape, axis, index]],
+        Join[Take[shape, axis], tUopShape[index], Drop[shape, axis + 1]]]]
+
+(* x with vals, slices as slicesAt gives them, added in ("SUM") or put in ("REPLACE", the last of a
+   repeated place) by nn_scatter (src/nn/scatter.c), in x's dtype. *)
+scatterSlices[head_, kind_, x_, axis_, index_, vals_] := With[{at = sliceIndex[tUopShape[x], axis, index]},
+    Replace[
+        nnCall[head, "scatter", {x, at, TUOpReshape[vals, tUopShape[at]]}, {axis, scatterKindCode[kind]}],
+        y_TTerm :> TUOpCast[y, tUopDType[x]]]]
 
 (* A list's positions outside the axis are all -1, so each of them fits an i32. *)
 indexTensor[index_TTerm, _] := If[intDTypeQ[tUopDType[index]], index, TUOpCast[index, "i32"]]

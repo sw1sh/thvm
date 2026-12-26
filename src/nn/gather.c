@@ -25,6 +25,11 @@ static Tensor nn_gather_one_hot(Tensor x, Tensor idx, u32 dim) {
   return nn_reduce(REDUCE_SUM, nn_where(mask, v, nn_scalar(v, 0.0, 0)), 1, &nd, 0);
 }
 
+// 1 iff an extent lies within `of` at every value of a symbolic one.
+static int nn_extent_within(u32 extent, u32 of) {
+  return extent == of || (extent <= of && !kvar_extent_is_var(of));
+}
+
 // x read along `dim` at the int idx, 0 where an index is outside the axis: idx's shape,
 // which off `dim` is at most x's.  On the CPU it is one UOP_GATHER, whose gradient is a
 // scatter; the GPU backends compile neither (docs/NN/gather_scatter.md), and a symbolic
@@ -34,7 +39,7 @@ fn Tensor nn_gather(Tensor x, Tensor idx, u32 dim) {
   int ok = x.t != 0 && idx.t != 0 && idx.shape.ndim == nd && dim < nd
         && dtype_is_int(idx.dtype) && !dtype_is_packed(idx.dtype);
   for (u32 i = 0; ok && i < nd; i++) {
-    ok = i == dim || idx.shape.dims[i] <= x.shape.dims[i];
+    ok = i == dim || nn_extent_within(idx.shape.dims[i], x.shape.dims[i]);
   }
   if (!ok) {
     x.t = 0;

@@ -537,6 +537,7 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
 #define SCATTER_MAX      2
 #define SCATTER_MIN      3
 #define SCATTER_REPLACE  4
+#define NN_SCATTER_MEAN  5   // nn_scatter's: a SUM over a count, no kind of UOP_SCATTER
 
 // === Capacities ===
 #define HEAP_CAP     (1ULL << 28)   // 256M cells * 8B = 2 GiB.  Cheney splits in half (1 GiB per semi-space).  Bumped from 1<<26 so the HVM bench fib_nat (~1.2B cells over its tree) fits without GC.
@@ -620,7 +621,8 @@ typedef struct {
 #define NN_OP_CONV_TRANSPOSE2D 19
 #define NN_OP_POW              20
 #define NN_OP_GATHER           21
-#define NN_OP_COUNT            22
+#define NN_OP_SCATTER          22
+#define NN_OP_COUNT            23
 
 typedef struct Backend Backend;
 

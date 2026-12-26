@@ -115,6 +115,23 @@ tinygrad's one-hot mask summed along a new axis, which codegen folds to one
 load ([lowering_passes.md](lowering_passes.md)).  The two give the same
 values; the gradient of the second reads the whole axis for each index.
 
+## `nn_scatter`
+
+`nn_scatter` ([src/nn/scatter.c](../../src/nn/scatter.c)) takes a `SCATTER_*`
+kind or `NN_SCATTER_MEAN`, and is behind Python's `scatter` and
+`scatter_reduce` and Wolfram's verbs.  On the CPU it is one `UOP_SCATTER`,
+two for a mean; on a GPU backend, over an axis of symbolic length, and for the
+maximum or minimum of a 64-bit int, whose identity a kernel's 32 bits do not
+hold, it folds src beside a one-hot mask of the index, as tinygrad does.
+
+- `SUM` adds in tinygrad's `sum_acc_dtype`: float32 for a half, which keeps
+  its dtype, and at least 32 bits for an int, which the result keeps.
+- `NN_SCATTER_MEAN` divides that sum by a second one that counts, as
+  tinygrad's `mask.where(1, 0).sum(-1)` plus 1 (or plus 1 only where
+  nothing lands, without include_self) does (`:1131-1133`): a `SUM` of ones
+  onto ones.  It has x's float dtype, float32 for an int.
+- src is cut to the index's shape first, as in tinygrad's `_pre_scatter`.
+
 ## Wolfram
 
 - `TGather[x, axis, index]` takes one position for every slice along the axis.
@@ -123,8 +140,9 @@ values; the gradient of the second reads the whole axis for each index.
   no even step) take whole slices.  The first two also take an int tensor of any
   shape, read when the graph runs; in a list, an id outside the axis is a
   Failure.
-- `TEinSetAt`, `TEinAddAt` and `TEinSubAt` do not use `UOP_SCATTER`: they take
-  a list, and sum one padded row for each position.
+- `TEinSetAt`, `TEinAddAt` and `TEinSubAt` put whole slices in, add or subtract
+  them by `nn_scatter`, at a list or an int tensor of positions along the
+  bracketed axis.  The result has x's dtype.
 
 ## Python
 
@@ -144,21 +162,11 @@ On the CPU backend (`Device.DEFAULT == "CPU"`):
   through one linear index or a one-hot mask.
 - All three are differentiable: the weight's gradient is a scatter-add.
 - `Tensor.scatter_reduce(dim, index, src, reduce, include_self=True)`
-  with reduce `"sum"` is one `SCATTER(SUM)`, after `_pre_scatter`'s checks
-  and exception types (`mixin/op.py:1077-1093`; src is shrunk to index's
-  shape first).  `"mean"` divides it by a second one that counts, as
-  tinygrad's `mask.where(1, 0).sum(-1)` plus 1 (or plus 1 only where
-  nothing lands, without include_self) does (`:1131-1133`): a SUM scatter
-  of ones onto ones.  A sum adds in tinygrad's `sum_acc_dtype`: float32 for
-  a half, which keeps its dtype, and at least 32 bits for an int, which the
-  result keeps.  A mean has self's float dtype, float32 for an int.
-  `"amax"` and `"amin"` are one `SCATTER(MAX)` / `SCATTER(MIN)` with
-  include_self passed through (`:1128-1129`), keeping self's dtype, and
-  differentiate through `grad_scatter_maxmin`.  `"prod"` is one
-  `SCATTER(PROD)`.  amax and amin of a 64-bit int take the one-hot form, since
-  a kernel's identity has 32 bits.  Every form is differentiable (a mean's gradient goes
-  through the division).  An index outside `[0, self.shape[dim])` is dropped,
-  so -1 padding is inert.
+  is `nn_scatter` with reduce `"sum"`, `"prod"`, `"mean"`, `"amax"` or
+  `"amin"`, after `_pre_scatter`'s checks and exception types
+  (`mixin/op.py:1077-1093`).  Every form is differentiable (a mean's gradient
+  goes through the division).  An index outside `[0, self.shape[dim])` is
+  dropped, so -1 padding is inert.
 - `Tensor.scatter(dim, index, src, reduce=None)` is a `REPLACE` scatter:
   the last write along `dim` wins (`:1136-1168`).  A scalar src fills
   index's shape in self's dtype; `reduce="add"` is scatter_reduce `"sum"`
@@ -175,6 +183,9 @@ its gradient.
   positions' gradient into row 0; thvm drops it, as the forward reads it
   as 0 and tinygrad's default path does.
 - Native gather and scatter run on the CPU backend only.
+- Off it, `REPLACE` finds the last write as the largest position of the index
+  that lands, one maximum and one sum.  tinygrad chains a select for each
+  position (`_masked_merge`), a graph as deep as the index is long.
 - A NaN src never wins an amax / amin scatter in thvm, which folds every
   position serially.  tinygrad's CPU kernels unroll the one-hot axis by a
   shape-dependent factor and fold each unrolled chunk left to right
@@ -216,14 +227,15 @@ Measured on the Linux CPU pod (C JIT):
   NaN, the exact identity bytes of ten dtypes, BEAM=2, JIT replay and a
   GC of live graphs.
 - [tests/test_grad_gather_scatter.c](../../tests/test_grad_gather_scatter.c):
-  gradients in every chain-rule mode, finite differences, second order.
+  gradients in every chain-rule mode, finite differences, second order, and
+  the one-hot form of `nn_scatter` against `UOP_SCATTER`.
 - [tests/test_grad_scatter_max.c](../../tests/test_grad_scatter_max.c): MAX
   and MIN gradients in every chain-rule mode: a case pinned to tinygrad
   master's own gradients, tie-rich data, finite differences, a computed
   src, linear backward kernels under JIT capture and replay, half, and a GC
   between firing the chain rule and realizing it.
 - [tests/test_nn_ops.c](../../tests/test_nn_ops.c): both forms of `nn_gather`
-  on the CPU, and a symbolic axis.
+  and `nn_scatter` on the CPU, by dtype, and a symbolic axis.
 - [py/tests/test_gather_parity.py](../../py/tests/test_gather_parity.py):
   ports of tinygrad's gather, embedding and index tests.
 - [py/tests/test_gather_scale.py](../../py/tests/test_gather_scale.py): the
@@ -236,8 +248,8 @@ Measured on the Linux CPU pod (C JIT):
 - [py/tests/test_scatter_amax_parity.py](../../py/tests/test_scatter_amax_parity.py):
   scatter_reduce amax and amin, forward bit for bit and gradients against
   tinygrad master and its dense formulation in float64 numpy: ties,
-  include_self, dims 0 / 1 / -1, -inf bases, -1 padded ids, int32, the
-  host fallback, both CPU routes.
+  include_self, dims 0 / 1 / -1, -inf bases, -1 padded ids, int32, both CPU
+  routes.
 - [py/tests/test_segment_log_softmax.py](../../py/tests/test_segment_log_softmax.py):
   the ATP listwise loss (amax shift, sum mass) against tinygrad master and
   float64 numpy, and 10 TinyJit Adam steps whose parameters track

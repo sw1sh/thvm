@@ -29,6 +29,8 @@ from .uop_ops import UOp
 _TH = Thvm()
 _TAG_TEN = K.TAG_TEN
 _TAG_UOP = K.TAG_UOP
+_SCATTER_KINDS = {"sum": K.SCATTER_SUM, "prod": K.SCATTER_PROD, "mean": K.NN_SCATTER_MEAN,
+                  "amax": K.SCATTER_MAX, "amin": K.SCATTER_MIN, None: K.SCATTER_REPLACE}
 
 # Each TAG_TEN tid -> its Tensor, so backward() can fill .grad on the in-scope float leaves
 # (tinygrad tensor.py:485-494); weak values, so a dead Tensor drops out.
@@ -1580,10 +1582,9 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             return Tensor(np.zeros(index._shape, dtype=_to_np_dtype(self._dtype)), dtype=self._dtype)
         return Tensor._from_nn(_TH.nn("gather", [self._nn(), index._nn()], [dim]), "gather")
 
-    def _pre_scatter(self, dim: int, index: "Tensor", src: "Tensor"
-                     ) -> "tuple[int, Tensor]":
+    def _pre_scatter(self, dim: int, index: "Tensor", src: "Tensor") -> int:
         """tinygrad's _pre_scatter checks in its order and exception types (mixin/op.py:1077-1093,
-        then _one_hot_along_dim's int check, :1006); returns dim and src shrunk to index (:1088)."""
+        then _one_hot_along_dim's int check, :1006); returns dim."""
         dim = self._resolve_dim(dim)
         assert index.ndim == self.ndim == src.ndim, (
             f"self.ndim, index.ndim and src.ndim must all equal, "
@@ -1594,30 +1595,19 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             f"{src.shape=} and all dimensions except dimension {dim} of {self.shape=}")
         if self._dtype != src._dtype:
             raise RuntimeError(f"expect {self.dtype=} to be equal to {src.dtype=}")
-        if src._shape != index._shape:
-            src = src.shrink_to(index._shape)
         if not dtypes.is_int(index._dtype):
             raise RuntimeError(
                 f"_one_hot_along_dim expects int index tensor, getting {index._dtype}")
-        return dim, src
-
-    def _scatter_native(self, dim: int, index: "Tensor", src: "Tensor", kind: int,
-                        include_self: bool) -> "Tensor":
-        t = _TH.scatter(self.term, index.term, src.term, dim, kind, include_self)
-        if int(t) == 0:
-            raise RuntimeError(f"scatter: cannot scatter {src._shape} into "
-                               f"{self._shape} along {dim} by {index._shape}")
-        return Tensor._from_term(t, self._dtype, self._shape)
+        return dim
 
     def _scatter_reduced(self, dim: int, index: "Tensor", src: "Tensor",
                          reduce: "str | None", include_self: bool) -> "Tensor":
-        """Scatter for reduce "sum", "prod", "mean", "amax", "amin" or None (the last write wins): native
-        UOP_SCATTERs on the CPU (two for mean), elsewhere tinygrad's one-hot folds; empty operands run
-        no kernel."""
-        # A sum accumulates in acc and, of ints, stays there; the mean of ints is float32.
-        acc, is_float = sum_acc_dtype(self._dtype), dtypes.is_float(self._dtype)
+        """src folded into self by reduce "sum", "prod", "mean", "amax", "amin" or None, the last
+        write winning (src/nn/scatter.c); empty operands run no kernel."""
+        # A sum of ints stays in the dtype it adds up in, their mean is float32.
+        is_float = dtypes.is_float(self._dtype)
         out = (self._dtype if is_float or reduce not in ("sum", "mean")
-               else acc if reduce == "sum" else dtypes.float32)
+               else sum_acc_dtype(self._dtype) if reduce == "sum" else dtypes.float32)
         if self.numel() == 0:
             return Tensor(np.zeros(self._shape, dtype=_to_np_dtype(out)), dtype=out)
         if index.numel() == 0:
@@ -1630,46 +1620,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 raise IndexError("shape mismatch: objects cannot be broadcast to a single shape "
                                  f"({tuple(moved)}, {tuple(moved)}, {tuple(self._shape)})")
             return self.cast(out) * 1
-        # The kernel's max / min identity is a 32-bit payload, too short for a 64-bit int's.
-        if not _native_indexing() or (reduce in ("amax", "amin") and self._dtype in (dtypes.int64, dtypes.uint64)):
-            return self._scatter_one_hot(dim, index, src, reduce, include_self)
-        if reduce is None:
-            return self._scatter_native(dim, index, src, K.SCATTER_REPLACE, False)
-        if reduce in ("amax", "amin", "prod"):
-            kind = {"amax": K.SCATTER_MAX, "amin": K.SCATTER_MIN, "prod": K.SCATTER_PROD}[reduce]
-            return self._scatter_native(dim, index, src, kind, include_self)
-        total = self.cast(acc)._scatter_native(dim, index, src.cast(acc), K.SCATTER_SUM, include_self)
-        if reduce == "sum":
-            return total.cast(out)
-        # tinygrad's count (mixin/op.py:1132): the hits, plus 1 where self
-        # takes part.  A SUM scatter of ones onto ones adds exactly that.
-        count = _const_broadcast(1, self._shape, dtypes.float32)._scatter_native(
-            dim, index, _const_broadcast(1, index._shape, dtypes.float32),
-            K.SCATTER_SUM, include_self)
-        return (total.cast(least_upper_dtype(acc, dtypes.float32)) / count).cast(out)
-
-    def _scatter_one_hot(self, dim: int, index: "Tensor", src: "Tensor",
-                         reduce: "str | None", include_self: bool) -> "Tensor":
-        """tinygrad's scatter_reduce and scatter (mixin/op.py:1078-1187): src beside a one-hot mask of
-        index over a new last axis, both padded to self, folded along it; no data-dependent store."""
-        n = self._shape[dim]
-        src = src.unsqueeze(-1).expand(*src._shape, n).transpose(-1, dim).pad_to(*self._shape, None)
-        mask = index.unsqueeze(-1)._one_hot_along_dim(n).transpose(-1, dim).pad_to(*self._shape, None)
-        def keep(a, b): return a if include_self else mask.any(-1).logical_not().where(a, b)
-        if reduce is None:
-            return self._masked_merge(src, mask, (-1,))
-        if reduce == "sum":
-            return mask.where(src, 0).sum(-1).add(keep(self, 0))
-        if reduce == "prod":
-            return mask.where(src, 1).prod(-1).mul(keep(self, 1))
-        if reduce == "amax":
-            m = dtypes.min(src._dtype)
-            return mask.where(src, m).max(-1).maximum(keep(self, m))
-        if reduce == "amin":
-            m = dtypes.max(src._dtype)
-            return mask.where(src, m).min(-1).minimum(keep(self, m))
-        count = mask.where(1, 0).sum(-1).add(keep(1, 0))
-        return mask.where(src, 0).sum(-1).add(keep(self, 0)).div(count)
+        return Tensor._from_nn(_TH.nn("scatter", [self._nn(), index._nn(), src._nn()],
+                                      [dim, _SCATTER_KINDS[reduce], include_self]), "scatter")
 
     def scatter_reduce(self, dim: int, index: "Tensor", src: "Tensor", reduce: str,
                        include_self: bool = True) -> "Tensor":
@@ -1677,7 +1629,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         (tinygrad mixin/op.py:1095-1134); an out-of-range index is dropped."""
         # amax / amin fold from the dtype's min / max (mixin/op.py:1129-1130) by tinygrad's CPU
         # compare-select: the first of equal values stays, and a NaN, src or self, never wins.
-        dim, src = self._pre_scatter(dim, index, src)
+        dim = self._pre_scatter(dim, index, src)
         if reduce not in ("sum", "prod", "mean", "amax", "amin"):
             raise RuntimeError(f"{reduce=} must be one of 'sum', 'prod', 'mean', 'amax', 'amin'")
         return self._scatter_reduced(dim, index, src, reduce, include_self)
@@ -1699,7 +1651,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             return self.scatter_reduce(dim, index, src, "sum", include_self=True)
         if reduce == "multiply":
             return self.scatter_reduce(dim, index, src, "prod", include_self=True)
-        dim, src = self._pre_scatter(dim, index, src)
+        dim = self._pre_scatter(dim, index, src)
         return self._scatter_reduced(dim, index, src, None, False)
 
     def _gather_rows(self, idx: "Tensor", wrap: bool) -> "Tensor":

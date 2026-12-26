@@ -564,6 +564,8 @@ $uopNames = <|
 (* Reduce-kind constants *)
 $ReduceSum = 0; $ReduceMax = 1;
 reduceKindCode["SUM"] = $ReduceSum; reduceKindCode["MAX"] = $ReduceMax;
+(* SCATTER_SUM and SCATTER_REPLACE of src/thvm.h. *)
+scatterKindCode["SUM"] = 0; scatterKindCode["REPLACE"] = 4;
 
 TTagName[t_Integer] := Lookup[$tagNames, t, "TAG?" <> ToString[t]]
 

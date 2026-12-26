@@ -59,8 +59,6 @@ _uop_reduce = _bind("py_uop_reduce", c_uint64,
 _uop_store = _bind("py_uop_store", c_uint64, c_uint64, c_uint64, c_uint64)
 _uop_detach = _bind("py_uop_detach", c_uint64, c_uint64)
 _uop_contiguous_backward = _bind("py_uop_contiguous_backward", c_uint64, c_uint64)
-_uop_scatter = _bind("py_uop_scatter", c_uint64, c_uint64, c_uint64, c_uint64,
-                     c_uint32, c_uint32, c_uint32)
 
 _ten_create = _bind("py_ten_create", c_uint64,
                     c_uint32, c_uint32, ctypes.POINTER(c_uint32))
@@ -222,6 +220,7 @@ class _Constants:
     SCATTER_MAX = _read_uint32_const("py_const_SCATTER_MAX")
     SCATTER_MIN = _read_uint32_const("py_const_SCATTER_MIN")
     SCATTER_REPLACE = _read_uint32_const("py_const_SCATTER_REPLACE")
+    NN_SCATTER_MEAN = _read_uint32_const("py_const_NN_SCATTER_MEAN")
     AXIS_LOOP = _read_uint32_const("py_const_KAX_LOOP")
     AXIS_REDUCE = _read_uint32_const("py_const_KAX_REDUCE")
     AXIS_LOCAL = _read_uint32_const("py_const_KAX_LOCAL")
@@ -322,15 +321,6 @@ class Thvm:
 
     def contiguous_backward(self, src: Term) -> Term:
         return Term(_uop_contiguous_backward(c_uint64(int(src))))
-
-    def scatter(self, base: Term, idx: Term, src: Term, dim: int, kind: int,
-                include_self: bool) -> Term:
-        """UOP_SCATTER of a SCATTER_* kind, or Term(0) when the operands fail
-        uop_scatter's checks."""
-        return Term(_uop_scatter(c_uint64(int(base)), c_uint64(int(idx)),
-                                 c_uint64(int(src)), c_uint32(int(dim)),
-                                 c_uint32(int(kind)),
-                                 c_uint32(1 if include_self else 0)))
 
     def ten_create(self, dtype: int, dims) -> Term:
         """A fresh TAG_TEN tensor on the DEV-selected backend."""

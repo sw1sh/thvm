@@ -341,6 +341,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "nn/pool.c"
 #include "nn/arange.c"
 #include "nn/gather.c"
+#include "nn/scatter.c"
 #include "nn/tri.c"
 #include "nn/sparse_categorical_crossentropy.c"
 #include "nn/scaled_dot_product_attention.c"

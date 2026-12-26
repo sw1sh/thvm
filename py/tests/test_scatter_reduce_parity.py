@@ -25,8 +25,9 @@ tinygrad master itself when it is importable):
 Then the ATP trainers' patterns (tools/atp_enigma): history_net.py's
 aggregation with -1 padded indices and listwise_net.py's segment
 log-sum-exp along dim 1; TinyJit replays with a fresh index buffer per call;
-the host fallback; and the core cases on both CPU routes, the C JIT and the
-UOp walker, in child processes.
+and the core cases on both CPU routes, the C JIT and the UOp walker, in child
+processes.  The one-hot form of the other backends is compared in C
+(tests/test_grad_gather_scatter.c).
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_scatter_reduce_parity.py -q
 """
@@ -36,7 +37,6 @@ import numpy as np
 
 import helpers
 from thvm import Context, Device, Tensor, TinyJit, nn
-from thvm import tensor as thvm_tensor
 from thvm.dtypes import dtypes
 
 NATIVE = Device.DEFAULT == "CPU"
@@ -836,39 +836,6 @@ class TestScatterJit(unittest.TestCase):
 
     def test_jit_train_aggregation(self):
         case_jit_train_aggregation()
-
-
-class TestHostFallback(unittest.TestCase):
-    # Off the CPU backend scatter is tinygrad's one-hot form; its values and gradients
-    # match the native kernels'.
-    def test_host_values(self):
-        rng = np.random.default_rng(12)
-        x0 = rng.standard_normal((5, 3)).astype(np.float32)
-        s0 = rng.standard_normal((6, 3)).astype(np.float32)
-        idx = np.repeat(np.array([4, -1, 0, 4, 9, 2])[:, None], 3, 1).astype(np.int32)
-        saved = thvm_tensor._native_indexing
-        thvm_tensor._native_indexing = lambda: False
-        try:
-            for reduce in ("sum", "mean"):
-                for include_self in (True, False):
-                    got = Tensor(x0).scatter_reduce(0, Tensor(idx), Tensor(s0), reduce,
-                                                    include_self=include_self).numpy()
-                    np.testing.assert_allclose(
-                        got, np_scatter_reduce(x0, 0, idx, s0, reduce, include_self),
-                        rtol=1e-6, atol=1e-6)
-            got = Tensor(x0).scatter(0, Tensor(idx), Tensor(s0)).numpy()
-            np.testing.assert_array_equal(got, np_scatter_replace(x0, 0, idx, s0))
-            ib = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9]], np.int32)
-            ii = np.array([[0, 1, 0], [2, 0, 1], [0, 0, 0]], np.int32)
-            out = Tensor(ib).scatter_reduce(0, Tensor(ii), Tensor(ib * 3), "mean")
-            self.assertEqual(out.dtype, dtypes.float32)
-            np.testing.assert_allclose(out.numpy(), np_scatter_reduce(ib, 0, ii, ib * 3, "mean"),
-                                       rtol=1e-6)
-            case_scatter_replace_grad()
-            case_prod_zeros_grad(True)
-            case_prod_zeros_grad(False)
-        finally:
-            thvm_tensor._native_indexing = saved
 
 
 # ---- both CPU routes ----------------------------------------------------------
