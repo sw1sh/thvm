@@ -1,7 +1,10 @@
 // The allocator of an in-process solve (tools/atp_cli/embedded_alloc.c):
 // blocks keep their contents as they grow, every byte is accounted for, the
 // limit refuses without losing a block, and a reset frees what is left.
+// Zeroed blocks are zero in memory used before too, and a large one takes no
+// page that nothing touches.
 #define _GNU_SOURCE
+#include <sys/resource.h>
 #include "../../src/thvm.c"
 #include "../test.h"
 #include "../../tools/atp_cli/embedded_alloc.c"
@@ -64,6 +67,31 @@ int main(void) {
     }
   }
   CHECK_EQ(bad, 0u);
+
+  TEST_BEGIN("embedded-alloc/zeroed");
+  for (size_t n = 16u; n <= 65536u; n *= 4u) {
+    unsigned char *used = embedded_malloc(n);
+    CHECK(used != NULL);
+    memset(used, 0xA5, n);
+    embedded_free(used);
+    unsigned char *zero = embedded_calloc(n / 16u, 16u);
+    CHECK(zero != NULL);
+    size_t set = 0u;
+    for (size_t k = 0u; k < n; k++) {
+      set += zero[k] != 0u;
+    }
+    CHECK_EQ(set, 0u);
+    embedded_free(zero);
+  }
+  struct rusage from, to;
+  getrusage(RUSAGE_SELF, &from);
+  unsigned char *table = embedded_calloc((size_t)64u << 20, 1u);
+  CHECK(table != NULL);
+  table[(size_t)40u << 20] = 1u;
+  getrusage(RUSAGE_SELF, &to);
+  CHECK(to.ru_minflt - from.ru_minflt < 4096);
+  embedded_free(table);
+  CHECK(embedded_calloc(SIZE_MAX / 2u, 4u) == NULL);
 
   TEST_BEGIN("embedded-alloc/limit");
   if (p[0] == NULL) {

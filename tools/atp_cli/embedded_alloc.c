@@ -29,16 +29,17 @@ static size_t g_embedded_bytes;
 static int g_embedded_active;
 static int g_embedded_oom;
 
-static void *embedded_malloc(size_t size) {
+static void *embedded_block(size_t size, int zero) {
   if (!g_embedded_active) {
-    return malloc(size);
+    return zero ? calloc(1u, size) : malloc(size);
   }
   size_t room = EMBEDDED_LIMIT - g_embedded_bytes;
   if (size > room || sizeof(EmbeddedAlloc) > room - size) {
     g_embedded_oom = 1;
     return NULL;
   }
-  EmbeddedAlloc *a = malloc(sizeof(*a) + size);
+  // libc has zeroed pages at hand: a large table costs only what is used of it.
+  EmbeddedAlloc *a = zero ? calloc(1u, sizeof(*a) + size) : malloc(sizeof(*a) + size);
   if (a == NULL) {
     return NULL;
   }
@@ -51,6 +52,10 @@ static void *embedded_malloc(size_t size) {
   g_embedded_alloc = a;
   g_embedded_bytes += sizeof(*a) + size;
   return a + 1;
+}
+
+static void *embedded_malloc(size_t size) {
+  return embedded_block(size, 0);
 }
 
 static void embedded_free(void *p) {
@@ -72,18 +77,10 @@ static void embedded_free(void *p) {
 }
 
 static void *embedded_calloc(size_t count, size_t size) {
-  if (!g_embedded_active) {
-    return calloc(count, size);
-  }
   if (size != 0 && count > SIZE_MAX / size) {
     return NULL;
   }
-  size_t bytes = count * size;
-  void *p = embedded_malloc(bytes);
-  if (p != NULL) {
-    memset(p, 0, bytes);
-  }
-  return p;
+  return embedded_block(count * size, 1);
 }
 
 static void *embedded_realloc(void *ptr, size_t size) {
