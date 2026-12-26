@@ -141,7 +141,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_sine(WolframLibraryData libData,
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
   }
-  AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality};
+  AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality, 0u, 0u};
   return tptp_library_solve(libData, args, res,
                             (TptpSolveOptions){.relevance.sine = &sine,
                                                .fsr = (int)fsr, .naming_threshold = -1});

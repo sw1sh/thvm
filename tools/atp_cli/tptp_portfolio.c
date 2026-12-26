@@ -1212,12 +1212,12 @@ static const FofPpCfg TPTP_CNF_FOCUS[] = {
 // take the clausal path within 3 s, 164 within 0.3 s.  tools/casc/fit_inproc.py
 // picked these seven and their shares from those runs, after FOF_SUP_VAMP,
 // against the problems the phase delays past the wall.
-static const AtpSineOptions TPTP_SINE_VC1 = {3.0f, 10u, 0u, 0u};
-static const AtpSineOptions TPTP_SINE_VC2 = {1.0f, 0u, 8u, 0u};
-static const AtpSineOptions TPTP_SINE_VC3 = {1.0f, 1u, 50u, 0u};
-static const AtpSineOptions TPTP_SINE_VC4 = {1.0f, 0u, 0u, 0u};
-static const AtpSineOptions TPTP_SINE_VC5 = {1.0f, 2u, 10u, 0u};
-static const AtpSineOptions TPTP_SINE_VC6 = {1.0f, 20u, 8u, 0u};
+static const AtpSineOptions TPTP_SINE_VC1 = {3.0f, 10u, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC2 = {1.0f, 0u, 8u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC3 = {1.0f, 1u, 50u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC4 = {1.0f, 0u, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC5 = {1.0f, 2u, 10u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC6 = {1.0f, 20u, 8u, 0u, 0u};
 static const FofPpCfg TPTP_VCASC_LANES[] = {
   // dis+1010_3_tgt=full:plsq=on:drc=off:fde=unused:sp=arity:acc=on:nwc=20:flr=on:sac=on:avsqc=2:s2pl=on:st=3:avsq=on:s2at=5:avsqr=52993,1048576:sd=10:gtg=exists_sym:ss=axioms
   {.name = "vc-dis+1010_3", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 1,
@@ -1265,8 +1265,8 @@ static const FofPpCfg TPTP_VCASC_LANES[] = {
 // their 3 s runs alone predict what a shorter slot decides.
 // tools/casc/fit_inproc.py picked the first two from 66 such candidates
 // against the traces of the portfolio with TPTP_VCASC_LANES.
-static const AtpSineOptions TPTP_SINE_VC7 = {9.0f, 0u, 0u, 0u};
-static const AtpSineOptions TPTP_SINE_VC8 = {1.0f, 0u, 20u, 0u};
+static const AtpSineOptions TPTP_SINE_VC7 = {9.0f, 0u, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC8 = {1.0f, 0u, 20u, 0u, 0u};
 static const FofPpCfg TPTP_VCASC2_LANES[] = {
   // dis+1011_93_tgt=ground:spb=goal_then_units:lsd=100:nwc=1.2:lftc=20:kws=inv_precedence:bs=on:av=off
   {.name = "vc-dis+1011_93", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1,
