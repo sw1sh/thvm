@@ -846,8 +846,9 @@ static void rmu_emit_term(Term t, FILE *fp) {
       u32  dt = rmu_dtype_of(t);
       int  wide = rmu_index_wide(t);
       int  div = op == UOP_IDIV || op == UOP_IMOD;
-      // A divisor other than a nonzero CONST is guarded, as the walker is: a
-      // zero gives 0, where tinygrad's C divide traps.
+      // A divisor other than a nonzero CONST is guarded, as the walker is and as
+      // tinygrad's guard_zero_divisor (codegen/__init__.py:242-245 at 3f62a5df):
+      // a / 0 is 0 and a % 0 is a.
       int  guard = div && !(term_tag(b) == TAG_UOP && term_ext(b) == UOP_CONST
                             && uop_const_payload(b) != 0);
       if ((div || op == UOP_IAND || op == UOP_IOR || op == UOP_IXOR || op == UOP_ISHR
@@ -861,7 +862,13 @@ static void rmu_emit_term(Term t, FILE *fp) {
         if (guard) {
           fprintf(fp, "(((%s)(", ty);
           rmu_emit_term(b, fp);
-          fprintf(fp, ")) == 0 ? (%s)0 : ", ty);
+          fprintf(fp, ")) == 0 ? (%s)(", ty);
+          if (op == UOP_IMOD) {
+            rmu_emit_term(a, fp);
+          } else {
+            fputc('0', fp);
+          }
+          fputs(") : ", fp);
         }
         fprintf(fp, "((%s)(", ty);
         rmu_emit_term(a, fp);

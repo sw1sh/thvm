@@ -82,8 +82,10 @@ float and stores 31.  An 8- or 16-bit ADD, MUL or NEG wraps to its
 dtype, as PyTorch's and NumPy's do: C and the GPU languages compute it
 in an int, so a kernel casts it back (`rmu_int_wrap`), where tinygrad's
 C kernels leave the carry to a cast or a compare fused with it; the
-walker computes in i64 and wraps where the value is read.  One gap
-remains.  A compiler that fuses `a * b + c` into one multiply-add (clang
+walker computes in i64 and wraps where the value is read.  An int
+divided by zero is 0 and its remainder is the dividend, tinygrad's
+guard_zero_divisor (codegen/__init__.py:242-245 at 3f62a5df); a
+divisor that is a nonzero CONST carries no test.  One gap remains.  A compiler that fuses `a * b + c` into one multiply-add (clang
 does on arm64 by default) rounds once where the walker rounds twice.
 
 Promote-to-f32 lanes - f16, bf16, fp8e4m3, fp8e5m2.  No native ALU

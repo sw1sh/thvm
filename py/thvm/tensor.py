@@ -980,7 +980,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
 
     def div(self, x, reverse: bool = False, rounding_mode=None) -> "Tensor":
         """a * (1 / b), an int or bool pair in float32 (tinygrad mixin/elementwise.py:229-259); an
-        int pair with a rounding_mode divides as ints, a zero divisor giving 0."""
+        int pair with a rounding_mode divides as ints, a zero divisor giving 0 (and `%` by one the
+        dividend: codegen/__init__.py:242-245 at 3f62a5df)."""
         if rounding_mode not in (None, "trunc", "floor"):
             raise RuntimeError(f"{rounding_mode=} is not supported")
         if (isinstance(x, (int, float)) and not reverse and rounding_mode is None
@@ -993,7 +994,10 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             q = a._int_op(b, K.IDIV)
             if rounding_mode == "trunc":
                 return q
-            return q - (a._int_op(b, K.IMOD).ne(0) & (a < 0).ne(b < 0)).cast(a._dtype)
+            fix = a._int_op(b, K.IMOD).ne(0) & (a < 0).ne(b < 0)
+            if reverse or not isinstance(x, int) or x == 0:
+                fix = fix & b.ne(0)
+            return q - fix.cast(a._dtype)
         if not dtypes.is_float(a._dtype):
             a, b = a.float(), b.float()
         d = a * b.reciprocal()

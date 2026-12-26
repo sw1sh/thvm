@@ -378,8 +378,8 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
 #define UOP_IADD        27   // heap = [a, b]; signed integer add.
 #define UOP_ISUB        28   // heap = [a, b]; signed integer subtract.
 #define UOP_IMUL        29   // heap = [a, b]; signed integer multiply.
-#define UOP_IDIV        30   // heap = [a, b]; truncating signed divide.
-#define UOP_IMOD        31   // heap = [a, b]; signed modulo.
+#define UOP_IDIV        30   // heap = [a, b]; truncating signed divide, 0 for b = 0.
+#define UOP_IMOD        31   // heap = [a, b]; signed modulo, a for b = 0.
 #define UOP_ILT         32   // heap = [a, b]; less-than -> 0/1.
 #define UOP_IAND        33   // heap = [a, b]; bitwise AND (boolean conjunction on 0/1).
 #define UOP_IOR         41   // heap = [a, b]; bitwise OR.
