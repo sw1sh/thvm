@@ -1432,6 +1432,75 @@ static void test_wide_subsumption(void) {
   CHECK(yes > 100u && cut > 100u);
 }
 
+// Literals i.. of a onto distinct ones of b, tried in every way.
+static u8 subsumes_plainly(const FolClause *a, const FolClause *b, u32 i, u32 used, FolSubst subst) {
+  if (i == a->n_lits) {
+    return 1u;
+  }
+  for (u32 j = 0u; j < b->n_lits; j++) {
+    if ((used >> j & 1u) || a->lits[i].sign != b->lits[j].sign ||
+        !fol_same_head(a->lits[i].atom, b->lits[j].atom)) {
+      continue;
+    }
+    for (u8 swap = 0u; swap <= fol_eq_swappable(a->lits[i].atom, b->lits[j].atom); swap++) {
+      FolSubst next = subst;
+      if (fol_match_atom(a->lits[i].atom, b->lits[j].atom, &next, swap) &&
+          subsumes_plainly(a, b, i + 1u, used | 1u << j, next)) {
+        return 1u;
+      }
+    }
+  }
+  return 0u;
+}
+
+static void test_crowded_subsumption(void) {
+  TEST_BEGIN("fol/subsumption-matches-every-assignment");
+  u32 differ = 0u, yes = 0u;
+  for (u32 round = 0u; round < 6000u; round++) {
+    FolClause *a = rnd_clause(2u + rnd(4u), 3u), *b = rnd_clause(4u + rnd(4u), 0u);
+    for (u32 i = 0u; i < a->n_lits; i++) {
+      a->lits[i].sign = rnd(8u) == 0u;
+    }
+    for (u32 i = 0u; i < b->n_lits; i++) {
+      b->lits[i].sign = rnd(8u) == 0u;
+    }
+    FolSubst none = {{0}};
+    u8       s = subsumes_plainly(a, b, 0u, 0u, none);
+    differ += s != fol_subsumes_frozen_nv(a, b->lits, b->n_lits, fol_clause_nvars(a));
+    differ += s != fol_subsumes_wide(a, b->lits, b->n_lits, fol_clause_nvars(a));
+    yes += s;
+    fol_clause_free(a);
+    fol_clause_free(b);
+  }
+  CHECK_EQ(differ, 0u);
+  CHECK(yes > 100u);
+  printf("  %u of 6000 subsume\n", yes);
+  // 20 literals R(a,X) for 19 or 20 places: no arrangement needs a try.
+  TEST_BEGIN("fol/subsumption-counts-the-places");
+  u32 limit = g_fol_lit_limit;
+  g_fol_lit_limit = 200u;
+  for (u32 wide = 0u; wide < 2u; wide++) {
+    for (u32 places = 19u; places < 21u; places++) {
+      FolLit a[22], b[100];
+      u32    n = wide ? 100u : 40u;
+      for (u32 i = 0u; i < 20u; i++) {
+        a[i] = (FolLit){pred2(P_R, k(L_a), v(i)), 1u};
+      }
+      a[20] = (FolLit){pred2(P_Q, v(20u), v(21u)), 0u};
+      a[21] = (FolLit){pred2(P_Q, v(21u), v(22u)), 0u};
+      for (u32 i = 0u; i < n; i++) {
+        b[i] = i < places ? (FolLit){pred2(P_R, k(L_a), ar_num((int)i)), 1u}
+                          : (FolLit){pred2(P_Q, ar_num((int)i), ar_num((int)i + 1)), 0u};
+      }
+      FolClause c = {.lits = a, .n_lits = 22u};
+      CHECK_EQ(fol_subsumes_frozen_nv(&c, b, n, 23u), places == 20u);
+      b[places - 1u].sign = 0u;
+      CHECK_EQ(fol_subresolve_pivot(&c, b, n, 23u), places == 20u ? 19u : FOL_MAX_LITS);
+    }
+  }
+  g_fol_lit_limit = limit;
+}
+
 // The literals of a split part in the order of Vampire's union-find: the
 // first, and each later one right behind the one it was joined to.
 static void test_component_order(void) {
@@ -10103,6 +10172,7 @@ int main(void) {
   test_subsumption_trees(&skbo);
   test_backward_trees(&skbo);
   test_wide_subsumption();
+  test_crowded_subsumption();
   test_component_order();
   test_component_variants();
   test_smt_check();

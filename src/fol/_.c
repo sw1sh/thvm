@@ -563,9 +563,63 @@ static u8 fol_match_atom_any(Term a, Term b, FolSubst *subst, u32 nvars) {
   return fol_match_atom(a, b, subst, 1u);
 }
 
+// Words of a set of literals.
+#define FOL_SET_WORDS ((FOL_MAX_LITS + 63u) / 64u)
+
+// The unbound variables of t, by number mod 64: two terms without a common
+// bit have none in common.
+static u64 fol_open_vars(Term t, const FolSubst *subst) {
+  if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    return id < FOL_MAX_VAR && subst->bindings[id] == 0 ? 1ull << (id & 63u) : 0ull;
+  }
+  u64 open = 0ull;
+  for (u32 i = 0u; term_tag(t) == TAG_CTR && i < term_ctr_n(t); i++) {
+    open |= fol_open_vars(term_ctr_at(t, i), subst);
+  }
+  return open;
+}
+
+// Literal i takes a target of its set, moving the owner of a taken one.
+static u8 fol_pair_one(const u64 *sets, u32 words, u32 i, u8 *owner, u64 *seen) {
+  for (u32 k = 0u; k < words; k++) {
+    for (u64 m = sets[i * words + k] & ~seen[k]; m != 0ull; m = sets[i * words + k] & ~seen[k]) {
+      u32 j = k * 64u + (u32)__builtin_ctzll(m);
+      seen[k] |= m & -m;
+      if (owner[j] == UINT8_MAX || fol_pair_one(sets, words, owner[j], owner, seen)) {
+        owner[j] = (u8)i;
+        return 1u;
+      }
+    }
+  }
+  return 0u;
+}
+
+// Whether every literal of left can have a target of its own, sets holding
+// words * 64 targets for each (Kuhn's augmenting paths).
+static u8 fol_pair_off(const u64 *sets, u32 words, const u64 *left) {
+  u8 owner[FOL_SET_WORDS * 64u];
+  memset(owner, UINT8_MAX, words * 64u);
+  for (u32 k = 0u; k < words; k++) {
+    for (u64 m = left[k]; m != 0ull; m &= m - 1ull) {
+      u64 seen[FOL_SET_WORDS] = {0ull};
+      if (!fol_pair_one(sets, words, k * 64u + (u32)__builtin_ctzll(m), owner, seen)) {
+        return 0u;
+      }
+    }
+  }
+  return 1u;
+}
+
+// What a step of the search over up to 64 targets needs until it branches:
+// the targets each literal matches now and its unbound variables.
+typedef struct {
+  u64 sets[64], open[64];
+} FolPairs;
+
 static u8 fol_subsume_rec(const FolClause *c1, const u64 *cand, u64 left,
                           const FolLit *c2_lits, u64 used, FolSubst *subst,
-                          u32 nvars, u8 fresh) {
+                          u32 nvars, u8 fresh, FolPairs *now) {
   if (left == 0ull) {
     return 1u;
   }
@@ -600,6 +654,7 @@ static u8 fol_subsume_rec(const FolClause *c1, const u64 *cand, u64 left,
         }
       }
     }
+    now->sets[i] = possible;
     u32 count = (u32)__builtin_popcountll(possible);
     if (count == 0u) {
       return 0u;
@@ -608,6 +663,32 @@ static u8 fol_subsume_rec(const FolClause *c1, const u64 *cand, u64 left,
       pick = i;
       targets = possible;
       best = count;
+    }
+  }
+  if (best > 1u && (left & (left - 1ull)) != 0ull) {
+    // Literals without a common unbound variable only compete for targets,
+    // so the matching decides them. The search branches on the others.
+    if (!fol_pair_off(now->sets, 1u, &left)) {
+      return 0u;
+    }
+    u64 once = 0ull, twice = 0ull;
+    for (u64 rest = left; rest != 0ull; rest &= rest - 1ull) {
+      u32 i = (u32)__builtin_ctzll(rest);
+      now->open[i] = fol_open_vars(c1->lits[i].atom, subst);
+      twice |= once & now->open[i];
+      once |= now->open[i];
+    }
+    if (twice == 0ull) {
+      return 1u;
+    }
+    best = FOL_MAX_LITS + 1u;
+    for (u64 rest = left; rest != 0ull; rest &= rest - 1ull) {
+      u32 i = (u32)__builtin_ctzll(rest), count = (u32)__builtin_popcountll(now->sets[i]);
+      if ((now->open[i] & twice) != 0ull && count < best) {
+        pick = i;
+        targets = now->sets[i];
+        best = count;
+      }
     }
   }
   Term atom = c1->lits[pick].atom;
@@ -621,7 +702,7 @@ static u8 fol_subsume_rec(const FolClause *c1, const u64 *cand, u64 left,
     for (u8 sw = 0u; sw < nsw; sw++) {
       if (fol_match_atom(atom, c2_lits[j].atom, subst, sw) &&
           fol_subsume_rec(c1, cand, left, c2_lits, used | (1ull << j),
-                          subst, nvars, nvars == 0u)) {
+                          subst, nvars, nvars == 0u, now)) {
         return 1u;
       }
       if (bytes != 0u) {
@@ -633,7 +714,6 @@ static u8 fol_subsume_rec(const FolClause *c1, const u64 *cand, u64 left,
 }
 
 // The same over targets of more than 64 literals.
-#define FOL_SET_WORDS ((FOL_MAX_LITS + 63u) / 64u)
 typedef struct {
   u64 w[FOL_SET_WORDS];
 } FolLitSet;
@@ -661,8 +741,14 @@ static u32 fol_set_count(const FolLitSet *s, const FolLitSet *skip) {
   return n;
 }
 
+typedef struct {
+  FolLitSet sets[FOL_MAX_LITS];
+  u64       open[FOL_MAX_LITS];
+} FolWidePairs;
+
 static u8 fol_subsume_wide(const FolClause *c1, const FolLitSet *cand, FolLitSet *left,
-                           const FolLit *c2_lits, FolLitSet *used, FolSubst *subst, u32 nvars) {
+                           const FolLit *c2_lits, FolLitSet *used, FolSubst *subst, u32 nvars,
+                           FolWidePairs *now) {
   static const FolLitSet none = {{0ull}};
   u32 n_left = fol_set_count(left, &none);
   if (n_left == 0u) {
@@ -677,6 +763,9 @@ static u8 fol_subsume_wide(const FolClause *c1, const FolLitSet *cand, FolLitSet
        i = fol_set_next(left, &none, i + 1u)) {
     FolLitSet possible = cand[i];
     u32 count = fol_set_count(&cand[i], used);
+    for (u32 k = 0u; k < FOL_SET_WORDS; k++) {
+      possible.w[k] &= ~used->w[k];
+    }
     for (u32 j = fol_set_next(&cand[i], used, 0u); j < FOL_MAX_LITS && count > 1u;
          j = fol_set_next(&cand[i], used, j + 1u)) {
       if (cnf_late_tick()) {
@@ -692,7 +781,8 @@ static u8 fol_subsume_wide(const FolClause *c1, const FolLitSet *cand, FolLitSet
         fol_set_flip(&possible, j);
       }
     }
-    count = fol_set_count(&possible, used);
+    now->sets[i] = possible;
+    count = fol_set_count(&possible, &none);
     if (count == 0u) {
       return 0u;
     }
@@ -700,6 +790,29 @@ static u8 fol_subsume_wide(const FolClause *c1, const FolLitSet *cand, FolLitSet
       pick = i;
       targets = possible;
       best = count;
+    }
+  }
+  if (best > 1u && n_left > 1u) {
+    if (!fol_pair_off(now->sets[0].w, FOL_SET_WORDS, left->w)) {
+      return 0u;
+    }
+    u64 once = 0ull, twice = 0ull;
+    for (u32 i = fol_set_next(left, &none, 0u); i < FOL_MAX_LITS; i = fol_set_next(left, &none, i + 1u)) {
+      now->open[i] = fol_open_vars(c1->lits[i].atom, subst);
+      twice |= once & now->open[i];
+      once |= now->open[i];
+    }
+    if (twice == 0ull) {
+      return 1u;
+    }
+    best = FOL_MAX_LITS + 1u;
+    for (u32 i = fol_set_next(left, &none, 0u); i < FOL_MAX_LITS; i = fol_set_next(left, &none, i + 1u)) {
+      u32 count = fol_set_count(&now->sets[i], &none);
+      if ((now->open[i] & twice) != 0ull && count < best) {
+        pick = i;
+        targets = now->sets[i];
+        best = count;
+      }
     }
   }
   Term atom = c1->lits[pick].atom;
@@ -712,7 +825,7 @@ static u8 fol_subsume_wide(const FolClause *c1, const FolLitSet *cand, FolLitSet
     fol_set_flip(used, j);
     for (u8 sw = 0u; sw < nsw; sw++) {
       if (fol_match_atom(atom, c2_lits[j].atom, subst, sw) &&
-          fol_subsume_wide(c1, cand, left, c2_lits, used, subst, nvars)) {
+          fol_subsume_wide(c1, cand, left, c2_lits, used, subst, nvars, now)) {
         return 1u;
       }
       memcpy(subst->bindings, saved, bytes);
@@ -744,6 +857,7 @@ static void fol_wide_candidates(FolLit lit, const FolLit *c2, u32 n2, u32 nvars,
 static u8 fol_subsumes_wide(const FolClause *c1, const FolLit *c2, u32 n2, u32 nvars) {
   FolLitSet cand[FOL_MAX_LITS], used = {{0ull}}, left = used;
   FolSubst  subst;
+  FolWidePairs now;
   for (u32 i = 0u; i < c1->n_lits; i++) {
     fol_wide_candidates(c1->lits[i], c2, n2, nvars, &cand[i], NULL);
     if (cnf_late_tick() || fol_set_count(&cand[i], &used) == 0u) {
@@ -752,13 +866,14 @@ static u8 fol_subsumes_wide(const FolClause *c1, const FolLit *c2, u32 n2, u32 n
     fol_set_flip(&left, i);
   }
   memset(subst.bindings, 0, nvars * sizeof(Term));
-  return fol_subsume_wide(c1, cand, &left, c2, &used, &subst, nvars);
+  return fol_subsume_wide(c1, cand, &left, c2, &used, &subst, nvars, &now);
 }
 
 static u32 fol_subresolve_wide(const FolClause *side, const FolLit *target, u32 n, u32 nvars) {
   static const FolLitSet none = {{0ull}};
   FolLitSet same[FOL_MAX_LITS], opposite[FOL_MAX_LITS], all = none;
   FolSubst  subst;
+  FolWidePairs now;
   u32       forced = FOL_MAX_LITS;
   for (u32 i = 0u; i < side->n_lits; i++) {
     fol_wide_candidates(side->lits[i], target, n, nvars, &same[i], &opposite[i]);
@@ -789,7 +904,7 @@ static u32 fol_subresolve_wide(const FolClause *side, const FolLit *target, u32 
           return FOL_MAX_LITS;
         }
         if (fol_match_atom(side->lits[i].atom, target[p].atom, &subst, sw) &&
-            fol_subsume_wide(side, same, &left, target, &used, &subst, nvars)) {
+            fol_subsume_wide(side, same, &left, target, &used, &subst, nvars, &now)) {
           return p;
         }
       }
@@ -856,7 +971,8 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
   }
   if (nvars > 0u) memset(subst.bindings, 0, nvars * sizeof(Term));
   u64 all = c1->n_lits == 64u ? ~0ull : (1ull << c1->n_lits) - 1ull;
-  return fol_subsume_rec(c1, cand, all, frozen, 0ull, &subst, nvars, 1u);
+  FolPairs now;
+  return fol_subsume_rec(c1, cand, all, frozen, 0ull, &subst, nvars, 1u, &now);
 }
 
 fn u8 fol_subsumes_frozen(const FolClause *c1, const FolLit *frozen, u32 n2) {
@@ -877,6 +993,7 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
   u64 same[64], opposite[64];
   u32 forced = FOL_MAX_LITS;
   FolSubst subst;
+  FolPairs now;
   for (u32 i = 0; i < side->n_lits; i++) {
     FolLit lit = side->lits[i];
     Term a = lit.atom;
@@ -918,7 +1035,7 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
           memset(subst.bindings, 0, (size_t)nvars * sizeof(Term));
         }
         if (fol_match_atom(side->lits[i].atom, target[pivot].atom, &subst, sw) &&
-            fol_subsume_rec(side, same, left, target, 1ull << pivot, &subst, nvars, nvars == 0u)) {
+            fol_subsume_rec(side, same, left, target, 1ull << pivot, &subst, nvars, nvars == 0u, &now)) {
           return pivot;
         }
       }
