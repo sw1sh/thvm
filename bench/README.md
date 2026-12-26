@@ -18,6 +18,7 @@ Python scripts take tinygrad from the sibling checkout `../tinygrad` (put it on
 | [dsv2_decode_bench.c](dsv2_decode_bench.c) | The DeepSeek-V2-Lite BS=1 decode step (`make bin/dsv2_decode_bench`); its weight pack comes from `tools/dsv2/dsv2_pack_weights.py`. |
 | [CASC against Vampire](casc/README.md) | FindProof against Vampire 5.1.2 and 5.0.1 on 9,824 competition problems. One core per solver, 15 seconds per input, two checks per FindProof refutation. |
 | [TPTP sample](#tptp-sample-against-vampire) | In-process ATP portfolio and Vampire on the same 300 Thousands of Problems for Theorem Provers (TPTP) problems, followed by a separate proof check. |
+| [sat/](sat/README.md) | ATP: the satisfiability solver of `src/cdcl/` on files in DIMACS form, beside CaDiCaL and Kissat. |
 | [bench_twee.c](bench_twee.c) | ATP: the prover against Twee on `tests/atp/data/*.pr` at the same step budget (`make bench-twee`, needs `twee`), into `build/bench-twee.csv`. |
 | [bench_flatcore.c](bench_flatcore.c) | ATP: a flatterm match, normalize and Knuth-Bendix ordering (KBO) core against the Interaction Calculus (IC) inner loop on a harvested Sheffer rule set (`make bin/bench_flatcore`). |
 | [bench_wmfpa.c](bench_wmfpa.c) | ATP: the Waldmeister flatterm normalization port (`src/wmfpa/`) against the IC normalize, at several rule-set sizes (`make bin/bench_wmfpa`). |

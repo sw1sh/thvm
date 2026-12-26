@@ -28,7 +28,7 @@ an arena limit stop a solve with an unknown verdict.
 A solve that lasts over 1000 conflicts (`CDCL_FIRST_CONFLICTS`) goes on with
 the algorithms of Kissat and CaDiCaL (Biere, Faller, Fazekas, Fleury, Froleyks
 and Pollitt, "CaDiCaL 2.0", CAV 2024), written anew here; neither solver is
-linked.
+linked, and [bench/sat](../../bench/sat/README.md) runs them beside ours.
 
 * **Two modes in turns**, each for about as much propagation as the other. The
   focused mode decides the variable bumped last (a linked list, move to front)
@@ -63,9 +63,25 @@ builder solves every size with MiniSat's `SimpSolver` (Een and Biere, SAT
 2005). Subsumed clauses go; a clause another one subsumes but for one
 opposite literal loses that literal; and a variable is replaced by the
 resolvents of its clauses when these are not more and none has over 20
-literals. What is left goes to a solver of its own. The model extends over
-the eliminated variables in reverse order. Every clause made is the
-resolvent of two others and names them, and the solver keeps the antecedents
+literals. After CaDiCaL and Kissat, the resolvents may then be more by 1, 2, 4,
+8 and 16, each bound tried on every variable before the next, and a variable
+that the clauses define as a conjunction is resolved on its definition alone.
+
+Two more steps come before the elimination, both from Kissat:
+
+* **Congruence closure** (`src/cdcl/congruence.c`; Biere, Fazekas, Fleury and
+  Froleyks, SAT 2024). Two variables defined as the same conjunction are one,
+  and so are two that a pair of binary clauses makes equal; merging them can
+  make further definitions the same. Two copies of a circuit fall together
+  this way without a search, which is what HWV065-1 asks.
+* **Bounded variable addition** (`src/cdcl/factor.c`; Manthey, Heule and Biere,
+  HVC 2012). Where each of k literals stands before each of n clause rests, a
+  new variable turns the k * n clauses into k + n. The pairwise exclusions of
+  a pigeonhole argument shrink to chains, which is what SYN914-1 asks.
+
+What is left goes to a solver of its own. The model extends over
+the eliminated variables in reverse order. Every clause made names those it
+follows from, mostly the two it resolves, and the solver keeps the antecedents
 of what it learns (`CdclLog`), so `cdcl_core` (`src/cdcl/core.c`) reads the
 clauses and the assumptions a refutation rests on. Clause sets over 4 million
 literals are solved as they are.
