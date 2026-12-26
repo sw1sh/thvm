@@ -3,8 +3,9 @@
 # after one probe for a small model and a short saturation, and runs on no other problem.
 # Its proof passes the strict checker, and an open problem is not refuted.  The model
 # search keeps 0.12 of the wall for its last slot: on SWW875+1 of TPTP (16 formulas,
-# countersatisfiable) that decides it at --wall=15.  The saturation decides a problem
-# with no finite model at once.  Five more lanes under the priority follow the lane's long slot.
+# countersatisfiable) that decides it at --wall=15.  The saturation decides at once a
+# problem that has no finite model and no model of linear-model's.  Five more lanes
+# under the priority follow the lane's long slot.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 solver=${1:-bin/tptp_inproc}
@@ -64,8 +65,14 @@ after=$(awk '/^tptp lane [^ ]+ +[0-9.]+\.\./ {if (n == 2 && k++ < 5) print $3; i
 [ "$after" = 'vs-ott+1002_10 v-lrs v-lrs v-ott v-dis ' ]
 grep -E '^tptp lane fmb-resume +[0-9]' "$stage/log" |
   awk '{if ($5 - $4 >= 0.4 || $NF == "r=1") ok = 1} END {exit !ok}'
-printf '%s\n' 'fof(step,axiom,! [X] : ( p(X) => p(f(X)) )).' 'fof(one,axiom,! [X,Y] : ( f(X) = f(Y) => X = Y )).' \
-  'fof(start,axiom,! [X] : f(X) != d).' 'fof(d,axiom,p(d)).' 'fof(goal,conjecture,p(e)).' > "$stage/infinite"
+# No linear function numbers pairs one to one.
+cat > "$stage/infinite" <<'PROBLEM'
+fof(step,axiom,![X,Y]: (p(X) => p(k(X,Y)))).
+fof(pairs,axiom,![X,Y,U,V]: (k(X,Y) = k(U,V) => (X = U & Y = V))).
+fof(start,axiom,![X,Y]: k(X,Y) != d).
+fof(d,axiom,p(d)).
+fof(goal,conjecture,p(e)).
+PROBLEM
 # With a proof asked for, the model search still gets its chance and the status stays.
 for flag in --wall=5 --proof; do
   timeout -k 2 20 "$solver" --wall=5 "$flag" "$stage/infinite" > "$stage/out" 2> "$stage/log"
