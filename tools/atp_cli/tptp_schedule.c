@@ -299,7 +299,7 @@ static const TptpSlot TPTP_FOF_SCHEDULE[] = {
   {"v-dis,select=24,avatar=0,s2a_formula=1,cnf=5,nwc10=60,vpp.ss=1,vpp.sd=0,vpp.sgt=0,gtg=5,awr=1:2,vpp.st=2,s2at=3.0,plsq=on,plsqc=2,plsqr=15/1,slsq=on,slsqr=4/1,split_entry=0,vavatar=0,vav_queue=0,vav_fsr=0,add=0", 0.434f},
 };
 
-// Clausal problems. The two completion lanes take the clauses as equations (tptp_ueq_tail_lane).
+// Clausal problems. The two completion lanes take Horn clauses as equations (tptp_ueq_tail_lane).
 static const TptpSlot TPTP_CNF_SCHEDULE[] = {
   {"vamp-pre0", 0.30f}, {"ueq-tgt-fold", 0.25f}, {"ueq-wm", 1.25f},
   {"v-dis,select=11,urr=1,ep=3,flr=1,vpp.ss=1,vpp.sd=1,vpp.sgt=0,awr=3:1,vpp.st=5", 0.019f},

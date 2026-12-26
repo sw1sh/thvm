@@ -7,11 +7,20 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 solver=${1:-$root/bin/tptp_inproc}
-start=$(date +%s%N)
-THVM_ATP_SCHED_MAX_PAR=1 timeout 20 "$solver" --wall=5 "$root/tests/atp/data/deadline/SWV556-1.010.p" > /dev/null 2>&1 || true
-ms=$((($(date +%s%N) - start) / 1000000))
-if [ "$ms" -gt 5600 ]; then
-  echo "SWV556-1.010 ran $ms ms at a wall of 5 s" >&2
-  exit 1
-fi
+tmp=$(mktemp -d)
+trap 'rm -r -- "$tmp"' EXIT
+input=$root/tests/atp/data/deadline/SWV556-1.010.p
+# The completion lanes take Horn clauses, so the second input turns the one
+# clause of SWV556-1.010 that is not.
+sed 's/^    | select(store(A,I,E),J) = select(A,J) ) )/    | select(store(A,I,E),J) != select(A,J) ) )/' "$input" > "$tmp/horn.p"
+[ "$(diff "$input" "$tmp/horn.p" | grep -c '^>')" = 1 ]
+for f in "$input" "$tmp/horn.p"; do
+  start=$(date +%s%N)
+  THVM_ATP_SCHED_MAX_PAR=1 timeout 20 "$solver" --wall=5 "$f" > /dev/null 2>&1 || true
+  ms=$((($(date +%s%N) - start) / 1000000))
+  if [ "$ms" -gt 5600 ]; then
+    echo "$f ran $ms ms at a wall of 5 s" >&2
+    exit 1
+  fi
+done
 echo 'atp_inproc_deadline: ok'

@@ -3700,6 +3700,10 @@ static int tptp_run_slots_on(FolClause **clauses, const u8 *goals, int count, Tp
       r = tptp_linear_model(clauses, count, end);
     } else if (strncmp(lane, "ueq-", 4) == 0) {
       tptp_phase_load(deadline);
+      // No proof is known to come from equations that encode a disjunction.
+      if (!tptp_is_horn(clauses, count)) {
+        continue;
+      }
       r = tptp_status_result(tptp_ueq_tail_lane(
           clauses, goals, count, end, strcmp(lane, "ueq-wm") == 0 ? &TPTP_UEQ_WM : &TPTP_UEQ_TGT_FOLD));
     } else {
