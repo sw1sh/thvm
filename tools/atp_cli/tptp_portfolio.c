@@ -4901,8 +4901,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       embedded_free(pre);
       return tptp_status_from_r(r);
     }
-    // Without a conjecture, 0.45 of a short wall (docs/ATP/finite_models.md).
-    double tf0_fmb_cap = g_cli_fof_conjecture ? fmin(5.0, 0.15 * wall) : fmin(14.0, 0.45 * wall);
+    // Without a conjecture, 0.42 of a short wall (docs/ATP/finite_models.md).
+    double tf0_fmb_cap = g_cli_fof_conjecture ? fmin(5.0, 0.15 * wall) : fmin(14.0, 0.42 * wall);
     if (tptp_tf0_models(clauses, count, pre, TF0_MODELS_LAST, cli_wall_now() + tf0_fmb_cap,
                         deadline, heap_base)) {
       embedded_free(pre);
@@ -4910,7 +4910,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     // The same search with a size for each declared sort.
     if (tptp_run_fmb_slice_ex(clauses, count, pre, 1,
-                              cli_wall_now() + (g_cli_fof_conjecture ? 0.07 : 0.1) * wall, deadline,
+                              cli_wall_now() + (g_cli_fof_conjecture ? 0.07 : 0.13) * wall, deadline,
                               heap_base, 0, (FmbOptions){.start_n = 1u, .declared = 1u})) {
       embedded_free(pre);
       strcpy(g_tptp_winner, "fmb:as=group");

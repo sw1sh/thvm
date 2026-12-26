@@ -4551,7 +4551,10 @@ static void fmb_free_all(void) {
 #define FMB_MS_LIT_BUDGET  20e6
 #define FMB_MS_CELL_BUDGET 3e6
 #define FMB_MS_EXPAND_MAX  16e6
-#define FMB_MS_CONFLICTS   20000u
+#define FMB_MS_CONFLICTS   2000u
+#define FMB_MS_GROUP_CONFLICTS 20000u
+#define FMB_MS_OPEN_MAX    64u
+#define FMB_MS_CONFLICT_COST 1000.0  // in ground clauses
 #define FMB_MS_JUMP_CONFLICTS 100u
 #define FMB_MS_SHRINK_CONFLICTS 100u
 #define FMB_MS_CANON_MAX   128u
@@ -4565,6 +4568,14 @@ typedef struct {
   u32 ix;                    // the refuted vector
   u64 core[FMB_MS_WORDS];
 } FmbMsNogood;
+
+// A vector past its budget, tried again with a larger one after twice as much
+// other work.
+typedef struct {
+  u32    ix;
+  u64    budget;
+  double at;
+} FmbMsOpen;
 
 // The search grows sizes: one per inferred sort or, by declared sorts, one
 // per tag with 0 for the monotonic sorts (dim).  mono, fixed and cap go by
@@ -4589,7 +4600,12 @@ typedef struct {
   u32          seen_hcap;
   FmbMsNogood *ng;
   u32          nng, ng_cap;
-  u64          budget;       // conflicts per solve
+  u8           diag[FMB_MS_MAX_SORTS];  // the next vector whose sizes grow together
+  u8           diag_on;
+  double       spent[2];     // work, in ground clauses, on the queue
+                             // and of that chain
+  FmbMsOpen    open[FMB_MS_OPEN_MAX];
+  u32          nopen;
   u8           done;         // the search space is spent
 } FmbMs;
 
@@ -4675,7 +4691,8 @@ static void fmb_ms_normalize(const FmbMs *ms, u8 *sz) {
   }
 }
 
-static int fmb_ms_excluded(const FmbMs *ms, const u8 *sz) {
+// A refuted vector that excludes sz too, or NULL.
+static const FmbMsNogood *fmb_ms_excluded(const FmbMs *ms, const u8 *sz) {
   for (u32 g = 0; g < ms->nng; g++) {
     const FmbMsNogood *ng = &ms->ng[g];
     const u8 *r = ms->seen + (size_t)ng->ix * ms->ndim;
@@ -4688,10 +4705,10 @@ static int fmb_ms_excluded(const FmbMs *ms, const u8 *sz) {
       }
     }
     if (hit) {
-      return 1;
+      return ng;
     }
   }
-  return 0;
+  return NULL;
 }
 
 static u32 fmb_ms_hash(const FmbMs *ms, const u8 *sz) {
@@ -4702,15 +4719,15 @@ static u32 fmb_ms_hash(const FmbMs *ms, const u8 *sz) {
   return (u32)(h >> 17);
 }
 
-// Queue sz unless it was queued before or is past the ground budget; 0
-// when memory runs out.
-static int fmb_ms_push(FmbMs *ms, const u8 *sz) {
+// Where the index of sz + 1 belongs, 0 there when it is new; NULL when memory
+// runs out.
+static u32 *fmb_ms_slot(FmbMs *ms, const u8 *sz) {
   u32 ns = ms->ndim;
   if (2u * (ms->nseen + 1u) > ms->seen_hcap) {
     u32 ncap = (ms->seen_hcap == 0u) ? 1024u : 2u * ms->seen_hcap;
     u32 *nh = (u32 *)calloc(ncap, sizeof(u32));
     if (nh == NULL) {
-      return 0;
+      return NULL;
     }
     for (u32 i = 0; i < ms->nseen; i++) {
       u32 sl = fmb_ms_hash(ms, ms->seen + (size_t)i * ns) & (ncap - 1u);
@@ -4726,28 +4743,46 @@ static int fmb_ms_push(FmbMs *ms, const u8 *sz) {
   u32 sl = fmb_ms_hash(ms, sz) & (ms->seen_hcap - 1u);
   while (ms->seen_h[sl] != 0u) {
     if (memcmp(ms->seen + (size_t)(ms->seen_h[sl] - 1u) * ns, sz, ns) == 0) {
-      return 1;
+      break;
     }
     sl = (sl + 1u) & (ms->seen_hcap - 1u);
+  }
+  return &ms->seen_h[sl];
+}
+
+static int fmb_ms_see(FmbMs *ms, const u8 *sz, u32 *slot) {
+  u32 ns = ms->ndim;
+  if (!cdcl_grow((void **)&ms->seen, &ms->seen_cap, ((u64)ms->nseen + 1u) * ns, 1u)) {
+    return 0;
+  }
+  memcpy(ms->seen + (size_t)ms->nseen * ns, sz, ns);
+  *slot = ++ms->nseen;
+  return 1;
+}
+
+// Queue sz unless it was queued before or is past the ground budget; 0
+// when memory runs out.
+static int fmb_ms_push(FmbMs *ms, const u8 *sz) {
+  u32 ns = ms->ndim;
+  u32 *slot = fmb_ms_slot(ms, sz);
+  if (slot == NULL || *slot != 0u) {
+    return slot != NULL;
   }
   double el = 0.0, ec = 0.0;
   fmb_ms_cost(ms, sz, &el, &ec);
   if (el > FMB_MS_LIT_BUDGET || ec > FMB_MS_CELL_BUDGET || ms->nq >= FMB_MS_QCAP) {
     return 1;
   }
-  if (!cdcl_grow((void **)&ms->seen, &ms->seen_cap, ((u64)ms->nseen + 1u) * ns, 1u) ||
-      !cdcl_grow((void **)&ms->q, &ms->qcap, (u64)ms->nq + 1u, sizeof(FmbMsQ))) {
+  if (!cdcl_grow((void **)&ms->q, &ms->qcap, (u64)ms->nq + 1u, sizeof(FmbMsQ)) || !fmb_ms_see(ms, sz, slot)) {
     return 0;
   }
-  memcpy(ms->seen + (size_t)ms->nseen * ns, sz, ns);
-  ms->seen_h[sl] = ms->nseen + 1u;
   u32 sum = 0u;
   for (u32 t = 0; t < ns; t++) {
     sum += ms->fixed[t] ? 0u : sz[t];
   }
   u32 i = ms->nq++;
   ms->q[i].cost = (g_fmb_declared ? 0.0 : (double)sum * 1e12) + el + 4.0 * ec;
-  ms->q[i].ix = ms->nseen++;
+  ms->q[i].ix = ms->nseen - 1u;
   while (i > 0u && ms->q[(i - 1u) / 2u].cost > ms->q[i].cost) {
     FmbMsQ t = ms->q[i];
     ms->q[i] = ms->q[(i - 1u) / 2u];
@@ -4792,7 +4827,8 @@ fn u32 fmb_ms_step(u32 v, int jump) {
 // one apart took 2 s where one sort grows (HWV049_1) and found no model
 // in 15 s where two do (HWV049_4).  Growing the core's sorts jointly found
 // HWV049_4 in 0.7 s but overshot on ITP310_10 (31 sorts) into a vector
-// that took 5.8 s to solve.  0 when memory runs out.
+// that took 5.8 s to solve; the chain (fmb_ms_widen) does it for a third of
+// the work.  0 when memory runs out.
 static int fmb_ms_grow(FmbMs *ms, const u8 *sz, const u64 *core, int jump) {
   u8 next[FMB_MS_MAX_SORTS];
   int nm_done = 0;
@@ -4817,6 +4853,53 @@ static int fmb_ms_grow(FmbMs *ms, const u8 *sz, const u64 *core, int jump) {
   return 1;
 }
 
+// The chain, one vector at a time from the first: every size of a refutation's
+// core grows at once, 0 when none can.
+static int fmb_ms_widen(FmbMs *ms, const u64 *core, int jump) {
+  int grown = 0;
+  for (u32 s = 0; s < ms->ndim; s++) {
+    if (((core[s >> 6] >> (s & 63u)) & 1u) && !ms->fixed[s] && ms->diag[s] < ms->cap[s]) {
+      u32 v = ms->mono[s] ? fmb_ms_step(ms->diag[s], jump) : ms->diag[s] + 1u;
+      ms->diag[s] = (u8)((v < ms->cap[s]) ? v : ms->cap[s]);
+      grown = 1;
+    }
+  }
+  fmb_ms_normalize(ms, ms->diag);
+  return grown;
+}
+
+// The chain's next vector that is not refuted, or 0xFFFFFFFF at its end.
+static u32 fmb_ms_diagonal(FmbMs *ms) {
+  const FmbMsNogood *ng;
+  while ((ng = fmb_ms_excluded(ms, ms->diag)) != NULL) {
+    if (!fmb_ms_widen(ms, ng->core, 1)) {
+      return 0xFFFFFFFFu;
+    }
+  }
+  double el = 0.0, ec = 0.0;
+  fmb_ms_cost(ms, ms->diag, &el, &ec);
+  u32 *slot = fmb_ms_slot(ms, ms->diag);
+  if (el > FMB_MS_LIT_BUDGET || ec > FMB_MS_CELL_BUDGET || slot == NULL ||
+      (*slot == 0u && !fmb_ms_see(ms, ms->diag, slot))) {
+    return 0xFFFFFFFFu;
+  }
+  return *slot - 1u;
+}
+
+// The first undecided vector that is due, or any when nothing else is left:
+// its index with *budget set, or 0xFFFFFFFF.
+static u32 fmb_ms_due(FmbMs *ms, u64 *budget) {
+  for (u32 i = 0; i < ms->nopen; i++) {
+    if (ms->nq == 0u || ms->spent[0] + ms->spent[1] >= ms->open[i].at) {
+      FmbMsOpen o = ms->open[i];
+      memmove(ms->open + i, ms->open + i + 1u, (--ms->nopen - i) * sizeof(FmbMsOpen));
+      *budget = o.budget;
+      return o.ix;
+    }
+  }
+  return 0xFFFFFFFFu;
+}
+
 // One size per declared sort, each inferred sort within its bound, all at 1.
 static int fmb_ms_init_declared(FmbMs *ms, const u8 *mono, const u32 *bound) {
   ms->ndim = g_fmb.ntags + 1u;
@@ -4829,7 +4912,6 @@ static int fmb_ms_init_declared(FmbMs *ms, const u8 *mono, const u32 *bound) {
   }
   u8 v[FMB_MS_MAX_SORTS];
   memset(v, 1, ms->ndim);
-  ms->budget = FMB_MS_CONFLICTS;
   return fmb_ms_push(ms, v);
 }
 
@@ -4949,7 +5031,6 @@ static int fmb_ms_init(void) {
   if (open < 2u && fixed_big == 0u) {
     return 0;
   }
-  ms->budget = FMB_MS_CONFLICTS;
   fmb_ms_normalize(ms, sz);
   return fmb_ms_push(ms, sz);
 }
@@ -5240,6 +5321,9 @@ static void fmb_ms_shrink(Cdcl *s) {
 
 // Put a vector interrupted by the wall back at the head of the queue.
 static void fmb_ms_requeue(FmbMs *ms, u32 ix) {
+  if (!cdcl_grow((void **)&ms->q, &ms->qcap, (u64)ms->nq + 1u, sizeof(FmbMsQ))) {
+    return;
+  }
   u32 i = ms->nq++;
   ms->q[i].ix = ix;
   ms->q[i].cost = -1.0;
@@ -5279,6 +5363,10 @@ static int fmb_try_multisorted(const char *text, int deep) {
       fmb_ms_free();
       return 0;
     }
+    if (g_fmb_ms->nseen != 0u && !g_fmb_declared) {
+      memcpy(g_fmb_ms->diag, g_fmb_ms->seen, g_fmb_ms->ndim);
+      g_fmb_ms->diag_on = 1u;
+    }
   }
   FmbMs *ms = g_fmb_ms;
   if (ms == NULL || ms->done) {
@@ -5301,10 +5389,21 @@ static int fmb_try_multisorted(const char *text, int deep) {
   u8 v[FMB_MS_MAX_SORTS], sz[FMB_MS_MAX_SORTS];
   int claimed = 0;
   int trace = fmb_trace();
-  while (base != NULL && !claimed && ms->nq > 0u && !fmb_poll(NULL)) {
-    u32 ix = fmb_ms_pop(ms);
+  while (base != NULL && !claimed && ms->nq + ms->nopen > 0u && !fmb_poll(NULL)) {
+    u64 budget = g_fmb_declared ? FMB_MS_GROUP_CONFLICTS : FMB_MS_CONFLICTS;
+    u32 ix = fmb_ms_due(ms, &budget);
+    int along = ix == 0xFFFFFFFFu && ms->diag_on && ms->spent[1] <= 0.5 * ms->spent[0];
+    if (along) {
+      ix = fmb_ms_diagonal(ms);
+      if (ix == 0xFFFFFFFFu) {
+        ms->diag_on = 0u;
+        continue;
+      }
+    } else if (ix == 0xFFFFFFFFu) {
+      ix = fmb_ms_pop(ms);
+    }
     memcpy(v, ms->seen + (size_t)ix * ms->ndim, ms->ndim);
-    if (fmb_ms_excluded(ms, v)) {
+    if (!along && fmb_ms_excluded(ms, v) != NULL) {
       continue;
     }
     fmb_ms_sizes(ms, v, sz);
@@ -5324,7 +5423,7 @@ static int fmb_try_multisorted(const char *text, int deep) {
       }
     }
     double solving = trace ? cli_wall_now() : 0.0;
-    int r = s->ok ? cdcl_solve_simp(s, as, na, ms->budget) : 0;
+    int r = s->ok ? cdcl_solve_simp(s, as, na, budget) : 0;
     if (trace) {
       fprintf(stderr, "fmb ms %u:", ms->ndim);
       for (u32 t = 0; t < ms->ndim; t++) {
@@ -5354,20 +5453,27 @@ static int fmb_try_multisorted(const char *text, int deep) {
       if (!fmb_ms_grow(ms, v, core, conflicts <= FMB_MS_JUMP_CONFLICTS)) {
         ms->done = 1u;
       }
+      if (along && !fmb_ms_widen(ms, core, conflicts <= FMB_MS_JUMP_CONFLICTS)) {
+        ms->diag_on = 0u;
+      }
     } else if (!g_fmb.stopped && !s->oom) {
+      ms->diag_on &= (u8)!along;
       for (u32 t = 0; t < ms->ndim; t++) {
         core[t >> 6] |= 1ull << (t & 63u);
       }
-      ms->budget *= 2u;
+      if (ms->nopen < FMB_MS_OPEN_MAX) {
+        ms->open[ms->nopen++] = (FmbMsOpen){ix, 4u * budget, ms->spent[0] + ms->spent[1] + 9.0 * FMB_MS_CONFLICT_COST * (double)budget};
+      }
       if (!fmb_ms_grow(ms, v, core, 0)) {
         ms->done = 1u;
       }
     } else if (g_fmb.stopped) {
       fmb_ms_requeue(ms, ix);
     }
+    ms->spent[along] += (double)s->norig + FMB_MS_CONFLICT_COST * (double)conflicts;
     cdcl_free(s);
   }
-  if (ms->nq == 0u) {
+  if (ms->nq + ms->nopen == 0u) {
     ms->done = 1u;
   }
   free(base);

@@ -628,9 +628,15 @@ is refuted:
   vector agreeing on those terms has a model (a nogood), and only the
   core's sorts grow. Vectors are taken smallest first by the sum of the
   sizes of the sorts not fixed (Vampire's order), then by ground literals
-  (20 million at most); a solve past its conflict budget (20000, doubling)
-  grows every sort. Ordered by ground literals alone, KRS206+1 grew a cheap
-  sort to 90 elements before its model at sizes 19, 6 and 3.
+  (20 million at most); a solve past 2000 conflicts
+  (`FMB_MS_CONFLICTS`) grows every sort, and its vector is tried again with
+  four times the budget once twice as much other work is done (`fmb_ms_due`). The
+  sizes that have a model are rarely the hard ones: LCL941_3 has one that
+  takes 977 conflicts, behind three vectors that took 5 s at a first budget
+  of 20000. A first budget of 1000 without the second try passed over the
+  model of LCL965_15 (1041 conflicts).
+  Ordered by ground literals alone, KRS206+1 grew a cheap sort to 90 elements
+  before its model at sizes 19, 6 and 3.
 * **Growth** (`fmb_ms_grow`). After a refutation within 100 conflicts
   (`FMB_MS_JUMP_CONFLICTS`) a monotonic sort of the core grows by a quarter
   instead of one (from 4 elements up): a model at a size passed over
@@ -642,6 +648,17 @@ is refuted:
   77 elements, `fmbss=77`, and takes 3.8 to 7.5 s). Growing every sort of
   the core at once found HWV049_4 in 0.7 s but overshot on ITP310_10, whose
   cores name many of its 31 sorts, into a vector that took 5.8 s to solve.
+* **Chain** (`fmb_ms_widen`). When both sorts are behind every refutation,
+  the queue takes every pair of sizes with a smaller sum first: 209 vectors
+  before HWV049_2's model at 63 and 3. So a third of the work goes to one
+  chain of vectors, from the first one on, in which all sizes of a core grow
+  at once. Its refutations exclude everything below them, and with the
+  monotonic sorts a model at larger sizes is as good. HWV049_2 takes 1.5 s
+  instead of 5.8. The chain ends at a vector it cannot decide within the
+  budget. The search by declared sorts has none: there, on ITP386_10, it
+  only added vectors that cost more to ground. With the chain and the smaller
+  first budget the builder keeps all 111 of 300 satisfiable training problems
+  it solves in 10 s.
 * **Claim.** The model is spread over one domain of the largest size, a
   smaller sort reading its last element for the elements past its size,
   and checked like any other.
@@ -701,13 +718,15 @@ the portfolio did not at 15 s, the builder alone at 15 s solves 26
 (7 before).
 
 In-process, typed input without a conjecture (TF0, Satisfiable or
-Unsatisfiable) gives the builder `min(14, 0.45 * wall)` after the first
+Unsatisfiable) gives the builder `min(14, 0.42 * wall)` after the first
 proof lanes. On the 337 TF0 problems of the library without a conjecture
 at 15 s, 0.20 of the wall solved 123, 0.45 solved 125 (HWV120_10 and
 HWV121_10, no refutation lost), and the builder first, at 0.45, solved
 124. The one-core CLI list for typed input (`SEQ_TFF`) already gives the
 `fmb` lane 48 s of 120. A second search with a size for each declared sort
-(`as=group`) follows for 0.1 of the wall, 0.07 with a conjecture.
+(`as=group`) follows for 0.13 of the wall (ITP386_10 takes it 1.3 s), 0.07
+with a conjecture. Slots of 0.30 and 0.12 with a conjecture lose 8 of 311
+typed theorems at 15 s, found late by the clausal lanes, and win 2.
 
 Half of these models take under 0.06 s, which the proof lanes ahead of the
 builder used to turn into 3.6 s. The builder now opens with
@@ -964,7 +983,8 @@ four. Each tagged sort has a size of its own and all monotonic sorts share
 one; an inferred sort takes the size of its declared sort or its bound,
 whichever is less. The vectors of these sizes are searched as above, but
 with no sort fixed, the cheapest to ground first whatever the sum of its
-sizes, and with every size dropped from a core that the refutation can do
+sizes, with a first budget of 20000 conflicts, since an undecided vector
+brings a neighbor for each of up to 41 sizes (ITP382_10), and with every size dropped from a core that the refutation can do
 without (`fmb_ms_shrink`). The single-sorted climb is left out: one size for all
 sorts may never be a model (a sort of two elements beside one of three). In
 the spread model `tag_s` maps every element past the sort to its last,

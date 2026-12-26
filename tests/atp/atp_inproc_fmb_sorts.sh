@@ -41,4 +41,21 @@ grep -q '^% SZS status CounterSatisfiable ' "$tmp/refuted.out"
 { cat "$tmp/sizes.p"; echo 'tff(into, axiom, ! [X: t, Y: t] : (f(X) = f(Y) => X = Y)).'; } > "$tmp/none.p"
 run none || true
 if grep -q '^% SZS status \(Satisfiable\|CounterSatisfiable\) ' "$tmp/none.out"; then exit 1; fi
+
+# Forty states told apart by six bits, both sorts open and both sizes behind
+# every refutation: the chain of vectors that grow together gets there, where
+# the queue alone takes every pair of sizes with a smaller sum first.
+awk 'BEGIN {
+  for (i = 0; i < 40; i++) {
+    for (k = 0; k < 6; k++) {
+      printf "fof(b%d_%d, axiom, %sbit(s%d,i%d)).\n", i, k, int(i / 2 ^ k) % 2 ? "" : "~ ", i, k
+    }
+  }
+  print "fof(next, axiom, ! [X] : bit(next(X),i0))."
+  print "fof(step, axiom, ! [X,I] : (bit(X,step(I)) | bit(X,I)))."
+}' > "$tmp/both.p"
+THVM_TPTP_LANE=fmb timeout 10 "$solver" --wall=8 "$tmp/both.p" > "$tmp/both.out" 2> "$tmp/both.trace"
+grep -q '^% SZS status Satisfiable ' "$tmp/both.out"
+vectors=$(grep -c '^fmb ms ' "$tmp/both.trace")
+grep -q '^fmb ms .*r=1' "$tmp/both.trace" && [ "$vectors" -le 150 ] || { echo "both: $vectors vectors"; exit 1; }
 echo 'model finder, a size per sort: ok'
