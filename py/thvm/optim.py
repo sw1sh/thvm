@@ -3,6 +3,7 @@ the tensors whose realize applies one step and step() realizes them.  Tensors wi
 is_param False (BatchNorm running stats) are realized but not updated."""
 from __future__ import annotations
 
+from .dtypes import dtypes
 from .helpers import TRAINING
 from .tensor import Tensor, _realize_now
 
@@ -40,6 +41,14 @@ class Optimizer:
         assert self.params, "optimizer must have at least one param"
         self.lr = lr
 
+    def _new_moments(self):
+        """A realized zero per param, in float32 whatever the params or the default float are
+        (tinygrad nn/optim.py:20, 24-27 at 3f62a5df): a small gradient's v is 0 in fp16."""
+        ms = [Tensor.zeros(*(p.shape or (1,)), dtype=dtypes.float32) for p in self.params]
+        for m in ms:
+            _realize_now(m)
+        return ms
+
     def zero_grad(self):
         for p in self.params:
             p.grad = None
@@ -74,9 +83,7 @@ class SGD(Optimizer):
                  nesterov=False, **_):
         super().__init__(params, lr)
         self.momentum, self.wd, self.nesterov = momentum, weight_decay, nesterov
-        self.b = [Tensor.zeros(*(p.shape or (1,))) for p in self.params]
-        for b in self.b:
-            _realize_now(b)
+        self.b = self._new_moments() if self.momentum else []
 
     def _step(self):
         out = []
@@ -101,8 +108,7 @@ class Adam(Optimizer):
                  weight_decay=0.0, **_):
         super().__init__(params, lr)
         self.b1, self.b2, self.eps, self.wd, self.adam = b1, b2, eps, weight_decay, True
-        self.m = [Tensor.zeros(*(p.shape or (1,))) for p in self.params]
-        self.v = [Tensor.zeros(*(p.shape or (1,))) for p in self.params]
+        self.m, self.v = self._new_moments(), self._new_moments()
         # b1**t and b2**t are on-graph Tensors that _step advances by an assign, so
         # a TinyJit replay advances them too (tinygrad nn/optim.py:157, 163-164).
         import numpy as _np
@@ -110,8 +116,6 @@ class Adam(Optimizer):
         self.b2_t = Tensor(_np.array([1.0], dtype=_np.float32))
         self.b1_t.realize()
         self.b2_t.realize()
-        for x in [*self.m, *self.v]:
-            _realize_now(x)
 
     def _step(self):
         self.b1_t.assign(self.b1_t * self.b1)
@@ -184,10 +188,7 @@ class LARS(Optimizer):
         self.ns_steps, self.ns_coefficients = ns_steps, ns_coefficients
         self.nesterov, self.classic = nesterov, classic
         self.pre_wd, self.tcoef = pre_wd, tcoef
-        self.b = ([Tensor.zeros(*(p.shape or (1,))) for p in self.params]
-                  if self.momentum else [])
-        for b in self.b:
-            _realize_now(b)
+        self.b = self._new_moments() if self.momentum else []
 
     def _step(self):
         # tinygrad nn/optim.py:109-129.  The momentum buffers realize with the

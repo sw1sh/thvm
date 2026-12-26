@@ -93,6 +93,24 @@ class TestOptimizerDtype(unittest.TestCase):
                         np.testing.assert_allclose(got, want, atol=tol)
                         self.assertEqual(n, kernels)
 
+    def test_moments_are_float32_under_a_half_default(self):
+        """v, 0.001 times a squared gradient, is 0 in fp16 for a small one, which leaves Adam eps to divide by."""
+        with Context(TRAINING=1):
+            for name, make in OPTIMIZERS.items():
+                want, kernels = self.steps(make, dtypes.float32)
+                for dt, tol in ((dtypes.float16, 4e-3), (dtypes.bfloat16, 3e-2)):
+                    with self.subTest(optimizer=name, dtype=dt):
+                        dtypes.default_float = dt
+                        try:
+                            got, n = self.steps(make, dt)
+                            opt = make([Tensor([1.0, 2.0])])
+                        finally:
+                            dtypes.default_float = dtypes.float32
+                        np.testing.assert_allclose(got, want, atol=tol)
+                        self.assertEqual(n, kernels)
+                        moments = [m for a in ("b", "m", "v") for m in getattr(opt, a, [])]
+                        self.assertEqual({m.dtype for m in moments}, set() if name == "sgd" else {dtypes.float32})
+
 
 if __name__ == "__main__":
     unittest.main()
