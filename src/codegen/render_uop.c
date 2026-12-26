@@ -871,17 +871,17 @@ static void rmu_emit_term(Term t, FILE *fp) {
           fprintf(fp, "as_type<float>(0x%08xu)", bits);
         }
       } else if (dtype_is_float(dtype)) {
-        // `bits` is an f32 pattern for every float dtype, as const_to_tendesc
-        // reads it, and %.17g prints it exactly.  inf / nan print INFINITY /
-        // NAN as in tinygrad (renderer/cstyle.py:25-26); nvrtc lacks NAN.
-        f32 fv; memcpy(&fv, &bits, sizeof(fv));
+        // %.17g prints a double exactly.  inf / nan print INFINITY / NAN as in
+        // tinygrad (renderer/cstyle.py:25-26); nvrtc lacks NAN.
+        f64 fv = 0;
+        (void)uop_const_float(t, &fv);
         if (isnan(fv)) {
           fputs(RMU_TARGET == CG_TARGET_CUDA ? "__int_as_float(0x7fffffff)" : "NAN", fp);
         } else if (isinf(fv)) {
-          fputs(fv < 0.0f ? "(-INFINITY)" : "INFINITY", fp);
+          fputs(fv < 0 ? "(-INFINITY)" : "INFINITY", fp);
         } else {
           char lit[32];
-          snprintf(lit, sizeof lit, "%.17g", (double)fv);
+          snprintf(lit, sizeof lit, "%.17g", fv);
           // C reads `-0` as an int, so its literals stay floating (tinygrad
           // renderer/cstyle.py:37); a negative is parenthesized against `--`.
           char const *frac = (RMU_TARGET == CG_TARGET_C && strpbrk(lit, ".e") == NULL)

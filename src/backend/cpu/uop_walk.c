@@ -702,10 +702,9 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
     case UOP_CONST: {
       u32 cdt  = term_ext(heap_read(loc));
       u32 bits = (u32)term_val(heap_read(loc));
-      // A float CONST's payload is its f32 bits whatever the dtype (uop/const.c).
-      if (uwalk_dtype_is_float(cdt)) {
-        union { u32 b; f32 f; } pun = { .b = bits };
-        return (double)pun.f;
+      f64 v;
+      if (uop_const_float(t, &v)) {
+        return v;
       }
       return uwalk_int_to_f64(cdt, uwalk_const_int(t, cdt, bits));
     }
@@ -854,10 +853,9 @@ static i64 uwalk_eval_int(UWalkCtx *c, Term t) {
     case UOP_CONST: {
       u32 dt   = term_ext(heap_read(loc));
       u32 bits = (u32)term_val(heap_read(loc));
-      // f32 bits for every float dtype, as in uwalk_eval_float.
-      if (uwalk_dtype_is_float(dt)) {
-        union { u32 b; f32 f; } pun = { .b = bits };
-        return (i64)pun.f;
+      f64 v;
+      if (uop_const_float(t, &v)) {
+        return (i64)v;
       }
       return uwalk_const_int(t, dt, bits);
     }

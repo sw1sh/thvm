@@ -654,25 +654,15 @@ done:
   return result;
 }
 
-// ln 2, 1/ln 2 and 0.5 for the EXP2, LOG2 and SQRT rules, as f32 bits that
-// const_to_tendesc converts to the target's dtype when it materializes them.
+// ln 2, 1/ln 2 and 0.5 for the EXP2, LOG2 and SQRT rules.
 fn Term grad_ln2_const(void) {
-  f32 ln2 = 0.6931471805599453f;
-  u32 bits;
-  memcpy(&bits, &ln2, sizeof bits);
-  return uop_const(grad_target_dtype(), bits);
+  return uop_const_of(grad_target_dtype(), 0.6931471805599453);
 }
 fn Term grad_inv_ln2_const(void) {
-  f32 inv = 1.4426950408889634f;
-  u32 bits;
-  memcpy(&bits, &inv, sizeof bits);
-  return uop_const(grad_target_dtype(), bits);
+  return uop_const_of(grad_target_dtype(), 1.4426950408889634);
 }
 fn Term grad_half_const(void) {
-  f32 half = 0.5f;
-  u32 bits;
-  memcpy(&bits, &half, sizeof bits);
-  return uop_const(grad_target_dtype(), bits);
+  return uop_const_of(grad_target_dtype(), 0.5);
 }
 
 // The first node since the last grad_err_take that the rule cannot handle
@@ -927,9 +917,6 @@ static int grad_scatter_maxmin(Term y, Term base, Term idx, Term src, Term g,
   Term g_m    = uop_where(m_wins, g, split);
   Term g_t    = uop_where(t_wins, g, split);
   *g_base = uop_scatter_include_self(y) ? g_t : grad_zero_written(g_t, idx, dim);
-  f32  k_f = (f32)is.dims[dim];
-  u32  k_bits;
-  memcpy(&k_bits, &k_f, sizeof k_bits);
   // cnt counts the K one-hot entries equal to M: the hits with src == M and,
   // when M is I, the non-hits, which hold I.
   Term e   = uop_cast(uop_binary(UOP_CMPEQ, m, idn), acc);
@@ -944,7 +931,7 @@ static int grad_scatter_maxmin(Term y, Term base, Term idx, Term src, Term g,
   if (sa == 0) {
     return 0;
   }
-  Term cnt = uop_binary(UOP_ADD, uop_binary(UOP_MUL, e, uop_const(acc, k_bits)), sa);
+  Term cnt = uop_binary(UOP_ADD, uop_binary(UOP_MUL, e, uop_const_of(acc, is.dims[dim])), sa);
   Term gr  = uop_gather(uop_unary(UOP_RECIP, cnt), idx, dim);
   Term ggm = uop_gather(g_m, idx, dim);
   if (gr == 0 || ggm == 0 || *g_base == 0) {
@@ -1221,11 +1208,8 @@ static Term interact_grad_dispatch(Term grad_term) {
       u64 ca = 0;
       Term a_fwd = a_resolved;
       if (!a_is_ten) { ca = grad_cell_alloc(a); a_fwd = grad_fwd_of(ca); }
-      f32  half_pi = 1.5707963267948966f;
-      u32  bits;
-      memcpy(&bits, &half_pi, sizeof bits);
       Term shifted = uop_binary(UOP_ADD, uop_unary(UOP_NEG, a_fwd),
-                                uop_const(grad_target_dtype(), bits));
+                                uop_const_of(grad_target_dtype(), 1.5707963267948966));
       Term gy_a = uop_binary(UOP_MUL, gy, uop_unary(UOP_SIN, shifted));
       (void)ca;
       return grad_bwd_emit_uop(a_resolved, gy_a);

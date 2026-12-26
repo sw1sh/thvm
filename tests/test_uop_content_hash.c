@@ -300,6 +300,12 @@ int main(void) {
   }
 
   // === (5) empty root -> 0 ==========================================
+  // A 64-bit CONST is two cells: 7 and 5 * 2^32 + 7 differ in the second only,
+  // as do the f64 1.0 and 2.0.
+  TEST_BEGIN("content-hash/distinct-high-half-of-a-const");
+  CHECK(uop_dag_content_hash(uop_const64(DT_INT64, 7)) != uop_dag_content_hash(uop_const64(DT_INT64, (5ULL << 32) | 7)));
+  CHECK(uop_dag_content_hash(uop_const_of(DT_FP64, 1.0)) != uop_dag_content_hash(uop_const_of(DT_FP64, 2.0)));
+
   TEST_BEGIN("content-hash/empty-root-zero");
   CHECK_EQ(uop_dag_content_hash(0), 0);
 

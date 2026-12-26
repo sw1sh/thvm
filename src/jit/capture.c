@@ -915,9 +915,12 @@ static u64 uop_content_hash_node(UopContentHash *s, Term t) {
 
   switch (op) {
     case UOP_CONST: {
-      // [NUM(bits)]; the NUM's ext carries the dtype.
+      // [NUM(bits)], + [NUM(high bits)] at 64 bits; the NUM's ext is the dtype.
       Term num = heap_read(loc + 0);
       h = uop_content_hash_atom(h, num);
+      if (uop_const_dtype_wide(term_ext(num))) {
+        h = uop_content_hash_atom(h, heap_read(loc + 1));
+      }
       break;
     }
     case UOP_RANGE: {

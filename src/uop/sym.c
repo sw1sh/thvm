@@ -4,16 +4,11 @@
 // product read inf * 0.
 
 // The value of a float CONST behind RESHAPE and EXPAND.
-static int sym_float_const(Term t, f32 *v) {
+static int sym_float_const(Term t, f64 *v) {
   while (term_tag(t) == TAG_UOP && (term_ext(t) == UOP_RESHAPE || term_ext(t) == UOP_EXPAND)) {
     t = heap_read(term_val(t));
   }
-  if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_CONST) return 0;
-  Term c = heap_read(term_val(t));
-  if (!dtype_is_float(term_ext(c))) return 0;
-  u32 b = (u32)term_val(c);
-  memcpy(v, &b, sizeof *v);
-  return 1;
+  return uop_const_float(t, v);
 }
 
 // 1 iff d is 1 / (1 + x), either ADD order; *one is its CONST 1.
@@ -23,8 +18,8 @@ static int sym_recip_one_plus(Term d, Term x, Term *one) {
   if (term_tag(s) != TAG_UOP || term_ext(s) != UOP_ADD) return 0;
   for (u32 k = 0; k < 2; k++) {
     Term c = heap_read(term_val(s) + k);
-    f32  v;
-    if (heap_read(term_val(s) + 1 - k) == x && sym_float_const(c, &v) && v == 1.0f) {
+    f64  v;
+    if (heap_read(term_val(s) + 1 - k) == x && sym_float_const(c, &v) && v == 1.0) {
       *one = c;
       return 1;
     }
@@ -73,19 +68,8 @@ static Term sym_mul(Term a, Term b) {
   return r ? r : uop_binary(UOP_MUL, a, b);
 }
 
-// A CONST of dtype dt holding v (a float's f32 bits, an int's low 32).
-static Term sym_c(u32 dt, double v) {
-  if (dtype_is_float(dt)) {
-    f32 f = (f32)v;
-    u32 b;
-    memcpy(&b, &f, sizeof b);
-    return uop_const(dt, b);
-  }
-  return uop_const(dt, (u32)(i64)v);
-}
-
 static Term sym_ne(Term a, Term b) {
-  return uop_where(uop_binary(UOP_CMPEQ, a, b), sym_c(DT_BOOL, 0), sym_c(DT_BOOL, 1));
+  return uop_where(uop_binary(UOP_CMPEQ, a, b), uop_const_of(DT_BOOL, 0), uop_const_of(DT_BOOL, 1));
 }
 
 // tinygrad's xpow (codegen/decomp/transcendental.py:255-266 at 3f62a5df):
@@ -95,8 +79,8 @@ static Term sym_ne(Term a, Term b) {
 // |e| below `lim`; past it e is an even integer, infinities included, or nan.
 static Term sym_xpow(Term b, Term e, u32 dt) {
   u32  it   = dt == DT_FP64 ? DT_INT64 : DT_INT32;
-  Term zero = sym_c(dt, 0), one = sym_c(dt, 1);
-  Term lim  = sym_c(dt, dt == DT_FP64 ? 0x1p62 : 0x1p30);
+  Term zero = uop_const_of(dt, 0), one = uop_const_of(dt, 1);
+  Term lim  = uop_const_of(dt, dt == DT_FP64 ? 0x1p62 : 0x1p30);
   Term neg  = uop_binary(UOP_CMPLT, b, zero);
   Term mag  = uop_where(neg, uop_unary(UOP_NEG, b), b);
   Term ret  = uop_unary(UOP_EXP2, uop_binary(UOP_MUL, uop_unary(UOP_LOG2, mag), e));
@@ -108,18 +92,14 @@ static Term sym_xpow(Term b, Term e, u32 dt) {
   Term whole  = uop_cast(part, it);
   Term is_int = uop_where(small, uop_binary(UOP_CMPEQ, part, uop_cast(whole, dt)),
                           uop_binary(UOP_CMPEQ, e, e));
-  Term is_odd = sym_ne(uop_int_binary(UOP_IMOD, whole, sym_c(it, 2)), sym_c(it, 0));
-  Term nonint = uop_where(uop_binary(UOP_CMPEQ, b, sym_c(dt, -INFINITY)), ret, sym_c(dt, NAN));
+  Term is_odd = sym_ne(uop_int_binary(UOP_IMOD, whole, uop_const_of(it, 2)), uop_const_of(it, 0));
+  Term nonint = uop_where(uop_binary(UOP_CMPEQ, b, uop_const_of(dt, -INFINITY)), ret, uop_const_of(dt, NAN));
   return uop_where(neg, uop_where(is_int, uop_where(is_odd, uop_unary(UOP_NEG, ret), ret), nonint), ret);
 }
 
 // The value of a CONST behind RESHAPE and EXPAND, float or int.
 static int sym_const(Term t, double *v) {
-  f32 f;
-  if (sym_float_const(t, &f)) {
-    *v = f;
-    return 1;
-  }
+  if (sym_float_const(t, v)) return 1;
   while (sym_is(t, UOP_RESHAPE) || sym_is(t, UOP_EXPAND)) t = heap_read(term_val(t));
   if (!sym_is(t, UOP_CONST)) return 0;
   u64 b = uop_const_payload(t);
@@ -137,22 +117,22 @@ static Term sym_pow(Term b, Term e);
 static Term sym_pow_c(Term b, double c, u32 dt) {
   if (!isfinite(c)) return 0;
   if (c < 0) {
-    return dtype_is_int(dt) ? 0 : sym_pow(uop_unary(UOP_RECIP, b), sym_c(dt, -c));
+    return dtype_is_int(dt) ? 0 : sym_pow(uop_unary(UOP_RECIP, b), uop_const_of(dt, -c));
   }
-  if (c == 0) return sym_c(dt, 1);
+  if (c == 0) return uop_const_of(dt, 1);
   if (c == 1) return b;
   if (c > 256) return 0;
   double h = c - 0.5;
   if ((double)(i64)h + 0.5 == c) {
     return h == 0 ? uop_unary(UOP_SQRT, b)
-                  : uop_binary(UOP_MUL, sym_pow(b, sym_c(dt, h)), uop_unary(UOP_SQRT, b));
+                  : uop_binary(UOP_MUL, sym_pow(b, uop_const_of(dt, h)), uop_unary(UOP_SQRT, b));
   }
   if ((double)(i64)c != c) {
-    Term inf  = sym_c(dt, INFINITY);
-    Term base = uop_where(uop_binary(UOP_CMPEQ, b, sym_c(dt, -INFINITY)), inf, b);
-    return uop_unary(UOP_EXP2, uop_binary(UOP_MUL, uop_unary(UOP_LOG2, base), sym_c(dt, c)));
+    Term inf  = uop_const_of(dt, INFINITY);
+    Term base = uop_where(uop_binary(UOP_CMPEQ, b, uop_const_of(dt, -INFINITY)), inf, b);
+    return uop_unary(UOP_EXP2, uop_binary(UOP_MUL, uop_unary(UOP_LOG2, base), uop_const_of(dt, c)));
   }
-  Term y  = sym_pow(b, sym_c(dt, (double)((i64)c / 2)));
+  Term y  = sym_pow(b, uop_const_of(dt, (double)((i64)c / 2)));
   Term yy = uop_binary(UOP_MUL, y, y);
   return ((i64)c % 2) ? uop_binary(UOP_MUL, yy, b) : yy;
 }
@@ -172,9 +152,9 @@ static Term sym_pow(Term b, Term e) {
   if (dtype_is_int(dt) && !dtype_is_bool(dt)) {
     return uop_binary(UOP_POW, b, e);
   }
-  f32 cb;
+  f64 cb;
   if (sym_float_const(b, &cb) && cb > 0 && isfinite(cb)) {
-    return cb == 1.0f ? b : uop_unary(UOP_EXP2, uop_binary(UOP_MUL, e, sym_c(dt, log2((double)cb))));
+    return cb == 1.0 ? b : uop_unary(UOP_EXP2, uop_binary(UOP_MUL, e, uop_const_of(dt, log2(cb))));
   }
   return sym_xpow(b, e, dt);
 }

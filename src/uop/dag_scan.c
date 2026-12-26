@@ -188,12 +188,13 @@ u32 uop_dag_buffer_instance(Term t) {
   return uop_buffer_inst_get(t);
 }
 
-// A 64-bit integer CONST whose value its low 32 bits do not carry gives 0.
+// An f64 CONST, or a 64-bit integer one past its low 32 bits, gives 0.
 int uop_dag_const_payload(Term t, u32 *out_dtype, u32 *out_bits) {
   if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_CONST) return 0;
   Term inner = heap_read(term_val(t) + 0);
   if (term_tag(inner) != TAG_NUM) return 0;
   u32 dtype = term_ext(inner);
+  if (dtype == DT_FP64) return 0;
   if (uop_const_dtype_wide(dtype)) {
     u64 p = uop_const_payload(t);
     if (dtype == DT_INT64 ? (i64)p != (i64)(i32)p : p > UINT32_MAX) return 0;

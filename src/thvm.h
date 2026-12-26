@@ -300,7 +300,7 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
 
 // slot 0 reserved.
 #define UOP_KERNEL       1   // heap = [output_buf, ast_root]; ext bits: see uop_kernel.c
-#define UOP_CONST        2   // heap = [NUM(bits)]; ext = dtype
+#define UOP_CONST        2   // heap = [NUM(bits)], + [NUM(high bits)] at 64 bits (uop/const.c)
 #define UOP_RESHAPE      3   // heap = [src, NUM(ndim), NUM(d0), ..., NUM(d_{n-1})]
 #define UOP_PERMUTE      4   // heap = [src, NUM(ndim), NUM(p0), ...]
 #define UOP_EXPAND       5   // heap = [src, NUM(ndim), NUM(d0), ...]
@@ -1827,9 +1827,11 @@ void thvm_metal_buf_free_borrowed(u32 buf_id);
 fn Term uop_const  (u32 dtype, u32 bits);
 fn int  uop_const_raw(Term t, i64 *out);
 fn Term uop_const64(u32 dtype, u64 bits);
+fn Term uop_const_of(u32 dtype, f64 v);
 fn int  uop_const_dtype_wide(u32 dtype);
 fn u64  uop_const_payload(Term t);
 fn int  uop_const_int(Term t, i64 *out);
+fn int  uop_const_float(Term t, f64 *out);
 fn Term uop_substitute(Term root, Term const *from, Term const *to, u32 n);  // uop/substitute.c
 fn Term uop_index_const(i64 v);
 // REDUCE-node accessors (centralised so the heap layout can evolve

@@ -81,3 +81,46 @@ VerificationTest[
     {40., 30., 20., 10.},
     TestID -> "dtype/f64-flip"
 ]
+
+(* === a number beside an f64 tensor keeps all 64 bits === *)
+
+f64Const[f_, v_List] := Block[{t}, TInit[]; TReset[]; t = TTensorCreate @ NumericArray[v, "Real64"]; Normal @ TTensorData @ TRealize @ f[t]]
+f64Near[a_List, b_List] := Max[Abs[a - b] / Abs[b]] < 1.*^-13
+
+VerificationTest[
+    {f64Const[# * 0.1 &, {0.7, 1.9}], f64Const[# + 0.1 &, {0.7, 1.9}], f64Const[# * 1.*^300 &, {0.7, 1.9}], f64Const[# * 1.*^-300 &, {0.7, 1.9}]},
+    {{0.7, 1.9} * 0.1, {0.7, 1.9} + 0.1, {0.7, 1.9} * 1.*^300, {0.7, 1.9} * 1.*^-300},
+    TestID -> "dtype/f64-const-arithmetic"
+]
+
+VerificationTest[
+    f64Near @@@ {
+        {f64Const[Exp, {0.7, -1.9}], Exp @ {0.7, -1.9}},
+        {f64Const[Log, {0.7, 1.9}], Log @ {0.7, 1.9}},
+        {f64Const[# / 3 &, {0.7, 1.9}], {0.7, 1.9} / 3},
+        {f64Const[TGrad[Exp[#], #] &, {0.7, -1.9}], Exp @ {0.7, -1.9}},
+        {f64Const[TGrad[Log[#], #] &, {0.7, 1.9}], 1 / {0.7, 1.9}}
+    },
+    {True, True, True, True, True},
+    TestID -> "dtype/f64-const-functions"
+]
+
+VerificationTest[
+    (* the infinities, and a finite number past the f32 range *)
+    {
+        f64Const[TUOpCast[# < TUOpConst[Infinity, "f64"], "f64"] &, {$MaxMachineNumber}],
+        f64Const[TUOpCast[TUOpConst[-Infinity, "f64"] < #, "f64"] &, {-$MaxMachineNumber}],
+        f64Const[TUOpCast[# < TUOpConst[1.*^301, "f64"], "f64"] &, {1.*^300, 1.*^302}]
+    },
+    {{1.}, {1.}, {1., 0.}},
+    TestID -> "dtype/f64-const-past-f32-range"
+]
+
+VerificationTest[
+    (* the low 32 bits of 1.0 are all zero, as those of 0.0 are *)
+    TInit[];
+    WolframInstitute`THVMLink`Private`uIsZero /@ {
+        TUOpConst[0., "f64"], TUOpConst[1., "f64"], TUOpConst[2^32, "i64"], TUOpConst[0, "i64"], TUOpConst[0.], TUOpConst[1.]},
+    {True, False, False, True, True, False},
+    TestID -> "dtype/f64-const-zero-test"
+]

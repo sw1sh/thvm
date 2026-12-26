@@ -99,7 +99,7 @@ static void check_case(char const *name, Term expr, f64 const *want) {
 }
 
 // The C emit spells a finite f64 CONST as a floating constant.
-static void check_c_literal(f32 v, char const *want) {
+static void check_c_literal(f64 v, char const *want) {
   static char name[64];
   snprintf(name, sizeof name, "c-literal/%s", want);
   TEST_BEGIN(name);
@@ -107,7 +107,7 @@ static void check_c_literal(f32 v, char const *want) {
   FILE *fp = fmemopen(got, sizeof got - 1, "w");
   cg_target saved = RMU_TARGET;
   RMU_TARGET = CG_TARGET_C;
-  rmu_emit_term(uop_const(DT_FP64, bits_of(v)), fp);
+  rmu_emit_term(uop_const_of(DT_FP64, v), fp);
   RMU_TARGET = saved;
   fclose(fp);
   if (strcmp(got, want) != 0) {
@@ -123,6 +123,8 @@ int main(void) {
   check_c_literal(0.0f, "0.0");
   check_c_literal(1.0f, "1.0");
   check_c_literal(16777216.0f, "16777216.0");
+  check_c_literal(0.1, "0.10000000000000001");
+  check_c_literal(1e300, "1.0000000000000001e+300");
   check_c_literal(-2.5f, "(-2.5)");
   check_c_literal(0.5f, "0.5");
   check_c_literal(1e20f, "1.0000000200408773e+20");

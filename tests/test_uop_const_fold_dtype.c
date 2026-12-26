@@ -1,8 +1,8 @@
 // test_uop_const_fold_dtype.c - CAST / BITCAST of a CONST keep the
 // value the payload names.
 //
-// A float CONST payload holds the f32 bits of the value truncated to
-// the CONST's dtype (tinygrad DType.const, dtype.py:79-84).  CAST(CONST)
+// A float CONST payload holds an f64's 64 bits, or the f32 bits of the
+// value truncated to a narrower dtype (tinygrad DType.const, dtype.py:79-84).  CAST(CONST)
 // rebuilds the const at the destination dtype (symbolic.py:151-155)
 // and BITCAST(CONST) reads the value's storage bits back at the
 // destination width (fold_bitcast, symbolic.py:23-26; the cases mirror
@@ -103,9 +103,27 @@ int main(void) {
   CHECK_EQ(uop_bitcast(uop_const(DT_FP32, bits_of(-2.0f)), DT_UINT32),
            uop_const(DT_UINT32, 0xC0000000u));
 
-  TEST_BEGIN("bitcast-const/8-byte-folds-payload-verbatim");
-  CHECK_EQ(uop_bitcast(uop_const(DT_FP64, bits_of(1.0f)), DT_INT64),
-           uop_const(DT_INT64, bits_of(1.0f)));
+  TEST_BEGIN("bitcast-const/f64-i64-round-trip");
+  Term f64_tenth = uop_const_of(DT_FP64, 0.1);
+  CHECK_EQ(uop_bitcast(uop_const_of(DT_FP64, 1.0), DT_INT64), uop_const64(DT_INT64, 0x3FF0000000000000ULL));
+  CHECK_EQ(uop_bitcast(f64_tenth, DT_UINT64), uop_const64(DT_UINT64, 0x3FB999999999999AULL));
+  CHECK_EQ(uop_bitcast(uop_const64(DT_INT64, 0x3FB999999999999AULL), DT_FP64), f64_tenth);
+
+  TEST_BEGIN("const/f64-keeps-64-bits");
+  f64 v = 0;
+  CHECK(uop_const_float(f64_tenth, &v) && v == 0.1);
+  CHECK(uop_const_float(uop_const_of(DT_FP64, 1e300), &v) && v == 1e300);
+  CHECK(uop_const_float(uop_const_of(DT_FP32, 0.1), &v) && v == (f64)0.1f);
+  CHECK(!uop_const_float(uop_const_of(DT_INT64, 1), &v));
+  CHECK_EQ(uop_const(DT_FP64, bits_of(0.5f)), uop_const_of(DT_FP64, 0.5));
+
+  TEST_BEGIN("const/f64-with-a-zero-low-half-is-not-0");
+  CHECK_EQ(uop_where(uop_const_of(DT_FP64, 1.0), f32_one, f16_one), f32_one);
+  CHECK_EQ(uop_where(uop_const_of(DT_FP64, 0.0), f32_one, f16_one), f16_one);
+
+  TEST_BEGIN("cast-const/f64-rounds-once");
+  CHECK_EQ(uop_cast(f64_tenth, DT_FP32), uop_const(DT_FP32, bits_of(0.1f)));
+  CHECK_EQ(uop_cast(uop_const(DT_FP32, bits_of(0.1f)), DT_FP64), uop_const_of(DT_FP64, (f64)0.1f));
 
   TEST_BEGIN("bitcast-const/int4-stays-a-node");
   Term i4    = uop_const(DT_INT4, (u32)(i32)-1);

@@ -1,6 +1,6 @@
 // Heap layout: [src, NUM(dst_dtype)], equal itemsizes.  A CONST folds as
 // tinygrad's fold_bitcast (uop/symbolic.py:23-26), except packed int4 / uint4
-// (a node) and 8-byte dtypes (payload kept: a u32 cannot hold 64 bits).
+// (a node).
 
 static u32 uop_bitcast_int_mask(u32 dt) {
   u32 size = dtype_itemsize(dt);
@@ -66,21 +66,13 @@ static u32 uop_bitcast_const_load(u32 dt, u32 raw) {
   return bits;
 }
 
-// 0 declines the fold.  An 8-byte one keeps the payload verbatim: int64 <->
-// uint64 all 64 bits, a float64 its f32 bits, so an int64 whose value its low
-// 32 bits do not hold stays a node.
+// 0 declines the fold.  An 8-byte payload is its storage bits.
 static Term uop_bitcast_const(Term c, u32 src_dt, u32 bits, u32 dst_dt) {
   if (dtype_is_packed(src_dt) || dtype_is_packed(dst_dt)) {
     return 0;
   }
   if (dtype_itemsize(dst_dt) == 8) {
-    if (uop_const_dtype_wide(src_dt) && uop_const_dtype_wide(dst_dt)) {
-      return uop_const64(dst_dt, uop_const_payload(c));
-    }
-    if (uop_const_dtype_wide(src_dt) && uop_const_payload(c) != bits) {
-      return 0;
-    }
-    return uop_const(dst_dt, bits);
+    return uop_const64(dst_dt, uop_const_payload(c));
   }
   u32 raw = uop_bitcast_const_store(src_dt, bits);
   return uop_const(dst_dt, uop_bitcast_const_load(dst_dt, raw));

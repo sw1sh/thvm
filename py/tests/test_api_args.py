@@ -101,13 +101,13 @@ class TestArguments(unittest.TestCase):
         v = np.array([[1.0, 2.5, -3.0], [9.0, 0.25, 8.0]])
         e = np.exp(v - v.max(1, keepdims=True))
         p = e / e.sum(1, keepdims=True)
-        for src, dt, tol in (("float16", "float32", 1e-6), ("float32", "float64", 1e-7), ("float32", "float16", 2e-3)):
+        for src, dt, tol in (("float16", "float32", 1e-6), ("float32", "float64", 1e-14), ("float32", "float16", 2e-3)):
             t = Tensor(v, dtype=src)
             self.check(t.softmax(dtype=dt), getattr(dtypes, dt), p, tol)
             self.check(t.log_softmax(1, dt), getattr(dtypes, dt), np.log(p), 5 * tol)
             self.check((-t).softmin(dtype=dt), getattr(dtypes, dt), p, tol)
         i = np.array([[1, 2, 3]])
-        self.check(Tensor(i).softmax(dtype="float64"), dtypes.float64, np.exp(i - 3.0) / np.exp(i - 3.0).sum(), 1e-7)
+        self.check(Tensor(i).softmax(dtype="float64"), dtypes.float64, np.exp(i - 3.0) / np.exp(i - 3.0).sum(), 1e-14)
 
     def test_conv2d_dtype(self):
         """300 * 300 is past the largest fp16; a sum in float64 keeps the bits float32 drops."""
