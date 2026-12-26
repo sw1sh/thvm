@@ -152,6 +152,9 @@ fn Tensor nn_call(u32 op, Tensor const *t, u32 nt, i32 const *ia, u32 ni, double
       if (ni < 1 || !nn_call_axes(&t[0], 1, ia, ax)) {
         return fail;
       }
+      if (ni >= 3 && (u32)ia[2] < DT_COUNT) {
+        return nn_softmax_in(t[0], (i32)ax[0], ia[1], (u32)ia[2]);
+      }
       return nn_softmax(t[0], (i32)ax[0], ni >= 2 && ia[1]);
     }
     case NN_OP_LAYERNORM: {
@@ -216,7 +219,9 @@ fn Tensor nn_call(u32 op, Tensor const *t, u32 nt, i32 const *ia, u32 ni, double
       u32 n = t[1].shape.ndim - 2, tr = op == NN_OP_CONV_TRANSPOSE2D;
       u32 stride[MAX_DIM], dilation[MAX_DIM], out_pad[MAX_DIM];
       i32 pad[2 * MAX_DIM];
-      if (ni != 1 + 4 * n + (tr ? n : 0) || ia[0] <= 0) {
+      u32 opts = 1 + 4 * n + (tr ? n : 0);
+      int typed = !tr && ni == opts + 1 && (u32)ia[opts] < DT_COUNT;   // a dtype to sum in
+      if ((ni != opts && !typed) || ia[0] <= 0) {
         return fail;
       }
       for (u32 j = 0; j < n; j++) {
@@ -228,6 +233,9 @@ fn Tensor nn_call(u32 op, Tensor const *t, u32 nt, i32 const *ia, u32 ni, double
         if (stride[j] == 0 || dilation[j] == 0) {
           return fail;
         }
+      }
+      if (typed) {
+        return nn_conv2d_in(t[0], t[1], t[2], (u32)ia[0], stride, dilation, pad, (u32)ia[opts]);
       }
       return tr ? nn_conv_transpose2d(t[0], t[1], t[2], (u32)ia[0], stride, dilation, pad, out_pad)
                 : nn_conv2d(t[0], t[1], t[2], (u32)ia[0], stride, dilation, pad);

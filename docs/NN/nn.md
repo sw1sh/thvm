@@ -47,7 +47,11 @@ divides a half's float32 sum before it rounds, so a sum past the half's largest
 value still has a mean.  A Python int that the tensor's int dtype cannot hold
 keeps its value in a comparison, a division, a remainder, a power's exponent
 and a maximum or minimum (`_outside`, `_fit` in tensor.py), as tinygrad's weak
-constants do; a sum, a product or a bit operation wraps it.
+constants do; a sum, a product or a bit operation wraps it.  `nn_dot_in`,
+`nn_conv2d_in` and `nn_softmax_in` take the result's dtype, the `dtype`
+argument of `matmul`, `conv2d` and `softmax`; the operands of a wider sum widen
+before the product.  py/tests/test_api_args.py compares every method's arguments
+and defaults with tinygrad's, so a pin move that changes one fails there.
 
 The ops follow tinygrad where tensor.py did not: `nn_linear` multiplies by a
 1-D weight, `nn_batchnorm` scales by weight before invstd, and `abs` is

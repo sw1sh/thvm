@@ -272,6 +272,11 @@ class OpMixin:
         values, indices = self._inverse().cummax(axis)                                       # op.py:839-851
         return values._inverse(), indices
 
+    # elementwise.py:44-46.
+    def usum(self, *uops):  return functools.reduce(operator.add, argfix(*uops), self)
+    def uprod(self, *uops): return functools.reduce(operator.mul, argfix(*uops), self)
+    def uand(self, *uops):  return functools.reduce(operator.and_, argfix(*uops), self)
+
     def logcumsumexp(self, axis=0):
         # op.py:853-884.
         if self.ndim == 0:
@@ -342,6 +347,40 @@ class OpMixin:
     def unflatten(self, dim: int, sizes):
         dim = self._resolve_dim(dim)                                                         # :376-391
         return self.reshape(self.shape[:dim] + tuple(sizes) + self.shape[dim + 1:])
+
+    def rearrange(self, formula: str, **sizes):
+        """einops' rearrange: unflatten, permute, flatten (movement.py:384-426 at 3f62a5df)."""
+        def parse_side(s: str):
+            """The side's axis names, and the (start, end) of each parenthesis among them."""
+            s = f" {s} ".replace("\u2026", "...").replace("(", " ( ").replace(")", " ) ")
+            toks = s.replace(" ", "  ").replace(" 1 ", " ( ) ").split()
+            lp, rp = ([i for i, t in enumerate(toks) if t == p] for p in "()")
+            pairs = list(zip(lp, rp))
+            assert len(lp) == len(rp) and sorted(flatten(pairs)) == flatten(pairs), "bracket mismatch"
+            return [t for t in toks if t not in ("(", ")")], [(a - 2 * i, b - 1 - 2 * i) for i, (a, b) in enumerate(pairs)]
+
+        assert formula.count("->") == 1, 'need exactly one "->" in formula'
+        (lhs, unflatten_dims), (rhs, flatten_dims) = map(parse_side, formula.split("->"))
+        for name in sizes:
+            assert name in lhs, f"axis {name} is not used in transform"
+        assert sorted(lhs) == sorted(rhs) and len(lhs) == len(set(lhs)), f"name mismatch in {formula}"
+        for name in lhs:
+            assert name == "..." or (name.isidentifier() and "_" not in (name[0], name[-1])), f"invalid axis name {name}"
+        assert "..." not in flatten([lhs[s:e] for s, e in unflatten_dims]), f"cannot have collapsed ellipsis (...) in lhs of {formula}"
+        if "..." in lhs:
+            n = self.ndim - len(lhs) + 1 + sum(e - s - 1 for s, e in unflatten_dims)
+            def moved(side, dims): return [tuple(d + (n - 1 if "..." in side[:d] else 0) for d in se) for se in dims]
+            unflatten_dims, flatten_dims = moved(lhs, unflatten_dims), moved(rhs, flatten_dims)
+            lhs, rhs = (side[:(i := side.index("..."))] + [f"...{j}" for j in range(n)] + side[i + 1:] for side in (lhs, rhs))
+        t = self
+        for s, e in unflatten_dims:
+            t = t.unflatten(s, tuple(sizes.get(lhs[i], -1) for i in range(s, e)))
+        for i, name in enumerate(lhs):
+            assert sizes.get(name, t.shape[i]) == t.shape[i], f"size provided for dimension {name} incorrect"
+        t = t.permute([lhs.index(name) for name in rhs])
+        for s, e in reversed(flatten_dims):
+            t = t.flatten(s, e - 1) if s < e else t.unsqueeze(s)
+        return t
 
     def pad_to(self, shape, *args, value=0):
         # :293-295 and op.py:314-318 at 3f62a5df, value at the end of each axis up to shape (None

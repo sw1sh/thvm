@@ -552,6 +552,14 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             return out.reshape(self._shape)
         return np.frombuffer(raw, dtype=self._dtype.np_dtype).reshape(self._shape).copy()
 
+    def data(self) -> memoryview:
+        """The value's bytes as a memoryview of self's shape (tinygrad tensor.py:346-363); bf16
+        and fp8 have no format for one."""
+        assert self._dtype.fmt is not None, f"no fmt dtype for {self._dtype}"
+        if 0 in self._shape:
+            return memoryview(bytearray(0)).cast(self._dtype.fmt)
+        return memoryview(_TH.ten_read(self._data(), self.nbytes())).cast(self._dtype.fmt, self._shape)
+
     def tolist(self): return self.numpy().tolist()
     def item(self):   return self.numpy().item()
 
@@ -744,23 +752,20 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return [Tensor._from_term(Term(g), t._dtype, t._shape) if g != 0 else t.zeros_like()
                 for g, t in zip(grads, targets)]
 
-    def matmul(self, x: "Tensor", dtype: DType | None = None) -> "Tensor":
-        """self @ x as RESHAPE, EXPAND, MUL and REDUCE, which thvm fuses, summed in `dtype`
+    def dot(self, w: "Tensor", dtype: DType | None = None) -> "Tensor":
+        """self @ w as RESHAPE, EXPAND, MUL and REDUCE, which thvm fuses, summed in `dtype`
         where one is given; N-D operands take tinygrad's dot (src/nn/dot.c)."""
-        r = _TH.nn("dot", [self._nn(), x._nn()], [] if dtype is None else [1 + to_dtype(dtype).thvm_id])
+        r = _TH.nn("dot", [self._nn(), w._nn()], [] if dtype is None else [1 + to_dtype(dtype).thvm_id])
         if r is None:
-            raise RuntimeError(f"cannot dot {self._shape} and {x._shape}")
+            raise RuntimeError(f"cannot dot {self._shape} and {w._shape}")
         return Tensor._from_nn(r, "dot")
 
-    def dot(self, w: "Tensor", dtype: DType | None = None) -> "Tensor":
-        return self.matmul(w, dtype)
+    def matmul(self, x: "Tensor", reverse: bool = False, dtype: DType | None = None) -> "Tensor":
+        return x.dot(self, dtype) if reverse else self.dot(x, dtype)
 
-    def sequential(self, layers) -> "Tensor":
+    def sequential(self, ll) -> "Tensor":
         """Apply a list of callables to self in sequence."""
-        out = self
-        for layer in layers:
-            out = layer(out)
-        return out
+        return functools.reduce(lambda x, f: f(x), ll, self)
 
     # ---- factories ----------------------------------------------------
 
@@ -1054,8 +1059,9 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return Tensor._from_term(_TH.neg(self.term), self._dtype,
                                  self._shape)
 
-    def add(self, o): return self.__add__(o)
-    def mul(self, o): return self.__mul__(o)
+    # Both commute, so `reverse` leaves the value as it is.
+    def add(self, x, reverse: bool = False): return self.__add__(x)
+    def mul(self, x, reverse: bool = False): return self.__mul__(x)
 
     def trunc(self) -> "Tensor":
         """Toward zero through an int cast, thvm having no TRUNC (tinygrad
@@ -1141,8 +1147,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def __pow__(self, x): return self.pow(x)
     def __rpow__(self, x): return self.pow(x, True)
 
-    def __matmul__(self, other: "Tensor") -> "Tensor":
-        return self.matmul(other)
+    def __matmul__(self, x: "Tensor") -> "Tensor": return self.matmul(x)
+    def __rmatmul__(self, x: "Tensor") -> "Tensor": return self.matmul(x, True)
 
     # ---- elementwise unary --------------------------------------------
 
@@ -1175,19 +1181,21 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def sigmoid(self) -> "Tensor": return self._elementwise("sigmoid")
     def tanh(self) -> "Tensor":    return self._elementwise("tanh")
 
-    def softmax(self, axis: int = -1) -> "Tensor":
+    def _softmax(self, axis: int, log: int, dtype) -> "Tensor":
+        """softmax or its log over `axis`, x - max cast to a float `dtype` (src/nn/softmax.c)."""
         if self.ndim == 0:
-            return self.reshape(1).softmax(self._resolve_dim(axis)).reshape(())
-        return Tensor._from_nn(_TH.nn("softmax", [self._nn()], [axis, 0]), "softmax")
+            return self.reshape(1)._softmax(self._resolve_dim(axis), log, dtype).reshape(())
+        if dtype is not None and not dtypes.is_float(dtype := to_dtype(dtype)):
+            raise ValueError(f"softmax takes a float dtype, got {dtype}")
+        opts = [axis, log] if dtype is None else [axis, log, dtype.thvm_id]
+        return Tensor._from_nn(_TH.nn("softmax", [self._nn()], opts), "softmax")
 
-    def softmin(self, axis: int = -1) -> "Tensor":
-        # tinygrad mixin/op.py:709-729.
-        return (-self).softmax(axis=axis)
-
-    def log_softmax(self, axis: int = -1) -> "Tensor":
-        if self.ndim == 0:
-            return self.reshape(1).log_softmax(self._resolve_dim(axis)).reshape(())
-        return Tensor._from_nn(_TH.nn("softmax", [self._nn()], [axis, 1]), "log_softmax")
+    def softmax(self, axis: int = -1, dtype: DType | None = None) -> "Tensor":
+        return self._softmax(axis, 0, dtype)
+    def log_softmax(self, axis: int = -1, dtype: DType | None = None) -> "Tensor":
+        return self._softmax(axis, 1, dtype)
+    def softmin(self, axis: int = -1, dtype: DType | None = None) -> "Tensor":
+        return (-self).softmax(axis, dtype)
 
     def sparse_categorical_crossentropy(self, Y: "Tensor", ignore_index: int = -1,
                                         label_smoothing: float = 0.0, reduction: str = "mean",
@@ -1226,8 +1234,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         r = _TH.nn("maximum", [self._nn(), _wrap_other(self, other)._nn()], [is_min])
         return Tensor._from_nn(r, f"{'minimum' if is_min else 'maximum'} {self._shape}")
 
-    def maximum(self, other) -> "Tensor": return self._extremum(other, 0)
-    def minimum(self, other) -> "Tensor": return self._extremum(other, 1)
+    def maximum(self, x) -> "Tensor": return self._extremum(x, 0)
+    def minimum(self, x) -> "Tensor": return self._extremum(x, 1)
 
     def square(self) -> "Tensor":
         return self._elementwise("square")
@@ -1793,9 +1801,12 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
 
     # ---- nn-flavoured helpers (compose Tensor ops) --------------------
 
-    def linear(self, weight: "Tensor", bias: "Tensor | None" = None
-               ) -> "Tensor":
-        """x * weight for a 1-D weight, else x @ weight, then + bias (src/nn/linear.c)."""
+    def linear(self, weight: "Tensor", bias: "Tensor | None" = None,
+               dtype: DType | None = None) -> "Tensor":
+        """x * weight for a 1-D weight, else x @ weight, then + bias (src/nn/linear.c), all of
+        them cast to `dtype` where one is given."""
+        if dtype is not None:
+            return self.cast(dtype).linear(weight.cast(dtype), None if bias is None else bias.cast(dtype))
         args = [self._nn(), weight._nn(), None if bias is None else bias._nn()]
         r = _TH.nn("linear", args)
         if r is None:
@@ -1822,10 +1833,12 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
 
     def conv2d(self, weight: "Tensor",
                bias: "Tensor | None" = None,
-               groups: int = 1, stride=1, dilation=1, padding=0) -> "Tensor":
+               groups: int = 1, stride=1, dilation=1, padding=0,
+               dtype: DType | None = None) -> "Tensor":
         """tinygrad's conv2d over weight.ndim - 2 spatial axes (src/nn/conv2d.c): a pad, the
-        _pool unfold, one broadcast MUL and a sum over (cin, *kernel)."""
+        _pool unfold, one broadcast MUL and a sum over (cin, *kernel), in `dtype` where given."""
         opts = _conv_opts(weight.ndim - 2, groups, stride, dilation, padding)
+        opts += [] if dtype is None else [to_dtype(dtype).thvm_id]
         args = [self._nn(), weight._nn(), None if bias is None else bias._nn()]
         r = _TH.nn("conv2d", args, opts)
         return Tensor._from_nn(r, f"conv2d {self._shape} * {weight._shape} groups={groups}")
@@ -1910,6 +1923,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def short(self) -> "Tensor":    return self.cast(dtypes.short)
     def is_floating_point(self) -> bool: return dtypes.is_float(self._dtype)
     def element_size(self) -> int:  return self._dtype.itemsize
+    def nbytes(self) -> int:        return self.numel() * self.element_size()
 
     def to(self, device, force: bool = False) -> "Tensor":
         """Device move (tinygrad tensor.py:353-367): the identity, as DEV picks thvm's one device at
