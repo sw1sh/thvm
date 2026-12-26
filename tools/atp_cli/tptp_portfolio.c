@@ -789,6 +789,27 @@ static void tptp_reload_start(const char *raw_pre, double deadline) {
 
 enum { THF_OPEN_CLAUSES = 1000 };
 
+// The first-order encoding of text, which is freed, or NULL when it outgrows
+// its bounds: the higher-order lanes need none.
+static char *tptp_thf_encode(char *text) {
+  jmp_buf *saved_giveup  = g_tp_giveup_trap;
+  jmp_buf *saved_exhaust = thvm_heap_exhaust_jmp;
+  jmp_buf  jb;
+  char *volatile out = NULL;
+  g_tp_giveup_trap = thvm_heap_exhaust_jmp = &jb;
+  thvm_heap_exhausted = 0;
+  if (setjmp(jb) == 0) {
+    out = thf_encode(text);
+  } else if (g_tptp_trace) {
+    fprintf(stderr, "tptp THF without a first-order encoding: %s\n", g_tp_giveup_trap_why);
+  }
+  g_tp_giveup_trap      = saved_giveup;
+  thvm_heap_exhaust_jmp = saved_exhaust;
+  thvm_heap_exhausted   = 0;
+  g_embedded_oom        = 0;
+  return out;
+}
+
 // thf_comp: bit 0 adds the THF comprehension constants, bit 1 the
 // higher-order Skolem functions and partial applications, bit 2 the
 // abstractions of the conjecture's formulas, bit 3 a first-order
@@ -4009,7 +4030,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
 #endif
   if (is_thf) {
     g_tp_has_inc = 0;
-    pre = thf_encode(pre);
+    pre = hol_auto ? tptp_thf_encode(pre) : thf_encode(pre);
+    if (pre == NULL) {
+      const char *status = hol_run_rest(g_tptp_raw_pre, deadline);
+      return status != NULL ? status : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
     if (g_cli_thf_trivial_sat) {
       embedded_free(pre);
       return "Satisfiable";
@@ -4937,7 +4962,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     // The first-order phases share what the higher-order slots leave.
     double hol_wall = wall;
     if (hol_auto) {
-      wall -= hol_later_sec() * wall / 15.0;
+      wall -= hol_rounds_sec(HOL_SECOND) * wall / 15.0;
     }
     // The classic order is for the comprehension phase itself, so the short
     // attempt in its encoding must not decide first.
@@ -5193,6 +5218,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         }
       } else if (tptp_status_decided(early)) {
         return early;
+      }
+    }
+    if (hol_auto && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *status = hol_run_rest(g_tptp_raw_pre, deadline);
+      if (status != NULL) {
+        return status;
       }
     }
     return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";

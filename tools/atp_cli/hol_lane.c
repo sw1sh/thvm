@@ -468,15 +468,32 @@ static int hol_reprove(const char *status, double deadline) {
   return done;
 }
 
-// Seconds of a wall of 15 s that the rounds after the opening take.
-static double hol_later_sec(void) {
+// Seconds of a wall of 15 s that the rounds from `from` on take.
+static double hol_rounds_sec(HolRound from) {
   double sum = 0;
-  for (int r = HOL_SECOND; r < HOL_ROUNDS && g_hol_problem.h != NULL; r++) {
+  for (int r = from; r < HOL_ROUNDS && g_hol_problem.h != NULL; r++) {
     for (const HolSlot *s = hol_slots(g_hol_problem.h, (HolRound)r); s->lane != NULL; s++) {
       sum += s->sec;
     }
   }
   return sum;
+}
+
+// Every slot again, its limit scaled so that they fill the wall: for a problem
+// that no other lane can take or decide. One too large for the opening's share
+// of the wall gets half of what is left to be read in.
+static const char *hol_run_rest(const char *text, double deadline) {
+  if (g_hol_problem.h == NULL) {
+    g_hol_problem.read = 0;
+    hol_problem(text, 0.5 * (cli_wall_now() + deadline));
+  }
+  const char *status = NULL;
+  double      sum    = hol_rounds_sec(HOL_OPENING);
+  double      wall   = sum > 0 ? 15.0 * (deadline - cli_wall_now()) / sum : 0;
+  for (int r = HOL_OPENING; r < HOL_ROUNDS && g_hol_problem.h != NULL && status == NULL; r++) {
+    status = hol_run_round((HolRound)r, text, wall, deadline);
+  }
+  return status;
 }
 
 // THVM_TPTP_HOL=0 leaves the lanes out of the default schedule.
