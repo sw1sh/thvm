@@ -43,6 +43,15 @@ class TestFloatOpsOfInts(unittest.TestCase):
         self.assertTrue(np.isnan(ints([-1], "int8").sqrt().numpy()[0]))
         self.assertEqual(ints([0], "int16").log().numpy()[0], -np.inf)
 
+    def test_softmax(self):
+        """x - max wraps in an unsigned dtype, and in int8 past 127, which is tinygrad's answer."""
+        for name in INTS:
+            v = np.array([[1, 2, 3], [100, 0 if name in UINTS else -100, 98]])
+            e = np.exp(v - v.max(1, keepdims=True).astype(np.float64))
+            for out, want in ((ints(v, name).softmax(), e / e.sum(1, keepdims=True)), (ints(v, name).log_softmax(), np.log(e / e.sum(1, keepdims=True)))):
+                self.assertEqual(out.dtype, dtypes.float32)
+                np.testing.assert_allclose(out.numpy(), want, rtol=1e-5, atol=1e-6)
+
     def test_bool(self):
         b = Tensor([True, False]).realize()
         np.testing.assert_allclose(b.sqrt().numpy(), [1, 0])

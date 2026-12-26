@@ -38,15 +38,16 @@ The rest of tinygrad's Tensor API (compares, div / mod, pad modes, getitem, the
 cumulative, pool, sort and loss ops) is py/thvm/mixin.py, ported from tinygrad's
 mixins over these ops, as tinygrad's Tensor inherits its own.
 
-The dtypes are tinygrad's.  `nn_unary` takes an int or bool in float32 for every
-op but NEG; `nn_sub` promotes a mixed pair before it negates; `nn_minimum` of
-ints is a select, since the lowest int and every unsigned int have no negation;
-`nn_mean` and `nn_conv2d` sum ints in at least 32 bits (`nn_sum_dtype`), and
-`nn_mean` divides a half's float32 sum before it rounds, so a sum past the
-half's largest value still has a mean.  A Python int that the tensor's int
-dtype cannot hold keeps its value in a comparison, a division, a remainder, a
-power's exponent and a maximum or minimum (`_outside`, `_fit` in tensor.py), as
-tinygrad's weak constants do; a sum, a product or a bit operation wraps it.
+The dtypes are tinygrad's.  `nn_unary` takes an int or bool in float32 for
+every op but NEG, and so does `nn_softmax`, where tinygrad's x - max wraps;
+`nn_sub` promotes a mixed pair before it negates; `nn_minimum` of ints is a
+select, since the lowest int and every unsigned int have no negation; `nn_mean`
+and `nn_conv2d` sum ints in at least 32 bits (`nn_sum_dtype`), and `nn_mean`
+divides a half's float32 sum before it rounds, so a sum past the half's largest
+value still has a mean.  A Python int that the tensor's int dtype cannot hold
+keeps its value in a comparison, a division, a remainder, a power's exponent
+and a maximum or minimum (`_outside`, `_fit` in tensor.py), as tinygrad's weak
+constants do; a sum, a product or a bit operation wraps it.
 
 The ops follow tinygrad where tensor.py did not: `nn_linear` multiplies by a
 1-D weight, `nn_batchnorm` scales by weight before invstd, and `abs` is
