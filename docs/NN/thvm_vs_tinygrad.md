@@ -46,9 +46,10 @@ the root of a realize and, on top of that:
 - **the bf16 decode of an fp8 weight** that a matmul reads: fused, every output
   row would decode it again.
 
-`py/tests/test_schedule_parity.py` compares the kernel counts and the values of
-29 graphs with tinygrad's. They are equal except for the four graphs in its
-`KNOWN` table, each with the stored value that makes the difference.
+`py/tests/test_schedule_parity.py` compares the kernel counts, the bytes moved and
+the values of 34 graphs with tinygrad's. The kernel counts are equal except for the
+five graphs in its `KNOWN` table, each with the stored value that makes the
+difference.
 
 ### Kept buffers
 
@@ -57,6 +58,10 @@ keeps one that reads more than 3 buffers or holds a reduction of a buffer. thvm
 applies the same two gates and also keeps a seed, a source `ru_limit_bufs`
 split off, and a computed operand of a matmul or a convolution
 (`rb_feeds_contraction`), which the BLAS and tile kernels read from memory.
+These operands and the contraction seed above cost kernels and save time: the
+loss and gradients of a transformer block (batch 8, length 128, width 256, 4
+heads; Linux CPU, BLAS on one thread) take 51 kernels and 30 ms, without the two
+rules 41 kernels and 528 ms, and in tinygrad 40 kernels and 1.1 s.
 Where a buffer goes, each reader computes the value at its own indices
 (`ru_read_node`, tinygrad's `substitute`), and a kernel that would read a range
 none of its loops runs is a fatal error (`ru_check_store_ranges`).

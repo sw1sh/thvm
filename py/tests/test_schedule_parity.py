@@ -20,13 +20,15 @@ import helpers
 
 # (thvm kernels, tinygrad kernels, the deviation) for every case that differs.
 # tinygrad stores a value that has more than one kind of reader or is broadcast to
-# at least twice its size (codegen/rangeify.py:74-93); thvm also stores the
-# products below (src/schedule/bufferize_classify.c).
+# at least twice its size (codegen/rangeify.py:74-93).  BLAS and the GPU tile kernels
+# read and write memory, so thvm also stores a matmul or a convolution
+# (bufferize_reduce_for_gemm) and a computed value that one reads
+# (rb_feeds_contraction); without the two rules the first four cases are equal.
 KNOWN = {
-    "matmul_bias_relu":  (2, 1, "the matmul has a kernel of its own, for BLAS"),
-    "conv_relu_conv":    (3, 2, "so has the first convolution"),
-    "attention":         (5, 4, "so has the first one here"),
-    "matmul_bwd":        (4, 3, "the matmul has a kernel of its own, for BLAS"),
+    "matmul_bias_relu":  (2, 1, "the matmul is stored before its bias is added"),
+    "conv_relu_conv":    (3, 2, "the first convolution is stored, and its relu, which the second reads"),
+    "attention":         (5, 4, "the softmax is stored, which the last matmul reads"),
+    "matmul_bwd":        (4, 3, "the matmul is stored, and the gradient that its two read"),
     "softmax_vector":    (2, 3, "tinygrad stores both the maximum and the sum of a vector"),
 }
 
