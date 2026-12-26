@@ -80,6 +80,8 @@ class OpMixin:
 
     def mod(self, x, reverse: bool = False):
         # :202-213; an int pair is FLOORMOD as floormod_to_mod (codegen/decomp/op.py:58-62).
+        if (wide := self._fit(x)) is not self:
+            return wide.mod(x, reverse).cast(self.dtype)
         a, b = self._broadcasted(x, reverse)
         if dtypes.is_int(a.dtype):
             r = a._int_op(b, K.IMOD)
@@ -88,6 +90,8 @@ class OpMixin:
 
     def fmod(self, x):
         # :214-227; an int pair is CMOD.
+        if (wide := self._fit(x)) is not self:
+            return wide.fmod(x).cast(self.dtype)
         a, b = self._broadcasted(x)
         if dtypes.is_int(a.dtype):
             return a._int_op(b, K.IMOD)

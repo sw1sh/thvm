@@ -77,6 +77,47 @@ class TestMinimum(unittest.TestCase):
                 np.testing.assert_array_equal(x.topk(3)[0].numpy(), -np.sort(-v)[:, :3])
 
 
+class TestNumbersPastTheDtype(unittest.TestCase):
+    """A Python int the tensor's dtype cannot hold is not wrapped first: 256 beside uint8 was 0."""
+
+    def test_compare(self):
+        for name in INTS[:6]:
+            lo, hi = int(np.iinfo(name).min), int(np.iinfo(name).max)
+            x = ints([lo, 1, hi], name)
+            for v, below in ((hi + 1, True), (hi + 45, True), (lo - 1, False), (lo - 200, False)):
+                with self.subTest(dtype=name, v=v):
+                    for out, want in ((x < v, below), (x <= v, below), (x > v, not below), (x >= v, not below), (v > x, below),
+                                      (x == v, False), (x != v, True)):
+                        np.testing.assert_array_equal(out.numpy(), [want] * 3)
+
+    def test_bounds(self):
+        for name in INTS[:6]:
+            lo, hi = int(np.iinfo(name).min), int(np.iinfo(name).max)
+            v = np.array([lo, 1, hi], name)
+            x = ints(v, name)
+            for out in (x.clip(lo - 1, hi + 1), x.maximum(lo - 1), x.minimum(hi + 1), x.clip(min_=lo - 9)):
+                self.assertEqual(out.dtype, x.dtype)
+                np.testing.assert_array_equal(out.numpy(), v)
+        np.testing.assert_array_equal(ints([0, 1, 200], "uint8").hardtanh().numpy(), [0, 1, 1])
+
+    def test_divide(self):
+        u, v = ints([0, 7, 200, 255], "uint8"), np.array([0, 7, 200, 255])
+        for d in (256, 300, 1000):
+            np.testing.assert_allclose((u / d).numpy(), v / d, rtol=1e-6)
+            np.testing.assert_array_equal((u // d).numpy(), v // d)
+            np.testing.assert_array_equal((u % d).numpy(), v % d)
+            np.testing.assert_array_equal(u.fmod(d).numpy(), np.fmod(v, d))
+        np.testing.assert_allclose((300 / ints([1, 7, 200], "uint8")).numpy(), 300 / np.array([1, 7, 200]), rtol=1e-6)
+        np.testing.assert_array_equal((300 // ints([2, 7, 200], "uint8")).numpy(), [150, 42, 1])
+        np.testing.assert_array_equal((ints([-5, 5], "int8") // 200).numpy(), [-1, 0])
+        self.assertEqual((ints([3], "uint8") ** 257).item(), pow(3, 257, 256))
+
+    def test_wrapping_ops_still_wrap(self):
+        u = ints([0, 7, 200], "uint8")
+        np.testing.assert_array_equal((u + 300).numpy(), np.array([300, 307, 500]) % 256)
+        np.testing.assert_array_equal((u * 300).numpy(), np.array([0, 2100, 60000]) % 256)
+
+
 class TestWiderSums(unittest.TestCase):
     def test_convolution(self):
         """An int8 convolution sums in int32, a uint8 one in uint32 and a bool one counts."""

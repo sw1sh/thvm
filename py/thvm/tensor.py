@@ -242,6 +242,13 @@ def _wrap_other(self_t: "Tensor", other) -> "Tensor":
     return _const_broadcast(other, (), dtype)
 
 
+def _outside(t: "Tensor", x) -> bool:
+    """Whether x is a Python int that t's int dtype cannot hold: _wrap_other wraps it, where tinygrad
+    keeps a Python number weak.  A wrapped one is right in a sum, a product or a bit op alone."""
+    return (isinstance(x, int) and not isinstance(x, bool) and dtypes.is_int(t._dtype)
+            and not t._dtype.min <= x <= t._dtype.max)
+
+
 class _TensorMeta(type):
     # tinygrad replaced Tensor.training with the TRAINING ContextVar (#16774); without this,
     # `Tensor.training = True` would set a class attribute nothing reads.
@@ -972,6 +979,10 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def _ufix(self, x) -> "Tensor":
         return x if isinstance(x, Tensor) else _wrap_other(self, x)
 
+    def _fit(self, x) -> "Tensor":
+        """self, in int64 where its narrower int dtype cannot hold the Python int x."""
+        return self.cast(dtypes.int64) if _outside(self, x) and self._dtype.itemsize < 8 else self
+
     def _binop(self, other, opcode: int) -> "Tensor":
         a, b = self._broadcasted(other)
         if opcode == K.ADD and a._dtype == dtypes.bool:
@@ -1000,10 +1011,13 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         dividend: codegen/__init__.py:242-245 at 3f62a5df)."""
         if rounding_mode not in (None, "trunc", "floor"):
             raise RuntimeError(f"{rounding_mode=} is not supported")
-        if (isinstance(x, (int, float)) and not reverse and rounding_mode is None
-                and dtypes.is_float(self._dtype)):
-            # tinygrad folds 1 / b for a constant b.
-            return self * (1.0 / x if x else math.copysign(math.inf, x))
+        if isinstance(x, (int, float)) and rounding_mode is None:
+            self = self._lift_float()
+            if not reverse:
+                # tinygrad folds 1 / b for a constant b.
+                return self * (1.0 / x if x else math.copysign(math.inf, x))
+        if (wide := self._fit(x)) is not self:
+            return wide.div(x, reverse, rounding_mode).cast(self._dtype)
         a, b = self._broadcasted(x, reverse)
         if dtypes.is_int(a._dtype) and rounding_mode is not None:
             # tinygrad's CDIV, and FLOORDIV as its floordiv_to_idiv (codegen/decomp/op.py:54-56).
@@ -1047,6 +1061,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     # ---- compare and logic (tinygrad mixin/elementwise.py:144-375) ----
 
     def _cmp(self, x, opcode: int, reverse: bool = False) -> "Tensor":
+        if _outside(self, x):
+            return self.const_like(opcode == K.CMPLT and (x < 0) == reverse, dtypes.bool)
         # thvm's compare yields 0 / 1 in the operands' dtype, so the mask casts to bool.
         a, b = self._broadcasted(x, reverse)
         return Tensor._from_term(_TH.binary(opcode, a.term, b.term), a._dtype, a._shape).cast(dtypes.bool)
@@ -1108,6 +1124,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         """self ** x, or x ** self when reverse (tinygrad mixin/elementwise.py:547-570)."""
         if not reverse and isinstance(x, int) and x < 0 and not dtypes.is_float(self._dtype):
             raise RuntimeError("integers to negative integer powers are not allowed")
+        if not reverse and (wide := self._fit(x)) is not self:
+            return wide.pow(x).cast(self._dtype)
         o = _wrap_other(self, x)
         b, e = (o, self) if reverse else (self, o)
         return Tensor._from_nn(_TH.nn("pow", [b._nn(), e._nn()]), "pow")
@@ -1193,13 +1211,15 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         # tinygrad mixin/elementwise.py:962-972: its gradient at 0 is alpha.
         return (self > 0).where(self, alpha * ((self - self.relu()).exp() - 1))
 
-    def maximum(self, other) -> "Tensor":
-        r = _TH.nn("maximum", [self._nn(), _wrap_other(self, other)._nn()], [0])
-        return Tensor._from_nn(r, f"maximum {self._shape}")
+    def _extremum(self, other, is_min: int) -> "Tensor":
+        if _outside(self, other):
+            # The nearest value of the dtype, so a bound past its end changes nothing.
+            other = self._dtype.min if other < 0 else self._dtype.max
+        r = _TH.nn("maximum", [self._nn(), _wrap_other(self, other)._nn()], [is_min])
+        return Tensor._from_nn(r, f"{'minimum' if is_min else 'maximum'} {self._shape}")
 
-    def minimum(self, other) -> "Tensor":
-        r = _TH.nn("maximum", [self._nn(), _wrap_other(self, other)._nn()], [1])
-        return Tensor._from_nn(r, f"minimum {self._shape}")
+    def maximum(self, other) -> "Tensor": return self._extremum(other, 0)
+    def minimum(self, other) -> "Tensor": return self._extremum(other, 1)
 
     def square(self) -> "Tensor":
         return self._elementwise("square")
