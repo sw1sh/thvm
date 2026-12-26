@@ -3,19 +3,18 @@
 // Clause Elimination", SAT 2005), which Vampire's finite model builder
 // solves with: subsumed clauses go, a clause that another one subsumes but
 // for one opposite literal loses that literal, and a variable whose
-// resolvents are no more than its clauses is replaced by them. After CaDiCaL
-// and Kissat (elim.cpp, eliminate.c), the resolvents may then be more by up
-// to CDCL_SIMP_BOUND, and a variable the clauses define as a conjunction is
-// resolved on its definition alone. Before any of that, variables defined
-// alike become one (congruence.c) and new ones make the set smaller
-// (factor.c). Every clause made names those it follows
-// from, mostly the two it resolves, so a refutation leads back to the clauses
-// given (core[]); a model extends over the eliminated variables in reverse.
+// resolvents are no more than its clauses is replaced by them. CaDiCaL and
+// Kissat then allow up to 16 more; here that cost more than it gave. As in
+// both, a variable the clauses define as a conjunction is resolved on its
+// definition alone. Before any of that, variables defined alike become one
+// (congruence.c) and new ones make the set smaller (factor.c); those stay.
+// Every clause made names those it follows from, mostly the two it resolves,
+// so a refutation leads back to the clauses given (core[]); a model extends
+// over the eliminated variables in reverse.
 
 #define CDCL_SIMP_LITS    4000000u    // literals given, at most
 #define CDCL_SIMP_GROW    8u          // literals in all, times those given
 #define CDCL_SIMP_WIDTH   20u         // literals of a resolvent
-#define CDCL_SIMP_BOUND   16u         // resolvents over the clauses they replace
 #define CDCL_SIMP_SUBSUME 1000u       // literals of a clause tried as subsumed
 #define CDCL_SIMP_WORK    400000000ull
 #define CDCL_SIMP_ROUNDS  3u          // of congruence closure and subsumption
@@ -58,7 +57,6 @@ typedef struct {
   u32     *weight;             // by variable: the gate inputs of its class
   u32      merged, gates, factored;
   u32      empty;              // the empty clause
-  u32      bound, most;        // CDCL_SIMP_BOUND
   u64      work;
   u8       oom, stopped, built;
   Cdcl    *sat;                // over the variables left
@@ -122,7 +120,6 @@ static CdclSimp *cdcl_simp_new(u32 nvars) {
     return NULL;
   }
   p->empty = CDCL_NONE;
-  p->most  = CDCL_SIMP_BOUND;
   if (!cdcl_simp_room(p, nvars)) {
     cdcl_simp_free(p);
     return NULL;
@@ -444,9 +441,8 @@ static int cdcl_simp_gate(CdclSimp *p, u32 v) {
   return found;
 }
 
-// Replace the clauses of v by their resolvents on it when these are not
-// more by over the bound, none wider than CDCL_SIMP_WIDTH. 0 when no time or
-// memory is left.
+// Replace the clauses of v by their resolvents on it when these are not more
+// and none is wider than CDCL_SIMP_WIDTH. 0 when no time or memory is left.
 static int cdcl_simp_drop(CdclSimp *p, u32 v) {
   cdcl_simp_sweep(p, 2u * v);
   cdcl_simp_sweep(p, 2u * v + 1u);
@@ -462,7 +458,7 @@ static int cdcl_simp_drop(CdclSimp *p, u32 v) {
         continue;
       }
       if (cdcl_simp_resolve(p, a, b, v)) {
-        fits = ++made <= np + nn + p->bound && p->tmp.n <= CDCL_SIMP_WIDTH;
+        fits = ++made <= np + nn && p->tmp.n <= CDCL_SIMP_WIDTH;
       }
       fits &= !late && !p->oom;
     }
@@ -616,15 +612,15 @@ static int cdcl_simp(CdclSimp *p, u64 conflict_budget) {
       merged = p->merged - before;
     }
     go = go && cdcl_factor(p);
-    for (p->bound = 0u; go && p->bound <= p->most; p->bound += (p->bound > 0u) ? p->bound : 1u) {
-      for (u32 v = 0; v < p->nvars; v++) {
-        if (p->nocc[2u * v] + p->nocc[2u * v + 1u] > 0u) {
-          cdcl_simp_touch(p, v, 1);
-        }
+    for (u32 v = 0; v < p->given; v++) {
+      if (p->nocc[2u * v] + p->nocc[2u * v + 1u] > 0u) {
+        cdcl_simp_touch(p, v, 1);
       }
-      while (go && p->heap_n > 0u) {
-        go = cdcl_simp_drop(p, cdcl_simp_pop(p)) && cdcl_simp_queue(p);
-      }
+    }
+    while (go && p->heap_n > 0u) {
+      // Without cdcl_factor's variables its clauses would come back.
+      u32 v = cdcl_simp_pop(p);
+      go = v >= p->given || (cdcl_simp_drop(p, v) && cdcl_simp_queue(p));
     }
     if (p->oom || p->stopped) {
       return -1;

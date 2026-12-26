@@ -63,9 +63,11 @@ builder solves every size with MiniSat's `SimpSolver` (Een and Biere, SAT
 2005). Subsumed clauses go; a clause another one subsumes but for one
 opposite literal loses that literal; and a variable is replaced by the
 resolvents of its clauses when these are not more and none has over 20
-literals. After CaDiCaL and Kissat, the resolvents may then be more by 1, 2, 4,
-8 and 16, each bound tried on every variable before the next, and a variable
-that the clauses define as a conjunction is resolved on its definition alone.
+literals. After CaDiCaL and Kissat, a variable that the clauses define as a
+conjunction is resolved on its definition alone. Both also let the resolvents
+be more by up to 16; on the sets of `bench/sat` that decided no more and made
+the search on a pigeonhole argument about three times as long, so it is left
+out.
 
 Two more steps come before the elimination, both from Kissat:
 
@@ -77,7 +79,8 @@ Two more steps come before the elimination, both from Kissat:
 * **Bounded variable addition** (`src/cdcl/factor.c`; Manthey, Heule and Biere,
   HVC 2012). Where each of k literals stands before each of n clause rests, a
   new variable turns the k * n clauses into k + n. The pairwise exclusions of
-  a pigeonhole argument shrink to chains, which is what SYN914-1 asks.
+  a pigeonhole argument shrink to chains, which is what SYN914-1 asks. The
+  elimination leaves these variables alone.
 
 What is left goes to a solver of its own. The model extends over
 the eliminated variables in reverse order. Every clause made names those it

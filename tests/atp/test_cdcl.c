@@ -846,7 +846,6 @@ static void test_simp_random(void) {
     random_clauses(cl, ncl, K, NV);
     int want = sat_by_brute_force(cl, ncl, K, NV);
     CdclSimp *p = simp_load(cl, ncl, K, NV);
-    p->most = (r & 1) ? 0u : CDCL_SIMP_BOUND;
     int got = cdcl_simp(p, 0u);
     agree += got == want;
     whole += p->sat == NULL || p->sat->nvars == 0u;
@@ -920,7 +919,6 @@ static void test_simp_gates(void) {
     }
     int want = sat_by_brute_force(cl, ncl, K, NV);
     CdclSimp *p = simp_load(cl, ncl, K, NV);
-    p->most = (r & 1) ? 0u : CDCL_SIMP_BOUND;
     int got = cdcl_simp(p, 0u);
     agree += got == want;
     if (got == 1) {
@@ -1014,7 +1012,6 @@ static void test_congruence(void) {
     }
     int want = sat_by_brute_force(cl, n, K, NV);
     CdclSimp *p = simp_load(cl, n, K, NV);
-    p->most = (r & 1) ? 0u : CDCL_SIMP_BOUND;
     int got = cdcl_simp(p, 0u);
     agree += got == want;
     merged += (int)p->merged;

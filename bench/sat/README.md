@@ -32,11 +32,13 @@ were missing, so they are no fair test either.
 
 | Solver | Training, 44 sets: satisfiable, unsatisfiable | Open, 9 sets |
 | --- | --- | --- |
-| thvm | 2, 29 | 1, 6 |
+| thvm | 2, 28 | 1, 6 |
 | CaDiCaL 3.1.1 | 2, 15 | 2, 6 |
 | Kissat 4.0.5 | 2, 11 | 2, 6 |
 
-No two solvers disagreed. Many of the training sets are large and shallow,
-which favors a solver that starts plainly and preprocesses late. On small, hard
-sets Kissat is ahead: on six shuffled copies of the pigeonhole set of SYN914-1
-after variable addition it takes 2 seconds each and ours 5 to 15.
+No two solvers disagreed. One more training set (KLE171-10) takes ours 11.3 to
+12 seconds, so it comes and goes between runs. Many of the training sets are
+large and shallow, which favors a solver that starts plainly and preprocesses
+late. On small, hard sets Kissat is ahead: on six shuffled copies of the
+pigeonhole set of SYN914-1 after variable addition it takes 2 seconds each and
+ours 3 to 4.
