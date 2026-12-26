@@ -445,38 +445,28 @@ EXPORT char const *py_jit_export(uint32_t s, uint32_t const *outs, uint32_t n_ou
   return fclose(fp) != 0 && why == NULL ? "the file cannot be written" : why;
 }
 
+// A capture to a file and back (jit_save, jit_load); NULL, or why not.
+EXPORT char const *py_jit_save(uint32_t s, uint64_t const *rets, uint32_t n_rets, uint64_t const *refs,
+                               uint32_t n_refs, char const *more, char const *path) {
+  return jit_save(s, (Term const *)rets, n_rets, (Term const *)refs, n_refs, more, path);
+}
+EXPORT char const *py_jit_load(char const *path, uint64_t const *refs, uint32_t n_refs, uint32_t *slot,
+                               uint64_t *rets, uint32_t n_rets) {
+  return jit_load(path, (Term const *)refs, n_refs, slot, (Term *)rets, n_rets);
+}
+
 // The views a TEN reads its buffer through, outermost first, each as
 // {ndim, offset, dims[ndim], strides[ndim]}: equal words, equal reads of the
 // buffer.  Returns the word count; 0 for a term that is not a TEN.
 EXPORT uint32_t py_ten_view_words(uint64_t t, int64_t *out, uint32_t cap) {
-  if (term_tag(t) != TAG_TEN) return 0;
-  u32 id = (u32)term_val(t);
-  if (id == 0 || id >= TENS_NEXT) return 0;
-  TenDesc const *td = &TENS[id];
-  u32 n = 0;
-  for (u32 v = 0; v <= td->nviews && n + 2 + 2 * MAX_DIM <= cap; v++) {
-    View const *w = v == 0 ? &td->view : &td->prior_views[td->nviews - v];
-    out[n++] = w->shape.ndim;
-    out[n++] = w->offset;
-    for (u32 d = 0; d < w->shape.ndim; d++) out[n++] = w->shape.dims[d];
-    for (u32 d = 0; d < w->shape.ndim; d++) out[n++] = w->strides[d];
-  }
-  return n;
+  return term_tag(t) == TAG_TEN ? tensor_view_words((u32)term_val(t), out, cap) : 0;
 }
 
 // Whether t is a TEN that reads its whole buffer in row-major order, bound or
 // not: tinygrad's has_buffer_identity, a BUFFER or a RESHAPE of one
 // (uop/ops.py:957-962).
 EXPORT int py_ten_is_base(uint64_t t) {
-  if (term_tag(t) != TAG_TEN) return 0;
-  u32 id = (u32)term_val(t);
-  if (id == 0 || id >= TENS_NEXT) return 0;
-  TenDesc const *td = &TENS[id];
-  if (td->nviews != 0 || !td->view.contiguous || td->view.offset != 0) return 0;
-  if (td->buf_id == 0 || td->backend == NULL || td->backend->buf_nbytes == NULL) return 1;
-  u64 nbytes = td->backend->buf_nbytes(td->buf_id);
-  u64 numel  = dtype_is_packed(td->dtype) ? nbytes * 2 : nbytes / dtype_itemsize(td->dtype);
-  return numel == td->view.numel;
+  return term_tag(t) == TAG_TEN && tensor_is_base((u32)term_val(t));
 }
 
 // tinygrad's contiguous() node, a bare STAGE (mixin/elementwise.py:59-66): a

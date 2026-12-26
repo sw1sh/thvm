@@ -121,6 +121,10 @@ _jit_resume = _bind("py_jit_resume", None)
 _jit_op_count = _bind("py_jit_op_count", c_uint32, c_uint32)
 _jit_export_ops = _bind("py_jit_export_ops", c_uint32, c_uint32, ctypes.POINTER(c_uint64), c_uint32)
 _jit_export = _bind("py_jit_export", ctypes.c_char_p, c_uint32, ctypes.POINTER(c_uint32), c_uint32, ctypes.c_char_p, ctypes.c_char_p)
+_jit_save = _bind("py_jit_save", ctypes.c_char_p, c_uint32, ctypes.POINTER(c_uint64), c_uint32, ctypes.POINTER(c_uint64),
+                  c_uint32, ctypes.c_char_p, ctypes.c_char_p)
+_jit_load = _bind("py_jit_load", ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(c_uint64), c_uint32,
+                  ctypes.POINTER(c_uint32), ctypes.POINTER(c_uint64), c_uint32)
 _ten_view_words = _bind("py_ten_view_words", c_uint32, c_uint64, ctypes.POINTER(ctypes.c_int64), c_uint32)
 _ten_is_base = _bind("py_ten_is_base", ctypes.c_int, c_uint64)
 _stage = _bind("py_stage", c_uint64, c_uint64)
@@ -554,6 +558,20 @@ class Thvm:
         arr = (c_uint32 * len(out_ids))(*out_ids)
         why = _jit_export(c_uint32(s), arr, c_uint32(len(out_ids)), name.encode(), path.encode())
         return why.decode() if why else None
+
+    def jit_save(self, s: int, rets, refs, more: str, path: str) -> str | None:
+        """The capture as the file `path`; None, or why it cannot be saved."""
+        why = _jit_save(c_uint32(s), (c_uint64 * (len(rets) + 1))(*[int(t) for t in rets]), c_uint32(len(rets)),
+                        (c_uint64 * (len(refs) + 1))(*[int(t) for t in refs]), c_uint32(len(refs)), more.encode(),
+                        path.encode())
+        return why.decode() if why else None
+
+    def jit_load(self, path: str, refs, n_rets: int) -> "tuple[int, list[Term], str | None]":
+        """(slot, the results' terms, None) of a saved capture, or why it cannot be loaded."""
+        slot, rets = c_uint32(0), (c_uint64 * (n_rets + 1))()
+        why = _jit_load(path.encode(), (c_uint64 * (len(refs) + 1))(*[int(t) for t in refs]), c_uint32(len(refs)),
+                        ctypes.byref(slot), rets, c_uint32(n_rets))
+        return int(slot.value), [Term(x) for x in rets[:n_rets]], why.decode() if why else None
 
     def tens_count(self) -> int:
         return int(_tens_count())
