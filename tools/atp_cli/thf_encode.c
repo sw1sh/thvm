@@ -295,12 +295,12 @@ static void th_note(const char *rec, const char *src) {
   if (g_th_nnote >= g_th_note_cap) {
     int ncap = g_th_note_cap > 0 ? g_th_note_cap * 2 : 64;
     char **nr = (char **)realloc(g_th_note_rec, sizeof(char *) * (size_t)ncap);
+    g_th_note_rec = nr != NULL ? nr : g_th_note_rec;
     char **ns = (char **)realloc(g_th_note_src, sizeof(char *) * (size_t)ncap);
+    g_th_note_src = ns != NULL ? ns : g_th_note_src;
     if (nr == NULL || ns == NULL) {
       i10_fail(I10_RC_INPUT, "out of memory");
     }
-    g_th_note_rec = nr;
-    g_th_note_src = ns;
     g_th_note_cap = ncap;
   }
   g_th_note_rec[g_th_nnote] = strdup(rec);

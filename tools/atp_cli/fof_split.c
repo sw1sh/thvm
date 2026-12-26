@@ -146,6 +146,18 @@ static void fof_split_scan_or(FolClause *cl, int cnf_ix,
   g_fof_split_nor++;
 }
 
+// A provenance table twice as long.  Without the memory for it the lane ends,
+// and the table and its counts stay as they are.
+static void *prov_table_grow(void *table, int *cap, int first, size_t size) {
+  int   n = *cap == 0 ? first : 2 * *cap;
+  void *t = realloc(table, (size_t)n * size);
+  if (t == NULL) {
+    tp_giveup("out of memory for the provenance records");
+  }
+  *cap = n;
+  return t;
+}
+
 // --- avatar-shaped branch-assumption provenance (--proof) ------------
 typedef struct {
   int   cnf_ix, orj, pick;
@@ -159,10 +171,7 @@ static int g_prov_nsplit = 0, g_prov_split_cap = 0;
 static int prov_split_new(FolClause *cl, int cnf_ix, int orj,
                           int pick, int pos_lit) {
   if (g_prov_nsplit >= g_prov_split_cap) {
-    g_prov_split_cap = (g_prov_split_cap == 0) ? 8 : g_prov_split_cap * 2;
-    g_prov_split = (ProvSplit *)realloc(
-        g_prov_split, (size_t)g_prov_split_cap * sizeof(ProvSplit));
-    if (g_prov_split == NULL) { g_prov_nsplit = 0; return -1; }
+    g_prov_split = prov_table_grow(g_prov_split, &g_prov_split_cap, 8, sizeof *g_prov_split);
   }
   ProvSplit *sp = &g_prov_split[g_prov_nsplit];
   memset(sp, 0, sizeof *sp);
@@ -181,10 +190,7 @@ static int prov_split_new(FolClause *cl, int cnf_ix, int orj,
 static int prov_rec_new(const char *name, size_t name_len,
                         const char *role, const char *text, int src_cnf) {
   if (g_prov_nrec >= g_prov_rec_cap) {
-    g_prov_rec_cap = (g_prov_rec_cap == 0) ? 256 : g_prov_rec_cap * 2;
-    g_prov_rec = (ProvRec *)realloc(g_prov_rec,
-                                    (size_t)g_prov_rec_cap * sizeof(ProvRec));
-    if (g_prov_rec == NULL) { g_prov_on = 0; return -1; }
+    g_prov_rec = prov_table_grow(g_prov_rec, &g_prov_rec_cap, 256, sizeof *g_prov_rec);
   }
   ProvRec *r = &g_prov_rec[g_prov_nrec];
   memset(r, 0, sizeof *r);
@@ -212,15 +218,40 @@ static void prov_rec_stage(int rec, int is_conj, Term orig_f, Term nnf, Term sk,
   }
 }
 
-// The names of the record's variable ids 0 .. nv-1 (the parse's pc_vname,
-// or the record a definition or a half was made from).
+// The names of the record's variable ids 0 .. nv-1, from the parse's pc_vname,
+// in one block.
 static void prov_rec_names(int rec, char *const *names, int nv) {
-  if (rec < 0 || rec >= g_prov_nrec || names == NULL || nv <= 0) return;
-  ProvRec *r = &g_prov_rec[rec];
-  r->vnames = (char **)calloc((size_t)nv, sizeof(char *));
-  if (r->vnames == NULL) return;
-  r->nv = nv;
-  for (int i = 0; i < nv; i++) r->vnames[i] = (names[i] != NULL) ? strdup(names[i]) : NULL;
+  if (rec < 0 || rec >= g_prov_nrec || names == NULL || nv <= 0) {
+    return;
+  }
+  size_t bytes = 0u;
+  for (int i = 0; i < nv; i++) {
+    bytes += names[i] != NULL ? strlen(names[i]) + 1u : 0u;
+  }
+  char **to = malloc((size_t)nv * sizeof *to + bytes);
+  if (to == NULL) {
+    return;
+  }
+  char *at = (char *)(to + nv);
+  for (int i = 0; i < nv; i++) {
+    to[i] = NULL;
+    if (names[i] != NULL) {
+      size_t n = strlen(names[i]) + 1u;
+      to[i] = memcpy(at, names[i], n);
+      at += n;
+    }
+  }
+  g_prov_rec[rec].vnames = to;
+  g_prov_rec[rec].nv     = nv;
+}
+
+// A definition or a half made from record `of` keeps its variables, so it
+// shares their names: copies outlived every lane that clausifies for itself.
+static void prov_rec_names_of(int rec, int of) {
+  if (rec >= 0 && rec < g_prov_nrec) {
+    g_prov_rec[rec].vnames = g_prov_rec[of].vnames;
+    g_prov_rec[rec].nv     = g_prov_rec[of].nv;
+  }
 }
 
 // Compare the parsed input before its handles expire. A CNF unit has
@@ -324,10 +355,7 @@ static void fof_lane_fill_rec(int rec);
 // --- transform capture (def-unfold / equals-goal) ----------------------
 static int prov_def_new(const TpClause *cl) {
   if (g_prov_ndef >= g_prov_def_cap) {
-    g_prov_def_cap = (g_prov_def_cap == 0) ? 16 : g_prov_def_cap * 2;
-    g_prov_def = (ProvDef *)realloc(g_prov_def,
-                                    (size_t)g_prov_def_cap * sizeof(ProvDef));
-    if (g_prov_def == NULL) { g_prov_on = 0; return -1; }
+    g_prov_def = prov_table_grow(g_prov_def, &g_prov_def_cap, 16, sizeof *g_prov_def);
   }
   ProvDef *d = &g_prov_def[g_prov_ndef];
   memset(d, 0, sizeof *d);
@@ -340,10 +368,7 @@ static int prov_def_new(const TpClause *cl) {
 
 static int prov_unf_new(const TpClause *cl) {
   if (g_prov_nunf >= g_prov_unf_cap) {
-    g_prov_unf_cap = (g_prov_unf_cap == 0) ? 64 : g_prov_unf_cap * 2;
-    g_prov_unf = (ProvUnf *)realloc(g_prov_unf,
-                                    (size_t)g_prov_unf_cap * sizeof(ProvUnf));
-    if (g_prov_unf == NULL) { g_prov_on = 0; return -1; }
+    g_prov_unf = prov_table_grow(g_prov_unf, &g_prov_unf_cap, 64, sizeof *g_prov_unf);
   }
   ProvUnf *u = &g_prov_unf[g_prov_nunf];
   memset(u, 0, sizeof *u);
@@ -365,10 +390,7 @@ static void prov_unf_add_def(int unf, int def) {
 
 static int prov_eqg_new(const TpClause *cl) {
   if (g_prov_neqg >= g_prov_eqg_cap) {
-    g_prov_eqg_cap = (g_prov_eqg_cap == 0) ? 16 : g_prov_eqg_cap * 2;
-    g_prov_eqg = (ProvEqg *)realloc(g_prov_eqg,
-                                    (size_t)g_prov_eqg_cap * sizeof(ProvEqg));
-    if (g_prov_eqg == NULL) { g_prov_on = 0; return -1; }
+    g_prov_eqg = prov_table_grow(g_prov_eqg, &g_prov_eqg_cap, 16, sizeof *g_prov_eqg);
   }
   ProvEqg *e = &g_prov_eqg[g_prov_neqg];
   memset(e, 0, sizeof *e);
@@ -8374,10 +8396,16 @@ static void fof_cls_reserve(FolClause ***cls, u8 **ccnj, int **cls_rec,
   if (need < *cap) return;
   int ncap = (*cap == 0) ? 4096 : *cap;
   while (ncap <= need) ncap *= 2;
+  // Each array is stored as it grows: the lane that gives up frees them.
   FolClause **nc = (FolClause **)realloc(*cls, (size_t)ncap * sizeof(FolClause *));
-  u8 *nj = (u8 *)realloc(*ccnj, (size_t)ncap);
-  if (nc == NULL || nj == NULL) tp_giveup("OOM in FOF front-end");
+  if (nc == NULL) {
+    tp_giveup("OOM in FOF front-end");
+  }
   *cls = nc;
+  u8 *nj = (u8 *)realloc(*ccnj, (size_t)ncap);
+  if (nj == NULL) {
+    tp_giveup("OOM in FOF front-end");
+  }
   *ccnj = nj;
   if (cls_rec != NULL && *cls_rec != NULL) {
     int *nr = (int *)realloc(*cls_rec, (size_t)ncap * sizeof(int));
@@ -9119,7 +9147,7 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
       if (crec < g_prov_nrec) {
         prov_rec_stage(crec, 0, nm_def[k - 1u], nnf, sk, sk0, g_fol_skolem_next,
                        ts0, g_fol_tseitin_next, rec_tseitin);
-        prov_rec_names(crec, g_prov_rec[rec].vnames, g_prov_rec[rec].nv);
+        prov_rec_names_of(crec, rec);
         g_prov_rec[crec].nm_sym = nm_ts0 + k;
         g_prov_rec[crec].nm_first = nm_first;
         if (nm_kept != NULL && nm_kept[k - 1u] != nm_def[k - 1u]) {
@@ -9557,7 +9585,7 @@ static void tp_fof_load_raw(TpProblem *tp, const char *text, FolClause ***clause
         drec = prov_rec_new(dname, (size_t)dn, "plain", "", 0);
         if (drec >= 0) {
           g_prov_rec[drec].pd_parent = q->rec_ix + 1;
-          prov_rec_names(drec, g_prov_rec[q->rec_ix].vnames, g_prov_rec[q->rec_ix].nv);
+          prov_rec_names_of(drec, q->rec_ix);
         }
       }
       fof_sink_formula(&sink, q, pd[i].other, drec, 0, pd[i].other, 0, 1u);

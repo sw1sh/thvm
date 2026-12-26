@@ -370,10 +370,10 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
         if (n_inc >= cap_inc) {
           u32 ncap = (cap_inc == 0u) ? 16u : cap_inc * 2u;
           size_t *nl = (size_t *)realloc(inc_lo, (size_t)ncap * sizeof(size_t));
+          inc_lo = nl != NULL ? nl : inc_lo;
           size_t *nh = (size_t *)realloc(inc_hi, (size_t)ncap * sizeof(size_t));
+          inc_hi = nh != NULL ? nh : inc_hi;
           if (nl != NULL && nh != NULL) {
-            inc_lo = nl;
-            inc_hi = nh;
             cap_inc = ncap;
           }
         }

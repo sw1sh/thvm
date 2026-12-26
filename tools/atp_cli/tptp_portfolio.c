@@ -512,6 +512,7 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
   if (g_tptp_trace) {
     fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f setup %.3f steps %u r=%d\n", cfg.name,
             now - g_tptp_t0, cli_wall_now() - g_tptp_t0, g_fof_pp_setup_sec, g_fof_pp_steps, result);
+    fprintf(stderr, "tptp held %-20s %zu KB\n", cfg.name, g_embedded_bytes >> 10);
     if (g_lemma_log != NULL) {
       fprintf(stderr, "tptp lane %-20s shared out %u in %u given %u sec %.3f\n", cfg.name,
               g_lemma_n_out, g_lemma_n_in, g_lemma_n_given, g_lemma_sec);

@@ -101,7 +101,9 @@ inapplicable:
   SInE (`Shell/SineUtils.cpp`), and of the tolerances 1, 1.5, 2, 3 and 5
   and the depths the selection keeps the largest that holds at most 30,000
   records. An include file of 64 MB or more is never copied into the
-  problem text; the selection reads it where it was loaded. The lanes then
+  problem text; the selection reads it where it was loaded. The 1 GB
+  holds for the whole solve, not for a lane, so a lane gives back what it
+  allocated when it ends (`tests/atp/lane_memory.sh`). The lanes then
   run on the selected records as on any problem. Without a non-axiom
   record there is nothing to select from: the text goes on whole, each
   deferred include body back where its include stood (`tp_splice_huge`),
