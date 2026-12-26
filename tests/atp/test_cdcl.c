@@ -846,6 +846,7 @@ static void test_simp_random(void) {
     random_clauses(cl, ncl, K, NV);
     int want = sat_by_brute_force(cl, ncl, K, NV);
     CdclSimp *p = simp_load(cl, ncl, K, NV);
+    p->most = (r & 1) ? 0u : CDCL_SIMP_BOUND;
     int got = cdcl_simp(p, 0u);
     agree += got == want;
     whole += p->sat == NULL || p->sat->nvars == 0u;
@@ -863,6 +864,236 @@ static void test_simp_random(void) {
   CHECK_EQ(cores, RUNS - nsat);
   CHECK(nsat > 300 && RUNS - nsat > 300 && whole > 0 && whole < RUNS);
   printf("  %d satisfiable, %d unsatisfiable, %d decided by the preprocessing\n", nsat, RUNS - nsat, whole);
+}
+
+// Variable x as the conjunction of the n literals a, in clauses of k.
+static int conjunction(int *cl, int k, int x, const int *a, int n) {
+  for (int c = 0; c <= n; c++) {
+    for (int j = 0; j < k; j++) {
+      cl[c * k + j] = (c < n) ? (j ? a[c] : -x) : (j && j <= n) ? -a[j - 1] : x;
+    }
+  }
+  return n + 1;
+}
+
+static void test_simp_gates(void) {
+  TEST_BEGIN("a defined variable is resolved on its definition");
+  enum { NV = 12, FREE = 7, K = 4, RUNS = 3000, MOST = 60 };
+  static int cl[(MOST + 5 * K) * K];
+  int a[3] = {1, -2, 3};
+  int n = conjunction(cl, K, 4, a, 3);
+  int more[2 * K] = {4, 5, 5, 5, -4, 6, 6, 6};
+  memcpy(cl + n * K, more, sizeof more);
+  for (int flip = 0; flip < 2; flip++) {
+    CdclSimp *p = simp_load(cl, n + 2, K, 6);
+    CHECK(cdcl_simp_gate(p, 3u));
+    for (int c = 0; c < n + 2; c++) {
+      CHECK_EQ(p->rec[c].gate, c < n);
+    }
+    for (u32 l = 0; l < 12u; l++) {
+      CHECK_EQ(p->mark[l], 0u);
+    }
+    cdcl_simp_free(p);
+    p = simp_load(cl + K, n + 1, K, 6);
+    CHECK(!cdcl_simp_gate(p, 3u));
+    CHECK_EQ(p->rec[0].gate + p->rec[1].gate + p->rec[2].gate, 0);
+    cdcl_simp_free(p);
+    for (int i = 0; i < (n + 2) * K; i++) {
+      cl[i] = (abs(cl[i]) == 4) ? -cl[i] : cl[i];
+    }
+  }
+  int agree = 0, models = 0, nsat = 0, cores = 0;
+  for (int r = 0; r < RUNS; r++) {
+    int ncl = 0;
+    for (int x = FREE + 1; x <= NV; x++) {
+      int k = 1 + (int)rnd(3u), sign = rnd(2u) ? 1 : -1;
+      for (int j = 0; j < k; j++) {
+        a[j] = (1 + (int)rnd((u32)x - 1u)) * (rnd(2u) ? 1 : -1);
+      }
+      ncl += conjunction(cl + ncl * K, K, sign * x, a, k);
+    }
+    int others = 10 + (int)rnd(MOST - 30);
+    for (int c = 0; c < others; c++, ncl++) {
+      for (int j = 0; j < K; j++) {
+        cl[ncl * K + j] = (j == 3) ? cl[ncl * K] : (1 + (int)rnd(NV)) * (rnd(2u) ? 1 : -1);
+      }
+    }
+    int want = sat_by_brute_force(cl, ncl, K, NV);
+    CdclSimp *p = simp_load(cl, ncl, K, NV);
+    p->most = (r & 1) ? 0u : CDCL_SIMP_BOUND;
+    int got = cdcl_simp(p, 0u);
+    agree += got == want;
+    if (got == 1) {
+      Cdcl view = {.model = p->model};
+      nsat++;
+      models += model_satisfies(&view, cl, ncl, K);
+    } else if (got == 0) {
+      cores += p->core != NULL && solve_kept(cl, ncl, K, NV, p->core) == 0;
+    }
+    cdcl_simp_free(p);
+  }
+  CHECK_EQ(agree, RUNS);
+  CHECK_EQ(models, nsat);
+  CHECK_EQ(cores, RUNS - nsat);
+  CHECK(nsat > 300 && RUNS - nsat > 300);
+}
+
+// Two copies of a circuit over the same inputs, the second with the inputs of
+// each gate in another order and one of them twice: their last outputs are
+// equal by congruence alone, so that they differ is refuted without a search.
+static void test_congruence(void) {
+  TEST_BEGIN("copies of a circuit are merged, with a core");
+  enum { IN = 12, G = 60, K = 4, RUNS = 60, MOST = (2 * G * K + 40) };
+  static int cl[MOST * K];
+  int alone = 0, cores = 0, merged = 0;
+  for (int r = 0; r < RUNS; r++) {
+    int n = 0;
+    for (int g = 0; g < G; g++) {
+      int a[2][3], k = 2 + (int)rnd(2u), from = (g + IN < 14) ? 0 : g + IN - 14, sign = rnd(2u) ? 1 : -1;
+      for (int j = 0; j < k; j++) {
+        int x = from + (int)rnd((u32)(IN + g - from));
+        for (int i = 0; i < j; i++) {
+          if (abs(a[0][i]) - 1 == x) {
+            x = from + (x + 1 - from) % (IN + g - from);
+            i = -1;
+          }
+        }
+        a[0][j] = (x + 1) * (rnd(2u) ? 1 : -1);
+        a[1][k - 1 - j] = (x < IN) ? a[0][j] : a[0][j] + (a[0][j] > 0 ? G : -G);
+      }
+      if (k == 2) {
+        a[1][2] = a[1][0];
+      }
+      n += conjunction(cl + n * K, K, sign * (IN + g + 1), a[0], k);
+      n += conjunction(cl + n * K, K, sign * (IN + G + g + 1), a[1], 3);
+    }
+    int circuit = n;
+    for (int c = 0; c < 2; c++, n++) {
+      for (int j = 0; j < K; j++) {
+        cl[n * K + j] = (j ? IN + 2 * G : IN + G) * (c ? 1 : -1);
+      }
+    }
+    for (int c = 0; c < 20; c++, n++) {
+      for (int j = 0; j < K; j++) {
+        cl[n * K + j] = IN + 2 * G + 1 + (int)rnd(20);
+      }
+    }
+    int nv = IN + 2 * G + 20;
+    CdclSimp *p = simp_load(cl, n, K, nv);
+    CHECK_EQ(cdcl_simp(p, 0u), 0);
+    alone += p->sat == NULL && p->nrec > p->ngiven;
+    merged += (int)p->merged;
+    cores += p->core != NULL && solve_kept(cl, n, K, nv, p->core) == 0;
+    for (int c = circuit + 2; p->core != NULL && c < n; c++) {
+      CHECK(!p->core[c]);
+    }
+    cdcl_simp_free(p);
+  }
+  printf("  %d of %d refuted before a search, %d variables merged\n", alone, RUNS, merged);
+  CHECK_EQ(alone, RUNS);
+  CHECK_EQ(cores, RUNS);
+  CHECK(merged > RUNS * G / 2);
+
+  TEST_BEGIN("merged variables keep the verdict, the models and the cores");
+  enum { NV = 14, FREE = 5, SMALL = 2000 };
+  int agree = 0, models = 0, nsat = 0, few = 0;
+  cores = merged = 0;
+  for (int r = 0; r < SMALL; r++) {
+    int n = 0, a[3];
+    for (int x = FREE + 1; x <= NV; x++) {
+      int k = 1 + (int)rnd(3u), sign = rnd(2u) ? 1 : -1, near = rnd(4u) > 0u;
+      for (int j = 0; j < k; j++) {
+        a[j] = (1 + (int)rnd(near ? 3u : (u32)x - 1u)) * (rnd(4u) ? 1 : -1);
+      }
+      n += conjunction(cl + n * K, K, sign * x, a, k);
+    }
+    for (int c = 12 + (int)rnd(28u); c > 0; c--, n++) {
+      for (int j = 0; j < K; j++) {
+        cl[n * K + j] = (j == 3) ? cl[n * K] : (1 + (int)rnd(NV)) * (rnd(2u) ? 1 : -1);
+      }
+    }
+    int want = sat_by_brute_force(cl, n, K, NV);
+    CdclSimp *p = simp_load(cl, n, K, NV);
+    p->most = (r & 1) ? 0u : CDCL_SIMP_BOUND;
+    int got = cdcl_simp(p, 0u);
+    agree += got == want;
+    merged += (int)p->merged;
+    few += p->merged > 0u;
+    if (got == 1) {
+      Cdcl view = {.model = p->model};
+      nsat++;
+      models += model_satisfies(&view, cl, n, K);
+    } else if (got == 0) {
+      cores += p->core != NULL && solve_kept(cl, n, K, NV, p->core) == 0;
+    }
+    cdcl_simp_free(p);
+  }
+  printf("  %d satisfiable of %d, %d with %d variables merged\n", nsat, SMALL, few, merged);
+  CHECK_EQ(agree, SMALL);
+  CHECK_EQ(models, nsat);
+  CHECK_EQ(cores, SMALL - nsat);
+  CHECK(nsat > 200 && SMALL - nsat > 200 && few > SMALL / 2);
+}
+
+// At most one of n variables, pairwise, and under guards that make the
+// clauses longer: fewer clauses with new variables, the same models, and cores
+// that name only the clauses replaced.
+static void test_factor(void) {
+  TEST_BEGIN("new variables shorten pairwise exclusions");
+  enum { N = 9, NV = 14, K = 4, RUNS = 1500, MOST = N * (N - 1) / 2 + 60 };
+  static int cl[MOST * K];
+  int agree = 0, models = 0, nsat = 0, cores = 0, added = 0, fewer = 0, exact = 0, unsat = 0;
+  for (int r = 0; r < RUNS; r++) {
+    int n = 0, guard = (r % 3) ? N + r % 3 : 0;
+    for (int i = 1; i <= N; i++) {
+      for (int j = i + 1; j <= N; j++, n++) {
+        int c[K] = {-i, -j, guard ? guard : -i, guard ? guard : -j};
+        memcpy(cl + n * K, c, sizeof c);
+      }
+    }
+    int pairs = n;
+    for (int c = 4 + (int)rnd(40u); c > 0; c--, n++) {
+      for (int j = 0; j < K; j++) {
+        cl[n * K + j] = (j == 3) ? cl[n * K] : (1 + (int)rnd(NV)) * (rnd(4u) ? 1 : -1);
+      }
+    }
+    int want = sat_by_brute_force(cl, n, K, NV);
+    CdclSimp *p = simp_load(cl, n, K, NV);
+    if (r & 1) {
+      int live = 0;
+      CHECK(cdcl_factor(p));
+      for (u32 i = 0; i < p->nrec; i++) {
+        live += !p->rec[i].dead;
+        CHECK(p->rec[i].gate == 0u);
+      }
+      for (u32 l = 0; l < 2u * p->nvars; l++) {
+        CHECK_EQ(p->mark[l], 0u);
+      }
+      fewer += live < n;
+    }
+    int got = cdcl_simp(p, 0u);
+    agree += got == want;
+    added += (int)p->factored;
+    if (got == 1) {
+      Cdcl view = {.model = p->model};
+      nsat++;
+      models += model_satisfies(&view, cl, n, K);
+    } else if (got == 0) {
+      int of = 0;
+      cores += p->core != NULL && solve_kept(cl, n, K, NV, p->core) == 0;
+      for (int c = 0; p->core != NULL && c < pairs; c++) {
+        of += p->core[c];
+      }
+      exact += of < pairs;
+      unsat++;
+    }
+    cdcl_simp_free(p);
+  }
+  printf("  %d satisfiable of %d, %d new variables, %d cores without some exclusion\n", nsat, RUNS, added, exact);
+  CHECK_EQ(agree, RUNS);
+  CHECK_EQ(models, nsat);
+  CHECK_EQ(cores, unsat);
+  CHECK(nsat > 100 && unsat > 100 && added > RUNS && fewer == RUNS / 2 && exact > unsat / 2);
 }
 
 // Parity constraints x + y = z over a ring: each takes four clauses, and
@@ -991,6 +1222,9 @@ int main(int argc, char **argv) {
   test_modes();
   test_walk();
   test_simp_random();
+  test_simp_gates();
+  test_congruence();
+  test_factor();
   test_simp_structure();
   test_solve_simp();
   for (u8 chrono = 0u; chrono < 2u; chrono++) {

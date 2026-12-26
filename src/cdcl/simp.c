@@ -3,22 +3,30 @@
 // Clause Elimination", SAT 2005), which Vampire's finite model builder
 // solves with: subsumed clauses go, a clause that another one subsumes but
 // for one opposite literal loses that literal, and a variable whose
-// resolvents are no more than its clauses is replaced by them. Every clause
-// made is the resolvent of two others and names them, so a refutation leads
-// back to the clauses given (core[]); a model extends over the eliminated
-// variables in reverse.
+// resolvents are no more than its clauses is replaced by them. After CaDiCaL
+// and Kissat (elim.cpp, eliminate.c), the resolvents may then be more by up
+// to CDCL_SIMP_BOUND, and a variable the clauses define as a conjunction is
+// resolved on its definition alone. Before any of that, variables defined
+// alike become one (congruence.c) and new ones make the set smaller
+// (factor.c). Every clause made names those it follows
+// from, mostly the two it resolves, so a refutation leads back to the clauses
+// given (core[]); a model extends over the eliminated variables in reverse.
 
 #define CDCL_SIMP_LITS    4000000u    // literals given, at most
 #define CDCL_SIMP_GROW    8u          // literals in all, times those given
 #define CDCL_SIMP_WIDTH   20u         // literals of a resolvent
+#define CDCL_SIMP_BOUND   16u         // resolvents over the clauses they replace
 #define CDCL_SIMP_SUBSUME 1000u       // literals of a clause tried as subsumed
 #define CDCL_SIMP_WORK    400000000ull
+#define CDCL_SIMP_ROUNDS  3u          // of congruence closure and subsumption
+#define CDCL_SIMP_MANY    0xFFFFFFFEu // for b: a is a place in ante[]
 
 typedef struct {
   u64 sig;                     // of its variables
   u32 off, n;
   u32 a, b;                    // the clauses it resolves, CDCL_NONE: given
   u8  dead;
+  u8  gate;                    // of the definition being resolved on
 } CdclRec;
 
 typedef struct {
@@ -27,7 +35,8 @@ typedef struct {
 } CdclVec;
 
 typedef struct {
-  u32      nvars;
+  u32      nvars, vcap;
+  u32      given;              // the variables from here on are cdcl_factor's
   CdclRec *rec;
   u32      nrec, rec_cap, ngiven;
   CdclLit *lit;
@@ -43,7 +52,13 @@ typedef struct {
   u32      heap_n;
   CdclVec  elim;               // the clauses of the variables eliminated: literals, the variable's first, then their count
   CdclVec  tmp;
+  CdclVec  ante;               // what a step rests on when it is more than two: the count, then clauses and merges
+  CdclLit *rep;                // by variable: a literal it equals, nearer to its class's representative, or itself
+  u32     *why;                // by variable: the merge that says so, a number among the clauses
+  u32     *weight;             // by variable: the gate inputs of its class
+  u32      merged, gates, factored;
   u32      empty;              // the empty clause
+  u32      bound, most;        // CDCL_SIMP_BOUND
   u64      work;
   u8       oom, stopped, built;
   Cdcl    *sat;                // over the variables left
@@ -67,9 +82,38 @@ static void cdcl_simp_free(CdclSimp *p) {
   free(p->occ); free(p->rec); free(p->lit); free(p->nocc); free(p->gone);
   free(p->mark); free(p->queue.d); free(p->heap); free(p->heap_pos);
   free(p->elim.d); free(p->tmp.d); free(p->var); free(p->from);
+  free(p->ante.d); free(p->rep); free(p->why); free(p->weight);
   free(p->model); free(p->core);
   cdcl_free(p->sat);
   free(p);
+}
+
+// Room for n variables, those past nvars without clauses. 0 without memory.
+static int cdcl_simp_room(CdclSimp *p, u32 n) {
+  if (n <= p->vcap && p->occ != NULL) {
+    return 1;
+  }
+  size_t old = p->vcap, cap = (p->occ == NULL) ? (size_t)n + 1u : 2u * (size_t)n;
+  int ok = cdcl_widen(&p->occ, 2u * cap * sizeof(CdclVec)) && cdcl_widen(&p->nocc, 2u * cap * sizeof(u32)) &&
+           cdcl_widen(&p->mark, 2u * cap) && cdcl_widen(&p->gone, cap) &&
+           cdcl_widen(&p->heap, cap * sizeof(u32)) && cdcl_widen(&p->heap_pos, cap * sizeof(i32)) &&
+           cdcl_widen(&p->rep, cap * sizeof(CdclLit)) && cdcl_widen(&p->why, cap * sizeof(u32)) &&
+           cdcl_widen(&p->weight, cap * sizeof(u32));
+  if (!ok || cap > 0x7FFFFFFFu) {
+    p->oom = 1u;
+    return 0;
+  }
+  memset(p->occ + 2u * old, 0, 2u * (cap - old) * sizeof(CdclVec));
+  memset(p->nocc + 2u * old, 0, 2u * (cap - old) * sizeof(u32));
+  memset(p->mark + 2u * old, 0, 2u * (cap - old));
+  memset(p->gone + old, 0, cap - old);
+  for (size_t v = old; v < cap; v++) {
+    p->heap_pos[v] = -1;
+    p->rep[v]      = 2u * (u32)v;
+    p->weight[v]   = 1u;
+  }
+  p->vcap = (u32)cap;
+  return 1;
 }
 
 static CdclSimp *cdcl_simp_new(u32 nvars) {
@@ -77,23 +121,13 @@ static CdclSimp *cdcl_simp_new(u32 nvars) {
   if (p == NULL) {
     return NULL;
   }
-  size_t nv = (size_t)nvars + 1u;
-  p->nvars    = nvars;
-  p->empty    = CDCL_NONE;
-  p->occ      = (CdclVec *)calloc(2u * nv, sizeof(CdclVec));
-  p->nocc     = (u32 *)calloc(2u * nv, sizeof(u32));
-  p->mark     = (u8 *)calloc(2u * nv, 1u);
-  p->gone     = (u8 *)calloc(nv, 1u);
-  p->heap     = (u32 *)malloc(nv * sizeof(u32));
-  p->heap_pos = (i32 *)malloc(nv * sizeof(i32));
-  if (p->occ == NULL || p->nocc == NULL || p->mark == NULL || p->gone == NULL ||
-      p->heap == NULL || p->heap_pos == NULL) {
+  p->empty = CDCL_NONE;
+  p->most  = CDCL_SIMP_BOUND;
+  if (!cdcl_simp_room(p, nvars)) {
     cdcl_simp_free(p);
     return NULL;
   }
-  for (u32 v = 0; v < nvars; v++) {
-    p->heap_pos[v] = -1;
-  }
+  p->nvars = p->given = nvars;
   return p;
 }
 
@@ -173,7 +207,7 @@ static u32 cdcl_simp_pop(CdclSimp *p) {
 
 // --- clauses ----------------------------------------------------------------
 
-// The clause of tmp, resolved from a and b.
+// The clause of tmp, resolved from a and b, or by what ante[] has at a.
 static int cdcl_simp_put(CdclSimp *p, u32 a, u32 b) {
   u32 n = p->tmp.n, r = p->nrec;
   if (!cdcl_grow((void **)&p->rec, &p->rec_cap, (u64)r + 1u, sizeof(CdclRec)) ||
@@ -182,7 +216,7 @@ static int cdcl_simp_put(CdclSimp *p, u32 a, u32 b) {
     return 0;
   }
   CdclRec *c = &p->rec[p->nrec++];
-  *c = (CdclRec){ 0u, p->nlit, n, a, b, 0u };
+  *c = (CdclRec){ 0u, p->nlit, n, a, b, 0u, 0u };
   for (u32 i = 0; i < n; i++) {
     CdclLit l = p->tmp.d[i];
     p->lit[p->nlit++] = l;
@@ -370,31 +404,75 @@ static void cdcl_simp_keep(CdclSimp *p, CdclLit l) {
   cdcl_vec_push(p, &p->elim, 1u);
 }
 
+// Do the clauses define v or its negation as a conjunction? x | ~a | ~b with
+// ~x | a and ~x | b: these are marked as the gate. The resolvents of two
+// other clauses follow from those with one of the gate.
+static int cdcl_simp_gate(CdclSimp *p, u32 v) {
+  int found = 0;
+  for (u32 side = 0; side < 2u && !found; side++) {
+    CdclLit x = 2u * v + side;
+    const CdclVec *with = &p->occ[x], *against = &p->occ[x ^ 1u];
+    for (u32 pass = 0; pass < 2u; pass++) {
+      for (u32 j = 0; j < against->n; j++) {
+        CdclRec *c = &p->rec[against->d[j]];
+        if (c->n != 2u) {
+          continue;
+        }
+        CdclLit a = p->lit[c->off] ^ p->lit[c->off + 1u] ^ x ^ 1u;
+        if (pass == 0u) {
+          p->mark[a] = 1u;
+        } else {
+          c->gate = p->mark[a] == 2u;
+          p->mark[a] = 0u;
+        }
+      }
+      for (u32 j = 0; pass == 0u && j < with->n && !found; j++) {
+        CdclRec *c = &p->rec[with->d[j]];
+        found = 1;
+        for (u32 i = 0; i < c->n && found; i++) {
+          CdclLit l = p->lit[c->off + i];
+          found = l == x || p->mark[l ^ 1u];
+        }
+        c->gate = (u8)found;
+        for (u32 i = 0; i < c->n && found; i++) {
+          p->mark[p->lit[c->off + i] ^ 1u] = 2u;
+        }
+      }
+    }
+    p->mark[x ^ 1u] = 0u;
+  }
+  return found;
+}
+
 // Replace the clauses of v by their resolvents on it when these are not
-// more, none wider than CDCL_SIMP_WIDTH. 0 when no time or memory is left.
+// more by over the bound, none wider than CDCL_SIMP_WIDTH. 0 when no time or
+// memory is left.
 static int cdcl_simp_drop(CdclSimp *p, u32 v) {
   cdcl_simp_sweep(p, 2u * v);
   cdcl_simp_sweep(p, 2u * v + 1u);
   u32 np = p->occ[2u * v].n, nn = p->occ[2u * v + 1u].n, made = 0u;
-  int fits = 1, late = 0;
+  int fits = 1, late = 0, gate = cdcl_simp_gate(p, v);
   for (u32 i = 0; i < np && fits; i++) {
     u32 a = p->occ[2u * v].d[i];
     cdcl_simp_marks(p, a, v, 1u);
     for (u32 j = 0; j < nn && fits; j++) {
       u32 b = p->occ[2u * v + 1u].d[j];
       late |= cdcl_simp_late(p, p->rec[a].n + p->rec[b].n);
+      if (gate && p->rec[a].gate == p->rec[b].gate) {
+        continue;
+      }
       if (cdcl_simp_resolve(p, a, b, v)) {
-        fits = ++made <= np + nn && p->tmp.n <= CDCL_SIMP_WIDTH;
+        fits = ++made <= np + nn + p->bound && p->tmp.n <= CDCL_SIMP_WIDTH;
       }
       fits &= !late && !p->oom;
     }
     cdcl_simp_marks(p, a, v, 0u);
   }
-  if (late || p->oom) {
-    return 0;
-  }
-  if (!fits) {
-    return 1;
+  if (!fits || late || p->oom) {
+    for (u32 i = 0; gate && i < np + nn; i++) {
+      p->rec[i < np ? p->occ[2u * v].d[i] : p->occ[2u * v + 1u].d[i - np]].gate = 0u;
+    }
+    return !late && !p->oom;
   }
   cdcl_simp_keep(p, np > nn ? 2u * v + 1u : 2u * v);
   p->gone[v] = 1u;
@@ -403,7 +481,7 @@ static int cdcl_simp_drop(CdclSimp *p, u32 v) {
     cdcl_simp_marks(p, a, v, 1u);
     for (u32 j = 0; j < nn && !p->oom; j++) {
       u32 b = p->occ[2u * v + 1u].d[j];
-      if (cdcl_simp_resolve(p, a, b, v)) {
+      if (!(gate && p->rec[a].gate == p->rec[b].gate) && cdcl_simp_resolve(p, a, b, v)) {
         cdcl_simp_put(p, a, b);
       }
     }
@@ -420,6 +498,9 @@ static int cdcl_simp_drop(CdclSimp *p, u32 v) {
   return !p->oom && p->empty == CDCL_NONE;
 }
 
+#include "congruence.c"
+#include "factor.c"
+
 // The clauses left into a solver over their variables, renumbered.
 static int cdcl_simp_build(CdclSimp *p) {
   p->built = 1u;
@@ -433,7 +514,9 @@ static int cdcl_simp_build(CdclSimp *p) {
   if (p->mem_limit != 0u) {
     p->sat->mem_limit = p->mem_limit;
   }
-  for (u32 v = 0; v < p->nvars; v++) {
+  // cdcl_factor's variables first: they are decided last.
+  for (u32 i = 0; i < p->nvars; i++) {
+    u32 v = (i + p->given) % p->nvars;
     p->var[v] = CDCL_NONE;
     if (p->nocc[2u * v] + p->nocc[2u * v + 1u] > 0u) {
       p->var[v] = cdcl_new_var(p->sat);
@@ -503,8 +586,13 @@ static void cdcl_simp_core(CdclSimp *p) {
     free(ids);
   }
   for (u32 r = p->nrec; ok && r-- > p->ngiven;) {
-    if (used[r]) {
-      used[p->rec[r].a] = used[p->rec[r].b] = 1u;
+    const CdclRec *c = &p->rec[r];
+    if (used[r] && c->b == CDCL_SIMP_MANY) {
+      for (u32 i = 1; i <= p->ante.d[c->a]; i++) {
+        used[p->ante.d[c->a + i]] = 1u;
+      }
+    } else if (used[r]) {
+      used[c->a] = used[c->b] = 1u;
     }
   }
   if (ok) {
@@ -521,14 +609,22 @@ static int cdcl_simp(CdclSimp *p, u64 conflict_budget) {
   if (!p->built) {
     p->stopped = 0u;
     p->max_lit = CDCL_SIMP_GROW * p->nlit + 1024u;
-    for (u32 v = 0; v < p->nvars; v++) {
-      if (p->nocc[2u * v] + p->nocc[2u * v + 1u] > 0u) {
-        cdcl_simp_touch(p, v, 1);
-      }
+    int go = 1;
+    for (u32 round = 0, merged = 1u; go && merged > 0u && round < CDCL_SIMP_ROUNDS; round++) {
+      u32 before = p->merged;
+      go = cdcl_congruence(p) && cdcl_simp_queue(p);
+      merged = p->merged - before;
     }
-    int go = cdcl_simp_queue(p);
-    while (go && p->heap_n > 0u) {
-      go = cdcl_simp_drop(p, cdcl_simp_pop(p)) && cdcl_simp_queue(p);
+    go = go && cdcl_factor(p);
+    for (p->bound = 0u; go && p->bound <= p->most; p->bound += (p->bound > 0u) ? p->bound : 1u) {
+      for (u32 v = 0; v < p->nvars; v++) {
+        if (p->nocc[2u * v] + p->nocc[2u * v + 1u] > 0u) {
+          cdcl_simp_touch(p, v, 1);
+        }
+      }
+      while (go && p->heap_n > 0u) {
+        go = cdcl_simp_drop(p, cdcl_simp_pop(p)) && cdcl_simp_queue(p);
+      }
     }
     if (p->oom || p->stopped) {
       return -1;
@@ -587,6 +683,22 @@ static int cdcl_simp_load(CdclSimp *p, Cdcl *s, const CdclLit *assumps, u32 nass
 // decided them.
 #define CDCL_PLAIN 4096u
 
+static void cdcl_count(Cdcl *s, const Cdcl *t) {
+  s->conflicts += t->conflicts;
+  s->propagations += t->propagations;
+  s->decisions += t->decisions;
+  s->restarts += t->restarts;
+  s->reductions += t->reductions;
+  s->vivify_tried += t->vivify_tried;
+  s->vivified += t->vivified;
+  s->subsumed += t->subsumed;
+  s->walks += t->walks;
+  s->walked += t->walked;
+  s->shrunk += t->shrunk;
+  s->tier1 = t->tier1;
+  s->tier2 = t->tier2;
+}
+
 static int cdcl_solve_simp(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflict_budget) {
   if (conflict_budget != 0u && conflict_budget <= CDCL_PLAIN) {
     return cdcl_solve(s, assumps, nassumps, conflict_budget);
@@ -605,7 +717,11 @@ static int cdcl_solve_simp(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 co
     p->poll_arg  = s->poll_arg;
     p->mem_limit = s->mem_limit;
     r = cdcl_simp(p, rest);
-    s->conflicts += (p->sat != NULL) ? p->sat->conflicts : 0u;
+    if (p->sat != NULL) {
+      cdcl_count(s, p->sat);
+    }
+    s->merged += p->merged;
+    s->factored += p->factored;
     model = (r == 1) ? (signed char *)malloc((size_t)s->nvars + 1u) : NULL;
     ok = !p->oom && (r != 1 || model != NULL);
   }

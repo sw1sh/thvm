@@ -133,6 +133,8 @@ typedef struct CdclS {
   u64          vivify_ticks, vivify_tried, vivified, subsumed;
   u64          walk_at, walks, walked;  // walked: those that found better values
   u64          shrunk;         // literals cdcl_shrink took out
+  u64          merged;         // variables, by cdcl_congruence
+  u64          factored;       // variables cdcl_factor added
   u32          ignore;         // the clause propagation leaves out, CDCL_NONE
   u8           probing;        // values are not saved
   CdclMean     fast, slow;     // LBDs in the focused mode
