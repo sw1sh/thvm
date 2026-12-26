@@ -3561,6 +3561,7 @@ static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count
       clauses   = *g_tptp_load.clauses;
       goals     = *g_tptp_load.goals;
       count     = *g_tptp_load.count;
+      pre       = *g_tptp_load.pre;
       heap_base = *g_tptp_load.heap_base;
     }
     if (r == 2) {
