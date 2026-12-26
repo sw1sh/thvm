@@ -100,9 +100,10 @@ The problem is read once, for at most a tenth of the wall, and each lane
 starts from a copy (`hol_copy`).
 
 The lanes also take the wall that nothing else can use (`hol_run_rest`): all
-rounds run again with their slots scaled to fill it. That happens when the
-schedule ends early, as on small problems whose encodings all saturate, and
-when the first-order encoding is refused as too large, as on ITP problems
+rounds run again with their slots scaled to fill it, or until they run out of
+clauses themselves. That happens when the schedule ends early, as on small
+problems whose encodings all saturate, and when the first-order encoding is
+refused as too large, as on ITP problems
 whose beta normal form passes 4 million nodes (`TH_NODE_MAX`). A problem that
 the opening had no time to read then gets half of the remaining wall for it.
 `tests/atp/atp_inproc_thf_rest.sh` checks both.

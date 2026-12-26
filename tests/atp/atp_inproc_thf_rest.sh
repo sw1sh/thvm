@@ -25,17 +25,17 @@ awk -v n="${AXIOMS:-1000}" -v k="${LEVELS:-11}" 'BEGIN {
   }
   print "thf(goal,conjecture,( q @ c ))."
 }' > "$d/large.p"
-THVM_TPTP_TRACE=1 timeout 20 "$prover" $one --proof --wall=6 "$d/large.p" > "$d/out" 2> "$d/log"
+THVM_TPTP_TRACE=1 timeout 20 "$prover" $one --proof --wall=6 "$d/large.p" > "$d/out" 2> "$d/log" || true
 grep -q '^% SZS status \(Timeout\|GaveUp\) ' "$d/out" || { echo "large: $(grep -m1 SZS "$d/out")"; exit 1; }
 awk '/^tptp THF without a first-order encoding/ { on = 1; next }
      on && /^tptp lane +hol-/                   { n++ }
      END { exit !n }' "$d/log" || { echo "large: no lane after the encoding"; exit 1; }
 
-# Every encoding of this one saturates within 2 s.
-name='NUN024^1'
-THVM_TPTP_TRACE=1 timeout 20 "$prover" $one --proof --wall=15 "$TPTP/Problems/NUN/$name.p" > "$d/out" 2> "$d/log"
+# Every encoding of this one saturates within a second. The lanes then have the
+# last word.
+name='CAT038^1'
+THVM_TPTP_TRACE=1 timeout 20 "$prover" $one --proof --wall=15 "$TPTP/Problems/CAT/$name.p" > "$d/out" 2> "$d/log" || true
 if ! grep -q '^% SZS status Theorem ' "$d/out"; then
-  awk '/^tptp lane +hol-/ { if (sub(/.*\.\. */, "") && $1 > last) last = $1 }
-       END { if (last < 12) { print "wall left: the last lane ended at " last + 0 " s"; exit 1 } }' "$d/log"
+  grep '^tptp lane ' "$d/log" | tail -1 | grep -q '^tptp lane  *hol-' || { echo "$name: wall left"; exit 1; }
 fi
 echo 'atp_inproc_thf_rest: ok'

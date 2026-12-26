@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 solver=${1:-$ROOT/bin/tptp_inproc}
-checker=${2:-$ROOT/bin/FindProof}
+checker=$(realpath "${2:-$ROOT/bin/FindProof}")
 stage=$(mktemp -d)
 trap 'rm -r -- "$stage"' EXIT
 one=
@@ -40,16 +40,17 @@ problem() {
 }
 
 problem 30 > "$stage/open.p"
-problem -1 > "$stage/proved.p"
-THVM_TPTP_TRACE=1 timeout 20 "$solver" $one --proof --wall=15 "$stage/open.p" > "$stage/out" 2> "$stage/log"
+problem -1 > "$stage/input"
+THVM_TPTP_TRACE=1 timeout 20 "$solver" $one --proof --wall=15 "$stage/open.p" > "$stage/out" 2> "$stage/log" || true
 grep -q '^% SZS status CounterSatisfiable ' "$stage/out"
 if grep -q '^tptp lane ' "$stage/log"; then
   echo "the model came from a later lane"
   exit 1
 fi
-timeout 20 "$solver" $one --proof --wall=15 "$stage/proved.p" > "$stage/proof.p" 2> /dev/null
+timeout 20 "$solver" $one --proof --wall=15 "$stage/input" > "$stage/proof.p" 2> /dev/null || true
 grep -q '^% SZS status Theorem ' "$stage/proof.p"
-THVM_PROOFCHECK_ATP=0 timeout 30 "$checker" --check --szs "$stage/proof.p" | grep '^% SZS status VerifiedGood '
+(cd "$stage" && THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 timeout 30 "$checker" --check --szs proof.p) |
+  grep '^% SZS status VerifiedGood '
 
 # The instances know no arithmetic, so their models do not count for it.
 cat > "$stage/int.p" <<'PROBLEM'
@@ -59,6 +60,6 @@ tff(a,axiom,![X:$int]: (q(X) => $less(X,3))).
 tff(b,axiom,![X:$int]: (r(X) => q(X))).
 tff(goal,conjecture,![X:$int]: (r(X) => $less(X,4))).
 PROBLEM
-timeout 20 "$solver" $one --proof --wall=15 "$stage/int.p" > "$stage/out" 2> /dev/null
+timeout 20 "$solver" $one --proof --wall=15 "$stage/int.p" > "$stage/out" 2> /dev/null || true
 grep -q '^% SZS status Theorem ' "$stage/out"
 echo 'atp_inproc_typed_epr: ok'
