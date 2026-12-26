@@ -1541,10 +1541,14 @@ static Term interact_grad_dispatch(Term grad_term) {
       return grad_bwd_for_child(heap_read(y_loc), gy);
 
     case UOP_CAST: {
-      // tinygrad mixin/gradient.py:67.
+      // tinygrad mixin/gradient.py:67; an int or bool source has no gradient
+      // (:128 at 3f62a5df), where the cotangent truncated to one passed through.
       Term src = heap_read(y_loc);
       u32 src_dtype = DT_FP32;
       term_dtype_in(src, 0, &src_dtype);
+      if (!dtype_is_float(src_dtype)) {
+        return grad_zero_at(y);
+      }
       Term gy_in = uop_cast(gy, src_dtype);
       return grad_bwd_for_child(src, gy_in);
     }

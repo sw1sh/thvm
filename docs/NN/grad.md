@@ -79,7 +79,7 @@ plus an outer combiner. The adjoint table mirrors tinygrad / JAX:
 | `FLIP(a, m)`      | `FLIP(gy, m)`                                                       |
 | `PAD(a, b/e)`     | `SHRINK(gy, [b_i, b_i + a.dim_i])`                                  |
 | `SHRINK(a, b/e)`  | `PAD(gy, [b_i, src.dim_i - e_i])`                                   |
-| `CAST(a, dt)`     | `CAST(gy, a.dtype)` - value-preserving                              |
+| `CAST(a, dt)`     | `CAST(gy, a.dtype)` - value-preserving; 0 for an int or bool `a` (tinygrad `mixin/gradient.py:128` at 3f62a5df) |
 | `IWHERE(c, t, e)` | `gy_for_t = where(c, gy, 0)`; `gy_for_e = where(c, 0, gy)`; `c` gets none (tinygrad `mixin/gradient.py:81`) |
 | `GATHER(s, i, d)` | `gy_for_s = SCATTER(SUM, zeros(s.shape), i, gy, d, include_self=1)`: `gy` summed back into the positions `i` read; `i` gets none |
 | `SCATTER(b, i, s, d, SUM, self)` | `gy_for_s = GATHER(gy, i, d)`; `gy_for_b = gy` when `self`, else `SCATTER(REPLACE, gy, i, zeros(i.shape), d)` (`gy` with every written position zeroed); `i` gets none |
