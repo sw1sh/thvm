@@ -5,9 +5,9 @@
 BeginPackage["WolframInstitute`THVMLink`", {"GeneralUtilities`"}];
 
 SetUsage[TGlorot, "TGlorot[shape$] returns a fresh f32 TTerm tensor of the given shape$, filled with samples from N(0, sqrt(2 / fan_in)) (He init for ReLU). fan_in is the inputs per output unit: the first dim for a 2-D linear weight {in, out} (TLinear is input-first), or C_in * kh * kw (product of the dims after the first) for a conv weight {C_out, C_in, kh, kw}. Suitable for ReLU / linear / conv weight init."];
-SetUsage[TZeros, "TZeros[shape$] returns a fresh f32 TTerm tensor of zeros at the given shape$. Convenience for bias / running-stat init."];
-SetUsage[TOnes, "TOnes[shape$] returns a fresh f32 TTerm tensor of ones at the given shape$. Convenience for layer-norm gamma init / scale-1 placeholders."];
-SetUsage[TZerosLike, "TZerosLike[t$] returns a TTensor handle of zeros matching the shape and dtype of TTerm t$. Suitable for seeding Adam m/v moment buffers."];
+SetUsage[TZeros, "TZeros[shape$] and TZeros[shape$, dtype$] return a fresh TTerm tensor of zeros at the given shape$, f32 by default. Convenience for bias / running-stat init."];
+SetUsage[TOnes, "TOnes[shape$] and TOnes[shape$, dtype$] return a fresh TTerm tensor of ones at the given shape$, f32 by default. Convenience for layer-norm gamma init / scale-1 placeholders."];
+SetUsage[TZerosLike, "TZerosLike[t$] returns a TTensor handle of zeros matching the shape and dtype of TTerm t$. It seeds the moment buffers of TAdam for an f32 or f64 parameter; those of a half-precision one are f32 (TZeros)."];
 SetUsage[TOnesLike, "TOnesLike[t$] returns a TTensor handle of ones matching the shape and dtype of TTerm t$. The ones counterpart of TZerosLike."];
 SetUsage[TOneHot, "TOneHot[label$, n$] and TOneHot[label$, n$, dtype$] return a length-n$ TTerm with a 1.0 at index label$ (0-indexed) and 0.0 elsewhere.
 TOneHot[labels$, n$] for a list of labels returns the {Length[labels$], n$} one-hot matrix (one row per label), the sequence-one-hot a fixed-window LM forward consumes; a label outside 0..n$-1 yields an all-zero padding row."];

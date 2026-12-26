@@ -238,6 +238,12 @@ gets there, as tinygrad's does (tensor.py:298-299 at 3f62a5df), and
 only a Python number takes the destination's dtype.  The optimizers
 cast each update to its parameter's dtype.
 
+In Wolfram, `TAdam` refuses f16 and bf16 moment buffers, and `TOptim`
+makes its own in f32, or in f64 for an f64 weight.  The normalizing
+functions (`TLayerNorm`, `TRMSNorm`, `TGroupNorm`, `TBatchNormTrain`)
+compute an f16 argument in f32, since the square of 256 is past f16's
+range; Python's follow tinygrad, whose f16 variance is inf there.
+
 A CONST's payload is a u32, or a u64 for an int64, uint64 or f64 CONST,
 whose second heap cell holds the high 32 bits.  `uop_const_of(dtype, v)`
 builds one from a value; `uop_const_float` and `uop_const_int` read the
