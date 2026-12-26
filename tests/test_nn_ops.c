@@ -10,7 +10,9 @@
 //   5. nn_dot at 2-D, N-D and a vector, nn_linear with a 1-D weight (a multiply);
 //   6. shape errors give t == 0, and pow by name;
 //   7. tril, triu and causal attention over a symbolic length, at two of its values,
-//      and a length no ramp takes, which fails the op.
+//      and a length no ramp takes, which fails the op;
+//   8. nn_gather by both of its forms, its index wider and narrower than int32, and
+//      over a symbolic axis.
 #include "../src/thvm.c"
 #include "test.h"
 #include <math.h>
@@ -446,6 +448,47 @@ int main(void) {
     }
     check(nn_max_pool2d(leaf(3, d144, img), 2, k2, k2, one), p2, 4, 0, "max_pool2d tiles");
     check(nn_max_pool2d(leaf(3, d144, img), 2, k3, one, one), p3, 4, 0, "max_pool2d unfold");
+  }
+
+  TEST_BEGIN("nn/gather");
+  {
+    // Row r of xs as (2, 3) at 2 indices, and rows of it along axis 0, one index out of
+    // range each way.  An int64 index past int32 must not wrap back into the axis.
+    u32 const d22[2] = {2, 2}, d13[2] = {1, 3}, d32[2] = {3, 2};
+    f32 const col[4] = {2, 0, -1, 1}, row[3] = {1, 0, 2}, far[4] = {4294967296.0f, 0, 2, 1};
+    f32 const at_col[4] = {xs[2], xs[0], 0, xs[4]}, at_row[3] = {xs[3], xs[1], 0};
+    f32 const at_far[4] = {0, xs[0], xs[5], xs[4]};
+    for (u32 native = 0; native < 2; native++) {
+      Tensor (*g)(Tensor, Tensor, u32) = native ? nn_gather : nn_gather_one_hot;
+      Tensor x = leaf(2, d23, xs);
+      check(g(x, nn_cast(leaf(2, d22, col), DT_INT32), 1), at_col, 4, 0, "gather, axis 1");
+      check(g(x, nn_cast(leaf(2, d13, row), DT_UINT8), 0), at_row, 3, 0, "gather, axis 0, uint8");
+      check(g(x, nn_cast(leaf(2, d22, far), DT_INT64), 1), at_far, 4, 0, "gather, int64");
+      Tensor ints = g(nn_cast(x, DT_INT8), nn_cast(leaf(2, d22, col), DT_INT32), 1);
+      CHECK_EQ(ints.dtype, DT_INT8);
+      CHECK_EQ(ints.shape.dims[1], 2);
+    }
+    CHECK_EQ(term_ext(nn_gather(leaf(2, d23, xs), nn_cast(leaf(2, d22, col), DT_INT32), 1).t), UOP_GATHER);
+    // A float index, more rows than x has, another rank.
+    CHECK_EQ(nn_gather(leaf(2, d23, xs), leaf(2, d22, col), 1).t, 0);
+    CHECK_EQ(nn_gather(leaf(2, d23, xs), nn_cast(leaf(2, d32, xs), DT_INT32), 1).t, 0);
+    CHECK_EQ(nn_gather(leaf(2, d23, xs), nn_cast(leaf(1, (u32[1]){2}, col), DT_INT32), 1).t, 0);
+    // Rows of a table with a symbolic number of them: past its current value reads 0.
+    f32 table[10];
+    for (u32 i = 0; i < 10; i++) {
+      table[i] = (f32)i + 1;
+    }
+    u32 v = kvar_alloc("rows", 1, 5);
+    f32 const ids[4] = {1, 3, 4, 0};
+    for (u32 n = 4; n >= 2; n -= 2) {
+      kvar_set_runtime(v, n);
+      f32 want[4];
+      for (u32 i = 0; i < 4; i++) {
+        want[i] = ids[i] < (f32)n ? table[2 * (u32)ids[i] + i % 2] : 0;
+      }
+      check(nn_gather(symbolic_leaf(v, 5, 2, table), nn_cast(leaf(2, d22, ids), DT_INT32), 0),
+            want, 4, 0, "gather, symbolic axis");
+    }
   }
 
   TEST_BEGIN("nn/call");

@@ -13,16 +13,16 @@ RelatedGuides: [THVMLink]
 
 <code>[TGather]()[*x*, *axis*, *index*]</code> picks one element of the tensor *x* along *axis* in every slice, at the position *index* gives for that slice.
 
-<!-- #| annotation: 26.10.19: TGather follows tinygrad's gather lowering: an arange along axis compared for equality with the index (a UOP_CMPEQ one-hot mask), multiplied by x and sum-reduced over axis. There is no gather opcode, which is why an index outside the axis matches nothing and gives 0, why the result is f32 (the mask is f32), and why the gradient scatters back through the mask to exactly the selected positions. The index length is not checked against the slice count. -->
+<!-- #| annotation: 26.12.26: TGather is nn_gather (src/nn/gather.c), tinygrad's Tensor.gather with one index per slice: on the CPU one UOP_GATHER, whose gradient is a scatter, and on a GPU a one-hot mask summed over axis, which codegen turns into one load. An index outside the axis gives 0. -->
 
 ## Details & Options
 
 - *axis* counts from 0. The result has the shape of *x* with *axis* set to length 1, and its element at position 0 of *axis* is the element of *x* at position *index* of *axis* in the same slice.
-- *index* is a list of integers, one per slice, either flat or shaped like the result. It can also be an integer-valued [TTerm]() of dtype `"i32"` or `"f32"`.
+- *index* is a list of integers, one per slice, either flat or shaped like the result. It can also be a [TTerm]() with an integer dtype, or one of dtype `"f32"` that holds whole numbers. An `"f32"` index is exact only up to $2^{24}$.
 - <code>[TGather]()[*x*, *axis*, *index*]</code> gives a lazy [TTerm](). <code>[TRealize]()</code> computes it, and <code>[Normal]()</code> reads the values back.
 - Under <code>[TGrad]()</code>, the gradient flows back to exactly the selected positions of *x* and is zero everywhere else.
 - An index outside the range from 0 to the axis length minus 1 selects nothing, and that slice of the result is 0.
-- The result has dtype `"f32"`, also when *x* is an `"i32"` tensor.
+- The result has the dtype of *x*.
 - <code>[TTakeAlongAxis]()[*x*, *index*, *axis*]</code> is the same selection with the arguments in the order of numpy's `take_along_axis`.
 - An *x* that is not a [TTerm]() returns unevaluated.
 
@@ -42,7 +42,7 @@ Gather column 2 from row 0 and column 0 from row 1, as a lazy graph:
 g = TGather[x, 1, {2, 0}]
 ```
 
-<!-- => a TUOp summary box of kind RESHAPE -->
+<!-- => a TUOp summary box of kind GATHER -->
 
 The gathered axis keeps length 1, so the result is a 2 x 1 matrix:
 
@@ -191,21 +191,3 @@ Normal[TRealize[TGather[x, 1, {5, 0}]]]
 ```
 
 <!-- => {{0.}, {4.}} -->
-
----
-
-An integer matrix:
-
-```wl
-n = TTensorCreate[{{1, 2, 3}, {4, 5, 6}}, "i32"]
-```
-
-<!-- => a TTensor summary box: shape 2 x 3, dtype i32 -->
-
-The gathered values come back as reals:
-
-```wl
-Normal[TRealize[TGather[n, 1, {2, 0}]]]
-```
-
-<!-- => {{3.}, {4.}} -->

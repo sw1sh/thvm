@@ -619,7 +619,8 @@ typedef struct {
 #define NN_OP_CONV2D           18
 #define NN_OP_CONV_TRANSPOSE2D 19
 #define NN_OP_POW              20
-#define NN_OP_COUNT            21
+#define NN_OP_GATHER           21
+#define NN_OP_COUNT            22
 
 typedef struct Backend Backend;
 

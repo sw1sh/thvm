@@ -1564,8 +1564,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return dim + total if dim < 0 else dim
 
     def gather(self, dim: int, index: "Tensor") -> "Tensor":
-        """Values of self along `dim` at `index`, 0 out of range (tinygrad mixin/op.py:1023-1041):
-        a UOP_GATHER on the CPU, elsewhere tinygrad's one-hot select; both differentiable."""
+        """Values of self along `dim` at `index`, 0 out of range (tinygrad mixin/op.py:1048-1066;
+        src/nn/gather.c)."""
         if index.ndim != self.ndim:
             raise RuntimeError(
                 f"self.ndim must equal index.ndim, {self.ndim=}, {index.ndim=}")
@@ -1578,15 +1578,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 f"_one_hot_along_dim expects int index tensor, getting {index._dtype}")
         if index.numel() == 0 or self._shape[dim] == 0:
             return Tensor(np.zeros(index._shape, dtype=_to_np_dtype(self._dtype)), dtype=self._dtype)
-        if not _native_indexing():
-            x = self.shrink_to(tuple(i if d != dim else None for d, i in enumerate(index._shape)))
-            x = x.unsqueeze(-1).transpose(-1, dim)
-            return index.unsqueeze(-1)._one_hot_along_dim(self._shape[dim]).where(x, 0).sum(-1, dtype=self._dtype)
-        t = _TH.gather(self.term, index.term, dim)
-        if int(t) == 0:
-            raise RuntimeError(
-                f"gather: cannot index {self._shape} along {dim} by {index._shape}")
-        return Tensor._from_term(t, self._dtype, index._shape)
+        return Tensor._from_nn(_TH.nn("gather", [self._nn(), index._nn()], [dim]), "gather")
 
     def _pre_scatter(self, dim: int, index: "Tensor", src: "Tensor"
                      ) -> "tuple[int, Tensor]":

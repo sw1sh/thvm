@@ -1275,6 +1275,47 @@ VerificationTest[
     TestID -> "nn/gather-gradient-scatters"
 ]
 
+(* The result has x's dtype, and a position outside the axis reads 0, one past int32 included. *)
+VerificationTest[
+    TInit[];
+    With[{x = TTensorCreate[{{1, 2, 3}, {4, 5, 6}}, "i8"]},
+        {TTensorDType[TRealize[TGather[x, 1, {2, 0}]]],
+         Normal @ TRealize @ TGather[x, 1, #] & /@ {{3, -1}, {2^40, 1}, TTensorCreate[{2, 1}, "u8"], TTensorCreate[{1., 0.}, "f32"]}}],
+    {"i8", {{{0}, {0}}, {{0}, {5}}, {{3}, {5}}, {{2}, {4}}}},
+    TestID -> "nn/gather-dtype-and-range"
+]
+
+(* An f32 index cannot tell position 2^24 from the next one. *)
+VerificationTest[
+    TInit[];
+    With[{x = TTensorCreate[NumericArray[Join[ConstantArray[0, 2^24], {7, 9}], "Integer8"]]},
+        {Normal @ TRealize @ TGather[x, 0, {2^24 + 1}], Normal @ TRealize @ TGather[x, 0, TTensorCreate[{2^24}, "i32"]]}],
+    {{9}, {7}},
+    TestID -> "nn/gather-past-2^24"
+]
+
+(* The rows of a table by a tensor of ids of any shape, read when the graph runs: a recorded call
+   takes the ids of each call.  Its gradient adds up over the ids that name one row. *)
+VerificationTest[
+    TInit[];
+    Module[{table = TTensorCreate[{{0., 1.}, {10., 11.}, {20., 21.}}], rows, ids = {{{2, 0}, {1, 1}}, {{0, 3}, {2, 2}}, {{1, 0}, {-1, 2}}}, weight},
+        rows = TJit[Function[i, TRealize[TEmbeddingMatrix[table, i]]]];
+        weight = TTensorCreate[{{1., 2.}, {3., 4.}, {5., 6.}}];
+        {Normal[rows[TTensorCreate[#, "i32"]]] & /@ ids,
+         Normal @ TRealize @ First @ TGrad[Total[weight * TEmbeddingMatrix[table, TTensorCreate[{2, 0, 2}, "i32"]], All], {table}]}],
+    {{{{{20., 21.}, {0., 1.}}, {{10., 11.}, {10., 11.}}}, {{{0., 1.}, {0., 0.}}, {{20., 21.}, {20., 21.}}}, {{{10., 11.}, {0., 1.}}, {{0., 0.}, {20., 21.}}}},
+     {{3., 4.}, {0., 0.}, {6., 8.}}},
+    TestID -> "nn/embedding-tensor-ids"
+]
+
+VerificationTest[
+    TInit[];
+    With[{table = TTensorCreate[{{0., 1.}, {10., 11.}}]}, Head /@ {TEmbeddingMatrix[table, {2}], TEmbeddingMatrix[table, table]}],
+    {Failure, Failure},
+    {TEmbeddingMatrix::ids, TEmbeddingMatrix::ids},
+    TestID -> "nn/embedding-ids-checked"
+]
+
 (* An op whose argument shapes do not fit gives a Failure named after the function. *)
 VerificationTest[
     TInit[];

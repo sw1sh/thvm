@@ -48,6 +48,13 @@ Normal @ TRealize[tok + pos]
 ```
 <!-- => {{0., 2., 4., 6.}, {20., 22., 24., 26.}, {16., 18., 20., 22.}} -->
 
+The ids can also be a tensor of integers. The graph reads them when it runs, so a function recorded by `TJit` takes new ids on each call:
+
+```wl
+Normal @ TRealize @ TEmbeddingMatrix[table, TTensorCreate[{0, 4, 2}, "i32"]]
+```
+<!-- => {{0., 1., 2., 3.}, {16., 17., 18., 19.}, {8., 9., 10., 11.}} -->
+
 [EmbeddingLayer]() counts token ids from 1, so lifting a Wolfram Language net subtracts 1 from each id.
 
 ## Layer normalization

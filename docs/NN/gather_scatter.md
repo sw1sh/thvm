@@ -106,11 +106,31 @@ The chain rule ([grad.md](grad.md)) follows the one-hot formulations:
   gets 0, and base keeps it where nothing landed.
 - The index gets no gradient.
 
+## `nn_gather`
+
+Python and Wolfram both gather through `nn_gather`
+([src/nn/gather.c](../../src/nn/gather.c)), which picks the form: on the CPU
+one `UOP_GATHER`; on a GPU backend, and over an axis of symbolic length,
+tinygrad's one-hot mask summed along a new axis, which codegen folds to one
+load ([lowering_passes.md](lowering_passes.md)).  The two give the same
+values; the gradient of the second reads the whole axis for each index.
+
+## Wolfram
+
+- `TGather[x, axis, index]` takes one position for every slice along the axis.
+  Its result has x's dtype, and a list's positions outside the axis read 0.
+- `TEmbeddingMatrix[table, ids]`, `TEinGetAt` and `t[[{3, 1, 1}]]` (a list with
+  no even step) take whole slices.  The first two also take an int tensor of any
+  shape, read when the graph runs; in a list, an id outside the axis is a
+  Failure.
+- `TEinSetAt`, `TEinAddAt` and `TEinSubAt` do not use `UOP_SCATTER`: they take
+  a list, and sum one padded row for each position.
+
 ## Python
 
 On the CPU backend (`Device.DEFAULT == "CPU"`):
 
-- `Tensor.gather(dim, index)` is one `UOP_GATHER`, with tinygrad's
+- `Tensor.gather(dim, index)` is `nn_gather` with tinygrad's
   checks and exception types (RuntimeError for a rank mismatch or a
   non-int index, IndexError for `dim`, AssertionError for the shape rule).
 - `Tensor.embedding(idx)` and `nn.Embedding` gather rows: shape
@@ -202,6 +222,8 @@ Measured on the Linux CPU pod (C JIT):
   master's own gradients, tie-rich data, finite differences, a computed
   src, linear backward kernels under JIT capture and replay, half, and a GC
   between firing the chain rule and realizing it.
+- [tests/test_nn_ops.c](../../tests/test_nn_ops.c): both forms of `nn_gather`
+  on the CPU, and a symbolic axis.
 - [py/tests/test_gather_parity.py](../../py/tests/test_gather_parity.py):
   ports of tinygrad's gather, embedding and index tests.
 - [py/tests/test_gather_scale.py](../../py/tests/test_gather_scale.py): the

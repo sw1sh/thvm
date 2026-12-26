@@ -358,6 +358,19 @@ VerificationTest[
     TestID -> "einx/getat/matchesTEmbeddingMatrix"
 ]
 
+(* The bracketed axis is the one indexed, the output side orders the axes, and the index is a list or
+   an int tensor.  An index that shares an axis with x would choose per slice: refused. *)
+VerificationTest[
+    TInit[];
+    With[{a = ArrayReshape[Range[1., 24.], {2, 3, 4}]},
+        With[{x = TTensorCreate[a]},
+            {Normal @ TRealize @ TEinGetAt["b [t] d, k -> b k d", x, {2, 0}] === a[[All, {3, 1}]],
+             Normal @ TRealize @ TEinGetAt["b t [d], k -> k b t", x, TTensorCreate[{3, 1}, "i32"]] === {a[[All, All, 4]], a[[All, All, 2]]},
+             FailureQ /@ {TEinGetAt["b [t] d, k -> b k d", x, {3}], TEinGetAt["b [t] d, b -> b d", x, {1, 0}]}}]],
+    {True, True, {True, True}},
+    TestID -> "einx/getat/axis-and-tensor-index"
+]
+
 (* === SetAt: scatter overwrite ==================================== *)
 
 VerificationTest[

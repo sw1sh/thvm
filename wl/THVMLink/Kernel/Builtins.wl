@@ -274,8 +274,7 @@ axisPart[spec : Span[_, _, _] | {__Integer}, n_] := With[{p = Quiet[Check[Range[
 axisPart[_, _] := $Failed
 
 (* x at the positions p of 0-based axis k: with an even step, the first of each block of that size
-   (mixin/movement.py:73-126), and any other list a one-hot sum, which the code generator turns into
-   a load at the index. *)
+   (mixin/movement.py:73-126), and any other list a gather. *)
 atPositions[x_, k_, p_] := With[{steps = Union[Differences[p]], s = tUopShape[x], m = Length[p]},
     If[ MatchQ[steps, {Except[0]}],
         With[{size = Abs[First[steps]], y = onAxis[x, k, MinMax[p] - {1, 0}]},
@@ -287,11 +286,7 @@ atPositions[x_, k_, p_] := With[{steps = Union[Differences[p]], s = tUopShape[x]
                             TUOpPad[z, ReplacePart[ConstantArray[{0, 0}, Length[s]], k + 1 -> {0, size - 1}]],
                             Join[Take[s, k], {m, size}, Drop[s, k + 1]]],
                         k + 1, {0, 1}, ReplacePart[s, k + 1 -> m]]]]],
-        With[{after = ConstantArray[1, Length[s] - k - 1], n = s[[k + 1]]},
-            With[{mask = equalTo[
-                TUOpReshape[TTensorCreate[p - 1, "i32"], Join[{m, 1}, after]],
-                TUOpReshape[nnCall[Part, "arange", {None}, {dtypeCode["i32"]}, {0, n, 1}], Prepend[after, n]]]},
-                TUOpReduce[TWhere[mask, TUOpReshape[x, Insert[s, 1, k + 1]], 0], k + 1, "SUM"]]]]]
+        slicesAt[Part, x, k, TTensorCreate[p - 1, "i32"]]]]
 
 (* t[[specs]]: a slice of every axis at once, then the axes with a step or a list, then the axes of
    an integer dropped. *)

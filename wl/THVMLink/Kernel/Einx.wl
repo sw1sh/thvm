@@ -32,9 +32,8 @@
                       TEinEq, TEinLt, TEinWhere
        Contraction    TEinDot
        Indexing       TEinGetAt, TEinSetAt, TEinAddAt, TEinSubAt
-                      (host-side List[Integer] index only - dynamic-
-                       tensor index needs a future UOP_GATHER opcode;
-                       see TEmbedding's note in NN.wl.)
+                      (TEinGetAt takes a list or an int tensor as its
+                       index, the scatters a list.)
 
    Trailing axis-size hints (used to resolve composite splits the
    shapes can't determine on their own) pass as Rules:
@@ -78,8 +77,8 @@ Axes appearing in the inputs but not the output are summed; a rank-2 collapsed c
 SetUsage[TEinFlip, "TEinFlip[pattern$, x$, hints$$] flips the bracketed axes, e.g. TEinFlip[\"b [s] d\", x$]."];
 SetUsage[TEinRoll, "TEinRoll[pattern$, x$, shift$, hints$$] circularly shifts x$ along the single bracketed axis by shift$ positions, lowered via Shrink, Pad, and sum."];
 
-SetUsage[TEinGetAt, "TEinGetAt[pattern$, x$, idx$, hints$$] gathers rows of x$ at the host-side integer list idx$, e.g. TEinGetAt[\"[v] d, b \[Rule] b d\", table$, {1, 7, 3}].
-A dynamic-tensor idx$ is not yet supported (needs a UOP_GATHER opcode); see the TEmbedding note in NN.wl."];
+SetUsage[TEinGetAt, "TEinGetAt[pattern$, x$, idx$, hints$$] gathers the slices of x$ along its bracketed axis at the 0-indexed positions idx$, e.g. TEinGetAt[\"[v] d, b \[Rule] b d\", table$, {1, 7, 3}].
+idx$ is an array of integers or an integer TTerm, which is read when the graph runs: a position outside the axis gives zeros."];
 SetUsage[TEinSetAt, "TEinSetAt[pattern$, x$, idx$, vals$, hints$$] scatters rows of vals$ into x$ at the host-side integer positions idx$ (distinct), returning a fresh TTerm and leaving x$ unchanged."];
 SetUsage[TEinAddAt, "TEinAddAt[pattern$, x$, idx$, vals$, hints$$] scatter-adds rows of vals$ into x$ at the host-side integer positions idx$."];
 SetUsage[TEinSubAt, "TEinSubAt[pattern$, x$, idx$, vals$, hints$$] scatter-subtracts rows of vals$ from x$ at the host-side integer positions idx$."];
@@ -725,49 +724,34 @@ TEinDot[pattern_String, rest__] := Catch @ Block[{parsed, split, prep, lifted, p
     einxFinalize[reduced, axesAfter, parsed, prep["outNames"], prep["sizes"]]
 ]
 
-(* === indexing (host-side List[Integer] indices) =================
+(* === indexing ===================================================
    Pattern convention follows einx.get_at / set_at: the bracketed axis
-   on the input side is the one being indexed.  For host-side idx,
-   the idx tensor in the pattern is replaced by an explicit
-   List[Integer] arg.
+   on the input side is the one being indexed.  A gather takes its index
+   as a list or as an int tensor; a scatter takes a list, and is a sum of
+   padded rows. *)
 
-   Lowering follows TEmbedding / TEmbeddingMatrix in NN.wl: per-index
-   Shrink + Reshape + PAD-sum stitch.  Dynamic-tensor idx needs a
-   future UOP_GATHER opcode - raised as Failure["EinxNotImplemented"]
-   in that case (mirrors the TEmbedding TODO).
-*)
+einxIndexingNotImplemented[pattern_, reason_] := Failure["EinxNotImplemented", <|"Reason" -> reason, "Pattern" -> pattern|>]
 
-einxIndexingNotImplemented[pattern_, reason_] := Failure["EinxNotImplemented", <|"Reason" -> reason, "Pattern" -> pattern, "See" -> "TEmbedding note in NN.wl: dynamic-idx gather needs UOP_GATHER"|>]
-
-(* For now we support the simple shape:
-       TEinGetAt["[v] d, b -> b d", table_TTerm{V,D}, idx : List[Integer]]
-   i.e. gather a list of rows.  The bracketed `v` axis is the
-   indexed axis; the index tensor in the pattern (`b` axis on the
-   second input position in this example) is supplied as a host
-   List[Integer] of length B. *)
-TEinGetAt[pattern_String, table_TTerm, idx_List, rest___] := Catch @ Block[{parsed, split, tableShape, idxLen, d, rows, padded},
-    If[ ! VectorQ[idx, IntegerQ],
-        Return[einxIndexingNotImplemented[pattern, "idx must be a host-side List[Integer]"], Block]];
+(* The slices of x along its one bracketed axis, whose place the axes of the index take before the
+   pattern orders them.  An index with an axis of x would choose per slice: refused. *)
+TEinGetAt[pattern_String, x_TTerm, idx : _List | _TTerm, rest___] := Catch @ Block[{parsed, sizes, names, axis, index, at, n},
     parsed = parseEinxPattern[pattern];
-    split = einxSplitArgs[{rest}];
-    tableShape = tUopShape[table];
-    Which[
-        Length[tableShape] === 2,
-            d = tableShape[[2]];
-            idxLen = Length[idx];
-            rows = TUOpReshape[TUOpShrink[table, {{#, # + 1}, {0, d}}], {1, d}] & /@ idx;
-            padded = MapIndexed[TUOpPad[#1, {{First[#2] - 1, idxLen - First[#2]}, {0, 0}}] &, rows];
-            Total[padded],
-        Length[tableShape] === 1,
-            idxLen = Length[idx];
-            rows = TUOpReshape[TUOpShrink[table, {{#, # + 1}}], {1}] & /@ idx;
-            padded = MapIndexed[TUOpPad[#1, {{First[#2] - 1, idxLen - First[#2]}}] &, rows];
-            Total[padded],
-        True,
-            einxIndexingNotImplemented[pattern, "rank " <> ToString[Length[tableShape]] <> " gather not yet supported"]
-    ]
+    names = flatNames /@ parsed["in"];
+    If[ Length[names] =!= 2 || Length[parsed["bracketed"]] =!= 1 || ! MemberQ[First[names], First[parsed["bracketed"]]] || IntersectingQ @@ names,
+        Return[einxIndexingNotImplemented[pattern, "one bracketed axis of the first input, and an index with axes of its own"], Block]];
+    {names, at} = names;
+    axis = First @ FirstPosition[names, First[parsed["bracketed"]]];
+    sizes = einxResolveSizes[<|parsed, "in" -> Most[parsed["in"]]|>, {x}, einxSplitArgs[{rest}]["hints"]];
+    n = sizes[names[[axis]]];
+    If[ ! rowIdsQ[idx, n],
+        einxParseFail["the index is not integers from 0 to the axis length minus 1", "Length" -> n]];
+    index = indexTensor[idx, n];
+    sizes = einxResolveSizes[parsed, {x, index}, sizes];
+    names = ReplacePart[names, axis -> Splice[at]];
+    einxFinalize[
+        slicesAt[TEinGetAt, einxLiftInput[x, First[parsed["in"]], sizes, flatNames[First[parsed["in"]]]], axis - 1, einxLiftInput[index, Last[parsed["in"]], sizes, at]],
+        names, parsed, If[parsed["outSpecified"], flatNames[parsed["out"]], names], sizes]
 ]
-TEinGetAt[pattern_String, _TTerm, _TTerm, ___] := einxIndexingNotImplemented[pattern, "dynamic-tensor idx (use a host List[Integer])"]
 
 (* Scatter: produce a fresh table where rows at `idx` are replaced
    by the corresponding rows of `vals`.  Lowered via a mask over the
@@ -776,8 +760,8 @@ TEinGetAt[pattern_String, _TTerm, _TTerm, ___] := einxIndexingNotImplemented[pat
 
    Strategy: build a Boolean mask M of shape table's shape, ones at
    the indexed rows, zeros elsewhere.  out = (1 - M) * table +
-   scatter(vals, idx).  The scatter term is the TEmbeddingMatrix-
-   style PAD-and-sum of vals rows into table-shape.
+   scatter(vals, idx).  The scatter term sums the rows of vals, each
+   padded to the table's shape.
 
    Constraint: idx values must be distinct (no doubled writes).
 *)

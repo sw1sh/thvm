@@ -81,11 +81,7 @@ EXPORT uint64_t py_uop_store(uint64_t buf, uint64_t addr, uint64_t value) {
 EXPORT uint64_t py_uop_detach(uint64_t src) { return uop_detach(src); }
 EXPORT uint64_t py_uop_contiguous_backward(uint64_t src) { return uop_contiguous_backward(src); }
 
-// Indexed ops (uop/gather.c, uop/scatter.c): 0 when the operands fail the
-// constructor's checks; the frontend raises.
-EXPORT uint64_t py_uop_gather(uint64_t src, uint64_t idx, uint32_t dim) {
-  return uop_gather(src, idx, dim);
-}
+// 0 when the operands fail uop/scatter.c's checks; the frontend raises.
 EXPORT uint64_t py_uop_scatter(uint64_t base, uint64_t idx, uint64_t src,
                                uint32_t dim, uint32_t kind,
                                uint32_t include_self) {
