@@ -4,26 +4,46 @@
 
 BeginPackage["WolframInstitute`THVMLink`", {"GeneralUtilities`"}];
 
-SetUsage[TGather, "TGather[x$, axis$, index$] selects one element per slice along axis$ (0-indexed): out[$$, 0, $$] = x$[$$, index$, $$], keeping axis$ at size 1. It lowers tinygrad-style to sum((arange == index$) * x$) over axis$ - the CMPEQ one-hot the cross-entropy uses, multiplied by x$ and sum-reduced. index$ is an integer TTerm or host list giving one index per slice (x$'s shape with axis$ -> 1, or the flat per-slice list). The gradient scatters the cotangent back to the selected positions, so it trains. See TTakeAlongAxis for the numpy (index$, axis$) order."];
+SetUsage[TGather, "TGather[x$, axis$, index$] selects one element per slice along axis$ (0-indexed): out[$$, 0, $$] = x$[$$, index$, $$], keeping axis$ at size 1. The result has the dtype of x$, and is 0 where index$ is outside the axis. index$ is an integer TTerm or host list giving one index per slice (x$'s shape with axis$ -> 1, or the flat per-slice list). The gradient scatters the cotangent back to the selected positions, so it trains. See TTakeAlongAxis for the numpy (index$, axis$) order."];
 SetUsage[TTakeAlongAxis, "TTakeAlongAxis[x$, index$, axis$] is TGather[x$, axis$, index$] with the numpy take_along_axis argument order: select x$ at integer index$ along axis$, keeping the axis at size 1. This is the per-sample selection a policy gradient uses to pick each action's log-prob from {batch, n_actions} logits$ with a {batch} action list (axis$ = 1)."];
-SetUsage[TEmbedding, "TEmbedding[table$, idx$] returns row idx$ of a {V, D} table$ as a TTerm of shape {D}. idx$ is a host-side integer; it lowers to a shrink + reshape to {D}. Dynamic-idx gather (idx$ as a runtime tensor) needs a future gather opcode."];
-SetUsage[TEmbeddingMatrix, "TEmbeddingMatrix[table$, ids$] gathers rows ids$ from a {V, D} table$ into a {Length[ids$], D} matrix. ids$ is a host-side list of integers. It lowers to one TEmbedding + reshape to {1, D} per id, then stitches along the leading axis via pad + sum (thvm has no stack op). Dynamic-id gather needs a future gather opcode."];
+SetUsage[TEmbedding, "TEmbedding[table$, idx$] returns row idx$ of a {V, D} table$ as a TTerm of shape {D}. idx$ is a host-side integer; TEmbeddingMatrix takes a tensor of them."];
+SetUsage[TEmbeddingMatrix, "TEmbeddingMatrix[table$, ids$] gives the rows ids$ (0-indexed) of a {V, D} table$. ids$ is a list of integers, which gives a {Length[ids$], D} matrix, an array of them, or an integer TTerm, whose shape followed by {D} is the result's and which is read when the graph runs: an id outside the table gives a row of zeros. The gradient adds up over the ids that name one row."];
 SetUsage[TSinusoidalEmbedding, "TSinusoidalEmbedding[t$, dim$] returns the {dim$} sinusoidal timestep / position embedding of scalar t$ in the diffusers cos-first order (flip_sin_to_cos): concat[cos(t$ * freqs), sin(t$ * freqs)] with freqs[i] = exp(-log(10000) * i / (dim$/2)). The weight-free part of a diffusion-model time embedder. t$ is a host number (or list), dim$ the embedding width."];
 
 Begin["`Private`"];
 
 (* === gather / take-along-axis ===
-   tinygrad builds gather from a one-hot select + sum (mixin gather:
-   onehot.where(x, 0).sum), which on thvm is the CMPEQ one-hot the
-   cross-entropy already uses, multiplied by x and sum-reduced along the
-   gathered axis.  Selects one element per slice along `axis` and keeps
-   that axis at size 1; the cotangent scatters back to the selected
-   positions, so it is grad-correct for policy-gradient log-prob selection. *)
-gatherIndexTensor[index_TTerm, keepShape_] := TUOpReshape[TUOpCast[index, "f32"], keepShape]
-gatherIndexTensor[index_List, keepShape_] := TTensorCreate[ArrayReshape[N @ Flatten[{index}], keepShape]]
+   nn_gather (src/nn/gather.c), tinygrad's gather: the index has the rank of x, and a position
+   outside the axis reads 0.  TGather gives one position for every slice along the axis, slicesAt
+   positions that each stand for a whole slice. *)
+gather[head_, x_, axis_, index_] := nnCall[head, "gather", {x, index}, {axis}]
 
-(* The index holds one position for every slice along axis: a shorter list would be zero-padded
-   by ArrayReshape and silently gather position 0. *)
+(* A position for each element of whole slices of a tensor of this shape, from the int tensor index
+   of their places along axis. *)
+sliceIndex[shape_, axis_, index_] := With[{n = Times @@ tUopShape[index]},
+    TUOpExpand[
+        TUOpReshape[index, ReplacePart[ConstantArray[1, Length[shape]], axis + 1 -> n]],
+        ReplacePart[shape, axis + 1 -> n]]]
+
+(* The slices of x at those places, the axes of index in the place of that one. *)
+slicesAt[head_, x_, axis_, index_] := With[{shape = tUopShape[x]},
+    TUOpReshape[
+        gather[head, x, axis, sliceIndex[shape, axis, index]],
+        Join[Take[shape, axis], tUopShape[index], Drop[shape, axis + 1]]]]
+
+(* x with vals, slices as slicesAt gives them, added in ("SUM") or put in ("REPLACE", the last of a
+   repeated place) by nn_scatter (src/nn/scatter.c), in x's dtype. *)
+scatterSlices[head_, kind_, x_, axis_, index_, vals_] := With[{at = sliceIndex[tUopShape[x], axis, index]},
+    Replace[
+        nnCall[head, "scatter", {x, at, TUOpReshape[vals, tUopShape[at]]}, {axis, scatterKindCode[kind]}],
+        y_TTerm :> TUOpCast[y, tUopDType[x]]]]
+
+(* A list's positions outside the axis are all -1, so each of them fits an i32. *)
+indexTensor[index_TTerm, _] := If[intDTypeQ[tUopDType[index]], index, TUOpCast[index, "i32"]]
+indexTensor[index_List, n_] := TTensorCreate[Clip[Round[index], {0, n - 1}, {-1, -1}], "i32"]
+
+(* The index holds one position for every slice along axis: a shorter list would leave slices
+   without one. *)
 gatherArgsOkQ[shape_List, axis_Integer, index_] := 0 <= axis < Length[shape] &&
     With[{want = Times @@ ReplacePart[shape, axis + 1 -> 1], got = gatherIndexShape[index]},
         ListQ[got] && Times @@ got === want]
@@ -33,15 +53,8 @@ gatherIndexShape[index_TTerm] := tUopShape[index]
 gatherIndexShape[_] := $Failed
 TGather::args = "TGather on a tensor of shape `1` along axis `2` needs an index with one position for every slice; the index has shape `3`.";
 
-TGather[x_TTerm, axis_Integer, index_] /; gatherArgsOkQ[tUopShape[x], axis, index] := Module[{shape = tUopShape[x], rank, n, keepShape, arange, idx, oh},
-    rank = Length[shape];
-    n = shape[[axis + 1]];
-    keepShape = ReplacePart[shape, axis + 1 -> 1];
-    arange = TUOpExpand[TUOpReshape[TTensorCreate[N @ Range[0, n - 1]], ReplacePart[ConstantArray[1, rank], axis + 1 -> n]], shape];
-    idx = TUOpExpand[gatherIndexTensor[index, keepShape], shape];
-    oh = TUOpCmpeq[arange, idx];
-    TUOpReshape[TUOpReduce[x * oh, axis, "SUM"], keepShape]
-]
+TGather[x_TTerm, axis_Integer, index_] /; gatherArgsOkQ[tUopShape[x], axis, index] := With[{shape = tUopShape[x]},
+    gather[TGather, x, axis, TUOpReshape[indexTensor[index, shape[[axis + 1]]], ReplacePart[shape, axis + 1 -> 1]]]]
 TGather[x_TTerm, axis_Integer, index_] := Null /; (Message[TGather::args, tUopShape[x], axis, gatherIndexShape[index]]; False)
 
 TTakeAlongAxis[x_TTerm, index_, axis_Integer] := TGather[x, axis, index]
@@ -53,15 +66,16 @@ TEmbedding[table_TTerm, idx_Integer] := With[{shape = tUopShape[table]},
     ]
 ]
 
-TEmbeddingMatrix[table_TTerm, ids_List] := With[{shape = tUopShape[table]},
-    Module[{d, len, rows, padded},
-        d = shape[[2]];
-        len = Length[ids];
-        rows = TUOpReshape[TEmbedding[table, #], {1, d}] & /@ ids;
-        padded = MapIndexed[TUOpPad[#1, {{First[#2] - 1, len - First[#2]}, {0, 0}}] &, rows];
-        Total[padded]
-    ]
-]
+(* A list of ids is checked here; a tensor's are read when the graph runs, and one outside the table
+   gives a row of zeros. *)
+rowIdsQ[ids_TTerm, _] := intDTypeQ[tUopDType[ids]]
+rowIdsQ[ids_List, n_] := ArrayQ[ids, _, IntegerQ] && ids =!= {} && 0 <= Min[ids] && Max[ids] < n
+rowIdsQ[_, _] := False
+TEmbeddingMatrix::ids = "The ids `1` are not integers from 0 to `2`, the rows of the table.";
+
+TEmbeddingMatrix[table_TTerm, ids_] /; rowIdsQ[ids, First[tUopShape[table]]] :=
+    slicesAt[TEmbeddingMatrix, table, 0, indexTensor[ids, First[tUopShape[table]]]]
+TEmbeddingMatrix[table_TTerm, ids_] := thvmFailure[TEmbeddingMatrix::ids, Short[ids], First[tUopShape[table]] - 1]
 
 (* TSinusoidalEmbedding[t, dim]: diffusers get_timestep_embedding, cos-first
    (flip_sin_to_cos): freqs[i] = exp(-log(10000) * i / (dim/2)) for i in

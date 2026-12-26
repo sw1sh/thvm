@@ -358,6 +358,19 @@ VerificationTest[
     TestID -> "einx/getat/matchesTEmbeddingMatrix"
 ]
 
+(* The bracketed axis is the one indexed, the output side orders the axes, and the index is a list or
+   an int tensor.  An index that shares an axis with x would choose per slice: refused. *)
+VerificationTest[
+    TInit[];
+    With[{a = ArrayReshape[Range[1., 24.], {2, 3, 4}]},
+        With[{x = TTensorCreate[a]},
+            {Normal @ TRealize @ TEinGetAt["b [t] d, k -> b k d", x, {2, 0}] === a[[All, {3, 1}]],
+             Normal @ TRealize @ TEinGetAt["b t [d], k -> k b t", x, TTensorCreate[{3, 1}, "i32"]] === {a[[All, All, 4]], a[[All, All, 2]]},
+             FailureQ /@ {TEinGetAt["b [t] d, k -> b k d", x, {3}], TEinGetAt["b [t] d, b -> b d", x, {1, 0}]}}]],
+    {True, True, {True, True}},
+    TestID -> "einx/getat/axis-and-tensor-index"
+]
+
 (* === SetAt: scatter overwrite ==================================== *)
 
 VerificationTest[
@@ -386,4 +399,64 @@ VerificationTest[
     Normal @ TTensorData @ TRealize @ TEinAddAt["[v] d, b -> [v] d", table, {1}, vals],
     {{1.0, 1.0}, {12.0, 22.0}, {3.0, 3.0}},
     TestID -> "einx/addat/oneRow"
+]
+
+(* Repeated positions: the last write stays, every addend counts.  A tensor of positions is read
+   when the graph runs, and one outside the axis is dropped. *)
+VerificationTest[
+    TInit[];
+    table = TTensorCreate[{{0., 1.}, {10., 11.}, {20., 21.}}];
+    vals = TTensorCreate[{{100., 200.}, {300., 400.}, {500., 600.}}];
+    at = TTensorCreate[{2, 0, 2}, "u8"];
+    Normal @* TRealize /@ {
+        TEinSetAt["[v] d, b -> [v] d", table, {2, 0, 2}, vals],
+        TEinAddAt["[v] d, b", table, at, vals],
+        TEinSubAt["[v] d, b -> d v", table, at, vals],
+        TEinAddAt["[v] d, b, d -> [v] d", table, TTensorCreate[{1, 3, -1}, "i32"], TTensorCreate[{1., 2.}]]},
+    {
+        {{300., 400.}, {10., 11.}, {500., 600.}},
+        {{300., 401.}, {10., 11.}, {620., 821.}},
+        {{-300., 10., -580.}, {-399., 11., -779.}},
+        {{0., 1.}, {11., 13.}, {20., 21.}}},
+    TestID -> "einx/scatter/repeated-and-tensor-positions"
+]
+
+VerificationTest[
+    TInit[];
+    cube = TTensorCreate[ArrayReshape[Range[1., 12.], {2, 3, 2}]];
+    small = TTensorCreate[{250, 6, 7}, "u8"];
+    {
+        Normal[TRealize[TEinSetAt["b [t] d, k, k d -> b [t] d", cube, {1}, TTensorCreate[{{-1., -2.}}]]]],
+        Normal[TRealize[TEinAddAt["[v], b -> [v]", small, {0, 0}, TTensorCreate[{4, 5}, "u8"]]]],
+        TTensorDType[TRealize[TEinSubAt["[v], b -> [v]", small, {0}, TTensorCreate[{4}, "i32"]]]],
+        Head /@ {
+            TEinSetAt["[v], b -> [v]", small, {3}, TTensorCreate[{4}, "u8"]],
+            TEinSetAt["[v], b -> [v]", small, {0, 1}, TTensorCreate[{4}, "u8"]],
+            TEinSetAt["[v], b -> [v]", small, {0}, TTensorCreate[{4.5}]]}},
+    {{{{1., 2.}, {-1., -2.}, {5., 6.}}, {{7., 8.}, {-1., -2.}, {11., 12.}}}, {3, 6, 7}, "u8", {Failure, Failure, Failure}},
+    TestID -> "einx/scatter/axis-dtype-and-refusals"
+]
+
+(* The cotangent goes to the values that stay, and past them to the table. *)
+VerificationTest[
+    TInit[];
+    table = TTensorCreate[{1., 2., 3.}];
+    vals = TTensorCreate[{4., 5., 6.}];
+    w = TTensorCreate[{10., 20., 30.}];
+    Table[
+        Normal @* TRealize /@ TGrad[Total[w f["[v], b -> [v]", table, {2, 0, 2}, vals]], {table, vals}],
+        {f, {TEinSetAt, TEinAddAt, TEinSubAt}}],
+    {{{0., 20., 0.}, {0., 10., 30.}}, {{10., 20., 30.}, {30., 10., 30.}}, {{10., 20., 30.}, {-30., -10., -30.}}},
+    TestID -> "einx/scatter/gradients"
+]
+
+VerificationTest[
+    TInit[];
+    table = TTensorCreate[ConstantArray[0., {4, 2}]];
+    put = TJit[{at, vals} |-> TRealize[TEinSetAt["[v] d, b -> [v] d", table, at, vals]]];
+    Table[
+        Normal[put[TTensorCreate[{i, 3 - i}, "i32"], TTensorCreate[{{1., 2.}, {3., 4.}} i]]],
+        {i, 3}] === Table[ReplacePart[ConstantArray[0., {4, 2}], {i + 1 -> i {1., 2.}, 4 - i -> i {3., 4.}}], {i, 3}],
+    True,
+    TestID -> "einx/scatter/replayed-positions"
 ]

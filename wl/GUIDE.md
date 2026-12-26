@@ -555,16 +555,24 @@ User code should read as ordinary Mathematica over a `TTerm`, not a soup of
 
 ### Idiomatic operators are UpValues on `TTerm`
 
-The standard Wolfram operators build the same lazy UOp graph the `TUOp*`
-constructors do, installed as `TTerm /:` UpValues in `Tensor.wl`: `Plus`,
-`Times`, `Power`, `Total` (including `Total[t, axis]` and `ArrayReduce[Total, t,
-axes]`), `Dot`, `Transpose`, `ArrayReshape`, and `Normal` (which means
-`Normal[TTensorData[t]]`). Bare integers and reals are accepted on the
-arithmetic operators (`t + 0.5`, `t*-0.1`).
+The Wolfram Language's own functions build the same lazy UOp graph the `TUOp*`
+constructors do. The rules of a function `f` are `tensorForm[f][args]`: `Plus`,
+`Times`, `Total`, `Dot`, `Transpose`, `ArrayReshape` in `Tensor.wl`, and `Power`,
+the elementwise functions, comparisons, statistics, `Part` and the other list
+functions in `Builtins.wl`. `Normal[t]` means `Normal[TTensorData[t]]`. Bare
+integers and reals are accepted on the arithmetic operators (`t + 0.5`, `t*-0.1`).
 
-When a common array operation has no sugar yet, **add the UpValue here** rather
+One UpValue on `TTerm` (`installTensorForms` in `Builtins.wl`) applies every
+`tensorForm`, whichever file defines it.
+Do not add a `TTerm /: f[...]` for a function: the kernel tries each rule of
+`TTerm` on every call with a `TTerm` among its arguments, so 130 of them made a
+graph 1.6 times as slow to build.
+
+When a common array operation has no sugar yet, **add its `tensorForm`** rather
 than expecting callers - or the docs - to reach for the raw `TUOp*`. Keep the
-entry point an UpValue on `TTerm`, not a per-call `T`-prefixed alias. This is
+entry point the Wolfram function, not a per-call `T`-prefixed alias. A function
+of lists with no tensor form goes in `$firstArgument` or `$secondArgument`, which
+give a Failure: unlisted, it acts on the `TTerm`'s own three arguments. This is
 what lets the documentation (see
 [`THVMLink/docs/DOC_GUIDE.md`](THVMLink/docs/DOC_GUIDE.md)) teach the sugar
 instead of the UOPs.

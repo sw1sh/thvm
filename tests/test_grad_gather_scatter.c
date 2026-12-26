@@ -36,7 +36,9 @@
 //      (grad_err_take) instead of leaving the cell unfired;
 //   9. a half gather accumulates its gradient in float32;
 //  10. PROD: a position with no zero, one and two zeros, a zero base, zeros and
-//      NaN at invalid ids; REPLACE: every write but the last gets 0.
+//      NaN at invalid ids; REPLACE: every write but the last gets 0;
+//  11. nn_scatter's one-hot form, the GPU backends', gives UOP_SCATTER's values and
+//      gradients for every kind.
 //
 // Run twice, as test_uop_gather: as is (C JIT) and with
 // THVM_CPU_JIT_WARMUP=1000000000 (the UOp walker).
@@ -931,6 +933,55 @@ static void test_prod_replace_invalid(void) {
   }
 }
 
+// === 11. the one-hot form against UOP_SCATTER ===
+static void check_near(f32 const *got, f32 const *want, u32 n, char const *what) {
+  u32 bad = 0;
+  for (u32 i = 0; i < n; i++) {
+    if (!(fabsf(got[i] - want[i]) <= 1e-6f * (1.0f + fabsf(want[i])))) {
+      if (bad++ < 8) {
+        fprintf(stderr, "  %s: [%u] got=%.9g want=%.9g\n", what, i, got[i], want[i]);
+      }
+    }
+  }
+  CHECK(bad == 0);
+}
+
+static void test_one_hot_form(void) {
+  // Repeated, invalid and missing positions; idx is smaller than base off the axis.
+  u32 const bd[2] = { 5, 4 }, id[2] = { 4, 3 };
+  Shape bs = shape_of(2, bd), is = shape_of(2, id);
+  static i32 const idx[12] = { 1, 2, 0,  1, -1, 0,  9, 2, 3,  3, 0, 0 };
+  f32 base[20], src[12], seed[20];
+  fill(base, 20, 1);
+  fill(src, 12, 2);
+  fill(seed, 20, 3);
+  for (u32 dim = 0; dim < 2; dim++) {
+    for (u32 kind = 0; kind <= SCATTER_REPLACE; kind++) {
+      for (u32 self = 0; self < 2; self++) {
+        u32 bt = mk(DT_FP32, &bs, base), st = mk(DT_FP32, &is, src), ct = mk(DT_FP32, &bs, seed);
+        Tensor x = { ten(bt), DT_FP32, bs }, s = { ten(st), DT_FP32, is };
+        Tensor i = { ten(mk(DT_INT32, &is, idx)), DT_INT32, is };
+        Term y[2] = { nn_scatter(x, i, s, dim, kind, (int)self).t,
+                      nn_scatter_one_hot(x, i, s, dim, kind, (int)self).t };
+        CHECK_EQ(term_ext(y[0]), UOP_SCATTER);
+        CHECK(y[1] != 0 && term_ext(y[1]) != UOP_SCATTER);
+        f32 out[2][20], gb[2][20], gs[2][12];
+        u32 tids[2] = { bt, st };
+        for (u32 f = 0; f < 2; f++) {
+          f32 *outs[2] = { gb[f], gs[f] };
+          CHECK(vjp(y[f], ten(ct), MODE_TARGET, 2, tids, outs));
+          CHECK(realize_into(y[f], out[f], 20) != 0);
+        }
+        char what[64];
+        snprintf(what, sizeof what, "one-hot kind %u dim %u self %u", kind, dim, self);
+        check_near(out[1], out[0], 20, what);
+        check_near(gb[1], gb[0], 20, what);
+        check_near(gs[1], gs[0], 12, what);
+      }
+    }
+  }
+}
+
 int main(void) {
   thvm_init();
   TEST_BEGIN("grad-gather-scatter/gather");
@@ -955,6 +1006,8 @@ int main(void) {
   test_half_accumulates_in_f32();
   TEST_BEGIN("grad-gather-scatter/prod-replace-invalid");
   test_prod_replace_invalid();
+  TEST_BEGIN("grad-gather-scatter/one-hot-form");
+  test_one_hot_form();
   TEST_BEGIN("grad-gather-scatter/dispatched");
   CHECK(DISPATCHED >= 20);
   CHECK(grad_err_take() == NULL);

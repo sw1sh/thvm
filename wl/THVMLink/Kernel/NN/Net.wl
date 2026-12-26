@@ -209,19 +209,8 @@ fromLayer[SequenceLastLayer, _, x_TTerm] := With[{shape = tUopShape[x]},
     ]
 ]
 
-(* EmbeddingLayer takes integer indices and returns embedded
-   vectors.  Static-int input (a List[Integer]) lowers via
-   TEmbeddingMatrix.  TTerm input would need UOP_GATHER (Phase 12+
-   primitive); flag with Failure for now.
-
-   Wolfram's EmbeddingLayer is 1-INDEXED: `emb[{1}]` returns the
-   first row of Weights.  Our TEmbeddingMatrix (matching tinygrad /
-   numpy / PyTorch) is 0-indexed.  Subtract 1 to translate. *)
-fromLayer[EmbeddingLayer, layer_, ids_List] := Module[{w},
-    {w} = TLayerToTensors[layer];
-    TEmbeddingMatrix[w, ids - 1]
-]
-fromLayer[EmbeddingLayer, _, _TTerm] := Failure["NotImplemented", <|"Message" -> "EmbeddingLayer with TTerm input requires UOP_GATHER (Phase 12+).  Pass List[Integer] ids on the host side instead."|>]
+(* EmbeddingLayer counts its ids from 1, TEmbeddingMatrix from 0 as tinygrad does. *)
+fromLayer[EmbeddingLayer, layer_, ids : _List | _TTerm] := TEmbeddingMatrix[First[TLayerToTensors[layer]], ids - 1]
 
 (* ThreadingLayer is multi-input by definition; it appears inside
    NetGraph only.  fromLayer dispatched directly with a single x

@@ -13,7 +13,7 @@ RelatedGuides: [THVMLink]
 
 <code>[TTakeAlongAxis]()[*x*, *index*, *axis*]</code> picks one element of the tensor *x* along *axis* in every slice, at the position *index* gives for that slice.
 
-<!-- #| annotation: 26.10.19: TTakeAlongAxis[x, index, axis] is defined as TGather[x, axis, index]; it exists so code ported from numpy's take_along_axis keeps its argument order. Everything about the lowering (one-hot mask, sum-reduce, f32 result, unchecked index length) is TGather's. -->
+<!-- #| annotation: 26.10.19: TTakeAlongAxis[x, index, axis] is defined as TGather[x, axis, index]; it exists so code ported from numpy's take_along_axis keeps its argument order. Everything about how it computes is TGather's. -->
 
 ## Details & Options
 
@@ -40,7 +40,7 @@ Take column 2 from row 0 and column 0 from row 1, as a lazy graph:
 s = TTakeAlongAxis[x, {2, 0}, 1]
 ```
 
-<!-- => a TUOp summary box of kind RESHAPE -->
+<!-- => a TUOp summary box of kind GATHER -->
 
 The selected axis keeps length 1:
 

@@ -33,6 +33,11 @@ With[{vocab = 24, dim = 8},
         md[el[ids], rd @ TEmbeddingMatrix[tc[embW], ids - 1]] < 1.*^-5,
         True,
         TestID -> "gpt2/embedding-vs-EmbeddingLayer"
+    ];
+    VerificationTest[
+        md[el[ids], rd @ TFromLayer[el, TTensorCreate[ids, "i32"]]] < 1.*^-5,
+        True,
+        TestID -> "gpt2/embedding-tensor-ids"
     ]
 ];
 

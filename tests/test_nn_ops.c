@@ -10,7 +10,11 @@
 //   5. nn_dot at 2-D, N-D and a vector, nn_linear with a 1-D weight (a multiply);
 //   6. shape errors give t == 0, and pow by name;
 //   7. tril, triu and causal attention over a symbolic length, at two of its values,
-//      and a length no ramp takes, which fails the op.
+//      and a length no ramp takes, which fails the op;
+//   8. nn_gather by both of its forms, its index wider and narrower than int32, and
+//      over a symbolic axis;
+//   9. nn_scatter by both of its forms: repeated and invalid positions, a mean, the
+//      dtype of an int's sum, 64-bit extremes, a symbolic axis.
 #include "../src/thvm.c"
 #include "test.h"
 #include <math.h>
@@ -446,6 +450,115 @@ int main(void) {
     }
     check(nn_max_pool2d(leaf(3, d144, img), 2, k2, k2, one), p2, 4, 0, "max_pool2d tiles");
     check(nn_max_pool2d(leaf(3, d144, img), 2, k3, one, one), p3, 4, 0, "max_pool2d unfold");
+  }
+
+  TEST_BEGIN("nn/gather");
+  {
+    // Row r of xs as (2, 3) at 2 indices, and rows of it along axis 0, one index out of
+    // range each way.  An int64 index past int32 must not wrap back into the axis.
+    u32 const d22[2] = {2, 2}, d13[2] = {1, 3}, d32[2] = {3, 2};
+    f32 const col[4] = {2, 0, -1, 1}, row[3] = {1, 0, 2}, far[4] = {4294967296.0f, 0, 2, 1};
+    f32 const at_col[4] = {xs[2], xs[0], 0, xs[4]}, at_row[3] = {xs[3], xs[1], 0};
+    f32 const at_far[4] = {0, xs[0], xs[5], xs[4]};
+    for (u32 native = 0; native < 2; native++) {
+      Tensor (*g)(Tensor, Tensor, u32) = native ? nn_gather : nn_gather_one_hot;
+      Tensor x = leaf(2, d23, xs);
+      check(g(x, nn_cast(leaf(2, d22, col), DT_INT32), 1), at_col, 4, 0, "gather, axis 1");
+      check(g(x, nn_cast(leaf(2, d13, row), DT_UINT8), 0), at_row, 3, 0, "gather, axis 0, uint8");
+      check(g(x, nn_cast(leaf(2, d22, far), DT_INT64), 1), at_far, 4, 0, "gather, int64");
+      Tensor ints = g(nn_cast(x, DT_INT8), nn_cast(leaf(2, d22, col), DT_INT32), 1);
+      CHECK_EQ(ints.dtype, DT_INT8);
+      CHECK_EQ(ints.shape.dims[1], 2);
+    }
+    CHECK_EQ(term_ext(nn_gather(leaf(2, d23, xs), nn_cast(leaf(2, d22, col), DT_INT32), 1).t), UOP_GATHER);
+    // A float index, more rows than x has, another rank.
+    CHECK_EQ(nn_gather(leaf(2, d23, xs), leaf(2, d22, col), 1).t, 0);
+    CHECK_EQ(nn_gather(leaf(2, d23, xs), nn_cast(leaf(2, d32, xs), DT_INT32), 1).t, 0);
+    CHECK_EQ(nn_gather(leaf(2, d23, xs), nn_cast(leaf(1, (u32[1]){2}, col), DT_INT32), 1).t, 0);
+    // Rows of a table with a symbolic number of them: past its current value reads 0.
+    f32 table[10];
+    for (u32 i = 0; i < 10; i++) {
+      table[i] = (f32)i + 1;
+    }
+    u32 v = kvar_alloc("rows", 1, 5);
+    f32 const ids[4] = {1, 3, 4, 0};
+    for (u32 n = 4; n >= 2; n -= 2) {
+      kvar_set_runtime(v, n);
+      f32 want[4];
+      for (u32 i = 0; i < 4; i++) {
+        want[i] = ids[i] < (f32)n ? table[2 * (u32)ids[i] + i % 2] : 0;
+      }
+      check(nn_gather(symbolic_leaf(v, 5, 2, table), nn_cast(leaf(2, d22, ids), DT_INT32), 0),
+            want, 4, 0, "gather, symbolic axis");
+    }
+  }
+
+  TEST_BEGIN("nn/scatter");
+  {
+    // Position 1 is written twice and 7 is outside; src has a row more than the index.
+    f32 const base[4] = {10, 20, 30, 25}, src[5] = {1, 2, 3, 4, 99}, at[4] = {1, 7, 1, 3};
+    static struct { u32 kind, self; f32 want[4]; } const cases[11] = {
+      {SCATTER_SUM, 1, {10, 24, 30, 29}},     {SCATTER_SUM, 0, {10, 4, 30, 4}},
+      {SCATTER_PROD, 1, {10, 60, 30, 100}},   {SCATTER_PROD, 0, {10, 3, 30, 4}},
+      {SCATTER_MAX, 1, {10, 20, 30, 25}},     {SCATTER_MAX, 0, {10, 3, 30, 4}},
+      {SCATTER_MIN, 1, {10, 1, 30, 4}},       {SCATTER_MIN, 0, {10, 1, 30, 4}},
+      {NN_SCATTER_MEAN, 1, {10, 8, 30, 14.5f}}, {NN_SCATTER_MEAN, 0, {10, 2, 30, 4}},
+      {SCATTER_REPLACE, 1, {10, 3, 30, 4}},
+    };
+    static u32 const kinds_of[5] = {DT_FP32, DT_FP16, DT_INT64, DT_UINT8, DT_INT8};
+    Tensor idx = nn_cast(leaf(1, (u32[1]){4}, at), DT_INT32);
+    for (u32 d = 0; d < 5; d++) {
+      u32 dt = kinds_of[d];
+      Tensor x = nn_cast(leaf(1, (u32[1]){4}, base), dt), s = nn_cast(leaf(1, (u32[1]){5}, src), dt);
+      Tensor cut = nn_shrink_to(s, (u32[1]){4});
+      for (u32 c = 0; c < 11; c++) {
+        char what[48];
+        snprintf(what, sizeof what, "scatter kind %u self %u dtype %u", cases[c].kind, cases[c].self, dt);
+        Tensor y = nn_scatter(x, idx, s, 0, cases[c].kind, (int)cases[c].self);
+        check(nn_cast(y, DT_FP32), cases[c].want, 4, 1e-6, what);
+        if (cases[c].kind != NN_SCATTER_MEAN) {
+          check(nn_cast(nn_scatter_one_hot(x, idx, cut, 0, cases[c].kind, (int)cases[c].self), DT_FP32),
+                cases[c].want, 4, 1e-6, what);
+        }
+      }
+      CHECK_EQ(nn_scatter(x, idx, s, 0, SCATTER_SUM, 1).dtype,
+               d < 2 ? dt : dt == DT_INT64 ? DT_INT64 : dt == DT_UINT8 ? DT_UINT32 : DT_INT32);
+      CHECK_EQ(nn_scatter(x, idx, s, 0, NN_SCATTER_MEAN, 1).dtype, d < 2 ? dt : DT_FP32);
+      CHECK_EQ(nn_scatter(x, idx, s, 0, SCATTER_MAX, 1).dtype, dt);
+    }
+    // An f64 mean divides in f64: 1 / 3 in f32 is 1e-8 off.
+    Tensor third = nn_scatter(nn_cast(leaf(1, (u32[1]){4}, (f32[4]){0, 5, 0, 0}), DT_FP64), idx,
+                              nn_cast(leaf(1, (u32[1]){5}, (f32[5]){1, 0, 1, 0, 0}), DT_FP64), 0, NN_SCATTER_MEAN, 1);
+    Tensor off   = nn_binop(UOP_ADD, third, nn_full(-7.0 / 3.0, DT_FP64, third.shape));
+    check(nn_cast(nn_binop_f(UOP_MUL, off, 1e12), DT_FP32), (f32[4]){-7e12f / 3, 0, -7e12f / 3, -7e12f / 3}, 4,
+          1e-3, "f64 mean");
+    // A bool's last write, false after true.
+    Tensor flags = nn_cast(leaf(1, (u32[1]){4}, (f32[4]){1, 0, 0, 1}), DT_BOOL);
+    Tensor put   = nn_cast(leaf(1, (u32[1]){4}, (f32[4]){1, 1, 0, 0}), DT_BOOL);
+    f32 const kept[4] = {1, 0, 0, 0};
+    check(nn_cast(nn_scatter(flags, idx, put, 0, SCATTER_REPLACE, 1), DT_FP32), kept, 4, 0, "bool");
+    check(nn_cast(nn_scatter_one_hot(flags, idx, put, 0, SCATTER_REPLACE, 1), DT_FP32), kept, 4, 0,
+          "bool, one-hot");
+    // Another dtype, a float index, a src shorter than the index, a kind there is not.
+    Tensor x = leaf(1, (u32[1]){4}, base), s = leaf(1, (u32[1]){5}, src);
+    CHECK_EQ(nn_scatter(nn_cast(x, DT_INT32), idx, s, 0, SCATTER_SUM, 1).t, 0);
+    CHECK_EQ(nn_scatter(x, leaf(1, (u32[1]){4}, at), s, 0, SCATTER_SUM, 1).t, 0);
+    CHECK_EQ(nn_scatter(x, idx, leaf(1, (u32[1]){3}, src), 0, SCATTER_SUM, 1).t, 0);
+    CHECK_EQ(nn_scatter(x, idx, s, 0, NN_SCATTER_MEAN + 1, 1).t, 0);
+    // Rows into a table with a symbolic number of them: past its current value they are dropped.
+    f32 table[10] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    u32 v = kvar_alloc("scatter_rows", 1, 5);
+    f32 const ids[4] = {1, 1, 3, 3}, put2[4] = {50, 51, 70, 71};
+    for (u32 n = 4; n >= 2; n -= 2) {
+      kvar_set_runtime(v, n);
+      f32 want[8];
+      for (u32 i = 0; i < 2 * n; i++) {
+        want[i] = i / 2 == 1 ? put2[i - 2] : i / 2 == 3 ? put2[i - 4] : table[i];
+      }
+      Tensor rows = nn_cast(leaf(2, (u32[2]){2, 2}, ids), DT_INT32);
+      check_rows(nn_scatter(symbolic_leaf(v, 5, 2, table), rows, leaf(2, (u32[2]){2, 2}, put2), 0,
+                            SCATTER_REPLACE, 1), want, n, 2, 2, 0, "scatter, symbolic axis");
+    }
   }
 
   TEST_BEGIN("nn/call");

@@ -24,9 +24,8 @@ BeginPackage["WolframInstitute`THVMLink`Examples`", {"WolframInstitute`THVMLink`
 
 Begin["`Private`"];
 
-(* Embedding lookup.  thvm has no true gather (TEmbedding/TGather lower to a
-   one-hot matmul, infeasible over the 151936-long vocabulary), so select the
-   token rows of the frozen bf16 table on the host: Normal returns the raw
+(* Embedding lookup: select the token rows of the frozen bf16 table on the
+   host: Normal returns the raw
    uint16 bf16 words, pick the (0-based) id rows, decode just those to f32 (a
    bf16 word is the high half of the f32, low half zero, exactly the device
    cast).  One-time input prep on a frozen table, not a per-step roundtrip;

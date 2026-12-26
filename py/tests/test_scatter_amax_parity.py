@@ -13,9 +13,8 @@ with the C rule (grad_scatter_maxmin, docs/NN/grad.md).
 The reference is that dense formulation, written out in float64 numpy, and
 tinygrad master itself when it is importable: forward values bit for bit
 and gradients, over dims 0 / 1 / -1, include_self on and off, tie-rich src,
--inf bases and -1 / out-of-range padded ids; int32; the host fallback; and
-the core cases on both CPU routes, the C JIT and the UOp walker, in child
-processes.
+-inf bases and -1 / out-of-range padded ids; int32; and the core cases on both
+CPU routes, the C JIT and the UOp walker, in child processes.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_scatter_amax_parity.py -q
 """
@@ -25,7 +24,6 @@ import numpy as np
 
 import helpers
 from thvm import Device, Tensor
-from thvm import tensor as thvm_tensor
 from thvm.dtypes import dtypes
 
 NATIVE = Device.DEFAULT == "CPU"
@@ -271,26 +269,6 @@ class TestScatterExtreme(unittest.TestCase):
                                  reduce)
             with self.assertRaises(IndexError):
                 x.scatter_reduce(2, idx, Tensor(np.ones((2, 3), np.float32)), reduce)
-
-
-class TestScatterExtremeHost(unittest.TestCase):
-    # Off the CPU backend amax / amin run on the host with the same fold.
-    def test_host_values(self):
-        saved = thvm_tensor._native_indexing
-        thvm_tensor._native_indexing = lambda: False
-        try:
-            for reduce in ("amax", "amin"):
-                for dim in (0, 1, -1):
-                    for include_self in (True, False):
-                        x0, s0, b, _ = extreme_inputs(dim, 2)
-                        got = Tensor(x0).scatter_reduce(dim, Tensor(b), Tensor(s0), reduce,
-                                                        include_self=include_self).numpy()
-                        np.testing.assert_array_equal(
-                            got, np_scatter_extreme(reduce, x0, dim, b, s0, include_self))
-            for reduce in ("amax", "amin"):
-                case_int32(reduce, False)
-        finally:
-            thvm_tensor._native_indexing = saved
 
 
 # ---- both CPU routes ----------------------------------------------------------

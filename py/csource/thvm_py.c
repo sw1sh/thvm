@@ -81,17 +81,6 @@ EXPORT uint64_t py_uop_store(uint64_t buf, uint64_t addr, uint64_t value) {
 EXPORT uint64_t py_uop_detach(uint64_t src) { return uop_detach(src); }
 EXPORT uint64_t py_uop_contiguous_backward(uint64_t src) { return uop_contiguous_backward(src); }
 
-// Indexed ops (uop/gather.c, uop/scatter.c): 0 when the operands fail the
-// constructor's checks; the frontend raises.
-EXPORT uint64_t py_uop_gather(uint64_t src, uint64_t idx, uint32_t dim) {
-  return uop_gather(src, idx, dim);
-}
-EXPORT uint64_t py_uop_scatter(uint64_t base, uint64_t idx, uint64_t src,
-                               uint32_t dim, uint32_t kind,
-                               uint32_t include_self) {
-  return uop_scatter(base, idx, src, dim, kind, include_self);
-}
-
 // A fresh TAG_TEN tensor on the DEV-selected backend.
 EXPORT uint64_t py_ten_create(uint32_t dtype, uint32_t ndim,
                               const uint32_t *dims) {
@@ -878,6 +867,7 @@ EXPORT uint32_t py_const_SCATTER_PROD(void)    { return SCATTER_PROD; }
 EXPORT uint32_t py_const_SCATTER_MAX(void)     { return SCATTER_MAX; }
 EXPORT uint32_t py_const_SCATTER_MIN(void)     { return SCATTER_MIN; }
 EXPORT uint32_t py_const_SCATTER_REPLACE(void) { return SCATTER_REPLACE; }
+EXPORT uint32_t py_const_NN_SCATTER_MEAN(void) { return NN_SCATTER_MEAN; }
 
 EXPORT uint32_t py_const_KAX_LOOP(void)         { return KAX_LOOP; }
 EXPORT uint32_t py_const_KAX_REDUCE(void)       { return KAX_REDUCE; }

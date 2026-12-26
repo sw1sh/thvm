@@ -73,6 +73,7 @@ THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an
 - `TTensorShape` the shape of a tensor
 - `TTensorDType` the element type of a tensor
 - `Plus` (WL), `Times` (WL), `Power` (WL), `Dot` (WL), `Total` (WL), `Transpose` (WL), `ArrayReshape` (WL), `ArrayReduce` (WL) arithmetic and array operations, which on tensors build a lazy graph
+- `Part` (WL), `Take` (WL), `Join` (WL), `Flatten` (WL), `Sin` (WL), `Round` (WL), `Mean` (WL), `Max` (WL) and most other functions of numeric arrays, on tensors
 - `TRealize` compute a lazy tensor graph, giving a tensor of its values
 - `Normal` (WL) the values of a computed tensor as a list
 - `TTensorData` the values of a tensor as a numeric array

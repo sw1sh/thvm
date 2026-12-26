@@ -46,12 +46,6 @@ clipLo[x_, lo_] := If[lo === None || lo === -Infinity, x, TWhere[x < lo, lo, x]]
 clipHi[x_, hi_] := If[hi === None || hi === Infinity, x, TWhere[hi < x, hi, x]]
 TClip[x_TTerm, lo_, hi_] := clipHi[clipLo[x, lo], hi]
 
-(* Idiomatic UpValues: binary Max / Min and Clip over TTerms. *)
-TTerm /: Max[a_TTerm, b_] := TMaximum[a, b]
-TTerm /: Min[a_TTerm, b_] := TMinimum[a, b]
-TTerm /: Clip[x_TTerm] := TClip[x, -1, 1]
-TTerm /: Clip[x_TTerm, {lo_, hi_}] := TClip[x, lo, hi]
-
 TSigmoid[x_TTerm] := nnCall[TSigmoid, "sigmoid", {x}]
 TTanh[x_TTerm] := nnCall[TTanh, "tanh", {x}]
 TSiLU[x_TTerm] := x * TSigmoid[x]

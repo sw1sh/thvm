@@ -142,6 +142,47 @@ Normal @ TRealize @ Transpose[m1]
 ```
 <!-- => {{1., 3.}, {2., 4.}} -->
 
+Most functions of numeric arrays take a tensor the same way, and give what they give on the array of its values:
+
+| Kind | Functions |
+| --- | --- |
+| powers and elementwise functions | [Power](), [Sqrt](), [Exp](), [Log](), [Abs](), [Sign](), [Sin](), [Cos](), [Tan](), [ArcSin](), [ArcCos](), [ArcTan](), [Sinh](), [Cosh](), [Tanh](), [ArcSinh](), [ArcCosh](), [ArcTanh](), [Erf](), [Erfc](), [LogisticSigmoid](), [Ramp](), [UnitStep](), [Clip]() |
+| rounding and remainders | [Floor](), [Ceiling](), [Round](), [IntegerPart](), [FractionalPart](), [Mod](), [Quotient]() |
+| totals and statistics | [Total](), [Mean](), [Variance](), [StandardDeviation](), [RootMeanSquare](), [Max](), [Min](), [MinMax](), [Norm](), [Normalize](), [Accumulate](), [Differences](), [ArrayReduce]() |
+| parts | [Part](), [Extract](), [First](), [Last](), [Most](), [Rest](), [Take](), [Drop](), [Diagonal](), [Tr]() |
+| shape and order | [Length](), [Dimensions](), [ArrayDepth](), [ArrayReshape](), [Flatten](), [Partition](), [Reverse](), [RotateLeft](), [RotateRight](), [Join](), [Append](), [Prepend](), [ArrayPad](), [PadLeft](), [PadRight]() |
+| products | [Dot](), [Outer](), [Inner](), [KroneckerProduct]() |
+
+The mean of each column:
+
+```wl
+Normal @ TRealize @ Mean[mm]
+```
+<!-- => {2.5, 3.5, 4.5} -->
+
+The first and the third column, with [Part]():
+
+```wl
+Normal @ TRealize @ mm[[All, {1, 3}]]
+```
+<!-- => {{1., 3.}, {4., 6.}} -->
+
+A comparison with a number is elementwise and gives a mask, 1 where it holds and 0 elsewhere:
+
+```wl
+Normal @ TRealize[mm > 2]
+```
+<!-- => {{0., 0., 1.}, {1., 1., 1.}} -->
+
+[Max]() of one tensor is its largest element, and of several their elementwise maximum:
+
+```wl
+Normal @ TRealize @ Max[mm]
+```
+<!-- => {6.} -->
+
+[Dot](), [Join]() and the comparisons also take a plain array beside a tensor. [Plus]() and [Times]() do not: they thread over the list, one element at a time, before the tensor is seen, so the array goes through [TTensorCreate]() first. A function with no tensor form, such as [Sort](), gives a message and a [Failure](); apply it to <code>[Normal]()[[TRealize]()[*t*]]</code>.
+
 The sections below write every graph this way.
 
 ## Drawing the graph
@@ -172,12 +213,12 @@ Schedule an expression whose operations fuse into one kernel. [TKernel]() wraps 
 k = TKernel[TMaterialize[Total[(v + v)^2]]]
 ```
 
-The `"Flops"` property estimates the arithmetic operations in one dispatch, as [TKernelFlops]() does. For each of the 8 elements it counts the addition `v + v` in each of the two factors of the square, the multiplication and one step of the sum:
+The `"Flops"` property estimates the arithmetic operations in one dispatch, as [TKernelFlops]() does. For each of the 8 elements it counts the addition `v + v`, once although both factors of the square read it, the multiplication and one step of the sum:
 
 ```wl
 k["Flops"]
 ```
-<!-- => 32 -->
+<!-- => 24 -->
 
 [TKernelProposed]() lists the changes to the kernel's loop schedule that an autotuner would try, here unrolling the loop over the 8 elements by 8, 4 or 2. Each is an optimization object with its own summary box, and [TKernelApplyOpt]() applies one:
 
