@@ -103,10 +103,10 @@ class BatchNorm:
         self.momentum = momentum
         self.weight = Tensor.ones(sz) if affine else None
         self.bias = Tensor.zeros(sz) if affine else None
+        self.num_batches_tracked = Tensor.zeros(dtype=dtypes.long).is_param_(False)
         if track_running_stats:
             self.running_mean = Tensor.zeros(sz).is_param_(False)
             self.running_var = Tensor.ones(sz).is_param_(False)
-        self.num_batches_tracked = Tensor.zeros().is_param_(False)
 
     def calc_stats(self, x: Tensor) -> tuple[Tensor, Tensor]:
         if self.track_running_stats and not TRAINING:
