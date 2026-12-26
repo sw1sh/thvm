@@ -28,6 +28,19 @@ clauses between solves, so one instance grows across the domain sizes. A poll
 callback (the deadline), a conflict budget and an arena limit stop a solve with
 an unknown verdict.
 
+**Preprocessing** (`src/cdcl/simp.c`). A solve still open after 4096
+conflicts (`CDCL_PLAIN`) starts again on preprocessed clauses, as Vampire's
+builder solves every size with MiniSat's `SimpSolver` (Een and Biere, SAT
+2005). Subsumed clauses go; a clause another one subsumes but for one
+opposite literal loses that literal; and a variable is replaced by the
+resolvents of its clauses when these are not more and none has over 20
+literals. What is left goes to a solver of its own. The model extends over
+the eliminated variables in reverse order. Every clause made is the
+resolvent of two others and names them, and the solver keeps the antecedents
+of what it learns (`CdclLog`), so `cdcl_core` (`src/cdcl/core.c`) reads the
+clauses and the assumptions a refutation rests on. Clause sets over 4 million
+literals are solved as they are.
+
 Set `THVM_FMB_CDCL_CHRONO=1` to enable chronological backtracking in the
 uniform and multi-sorted searches. A backjump over more than 100 levels
 above the assumptions undoes one level and keeps the lower-level

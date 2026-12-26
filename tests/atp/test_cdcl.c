@@ -2,7 +2,8 @@
 // threshold against brute force, models checked against every clause,
 // pigeonhole formulas unsatisfiable, planted instances satisfiable,
 // assumptions and clauses added between solves, the poll stop, and the
-// learnt-clause cleanup on a long run.
+// learnt-clause cleanup on a long run; the core read from a solver's log,
+// and the preprocessed solves of src/cdcl/simp.c.
 
 #include "../../src/thvm.c"
 #include "../test.h"
@@ -594,8 +595,262 @@ static void test_restart_reuse(void) {
   cdcl_free(s);
 }
 
+// Solve the clauses of cl that keep[] marks (every one: NULL) afresh.
+static int solve_kept(const int *cl, int ncl, int k, int nv, const u8 *keep) {
+  Cdcl *s = cdcl_new();
+  for (int v = 0; v < nv; v++) {
+    cdcl_new_var(s);
+  }
+  for (int c = 0; c < ncl; c++) {
+    CdclLit l[8];
+    for (int j = 0; j < k; j++) {
+      l[j] = dimacs(cl[c * k + j]);
+    }
+    if (keep == NULL || keep[c]) {
+      cdcl_add_clause(s, l, (u32)k);
+    }
+  }
+  int r = cdcl_solve(s, NULL, 0u, 0u);
+  cdcl_free(s);
+  return r;
+}
+
+static void random_clauses(int *cl, int ncl, int k, int nv) {
+  for (int i = 0; i < ncl * k; i++) {
+    int v = (int)rnd((u32)nv) + 1;
+    cl[i] = rnd(2) ? v : -v;
+  }
+}
+
+static void test_log_core(void) {
+  TEST_BEGIN("the log's core is unsatisfiable, across cleanups and root units");
+  enum { NV = 150, NCL = 690, K = 3, RUNS = 6 };
+  static int cl[NCL * K];
+  int cores = 0, smaller = 0, reduced = 0;
+  for (int r = 0; r < RUNS; r++) {
+    random_clauses(cl, NCL, K, NV);
+    Cdcl *s = cdcl_new();
+    CHECK(cdcl_log_open(s));
+    s->max_learnts = 300.0;
+    for (int v = 0; v < NV; v++) {
+      cdcl_new_var(s);
+    }
+    static u32 id[NCL];
+    for (int c = 0; c < NCL; c++) {
+      CdclLit l[K];
+      for (int j = 0; j < K; j++) {
+        l[j] = dimacs(cl[c * K + j]);
+      }
+      id[c] = s->log->nid;
+      cdcl_add_clause(s, l, K);
+      id[c] = (s->log->nid > id[c]) ? id[c] : CDCL_NONE;
+    }
+    int got = cdcl_solve(s, NULL, 0u, 0u);
+    CHECK_EQ(got, solve_kept(cl, NCL, K, NV, NULL));
+    reduced += s->max_learnts > 300.0;
+    if (got == 0) {
+      u8 *used = calloc(s->log->nid + 1u, 1u);
+      static u8 keep[NCL];
+      int n = 0;
+      CHECK(cdcl_core(s, used));
+      for (int c = 0; c < NCL; c++) {
+        keep[c] = id[c] != CDCL_NONE && used[id[c]];
+        n += keep[c];
+      }
+      CHECK_EQ(solve_kept(cl, NCL, K, NV, keep), 0);
+      cores++;
+      smaller += n < NCL;
+      free(used);
+    }
+    cdcl_free(s);
+  }
+  CHECK(cores > 0 && smaller > 0 && reduced > 0);
+
+  // Units before, between and after the clauses they shorten.
+  const int units[] = {1, 1, -1, 2, -2, 3, -3, 4, 5, 5, -4, -4};
+  Cdcl *s = cdcl_new();
+  CHECK(cdcl_log_open(s));
+  for (int v = 0; v < 5; v++) {
+    cdcl_new_var(s);
+  }
+  for (int c = 0; c < 6; c++) {
+    CdclLit l[2] = {dimacs(units[2 * c]), dimacs(units[2 * c + 1])};
+    cdcl_add_clause(s, l, 2u);
+  }
+  CHECK(!s->ok);
+  u8 used[16] = {0};
+  CHECK(cdcl_core(s, used));
+  CHECK(used[0] && used[1] && used[2] && used[3] && !used[4]);
+  cdcl_free(s);
+}
+
+static CdclSimp *simp_load(const int *cl, int ncl, int k, int nv) {
+  CdclSimp *p = cdcl_simp_new((u32)nv);
+  for (int c = 0; c < ncl; c++) {
+    CdclLit l[8];
+    for (int j = 0; j < k; j++) {
+      l[j] = dimacs(cl[c * k + j]);
+    }
+    CHECK(cdcl_simp_add(p, l, (u32)k));
+  }
+  return p;
+}
+
+static void test_simp_random(void) {
+  TEST_BEGIN("preprocessed clauses keep the verdict, their models and their cores");
+  enum { NV = 12, K = 3, RUNS = 3000, MOST = 60 };
+  static int cl[MOST * K];
+  int agree = 0, models = 0, nsat = 0, cores = 0, whole = 0;
+  for (int r = 0; r < RUNS; r++) {
+    int ncl = 20 + (int)rnd(MOST - 20);
+    random_clauses(cl, ncl, K, NV);
+    int want = sat_by_brute_force(cl, ncl, K, NV);
+    CdclSimp *p = simp_load(cl, ncl, K, NV);
+    int got = cdcl_simp(p, 0u);
+    agree += got == want;
+    whole += p->sat == NULL || p->sat->nvars == 0u;
+    if (got == 1) {
+      Cdcl view = {.model = p->model};
+      nsat++;
+      models += model_satisfies(&view, cl, ncl, K);
+    } else if (got == 0) {
+      cores += p->core != NULL && solve_kept(cl, ncl, K, NV, p->core) == 0;
+    }
+    cdcl_simp_free(p);
+  }
+  CHECK_EQ(agree, RUNS);
+  CHECK_EQ(models, nsat);
+  CHECK_EQ(cores, RUNS - nsat);
+  CHECK(nsat > 300 && RUNS - nsat > 300 && whole > 0 && whole < RUNS);
+  printf("  %d satisfiable, %d unsatisfiable, %d decided by the preprocessing\n", nsat, RUNS - nsat, whole);
+}
+
+// Parity constraints x + y = z over a ring: each takes four clauses, and
+// elimination alone folds long chains of them.
+static int parity_ring(int *cl, int n, int odd) {
+  int c = 0;
+  for (int i = 0; i < n; i++) {
+    int x = i + 1, z = (i + 1) % n + 1, y = n + i + 1;
+    int s[4][3] = {{-x, -y, -z}, {x, y, -z}, {x, -y, z}, {-x, y, z}};
+    memcpy(cl + 3 * c, s, sizeof s);
+    c += 4;
+    int bit = (odd && i == 0) ? y : -y;
+    cl[3 * c] = cl[3 * c + 1] = cl[3 * c + 2] = bit;
+    c++;
+  }
+  return c;
+}
+
+static void test_simp_structure(void) {
+  TEST_BEGIN("elimination folds parity rings, and the core leaves out other clauses");
+  enum { N = 400 };
+  static int cl[(5 * N + 200) * 3];
+  for (int odd = 0; odd < 2; odd++) {
+    int n = parity_ring(cl, N, odd), nv = 2 * N + 20;
+    for (int i = 0; i < 200; i++, n++) {
+      for (int j = 0; j < 3; j++) {
+        cl[3 * n + j] = 2 * N + 1 + (int)rnd(20);
+      }
+    }
+    CdclSimp *p = simp_load(cl, n, 3, nv);
+    CHECK_EQ(cdcl_simp(p, 0u), !odd);
+    CHECK(p->sat == NULL || p->sat->nvars == 0u);
+    if (odd) {
+      CHECK(p->core != NULL);
+      for (int c = 5 * N; p->core != NULL && c < n; c++) {
+        CHECK(!p->core[c]);
+      }
+      CHECK(p->core != NULL && solve_kept(cl, n, 3, nv, p->core) == 0);
+    } else {
+      Cdcl view = {.model = p->model};
+      CHECK(model_satisfies(&view, cl, n, 3));
+    }
+    cdcl_simp_free(p);
+  }
+
+  TEST_BEGIN("hard instances: preprocessed and plain solves agree, a stopped one resumes");
+  enum { NV = 150, NCL = 639, K = 3 };
+  static int hard[NCL * K];
+  for (int r = 0; r < 4; r++) {
+    random_clauses(hard, NCL, K, NV);
+    int want = solve_kept(hard, NCL, K, NV, NULL);
+    CdclSimp *p = simp_load(hard, NCL, K, NV);
+    int got = -1, calls = 0;
+    while (got < 0 && calls++ < 100000) {
+      got = cdcl_simp(p, 50u);
+    }
+    CHECK_EQ(got, want);
+    if (got == 1) {
+      Cdcl view = {.model = p->model};
+      CHECK(model_satisfies(&view, hard, NCL, K));
+    } else {
+      CHECK(p->core != NULL && solve_kept(hard, NCL, K, NV, p->core) == 0);
+    }
+    cdcl_simp_free(p);
+  }
+}
+
+// PHP(np, n) guarded by variable 0 in s, free variables beside it.
+static void guarded_pigeons(Cdcl *s, u32 n, u32 np) {
+  CdclLit l[16];
+  for (u32 v = 0; v < 2u + np * n; v++) {
+    cdcl_new_var(s);
+  }
+  for (u32 p = 0; p < np; p++) {
+    for (u32 h = 0; h < n; h++) {
+      l[h] = cdcl_lit(2u + p * n + h, 0);
+    }
+    l[n] = cdcl_lit(0u, 1);
+    cdcl_add_clause(s, l, n + 1u);
+  }
+  for (u32 h = 0; h < n; h++) {
+    for (u32 p = 0; p < np; p++) {
+      for (u32 q = p + 1u; q < np; q++) {
+        l[0] = cdcl_lit(2u + p * n + h, 1);
+        l[1] = cdcl_lit(2u + q * n + h, 1);
+        cdcl_add_clause(s, l, 2u);
+      }
+    }
+  }
+}
+
+static void test_solve_simp(void) {
+  TEST_BEGIN("a solve taken over by the preprocessing answers as cdcl_solve");
+  Cdcl *s = new_solver();
+  guarded_pigeons(s, 8u, 9u);
+  CdclLit as[2] = {cdcl_lit(1u, 0), cdcl_lit(0u, 0)};
+  CHECK_EQ(cdcl_solve_simp(s, as, 2u, 0u), 0);
+  CHECK(s->conflicts > CDCL_PLAIN);
+  CHECK(s->ok);
+  CHECK_EQ(s->final_n, 1u);
+  CHECK_EQ(s->final[0], as[1]);
+  as[1] ^= 1u;
+  CHECK_EQ(cdcl_solve_simp(s, as, 2u, 0u), 1);
+  CHECK(s->model[0] == 0 && s->model[1] == 1);
+  as[1] ^= 1u;
+  cdcl_add_clause(s, &as[1], 1u);
+  CHECK_EQ(cdcl_solve_simp(s, as, 1u, 0u), 0);
+  CHECK(!s->ok && s->final_n == 0u);
+  cdcl_free(s);
+
+  s = new_solver();
+  guarded_pigeons(s, 10u, 11u);
+  as[1] = cdcl_lit(0u, 0);
+  CHECK_EQ(cdcl_solve_simp(s, as, 2u, CDCL_PLAIN + 100u), -1);
+  CHECK(s->ok && !s->oom);
+  g_polls = 0;
+  s->poll = stop_after_two;
+  CHECK_EQ(cdcl_solve_simp(s, as, 2u, 0u), -1);
+  CHECK_EQ(g_polls, 2);
+  cdcl_free(s);
+}
+
 int main(int argc, char **argv) {
   g_reuse = argc == 2 && !strcmp(argv[1], "--reuse");
+  test_log_core();
+  test_simp_random();
+  test_simp_structure();
+  test_solve_simp();
   for (u8 chrono = 0u; chrono < 2u; chrono++) {
     g_chrono = chrono;
     g_rng = 0x9E3779B97F4A7C15ull;

@@ -82,8 +82,13 @@ never all made.
 ## Answers and proofs
 
 `Unsatisfiable` (or `Theorem`) comes with an unsatisfiable core of ground
-instances (a solve under one selector per clause, then deletion-based
-minimization within the wall). The proof prints:
+instances: a solve under one selector per clause, repeated on the core while
+it shrinks. A full grounding still open after 4096 conflicts (`IG_PLAIN`,
+doubled at each further solve that runs out of them) goes through the
+preprocessing of `src/cdcl/simp.c` ([finite_models.md](finite_models.md)),
+whose log gives the core without a second solve: the selectors make every
+learnt clause of a hard refutation as long as the clauses it rests on. The
+proof prints:
 
 * each input clause of the core with its clausification lineage (the
   front end's `c<k>` records), or as a `file()` leaf when it has none;

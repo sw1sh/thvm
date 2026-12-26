@@ -5324,7 +5324,7 @@ static int fmb_try_multisorted(const char *text, int deep) {
       }
     }
     double solving = trace ? cli_wall_now() : 0.0;
-    int r = s->ok ? cdcl_solve(s, as, na, ms->budget) : 0;
+    int r = s->ok ? cdcl_solve_simp(s, as, na, ms->budget) : 0;
     if (trace) {
       fprintf(stderr, "fmb ms %u:", ms->ndim);
       for (u32 t = 0; t < ms->ndim; t++) {
@@ -5435,7 +5435,7 @@ static int fmb_revisit(const char *text, u32 tn) {
   while (g_fmb.nopen > 0u && g_fmb.sat->ok) {
     double started = trace ? cli_wall_now() : 0.0;
     u64 conflicts = g_fmb.sat->conflicts;
-    int r = cdcl_solve(g_fmb.sat, &g_fmb.open_act[0], 1u, g_fmb.open_budget[0]);
+    int r = cdcl_solve_simp(g_fmb.sat, &g_fmb.open_act[0], 1u, g_fmb.open_budget[0]);
     if (trace) {
       fprintf(stderr, "fmb revisit %u solve %.3f conflicts %llu r=%d\n", g_fmb.open_n[0],
               cli_wall_now() - started, (unsigned long long)(g_fmb.sat->conflicts - conflicts), r);
@@ -5630,7 +5630,7 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
       if (g_fmb.probe) {
         budget = FMB_PROBE_CONFLICTS - conflicts;
       }
-      r = !g_fmb.sat->ok ? 0 : (g_fmb_pass && budget != 0u) ? -1 : cdcl_solve(g_fmb.sat, &act, 1u, budget);
+      r = !g_fmb.sat->ok ? 0 : (g_fmb_pass && budget != 0u) ? -1 : cdcl_solve_simp(g_fmb.sat, &act, 1u, budget);
       if (trace) {
         fprintf(stderr, "fmb size %u ground %.3f solve %.3f conflicts %llu vars %u clauses %u r=%d\n", n,
                 solving - started, cli_wall_now() - solving, (unsigned long long)(g_fmb.sat->conflicts - conflicts),

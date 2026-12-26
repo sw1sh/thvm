@@ -8,8 +8,10 @@
 // the full grounding gives; the full grounding instantiates a clause only
 // at the facts of its fact-predicate literals and over the constants of its
 // variables' inferred sorts, and repairs a model that breaks equality with
-// the ground axiom instance it violates; a function term and a poll that
-// stops at once leave it undecided.
+// the ground axiom instance it violates; a pigeonhole set past the plain
+// solver's conflicts is refuted by the preprocessed one, its core without a
+// clause beside it; a function term and a poll that stops at once leave it
+// undecided.
 //
 // FindProof as the schedule's epr lane (THVM_ATP_EPR_SLICE=2, what
 // --epr-slice=2 sets), by full grounding and by Inst-Gen alone
@@ -156,6 +158,44 @@ static void test_ranges(void) {
   g = fol_instgen(s, 5, &full);
   check(g != NULL && g->full && g->nsort == 0u && instances_of(g, 0u) == 27u, "ranges_bound",
         "an equation of variables needs every instance");
+  fol_ig_free(g);
+}
+
+// Nine pigeons, eight holes, and a clause of a tenth pigeon no refutation uses.
+static void test_pigeons(void) {
+  enum { HOLES = 8, BIRDS = HOLES + 1, N = BIRDS + BIRDS * (BIRDS - 1) / 2 + 1 };
+  FolClause *s[N];
+  Term hole[HOLES], bird[BIRDS + 1], at[HOLES];
+  u8 pos[HOLES] = { 0 }, neg[2] = { 1, 1 };
+  u32 n = 0u;
+  for (u32 h = 0; h < HOLES; h++) {
+    hole[h] = t_c(LAB_C + 1u + h);
+  }
+  for (u32 b = 0; b <= BIRDS; b++) {
+    bird[b] = t_c(LAB_C + 1u + HOLES + b);
+  }
+  for (u32 b = 0; b <= BIRDS; b++) {
+    for (u32 h = 0; h < HOLES; h++) {
+      at[h] = t_a2(LAB_N, bird[b], hole[h]);
+    }
+    s[b < BIRDS ? n++ : N - 1u] = cl_new(HOLES, at, pos);
+  }
+  for (u32 b = 0; b < BIRDS; b++) {
+    for (u32 c = b + 1u; c < BIRDS; c++) {
+      at[0] = t_a2(LAB_N, bird[b], t_v(0));
+      at[1] = t_a2(LAB_N, bird[c], t_v(0));
+      s[n++] = cl_new(2, at, neg);
+    }
+  }
+  FolIgOpts o = opts(1e6);
+  FolIg *g = fol_instgen(s, N, &o);
+  int beside = 0;
+  for (u32 k = 0; g != NULL && k < g->ncore; k++) {
+    beside |= g->cl[g->core[k]].t == N - 1u;
+  }
+  check(g != NULL && g->status == FOL_IG_UNSAT && g->simps == 1u && core_instances(g) && !beside,
+        "pigeons", "the preprocessed solve refutes with a core");
+  printf("  pigeons: status %d, %u clause(s), core %u\n", g ? g->status : -1, g ? g->ncl : 0u, g ? g->ncore : 0u);
   fol_ig_free(g);
 }
 
@@ -447,15 +487,43 @@ static void long_chain(u32 n) {
   unlink(tp);
 }
 
+// The pigeonhole set of n holes as a problem file, with a proof to check.
+static void pigeon_file(u32 n) {
+  char tp[] = "/tmp/test_atp_epr_pigeons_XXXXXX";
+  int fd = mkstemp(tp);
+  if (fd < 0) {
+    check(0, "pigeon file", "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  for (u32 b = 0; f != NULL && b <= n; b++) {
+    fprintf(f, "cnf(b%u, axiom, (", b);
+    for (u32 h = 0; h < n; h++) {
+      fprintf(f, "%sin(b%u, h%u)", h == 0u ? "" : " | ", b, h);
+    }
+    fprintf(f, ")).\n");
+    for (u32 c = 0; c < b; c++) {
+      fprintf(f, "cnf(d%u_%u, axiom, (~in(b%u, H) | ~in(b%u, H))).\n", b, c, b, c);
+    }
+  }
+  if (f != NULL) {
+    fclose(f);
+  }
+  lane_at(tp, "pigeon file", NULL, "Unsatisfiable", 1);
+  unlink(tp);
+}
+
 int main(void) {
   test_engine();
   test_ranges();
+  test_pigeons();
   lane("theorem_eq.p", NULL, "Theorem", 1);
   lane("theorem_eq.p", "THVM_ATP_EPR_GROUND=0", "Theorem", 1);
   lane("unsat_cnf.p", NULL, "Unsatisfiable", 1);
   lane("unsat_cnf.p", "THVM_ATP_EPR_GROUND=0", "Unsatisfiable", 1);
   lane("guarded.p", NULL, "Unsatisfiable", 1);
   long_chain(700u);
+  pigeon_file(8u);
   lane("sat_eq.p", NULL, "Satisfiable", 0);
   lane("sat_sorts.p", NULL, "Satisfiable", 0);
   lane("countersat.p", NULL, "CounterSatisfiable", 0);

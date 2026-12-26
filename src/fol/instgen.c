@@ -151,7 +151,7 @@ typedef struct FolIg {
   u32        ah_cap;
   Cdcl      *sat;
   u32        nmodel;           // atoms the last model assigns
-  u32        solves;
+  u32        solves, simps;    // solves; those the preprocessing took over
   IgVec     *pidx;             // (pred, sign) -> clause, gen pairs
   IgVec     *occ;              // atom -> clauses selecting it
   u32        occ_cap, occ_n;
@@ -1254,10 +1254,88 @@ static int ig_round(FolIg *g, const IgVec *dirty, u32 *added) {
   return 1;
 }
 
+#define IG_PLAIN 4096u
+
+// The clauses of S that are not tautologies in the abstraction; NULL when
+// memory runs out.
+static u32 *ig_members(const FolIg *g, u32 *n) {
+  u32 *in = (u32 *)malloc(((size_t)g->ncl + 1u) * sizeof(u32));
+  *n = 0u;
+  for (u32 c = 0; in != NULL && c < g->ncl; c++) {
+    if (!g->cl[c].taut) {
+      in[(*n)++] = c;
+    }
+  }
+  return in;
+}
+
+// The abstraction of clause c into the scratch g->lb: its length.
+static u32 ig_abstract(FolIg *g, u32 c) {
+  const IgCl *cl = &g->cl[c];
+  const u32  *gl = g->gl + cl->gl;
+  u32 n = 0u;
+  for (u32 i = 0; i < g->tm[cl->t].nlits; i++) {
+    if (gl[i] != IG_NONE) {
+      g->lb[n++] = gl[i];
+    }
+  }
+  return n;
+}
+
+// S through the preprocessing (src/cdcl/simp.c): 1 with the model in
+// g->sat, 0 with the core in g->core unless it was lost, -1 when the wall
+// passed, -2 when S is too large for it.
+static int ig_simp(FolIg *g) {
+  u32 n = 0u;
+  u32 *in = ig_members(g, &n);
+  CdclSimp *p = cdcl_simp_new(g->natoms);
+  signed char *model = (signed char *)calloc((size_t)g->sat->nvars + 1u, 1u);
+  int ok = in != NULL && p != NULL && model != NULL && g->lits <= CDCL_SIMP_LITS;
+  for (u32 k = 0; k < n && ok; k++) {
+    ok = cdcl_simp_add(p, g->lb, ig_abstract(g, in[k]));
+  }
+  int r = -2;
+  if (ok) {
+    p->poll     = g->o.poll;
+    p->poll_arg = g->o.poll_arg;
+    r = cdcl_simp(p, 0u);
+    r = p->oom ? -2 : r;
+  }
+  if (r == 1) {
+    memcpy(model, p->model, g->natoms);
+    free(g->sat->model);
+    g->sat->model = model;
+    model = NULL;
+  } else if (r == 0 && p->core != NULL) {
+    for (u32 k = 0; k < n; k++) {
+      if (p->core[k]) {
+        in[g->ncore++] = in[k];
+      }
+    }
+    g->core = in;
+    in = NULL;
+  }
+  free(in);
+  free(model);
+  cdcl_simp_free(p);
+  return r;
+}
+
 static int ig_solve(FolIg *g) {
   g->sat->poll     = g->o.poll;
   g->sat->poll_arg = g->o.poll_arg;
-  int r = cdcl_solve(g->sat, NULL, 0u, 0u);
+  // Inst-Gen adds instances under each model; a full grounding is mostly
+  // decided by one solve, so a hard one is worth preprocessing.
+  u64 budget    = g->full ? (u64)IG_PLAIN << (g->simps < 12u ? g->simps : 12u) : 0u;
+  u64 conflicts = g->sat->conflicts;
+  int r = cdcl_solve(g->sat, NULL, 0u, budget);
+  if (r < 0 && budget != 0u && !g->sat->oom && g->sat->conflicts - conflicts >= budget) {
+    g->simps++;
+    r = ig_simp(g);
+    if (r < -1) {
+      r = cdcl_solve(g->sat, NULL, 0u, 0u);
+    }
+  }
   g->nmodel = (r == 1) ? g->sat->nvars : 0u;
   g->solves++;
   return r;
@@ -2051,15 +2129,10 @@ static int ig_loop(FolIg *g) {
 // one selector per clause keeps the selectors of its final conflict, and
 // repeating it on the core while it shrinks keeps the smaller one.
 static int ig_core(FolIg *g) {
-  u32 *in = (u32 *)malloc(((size_t)g->ncl + 1u) * sizeof(u32));
   u32  nin = 0u;
+  u32 *in  = ig_members(g, &nin);
   if (in == NULL) {
     return 0;
-  }
-  for (u32 c = 0; c < g->ncl; c++) {
-    if (!g->cl[c].taut) {
-      in[nin++] = c;
-    }
   }
   int ok = 0;
   for (u32 pass = 0; pass < 4u; pass++) {
@@ -2077,14 +2150,7 @@ static int ig_core(FolIg *g) {
       good = cdcl_new_var(s) != CDCL_NONE;
     }
     for (u32 k = 0; k < nin && good; k++) {
-      const IgCl *cl = &g->cl[in[k]];
-      const u32  *gl = g->gl + cl->gl;
-      u32 n = 0u;
-      for (u32 i = 0; i < g->tm[cl->t].nlits; i++) {
-        if (gl[i] != IG_NONE) {
-          g->lb[n++] = gl[i];
-        }
-      }
+      u32 n = ig_abstract(g, in[k]);
       g->lb[n++] = cdcl_lit(g->natoms + k, 1);
       cdcl_add_clause(s, g->lb, n);
       as[k] = cdcl_lit(g->natoms + k, 0);
@@ -2313,7 +2379,7 @@ static FolIg *fol_instgen(FolClause **cls, u32 ncl, const FolIgOpts *o) {
       return g;
     }
   }
-  if (ig_loop(g) == FOL_IG_UNSAT) {
+  if (ig_loop(g) == FOL_IG_UNSAT && g->core == NULL) {
     // The core solver holds S a second time: release the first one (a
     // refutation reads no model) before it, where the in-process
     // portfolio caps a solve's allocations at 1 GB.

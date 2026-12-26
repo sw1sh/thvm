@@ -10,7 +10,8 @@
 //
 // A literal is 2 * var + 1 when negative.  Clauses live in one u32
 // arena: a header word (size, learnt and deleted bits), the LBD, the
-// activity (float bits), then the literals; a clause is its offset.
+// activity (float bits), then the literals, then its id when the solver
+// keeps a log; a clause is its offset.
 // A reason clause keeps its implied literal at position 0.
 
 #define CDCL_NONE     0xFFFFFFFFu
@@ -30,6 +31,24 @@ typedef struct {
   CdclWatch *w;
   u32        n, cap;
 } CdclWatches;
+
+// What every clause was derived from, for cdcl_core (src/cdcl/core.c). A
+// clause's id is its number in the order the solver took it, problem and
+// learnt clauses alike; its antecedents are clause ids, and CDCL_ROOT | v
+// for the root assignment of v. Not for chronological backtracking.
+#define CDCL_ROOT     0x80000000u
+#define CDCL_LOG_MAX  (1u << 26)
+
+typedef struct {
+  u32 *ante;
+  u32  n, cap;
+  u32 *end;                    // by id: the end of its antecedents
+  u32  nid, end_cap;
+  u32 *unit;                   // by variable: the unit clause that fixed it
+  u8  *cited;                  // by variable: a root the open clause cites
+  u32  empty;                  // the id of the empty clause
+  u8   lost;                   // past CDCL_LOG_MAX or out of memory
+} CdclLog;
 
 typedef struct CdclS {
   u32          nvars, vcap;
@@ -70,6 +89,7 @@ typedef struct CdclS {
   void       (*learn)(void *, const CdclLit *, u32);  // each learnt clause, as learnt
   void        *learn_arg;
   signed char *model;          // by var, after a satisfiable solve
+  CdclLog     *log;            // NULL: none kept
   CdclLit     *final;          // after an unsatisfiable solve under
   u32          final_n, final_cap;  // assumptions: the failed ones
 } Cdcl;
@@ -97,6 +117,11 @@ fn u32 cdcl_csize(const Cdcl *s, u32 c) {
 
 fn CdclLit *cdcl_clits(const Cdcl *s, u32 c) {
   return s->mem + c + CDCL_HDR;
+}
+
+// The words clause c takes in the arena.
+fn u32 cdcl_words(const Cdcl *s, u32 c) {
+  return CDCL_HDR + cdcl_csize(s, c) + (s->log != NULL);
 }
 
 fn float cdcl_cact(const Cdcl *s, u32 c) {
@@ -130,6 +155,85 @@ static int cdcl_grow(void **p, u32 *cap, u64 need, size_t sz) {
   return 1;
 }
 
+// --- the log --------------------------------------------------------------
+
+// Keep a log from here on: for a solver without clauses or variables.
+static int cdcl_log_open(Cdcl *s) {
+  s->log = (CdclLog *)calloc(1, sizeof(CdclLog));
+  if (s->log == NULL) {
+    return 0;
+  }
+  s->log->empty = CDCL_NONE;
+  return 1;
+}
+
+static void cdcl_log_free(Cdcl *s) {
+  if (s->log != NULL) {
+    free(s->log->ante);
+    free(s->log->end);
+    free(s->log->unit);
+    free(s->log->cited);
+    free(s->log);
+    s->log = NULL;
+  }
+}
+
+static void cdcl_log_cite(CdclLog *g, u32 x) {
+  if (g->lost) {
+    return;
+  }
+  if (x & CDCL_ROOT) {
+    if (g->cited[x & ~CDCL_ROOT]) {
+      return;
+    }
+    g->cited[x & ~CDCL_ROOT] = 1u;
+  }
+  if (g->n >= CDCL_LOG_MAX || !cdcl_grow((void **)&g->ante, &g->cap, (u64)g->n + 1u, sizeof(u32))) {
+    g->lost = 1u;
+    return;
+  }
+  g->ante[g->n++] = x;
+}
+
+// Take back the citations of the open clause from the n-th on.
+static void cdcl_log_cut(CdclLog *g, u32 n) {
+  for (u32 i = n; i < g->n; i++) {
+    if (g->ante[i] & CDCL_ROOT) {
+      g->cited[g->ante[i] & ~CDCL_ROOT] = 0u;
+    }
+  }
+  g->n = (n < g->n) ? n : g->n;
+}
+
+// The open clause cites clause c and the roots of its literals at level 0.
+static void cdcl_log_use(Cdcl *s, u32 c) {
+  u32 n = cdcl_csize(s, c);
+  const CdclLit *l = cdcl_clits(s, c);
+  cdcl_log_cite(s->log, l[n]);
+  for (u32 i = 0; i < n; i++) {
+    u32 v = cdcl_var(l[i]);
+    if (s->level[v] == 0u && s->assign[v] >= 0) {
+      cdcl_log_cite(s->log, CDCL_ROOT | v);
+    }
+  }
+}
+
+// Close the open clause: its id.
+static u32 cdcl_log_close(CdclLog *g) {
+  if (!g->lost) {
+    u32 n = g->n;
+    cdcl_log_cut(g, g->nid > 0u ? g->end[g->nid - 1u] : 0u);
+    g->n = n;
+  }
+  if (g->lost || g->nid >= CDCL_ROOT ||
+      !cdcl_grow((void **)&g->end, &g->end_cap, (u64)g->nid + 1u, sizeof(u32))) {
+    g->lost = 1u;
+    return 0u;
+  }
+  g->end[g->nid] = g->n;
+  return g->nid++;
+}
+
 static Cdcl *cdcl_new(void) {
   Cdcl *s = (Cdcl *)calloc(1, sizeof(Cdcl));
   if (s == NULL) {
@@ -150,6 +254,7 @@ static void cdcl_free(Cdcl *s) {
   for (u32 i = 0; i < 2u * s->vcap; i++) {
     free(s->watches[i].w);
   }
+  cdcl_log_free(s);
   free(s->watches);
   free(s->mem); free(s->orig); free(s->lrn);
   free(s->assign); free(s->level); free(s->reason); free(s->phase);
@@ -292,6 +397,13 @@ static u32 cdcl_new_var(Cdcl *s) {
       s->lbd_stamp = (u32 *)a[10];
       memset(s->lbd_stamp + s->vcap, 0, (size_t)(ncap + 1u - s->vcap) * sizeof(u32));
     }
+    if (s->log != NULL) {
+      u32 *unit  = (u32 *)realloc(s->log->unit, ncap * sizeof(u32));
+      u8  *cited = (u8 *)realloc(s->log->cited, ncap);
+      s->log->unit  = (unit != NULL) ? unit : s->log->unit;
+      s->log->cited = (cited != NULL) ? cited : s->log->cited;
+      bad |= unit == NULL || cited == NULL;
+    }
     if (bad) {
       s->oom = 1;
       return CDCL_NONE;
@@ -306,6 +418,10 @@ static u32 cdcl_new_var(Cdcl *s) {
   s->seen[v] = 0u;
   s->act[v] = 0.0;
   s->heap_pos[v] = -1;
+  if (s->log != NULL) {
+    s->log->unit[v]  = CDCL_NONE;
+    s->log->cited[v] = 0u;
+  }
   cdcl_heap_insert(s, v);
   return v;
 }
@@ -325,9 +441,10 @@ static int cdcl_attach(Cdcl *s, u32 c) {
   return cdcl_watch(s, l[0] ^ 1u, c, l[1]) && cdcl_watch(s, l[1] ^ 1u, c, l[0]);
 }
 
-// A new clause in the arena (n >= 2 literals), unattached.
+// A new clause in the arena (n >= 2 literals), unattached. It closes the
+// log's open clause.
 static u32 cdcl_alloc(Cdcl *s, const CdclLit *lits, u32 n, int learnt) {
-  u64 need = s->mem_n + CDCL_HDR + n;
+  u64 need = s->mem_n + CDCL_HDR + n + (s->log != NULL);
   if (need > s->mem_limit) {
     s->oom = 1;
     return CDCL_NONE;
@@ -350,6 +467,9 @@ static u32 cdcl_alloc(Cdcl *s, const CdclLit *lits, u32 n, int learnt) {
   s->mem[c + 1u] = 0u;
   s->mem[c + 2u] = 0u;
   memcpy(s->mem + c + CDCL_HDR, lits, n * sizeof(CdclLit));
+  if (s->log != NULL) {
+    s->mem[c + CDCL_HDR + n] = cdcl_log_close(s->log);
+  }
   s->mem_n = need;
   return c;
 }
@@ -507,6 +627,15 @@ static u32 cdcl_propagate(Cdcl *s) {
   return conflict;
 }
 
+// Clause confl is false at the root: no model without assumptions.
+static void cdcl_refuted(Cdcl *s, u32 confl) {
+  s->ok = 0;
+  if (s->log != NULL) {
+    cdcl_log_use(s, confl);
+    s->log->empty = cdcl_log_close(s->log);
+  }
+}
+
 // Add a problem clause (any time no search is running).  0 when the
 // clause set became unsatisfiable without assumptions or memory ran out.
 static int cdcl_add_clause(Cdcl *s, const CdclLit *lits, u32 n) {
@@ -519,13 +648,20 @@ static int cdcl_add_clause(Cdcl *s, const CdclLit *lits, u32 n) {
     return 0;
   }
   u32 m = 0;
+  u32 cited = (s->log != NULL) ? s->log->n : 0u;
   for (u32 i = 0; i < n; i++) {
     CdclLit l = lits[i];
     int v = cdcl_val(s, l);
     if (v == 1) {
+      if (s->log != NULL) {
+        cdcl_log_cut(s->log, cited);
+      }
       return 1;
     }
     if (v == 0) {
+      if (s->log != NULL) {
+        cdcl_log_cite(s->log, CDCL_ROOT | cdcl_var(l));
+      }
       continue;
     }
     int dup = 0;
@@ -535,6 +671,9 @@ static int cdcl_add_clause(Cdcl *s, const CdclLit *lits, u32 n) {
         break;
       }
       if (s->learnt[k] == (l ^ 1u)) {
+        if (s->log != NULL) {
+          cdcl_log_cut(s->log, cited);
+        }
         return 1;
       }
     }
@@ -543,13 +682,20 @@ static int cdcl_add_clause(Cdcl *s, const CdclLit *lits, u32 n) {
     }
   }
   if (m == 0u) {
+    if (s->log != NULL) {
+      s->log->empty = cdcl_log_close(s->log);
+    }
     s->ok = 0;
     return 0;
   }
   if (m == 1u) {
+    if (s->log != NULL) {
+      s->log->unit[cdcl_var(s->learnt[0])] = cdcl_log_close(s->log);
+    }
     cdcl_enqueue(s, s->learnt[0], CDCL_NONE);
-    if (cdcl_propagate(s) != CDCL_NONE) {
-      s->ok = 0;
+    u32 confl = cdcl_propagate(s);
+    if (confl != CDCL_NONE) {
+      cdcl_refuted(s, confl);
       return 0;
     }
     return 1;

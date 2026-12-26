@@ -27,9 +27,13 @@ static int cdcl_redundant(Cdcl *s, CdclLit p, u32 abstract) {
     return 0;
   }
   u32 top = s->toclear_n;
+  u32 cited = (s->log != NULL) ? s->log->n : 0u;
   while (s->stack_n > 0u) {
     CdclLit q0 = s->stack[--s->stack_n];
     u32 c = s->reason[cdcl_var(q0)];
+    if (s->log != NULL) {
+      cdcl_log_use(s, c);
+    }
     u32 n = cdcl_csize(s, c);
     CdclLit *l = cdcl_clits(s, c);
     for (u32 i = 1; i < n; i++) {
@@ -49,6 +53,9 @@ static int cdcl_redundant(Cdcl *s, CdclLit p, u32 abstract) {
           s->seen[cdcl_var(s->toclear[k])] = 0u;
         }
         s->toclear_n = top;
+        if (s->log != NULL) {
+          cdcl_log_cut(s->log, cited);
+        }
         return 0;
       }
     }
@@ -71,6 +78,9 @@ static int cdcl_analyze(Cdcl *s, u32 confl, u32 *bt, u32 *lbd) {
   do {
     if (s->mem[confl] & CDCL_LEARNT) {
       cdcl_bump_clause(s, confl);
+    }
+    if (s->log != NULL) {
+      cdcl_log_use(s, confl);
     }
     u32 n = cdcl_csize(s, confl);
     CdclLit *l = cdcl_clits(s, confl);
@@ -221,7 +231,7 @@ static void cdcl_rebuild(Cdcl *s) {
   u64 to = 0;
   for (u64 from = 0; from < s->mem_n;) {
     u32 hdr = s->mem[from];
-    u32 len = CDCL_HDR + (hdr & CDCL_SIZE);
+    u32 len = cdcl_words(s, (u32)from);
     if (!(hdr & CDCL_DELETED)) {
       if (!cdcl_grow((void **)&fwd_old, &cap, (u64)nf + 1u, sizeof(u32)) ||
           !cdcl_grow((void **)&fwd_new, &cap2, (u64)nf + 1u, sizeof(u32))) {
@@ -253,7 +263,7 @@ static void cdcl_rebuild(Cdcl *s) {
     s->reason[v] = (lo < nf && fwd_old[lo] == r) ? fwd_new[lo] : CDCL_NONE;
   }
   for (u32 k = 0; k < nf; k++) {
-    u32 len = CDCL_HDR + (s->mem[fwd_old[k]] & CDCL_SIZE);
+    u32 len = cdcl_words(s, fwd_old[k]);
     if (fwd_new[k] != fwd_old[k]) {
       memmove(s->mem + fwd_new[k], s->mem + fwd_old[k], len * sizeof(u32));
     }
@@ -303,7 +313,7 @@ static void cdcl_reduce(Cdcl *s) {
     u32 c = s->lrn[i];
     if (removed < target && s->mem[c + 1u] > 2u && cdcl_csize(s, c) > 2u && !cdcl_locked(s, c)) {
       s->mem[c] |= CDCL_DELETED;
-      s->mem_wasted += CDCL_HDR + cdcl_csize(s, c);
+      s->mem_wasted += cdcl_words(s, c);
       removed++;
     } else {
       s->lrn[m++] = c;
@@ -432,7 +442,7 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
     return -1;
   }
   if (confl != CDCL_NONE) {
-    s->ok = 0;
+    cdcl_refuted(s, confl);
     return 0;
   }
   if (s->max_learnts < s->norig / 3.0) {
@@ -455,7 +465,7 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
         break;
       }
       if (clevel == 0u) {
-        s->ok = 0;
+        cdcl_refuted(s, confl);
         result = 0;
         break;
       }
@@ -484,6 +494,9 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
           s->learn(s->learn_arg, s->learnt, s->learnt_n);
         }
         if (s->learnt_n == 1u) {
+          if (s->log != NULL) {
+            s->log->unit[cdcl_var(s->learnt[0])] = cdcl_log_close(s->log);
+          }
           cdcl_assign(s, s->learnt[0], CDCL_NONE, 0u);
         } else {
           u32 c = cdcl_alloc(s, s->learnt, s->learnt_n, 1);
