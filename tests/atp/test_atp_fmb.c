@@ -252,7 +252,7 @@ static void test_fmb_sorts_resume(void) {
   }
   FmbMs *ms = g_fmb_ms;
   g_fmb.ms_tried = 1u;
-  ms->nsorts = 1u;
+  ms->nsorts = ms->ndim = 1u;
   ms->cap[0] = 19u;
   ms->fixed[0] = 1u;
   ms->qcap = ms->nq = 1u;
@@ -885,7 +885,7 @@ int main(void) {
   {
     FmbMs ms;
     memset(&ms, 0, sizeof ms);
-    ms.nsorts = 2u;
+    ms.nsorts = ms.ndim = 2u;
     ms.fixed[1] = 1u;
     ms.cap[1] = 19u;
     FmbMs *saved_ms = g_fmb_ms;
@@ -1212,7 +1212,7 @@ int main(void) {
     for (u32 c = 0; c < 3u; c++) {
       memset(&g_fmb, 0, sizeof g_fmb);
       FmbMs *ms = (FmbMs *)calloc(1u, sizeof(FmbMs));
-      ms->nsorts = 2u;
+      ms->nsorts = ms->ndim = 2u;
       ms->mono[0] = ms->mono[1] = 1u;
       ms->cap[0] = gc[c].cap0;
       ms->cap[1] = FMB_MS_MAX_SIZE;
