@@ -1318,7 +1318,7 @@ static int pc_prop_cdcl(const PcProp *p, u32 conflicts) {
       goto done;
     }
   }
-  r = c->ok ? cdcl_solve(c, NULL, 0u, conflicts) : 0;
+  r = c->ok ? cdcl_solve_simp(c, NULL, 0u, conflicts) : 0;
 done:
   free(lits);
   cdcl_free(c);
