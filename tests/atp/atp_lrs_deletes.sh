@@ -2,7 +2,8 @@
 # Vampire's LRS deletion options in the completion engine (--lrs with
 # --lrs-lpd, --lrs-lrd=0, --lrs-lwlo; docs/ATP/vampire_port.md), on
 # GRP670-1 under the kws-prec lane's flags and the deterministic work clock
-# (THVM_ATP_WORK_CLOCK=steps), so every run prunes at the same selections:
+# (THVM_ATP_WORK_CLOCK=steps), so every run prunes at the same selections.
+# The proof takes about 0.9 s of the wall, twice that on a busy machine:
 #   --lrs alone prunes the queue at each limit recompute and discards no new
 #     pair (preempted=0);
 #   --lrs-lpd discards new pairs over the weight limit before their
@@ -20,7 +21,7 @@ FP=${1:-$ROOT/bin/FindProof}
 PROB=$ROOT/tests/atp/data/ueq/GRP670-1.p
 FLAGS="--preset=none --horn=0 --fof-sat=0 --def-unfold=1 --sym-prec=unary-frequency
        --kws=precedence --kmz --cp-weight=0 --awr=1:4 --canon-input=1 --tgt=1 --tgt-fold
-       --backward-demod --forward-subsume --lrs --wall=1 --szs"
+       --backward-demod --forward-subsume --lrs --wall=2 --szs"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 fail=0

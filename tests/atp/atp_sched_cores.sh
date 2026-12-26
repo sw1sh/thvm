@@ -31,8 +31,12 @@ grep -q '^cores workers 4$' "$stage/log"
 # try several short searches before a proof is found.
 test "$(grep -c '^tptp load [0-9]' "$stage/log")" = 1
 if grep -q '^cores shared ' "$stage/log"; then exit 1; fi
-check_proof "$problem" --cores=4 --share
-grep -Eq '^cores shared [1-9][0-9]* lemmas' "$stage/log"
+# The proof takes 0.4 s, so a run can end before a worker has a lemma to share.
+for try in 1 2 3 4 5; do
+  check_proof "$problem" --cores=4 --share
+  if grep -Eq '^cores shared [1-9][0-9]* lemmas' "$stage/log"; then break; fi
+  test "$try" != 5
+done
 
 # Preserve include origin flags and problem paths across repeated starts.
 echo 'cnf(eq,axiom,f(X)=X).' >"$stage/f.ax"

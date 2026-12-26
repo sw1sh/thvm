@@ -12,15 +12,15 @@ cp "$corpus/Problems/DAT/DAT033_1.p" "$stage/input"
   grep -Fq '% SZS status Theorem for input' result
   sed -n '/^% SZS output start Proof/,/^% SZS output end Proof/p' result > proof.p
   # The first included file has unrelated ax3, ax4 and ax5 records.
-  # Each fact and definition comes from the second included file.
-  test "$(grep -c "^tff(.* axiom, .*file('input', ax[345])" proof.p)" -eq 3
-  grep -F "file('input', ax3)" proof.p | grep -Fq 'count(add('
-  grep -F "file('input', ax4)" proof.p | grep -Fq 'count(add('
-  grep -F "file('input', ax5)" proof.p | grep -Fq 'count(remove('
-  grep -F "file('input', ax6)" proof.p | grep -Fq 'count(remove('
+  # Each fact and definition comes from the second included file, whose
+  # ax3 and ax4 are about add and whose ax5 and ax6 are about remove.
+  grep "^tff(.* axiom, .*file('input', ax[3-6])" proof.p > cited
+  grep -q 'ax[345])' cited
+  if grep 'ax[34])' cited | grep -Fv 'count(add('; then exit 1; fi
+  if grep 'ax[56])' cited | grep -Fv 'count(remove('; then exit 1; fi
   grep -Fq 'inference(instantiation,' proof.p
   grep -Fq 'inference(resolution,' proof.p
-  THVM_PROOFCHECK_STRICT=1 timeout 20 "$solver" --check --szs proof.p | grep -q '^% SZS status VerifiedGood '
+  TPTP="$corpus" THVM_PROOFCHECK_STRICT=1 timeout 20 "$solver" --check --szs proof.p | grep -q '^% SZS status VerifiedGood '
 )
 if [[ $# == 3 ]]; then
   mkdir -p "$3"

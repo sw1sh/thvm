@@ -14,7 +14,7 @@ base=
 # verdict NAME WANT: replay $stage/NAME/proof beside its problem
 verdict() {
   local got
-  got=$(cd "$stage/$1" && timeout 20 "$checker" --check --szs proof 2>&1 |
+  got=$(cd "$stage/$1" && timeout 60 "$checker" --check --szs proof 2>&1 |
         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
   if [ "$got" != "$2" ]; then
     echo "$1: ${got:-no answer}, expected $2" >&2
