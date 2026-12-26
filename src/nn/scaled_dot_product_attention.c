@@ -1,7 +1,7 @@
-// softmax(q k^T / sqrt(d) + mask) v (tinygrad mixin/rand.py:315-329 at 3f62a5df): the mask
-// is additive, or -inf where a bool one is false, or, with `causal`, 0 on and below the
-// diagonal and -inf above.  No dropout; a symbolic d fails, as tinygrad's math.sqrt of one
-// does.
+// softmax(q k^T / sqrt(d) + mask) v (tinygrad mixin/rand.py:315-329 at 3f62a5df), the
+// scores summed in at least float32: the mask is additive, or -inf where a bool one is
+// false, or, with `causal`, 0 on and below the diagonal and -inf above.  No dropout; a
+// symbolic d fails, as tinygrad's math.sqrt of one does.
 fn Tensor nn_scaled_dot_product_attention(Tensor q, Tensor k, Tensor v, Tensor mask,
                                           int causal) {
   u32 nk = k.shape.ndim;
@@ -16,7 +16,7 @@ fn Tensor nn_scaled_dot_product_attention(Tensor q, Tensor k, Tensor v, Tensor m
   }
   perm[nk - 2] = nk - 1;
   perm[nk - 1] = nk - 2;
-  Tensor qk = nn_dot(q, nn_permute(k, nk, perm));
+  Tensor qk = nn_dot_in(q, nn_permute(k, nk, perm), nn_promote(nn_promote(q.dtype, k.dtype), DT_FP32));
   if (qk.t == 0) {
     return qk;
   }
@@ -35,5 +35,5 @@ fn Tensor nn_scaled_dot_product_attention(Tensor q, Tensor k, Tensor v, Tensor m
     }
     qk = nn_binop(UOP_ADD, qk, mask);
   }
-  return nn_dot(nn_softmax(qk, -1, 0), v);
+  return nn_dot(nn_softmax(nn_cast(qk, q.dtype), -1, 0), v);
 }
