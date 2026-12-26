@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 for platform in Darwin Linux; do
   plan=$(make -Bn UNAME_S="$platform" HAVE_METAL= HAVE_CUDA= \
     bin/atp_replay bin/tptp_inproc bin/test_atp_clausifier_reload)
-  if grep -Eq 'thvm_runtime_blob|thvm_inline\.c|tools/build/[^ ]+\.py' <<< "$plan"; then
+  if grep -Eq 'build/[a-z_]+_blob|tools/build/[^ ]+\.py' <<< "$plan"; then
     echo "$platform ATP drivers depend on the embedded runtime source" >&2
     exit 1
   fi
