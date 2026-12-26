@@ -179,6 +179,19 @@ class TestDtypes(unittest.TestCase):
         self.assertEqual(out.dtype, dtypes.bool)
         np.testing.assert_array_equal(out.numpy(), [True, True, False, False])
 
+    def test_f64_gradients(self):
+        """The zero of the select a gradient builds was float32, so the f64 branch beside it read as 0."""
+        a, b = np.array([-2.0, 0.5, 3.0]), np.array([1.0, -1.0, 2.0])
+        for name, f, want in (("maximum", lambda x, y: x.maximum(y), a > b), ("minimum", lambda x, y: x.minimum(y), a < b),
+                              ("clip", lambda x, y: x.clip(-1, 1), abs(a) < 1), ("leaky_relu", lambda x, y: x.leaky_relu(), np.where(a < 0, 0.01, 1)),
+                              ("sort", lambda x, y: x.sort()[0], np.ones(3))):
+            for dt in (dtypes.float64, dtypes.float32, *HALVES):
+                with self.subTest(op=name, dtype=dt):
+                    x, y = Tensor(a).cast(dt).contiguous().realize(), Tensor(b).cast(dt).contiguous().realize()
+                    g, = f(x, y).sum().gradient(x)
+                    self.assertEqual(g.dtype, dt)
+                    np.testing.assert_allclose(host(g), want, rtol=1e-2)
+
 
 if __name__ == "__main__":
     unittest.main()

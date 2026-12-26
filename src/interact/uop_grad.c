@@ -1168,7 +1168,9 @@ static Term interact_grad_dispatch(Term grad_term) {
       Term e     = heap_read(y_loc + 2);
       u64  cc    = grad_cell_alloc(c);
       Term c_fw  = grad_fwd_inline(cc, c);
-      Term zero  = grad_zero_at(y);
+      // In y's dtype: the select it heads reads both branches in the first one's.
+      u32 dt = DT_FP32;
+      Term zero  = term_dtype_in(y, 0, &dt) && dtype_is_float(dt) ? uop_const(dt, 0) : grad_zero_at(y);
       Term t_bwd = grad_bwd_for_child(t, uop_where(c_fw, gy, zero));
       Term e_bwd = grad_bwd_for_child(e, uop_where(c_fw, zero, gy));
       return uop_binary(UOP_ADD, t_bwd, e_bwd);
