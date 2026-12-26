@@ -4698,8 +4698,18 @@ fn void cnf_set_s2pl(CnfState *s, const u8 *levels, u32 n_labels, u8 bound, u8 m
   s->s2pl_levels = enabled ? levels : NULL;
   s->s2pl_n_labels = enabled ? n_labels : 0u;
   s->s2pl_bound = enabled ? bound : 0u;
+  s->s2pl_names = NULL;
+  s->s2pl_n_names = 0u;
   s->vq_lit = s->vq_lit_requested || enabled;
   cnf_elig_invalidate(s);
+}
+fn void cnf_set_s2pl_names(CnfState *s, u32 first, const u8 *levels, u32 n_names) {
+  if (s != NULL) {
+    s->s2pl_name0 = first;
+    s->s2pl_names = levels;
+    s->s2pl_n_names = levels != NULL ? n_names : 0u;
+    cnf_elig_invalidate(s);
+  }
 }
 fn void cnf_set_lcm(CnfState *s, u8 mode) {
   if (s != NULL) {
@@ -5864,7 +5874,9 @@ static u32 cnf_vlit_prec(const CnfState *s, u32 lab) {
 }
 
 fn u8 cnf_s2pl_level(const CnfState *s, u32 lab) {
-  u8 level = lab < s->s2pl_n_labels ? s->s2pl_levels[lab] : 0u;
+  u32 name = lab - s->s2pl_name0;
+  u8  level = lab < s->s2pl_n_labels ? s->s2pl_levels[lab]
+            : lab >= s->s2pl_name0 && name < s->s2pl_n_names ? s->s2pl_names[name] : 0u;
   return level == 0u || level > s->s2pl_bound ? s->s2pl_bound : level;
 }
 

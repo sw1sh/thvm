@@ -1398,8 +1398,10 @@ This follows the ranking in Vampire's `Kernel/Ordering.cpp:903-916`. Under
 encodes predicate p, function f and sort s as 3p, 3f + 1 and 3s + 2 but decodes
 the numbers by two, so predicate p has the level of the symbol numbered 2p, and
 the bound when there is none. Every third predicate thus takes another
-predicate's level and every third a function's. Other lanes use the predicates'
-own levels.
+predicate's level and every third a function's. The predicates that naming and
+general splitting introduce have the next numbers, so the first of them take
+levels of input symbols too. Other lanes use the predicates' own levels, and
+the bound for an introduced one.
 
 The precedence is the engine's (`--fol-sp`, `--fol-spb`), which numbers
 predicates and functions in one order; only the order within each kind

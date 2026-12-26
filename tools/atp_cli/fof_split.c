@@ -4513,8 +4513,9 @@ static u8 fof_unit_level(const Vpp *v, int i, const u8 *levels) {
 
 typedef struct {
   u8 *ages;
-  u8 *predicates;
+  u8 *predicates;   // by label, then n_names of the introduced ones
   u32 n_labels;
+  u32 n_names;
   u8 bound;
 } FofSineLevels;
 
@@ -4708,6 +4709,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       return 0;
     }
     cnf_set_s2pl(s, sine.predicates, sine.n_labels, sine.bound, cfg->s2pl);
+    cnf_set_s2pl_names(s, FOL_LAB_TSEITIN_BASE, sine.predicates + sine.n_labels, sine.n_names);
   }
   cnf_set_queue_sine(s, UINT8_MAX);
   cnf_set_trace_namer(fof_trace_sym_name);
@@ -7447,12 +7449,15 @@ static u8 *fof_sine_signature(u32 count) {
 // 3s + 2 for SInE, but decodes the level map's keys as if they were 2p
 // and 2f + 1 (Shell/SineUtils.cpp:48-142). Predicate p so gets the level of
 // the symbol numbered 2p, or the bound when there is none. Its strategies
-// were fitted with these levels. Equality is predicate 0.
-static int fof_sine_vampire_levels(u8 *raw, const u8 *kind) {
-  u32  n = (u32)pc_nsyms, np = 1u, nf = 0u;
+// were fitted with these levels. Equality is predicate 0. The predicates
+// introduced later have the next numbers: *names gets those of the first
+// *n_names, all others have the bound.
+static int fof_sine_vampire_levels(u8 *raw, const u8 *kind, u8 **names, u32 *n_names) {
+  // Symbol 2p is a predicate or a function of the input only below last.
+  u32  n = (u32)pc_nsyms, last = 3u * (n + 1u) / 2u + 1u, np = 1u, nf = 0u;
   u32 *pred = malloc(((size_t)n + 1u) * sizeof(u32)), *fun = malloc(((size_t)n + 1u) * sizeof(u32));
-  u8  *level = calloc((size_t)n + 1u, 1u);
-  int  ok = pred != NULL && fun != NULL && level != NULL;
+  u8  *level = calloc((size_t)n + 1u, 1u), *late = calloc(last, 1u);
+  int  ok = pred != NULL && fun != NULL && level != NULL && late != NULL;
   if (ok) {
     pred[0] = n;
     for (u32 i = 0; i < n; i++) {
@@ -7462,16 +7467,21 @@ static int fof_sine_vampire_levels(u8 *raw, const u8 *kind) {
         fun[nf++] = i;
       }
     }
-    for (u32 p = 1u; p < np; p++) {
+    for (u32 p = 1u; p < last; p++) {
       u32 role = 2u * p % 3u, at = 2u * p / 3u;
-      if (role == 0u) {
-        level[pred[p]] = raw[pred[at]];
+      u8 *to = p < np ? &level[pred[p]] : &late[p - np];
+      if (role == 0u && at < np) {
+        *to = raw[pred[at]];
       } else if (role == 1u && at < nf) {
-        level[pred[p]] = raw[fun[at]];
+        *to = raw[fun[at]];
       }
     }
     memcpy(raw, level, n);
+    *names = late;
+    *n_names = last - np;
+    late = NULL;
   }
+  free(late);
   free(level);
   free(fun);
   free(pred);
@@ -7517,19 +7527,24 @@ static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const
     ok = atp_sine_levels_with_symbols(&input, tolerance, cfg->s2agt, levels, raw,
                                       &out.bound, fof_relevance_stop, NULL);
   }
+  u8 *names = NULL;
   if (ok && raw != NULL && cfg->vorder == 2u) {
-    ok = fof_sine_vampire_levels(raw, kind);
+    ok = fof_sine_vampire_levels(raw, kind, &names, &out.n_names);
   }
   free(kind);
   if (ok && raw != NULL) {
     // User labels skip the reserved range. Equality has its own fixed rank.
     out.n_labels = pc_nsyms ? pc_lab_of(pc_nsyms - 1) + 1u : 1u;
-    out.predicates = calloc(out.n_labels, 1u);
+    out.predicates = calloc((size_t)out.n_labels + out.n_names + 1u, 1u);
     ok = out.predicates != NULL;
+    if (ok && names != NULL) {
+      memcpy(out.predicates + out.n_labels, names, out.n_names);
+    }
     for (int i = 0; ok && i < pc_nsyms; i++) {
       out.predicates[pc_lab_of(i)] = raw[i];
     }
   }
+  free(names);
   free(raw);
   for (u32 i = 0, start = 0; ok && need_ages && i < count; i++) {
     u32 end = (u32)g_oe_form[i].clause_end;

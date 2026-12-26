@@ -3371,6 +3371,8 @@ typedef struct {
   u8          s2pl_bound;
   u32         s2pl_n_labels;
   const u8   *s2pl_levels;   // borrowed predicate trigger levels indexed by CTR label
+  u32         s2pl_n_names, s2pl_name0;
+  const u8   *s2pl_names;    // borrowed, those of the labels from s2pl_name0 on
   struct CnfVgenS *vgen;     // Vampire's generation order (src/fol/vgen.c), NULL off
   struct CnfFdiS  *fdi;      // Vampire's function definition introduction (src/fol/fdi.c), NULL off
   u8          fdi_hold;      // the clause being stored is a provenance record, not a passive one
@@ -3801,6 +3803,7 @@ fn void      cnf_set_ev(CnfState *s, u8 mode);
 fn void      cnf_set_smt(CnfState *s, u8 on);
 fn void      cnf_set_vq(CnfState *s, u8 on);
 fn void      cnf_set_s2pl(CnfState *s, const u8 *levels, u32 n_labels, u8 bound, u8 mode);
+fn void      cnf_set_s2pl_names(CnfState *s, u32 first, const u8 *levels, u32 n_names);
 fn void      cnf_set_lcm(CnfState *s, u8 mode);
 fn void      cnf_set_vgen(CnfState *s, u8 on);
 // The labels in [from, to) are younger than those above them. The indexes of

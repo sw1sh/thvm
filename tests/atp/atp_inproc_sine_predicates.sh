@@ -38,6 +38,17 @@ run follow ',vorder=2,s2pl=1'
 for pair in goal:2 middle:5 leaf:5 unused:5; do
   grep -F '[TG] predicate SInE bound=5' "$tmp/follow.trace" | grep -Fwq "$pair"
 done
+# A predicate introduced by general splitting has the next number.
+cat > "$tmp/split" <<'P'
+cnf(wide, axiom, p(X,Y) | p(Y,Z)).
+cnf(fact, axiom, q(a)).
+cnf(goal, negated_conjecture, ~ q(a)).
+P
+THVM_TPTP_LANE="$cfg,cnf=4,nm=8,vorder=2,s2pl=2,vpp.gsp=1" timeout 10 "$solver" --wall=5 "$tmp/split" \
+  > /dev/null 2> "$tmp/split.trace"
+grep '^\[TG\] predicate SInE bound=' "$tmp/split.trace" > "$tmp/split.levels"
+grep -Eq ' (sP|def)0:1( |$)' "$tmp/split.levels"
+grep -Eq ' q:[2-9]' "$tmp/split.levels"
 grep -Fq '[TG] active: 3. middle | ~leaf [input]' "$tmp/near.trace"
 grep -Fq '[TG] active: 3. ~leaf | middle [input]' "$tmp/far.trace"
 grep -Fq '[TN] new: ~middle [resolve' "$tmp/near.trace"
