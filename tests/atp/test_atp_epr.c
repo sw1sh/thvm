@@ -6,9 +6,10 @@
 // saturates without them), with an unsatisfiable core of instances; it
 // saturates a satisfiable set without claiming a Herbrand model, which
 // the full grounding gives; the full grounding instantiates a clause only
-// at the facts of its fact-predicate literals, and repairs a model that
-// breaks equality with the ground axiom instance it violates; a function
-// term and a poll that stops at once leave it undecided.
+// at the facts of its fact-predicate literals and over the constants of its
+// variables' inferred sorts, and repairs a model that breaks equality with
+// the ground axiom instance it violates; a function term and a poll that
+// stops at once leave it undecided.
 //
 // FindProof as the schedule's epr lane (THVM_ATP_EPR_SLICE=2, what
 // --epr-slice=2 sets), by full grounding and by Inst-Gen alone
@@ -18,7 +19,8 @@
 // conjunctions of its clauses); a
 // countersatisfiable conjecture and a set satisfiable only with two
 // constants equal are claimed only from the full grounding, once the
-// model makes every formula true; a distinct object refuses the claim; a
+// model makes every formula true, an atom outside the sort of its place
+// read at one of the sort's constants; a distinct object refuses the claim; a
 // function term makes the lane give up.
 //
 // Each run is a FindProof run in a forked child over the FindProof
@@ -108,6 +110,53 @@ static int core_instances(const FolIg *g) {
     }
   }
   return g->ncore > 0u;
+}
+
+static u32 instances_of(const FolIg *g, u32 t) {
+  u32 n = 0u;
+  for (u32 k = 0; g != NULL && k < g->ncl; k++) {
+    n += g->cl[k].t == t;
+  }
+  return n;
+}
+
+// p(X) | q(Y) | r(Z), ~p(a), ~q(b), ~r(c), and what equality adds to it.
+static void test_ranges(void) {
+  Term X = t_v(0), Y = t_v(1), Z = t_v(2);
+  Term a = t_c(LAB_A), b = t_c(LAB_B), c = t_c(LAB_C);
+  u8 pos[3] = { 0, 0, 0 }, neg[2] = { 1, 1 };
+  Term w[3]  = { t_a1(LAB_P, X), t_a1(LAB_Q, Y), t_a1(LAB_S, Z) };
+  Term na[1] = { t_a1(LAB_P, a) }, nb[1] = { t_a1(LAB_Q, b) }, nc[1] = { t_a1(LAB_S, c) };
+  FolClause *s[5] = { cl_new(3, w, pos), cl_new(1, na, neg), cl_new(1, nb, neg), cl_new(1, nc, neg), NULL };
+  FolIgOpts o = opts(10.0);
+  FolIg *g = fol_instgen(s, 4, &o);
+  check(g != NULL && g->full && g->status == FOL_IG_UNSAT && g->ncl == 4u && core_instances(g), "ranges",
+        "a variable takes the constants of its places alone");
+  printf("  three sorts: status %d, %u clause(s)\n", g ? g->status : -1, g ? g->ncl : 0u);
+  fol_ig_free(g);
+
+  // a = d: d is of the sort of a.
+  FolIgOpts full = opts(1e6);
+  Term ad[1] = { t_a2(FOL_LAB_EQ, a, t_c(LAB_C + 1u)) };
+  s[4] = cl_new(1, ad, pos);
+  g = fol_instgen(s, 5, &full);
+  check(g != NULL && g->full && g->status == FOL_IG_UNSAT && instances_of(g, 0u) == 2u, "ranges_eq",
+        "an equation gives its sides one sort");
+  fol_ig_free(g);
+
+  // X != Y | p(X) gives p and q no common sort, X = Y | p(X) the whole domain.
+  Term ne[3] = { t_a2(FOL_LAB_EQ, X, Y), t_a1(LAB_P, X), t_a1(LAB_P, Y) };
+  u8 npp[3] = { 1, 0, 0 };
+  s[4] = cl_new(3, ne, npp);
+  g = fol_instgen(s, 5, &full);
+  check(g != NULL && g->full && g->nsort != 0u && instances_of(g, 0u) == 1u, "ranges_ne",
+        "a disequation leaves the sorts apart");
+  fol_ig_free(g);
+  s[4] = cl_new(3, ne, pos);
+  g = fol_instgen(s, 5, &full);
+  check(g != NULL && g->full && g->nsort == 0u && instances_of(g, 0u) == 27u, "ranges_bound",
+        "an equation of variables needs every instance");
+  fol_ig_free(g);
 }
 
 static void test_engine(void) {
@@ -400,6 +449,7 @@ static void long_chain(u32 n) {
 
 int main(void) {
   test_engine();
+  test_ranges();
   lane("theorem_eq.p", NULL, "Theorem", 1);
   lane("theorem_eq.p", "THVM_ATP_EPR_GROUND=0", "Theorem", 1);
   lane("unsat_cnf.p", NULL, "Unsatisfiable", 1);
@@ -407,6 +457,7 @@ int main(void) {
   lane("guarded.p", NULL, "Unsatisfiable", 1);
   long_chain(700u);
   lane("sat_eq.p", NULL, "Satisfiable", 0);
+  lane("sat_sorts.p", NULL, "Satisfiable", 0);
   lane("countersat.p", NULL, "CounterSatisfiable", 0);
   lane("countersat.p", "THVM_ATP_EPR_GROUND=0", "GaveUp", 0);
   lane("sat_distinct.p", NULL, "GaveUp", 0);

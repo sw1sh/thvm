@@ -316,6 +316,7 @@ typedef struct {
   FolIg  *g;
   u32    *rep;                 // constant -> its class's representative
   IgClassTab ct;               // predicate atoms by their classes
+  u32    *home;                // the constants of each sort by representative, ascending
   u32    *dom;                 // the representatives
   u32     nd;
   u32    *env;                 // variable id -> element, IG_NONE unbound
@@ -339,6 +340,28 @@ static u32 epr_term(EprEval *e, Term t) {
   u32 lab = term_ext(t);
   u32 c = ig_sym_find(e->g->ch, e->g->ch_cap, &lab, 1u, e->g, 0);
   return (c == IG_NONE) ? e->dom[0] : e->rep[c];
+}
+
+// The constant of place j of p that x is read at (src/fol/instgen_ranges.c):
+// x where the place's sort has it, else the sort's first.
+static u32 epr_home(const EprEval *e, u32 p, u32 j, u32 x) {
+  const FolIg *g = e->g;
+  if (g->nsort == 0u) {
+    return x;
+  }
+  u32 s = g->psort[g->place[p] + j], lo = g->rangeo[s], hi = g->rangeo[s + 1u];
+  while (lo < hi) {
+    u32 mid = lo + (hi - lo) / 2u;
+    if (e->home[mid] == x) {
+      return x;
+    }
+    if (e->home[mid] < x) {
+      lo = mid + 1u;
+    } else {
+      hi = mid;
+    }
+  }
+  return e->home[g->rangeo[s]];
 }
 
 static int epr_atom(EprEval *e, Term a) {
@@ -373,7 +396,7 @@ static int epr_atom(EprEval *e, Term a) {
     if (x == IG_NONE) {
       return -1;
     }
-    e->key[1u + j] = x;
+    e->key[1u + j] = epr_home(e, p, j, x);
   }
   u32 x = e->ct.slot[ig_class_slot(e->g, e->rep, &e->ct, e->key)];
   return (x != 0u && ig_model_true(e->g, x - 1u)) ? 1 : 0;
@@ -575,24 +598,38 @@ static int epr_eval(EprEval *e, Term f, u32 depth) {
   }
 }
 
+static int epr_u32_cmp(const void *a, const void *b) {
+  u32 x = *(const u32 *)a, y = *(const u32 *)b;
+  return (x > y) - (x < y);
+}
+
 // Every original record true in the model of g's last solve: 1; 0 when
 // one is false, -1 when one cannot be read in time.  A predicate holds of a tuple of classes when its atom over them does
 // (the repaired model gives every atom over the same classes one value);
-// atoms the grounding never made are false.
+// atoms the grounding never made at the places' own constants are false.
 static int epr_check(FolIg *g) {
   EprEval e;
   memset(&e, 0, sizeof e);
   e.g   = g;
   e.rep = (u32 *)malloc(((size_t)g->nconst + 1u) * sizeof(u32));
   e.dom = (u32 *)malloc(((size_t)g->nconst + 1u) * sizeof(u32));
-  if (e.rep == NULL || e.dom == NULL || g->sat->model == NULL || g_oe_nform <= 0 ||
+  u32 nr = g->nsort != 0u ? g->rangeo[g->nsort] : 0u;
+  e.home = (u32 *)malloc(((size_t)nr + 1u) * sizeof(u32));
+  if (e.rep == NULL || e.dom == NULL || e.home == NULL || g->sat->model == NULL || g_oe_nform <= 0 ||
       !ig_class_tab_new(g, &e.ct)) {
     free(e.rep);
     free(e.dom);
+    free(e.home);
     free(e.ct.slot);
     return -1;
   }
   ig_classes(g, e.rep);
+  for (u32 k = 0; k < nr; k++) {
+    e.home[k] = e.rep[g->range[k]];
+  }
+  for (u32 s = 0; s < g->nsort; s++) {
+    qsort(e.home + g->rangeo[s], g->rangeo[s + 1u] - g->rangeo[s], sizeof(u32), epr_u32_cmp);
+  }
   for (u32 a = 0; a < g->natoms; a++) {
     const u32 *k = g->ak + g->aoff[a];
     if (k[0] < 2u) {
@@ -614,6 +651,7 @@ static int epr_check(FolIg *g) {
   }
   free(e.rep);
   free(e.dom);
+  free(e.home);
   free(e.env);
   free(e.key);
   free(e.ct.slot);

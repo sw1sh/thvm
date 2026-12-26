@@ -51,6 +51,19 @@ fact predicates, which every model of the grounded part extends to. This
 cuts the groundings of HWV039-1 to HWV049-1 from about 6e6 literals to 2e5,
 and of HWV039-2 to HWV049-2 from 1.6e8 to 4.7e6.
 
+**Sorts.** A variable of the full grounding takes the constants of its
+inferred sort alone (`src/fol/instgen_ranges.c`, after Claessen and
+Sorensson, "New Techniques that Improve MACE-style Finite Model Finding",
+2003). Two argument places have one sort when a variable occurs in both; a
+sort's constants are those that occur at its places, or any one constant
+where none does. `p(X) | q(Y) | r(Z)` with `~p(a)`, `~q(b)` and `~r(c)` has
+one instance, not 27. A model of these instances is one of all of them once
+an atom with another constant is read at one of the sort's own, which is how
+the model check reads it. Under equality a constant joins all its places and
+the two sides of an equation have one sort. A clause with a positive equation
+on a variable bounds the size of the whole domain, so with one in the input
+every variable takes every constant.
+
 **Equality** between constants is axiomatized lazily. Reflexivity enters
 up front; an equation and its mirror are one atom, so symmetry needs no
 clause. The full grounding repairs each model the solver returns: an

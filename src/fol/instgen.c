@@ -38,6 +38,9 @@
 // (tools/atp_cli/epr.c evaluates the problem's formulas over the
 // constants, quotiented by the model's equations).
 
+// Each variable of a full grounding takes the constants of its inferred sort
+// (src/fol/instgen_ranges.c).
+
 // With FolIgOpts.terms the clauses may hold function terms, grounded over
 // those terms alone (src/fol/instgen_terms.c).
 
@@ -74,6 +77,7 @@ typedef struct {
   u32              src;        // input index, or IG_NONE for an axiom
   u32              def, ndef;  // derived variables (src/fol/instgen_terms.c)
   u32              name;       // offset of the variables' names there
+  u32              vs;         // offset in vsort: the variables' sorts
 } IgTmpl;
 
 typedef struct {
@@ -118,6 +122,10 @@ typedef struct FolIg {
   u32        afact_cap;
   u32       *dom;              // the constants but bot (bot alone if none)
   u32        ndom;
+  u32        nsort;            // sorts of places and variables, 0: every range is dom
+  u32       *range, *rangeo;   // the constants of each sort, and where they start
+  u32       *vsort;            // variable of an input template -> sort
+  u32       *place, *psort;    // pred -> its first place; place -> sort
   IgTmpl    *tm;
   u32        ntm, tm_cap;
   u32       *tl;
@@ -587,6 +595,7 @@ typedef struct {
 } IgJoin;
 
 #include "instgen_terms.c"
+#include "instgen_ranges.c"
 
 // --- templates -----------------------------------------------------------
 
@@ -1349,9 +1358,11 @@ static double ig_tmpl_ground_size(const FolIg *g, u32 t, u8 *cov) {
   }
   double full = tm->nlits, rest = tm->nlits * prod;
   for (u32 v = 0; v < tm->nvars; v++) {
-    full *= g->ndom;
+    u32 n;
+    ig_range(g, t, v, &n);
+    full *= n;
     if (!cov[v]) {
-      rest *= g->ndom;
+      rest *= n;
     }
   }
   return (rest < full) ? rest : full;
@@ -1378,16 +1389,16 @@ static double ig_ground_size(const FolIg *g) {
 }
 
 // Every instance of j->t under its bindings, the unbound variables over
-// the domain.
+// their ranges.
 static void ig_emit(FolIg *g, IgJoin *j) {
   const IgTmpl *tm = &g->tm[j->t];
   const u32    *ta = g->ta + tm->arg;
-  u32 nf = 0u;
+  u32 nf = 0u, n;
   for (u32 v = 0; v < tm->nvars; v++) {
     if (j->asg[v] == IG_NONE) {
       j->fv[nf]   = v;
       j->fx[nf++] = 0u;
-      j->asg[v]   = g->dom[0];
+      j->asg[v]   = ig_range(g, j->t, v, &n)[0];
     }
   }
   for (;;) {
@@ -1406,15 +1417,17 @@ static void ig_emit(FolIg *g, IgJoin *j) {
       break;
     }
     u32 k = 0u;
-    while (k < nf && ++j->fx[k] == g->ndom) {
-      j->fx[k] = 0u;
-      j->asg[j->fv[k]] = g->dom[0];
-      k++;
+    for (; k < nf; k++) {
+      const u32 *d = ig_range(g, j->t, j->fv[k], &n);
+      j->fx[k] = (j->fx[k] + 1u == n) ? 0u : j->fx[k] + 1u;
+      j->asg[j->fv[k]] = d[j->fx[k]];
+      if (j->fx[k] != 0u) {
+        break;
+      }
     }
     if (k == nf) {
       break;
     }
-    j->asg[j->fv[k]] = g->dom[j->fx[k]];
   }
   for (u32 k = 0; k < nf; k++) {
     j->asg[j->fv[k]] = IG_NONE;
@@ -1588,14 +1601,6 @@ static int ig_ground_all(FolIg *g) {
 }
 
 // --- equality classes ----------------------------------------------------
-
-static u32 ig_rep_find(u32 *rep, u32 x) {
-  while (rep[x] != x) {
-    rep[x] = rep[rep[x]];
-    x = rep[x];
-  }
-  return x;
-}
 
 // Atoms made after the last solve are false.
 static int ig_model_true(const FolIg *g, u32 a) {
@@ -2187,6 +2192,11 @@ static void fol_ig_free(FolIg *g) {
   free(g->afact);
   free(g->pguard);
   free(g->dom);
+  free(g->range);
+  free(g->rangeo);
+  free(g->vsort);
+  free(g->place);
+  free(g->psort);
   if (g->terms != NULL) {
     ig_terms_free(g->terms);
     free(g->terms);
@@ -2272,7 +2282,7 @@ static FolIg *fol_instgen(FolClause **cls, u32 ncl, const FolIgOpts *o) {
   }
   if (ok) {
     g->pidx = (IgVec *)calloc(2u * (size_t)g->npred, sizeof(IgVec));
-    ok = g->pidx != NULL && ig_fact_scan(g);
+    ok = g->pidx != NULL && ig_fact_scan(g) && ig_ranges(g);
   }
   if (!ok) {
     ig_set(g, FOL_IG_UNKNOWN, g->why != NULL ? g->why : "out of memory");
