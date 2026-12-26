@@ -72,4 +72,8 @@ none top 'fof(onto, axiom, ! [Y] : ? [X] : s(X) = Y).'
 { cat "$tmp/serial.p"; echo 'fof(goal, conjecture, ? [X,Y] : (less(X,Y) & less(Y,X))).'; } > "$tmp/refuted.p"
 run refuted
 grep -q '^% SZS status CounterSatisfiable ' "$tmp/refuted.out"
+
+# Reading a model into Wolfram Language makes its variables symbols. None may be named as one of
+# its own: I, E, N, C, D, K or O.
+if grep -E '[^A-Za-z0-9_][IENCDKO][^A-Za-z0-9_]' "$tmp"/*.out | grep '^[^:]*:tff('; then exit 1; fi
 echo 'models on number lines: ok'

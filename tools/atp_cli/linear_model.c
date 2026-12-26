@@ -1063,24 +1063,24 @@ static void lm_print_domain(FILE *out, const LmModel *m, const char *sort) {
     if (t < p) {
       fprintf(out, "X = point%u", t + 1u);
     } else {
-      fprintf(out, "? [I: %s] : ( %sX = line%u(I) )", sort, m->dom.kind == LM_NAT ? "$greatereq(I,0) & " : "",
+      fprintf(out, "? [V: %s] : ( %sX = line%u(V) )", sort, m->dom.kind == LM_NAT ? "$greatereq(V,0) & " : "",
               t - p + 1u);
     }
   }
   fputs(" )).\n", out);
   for (u32 t = 0u; t < n; t++) {
     if (t >= p) {
-      fprintf(out, "tff(distinct_line%u,axiom,! [I: %s,J: %s] : ( line%u(I) = line%u(J) => I = J )).\n", t - p + 1u,
+      fprintf(out, "tff(distinct_line%u,axiom,! [V: %s,W: %s] : ( line%u(V) = line%u(W) => V = W )).\n", t - p + 1u,
               sort, sort, t - p + 1u, t - p + 1u);
     }
     for (u32 u = t + 1u; u < n; u++) {
       if (u < p) {
         fprintf(out, "tff(distinct_%u_%u,axiom,point%u != point%u).\n", t + 1u, u + 1u, t + 1u, u + 1u);
       } else if (t < p) {
-        fprintf(out, "tff(distinct_%u_%u,axiom,! [I: %s] : point%u != line%u(I)).\n", t + 1u, u + 1u, sort, t + 1u,
+        fprintf(out, "tff(distinct_%u_%u,axiom,! [V: %s] : point%u != line%u(V)).\n", t + 1u, u + 1u, sort, t + 1u,
                 u - p + 1u);
       } else {
-        fprintf(out, "tff(distinct_%u_%u,axiom,! [I: %s,J: %s] : line%u(I) != line%u(J)).\n", t + 1u, u + 1u, sort,
+        fprintf(out, "tff(distinct_%u_%u,axiom,! [V: %s,W: %s] : line%u(V) != line%u(W)).\n", t + 1u, u + 1u, sort,
                 sort, t - p + 1u, u - p + 1u);
       }
     }
