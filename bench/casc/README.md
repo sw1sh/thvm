@@ -174,8 +174,8 @@ the LibraryLink headers and a fresh output directory. Set `TPTP` to the
 absolute path of the unpacked distribution, `VAMPIRE` to the absolute path
 of the Vampire executable and `WL_INCLUDE` to the directory containing
 `WolframLibrary.h`. Set `ENGINE` to the solver checkout being measured.
-To repeat the published 9,824-input run use build `18c457485`, its input
-Parquet file and the scripts at `5dbadb8f5`. The manifest step and the two Wolfram Language commands at the end can run
+To repeat the published 9,824-input run use build `18c457485` (commit `3b7e4b7d2`), its input
+Parquet file and the scripts at `27b2238ad`. The manifest step and the two Wolfram Language commands at the end can run
 on another machine with Wolfram Language.
 
 ```bash
