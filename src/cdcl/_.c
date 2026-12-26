@@ -3,22 +3,30 @@
 // Glucose's literal block distance (Audemard and Simon, IJCAI 2009):
 // two watched literals with blocking literals, first-UIP learning with
 // recursive clause minimization, VSIDS over a binary heap, phase
-// saving, Luby restarts and a learnt-clause database cleanup by LBD
-// and activity.  It solves under assumptions, and clauses may be added
-// between solves, so one instance grows across the finite model
-// builder's domain sizes (tools/atp_cli/fmb.c).
+// saving and Luby restarts.  A solve that lasts goes on as in Kissat and
+// CaDiCaL (Biere et al., CAV 2024): binary clauses kept in the watch
+// lists, a learnt-clause cleanup by LBD tiers and recent use, and two
+// modes taking turns (src/cdcl/solve.c).  It solves under assumptions,
+// and clauses may be added between solves, so one instance grows across
+// the finite model builder's domain sizes (tools/atp_cli/fmb.c).
 //
 // A literal is 2 * var + 1 when negative.  Clauses live in one u32
-// arena: a header word (size, learnt and deleted bits), the LBD, the
-// activity (float bits), then the literals, then its id when the solver
-// keeps a log; a clause is its offset.
-// A reason clause keeps its implied literal at position 0.
+// arena: a header word (size, learnt and deleted bits), the LBD with the
+// count of its recent uses, the position of the last replacement watch,
+// then the literals, then its id when the solver keeps a log; a clause is
+// its offset.
+// A reason clause keeps its implied literal at position 0, a binary one
+// once cdcl_reason has read it.
 
 #define CDCL_NONE     0xFFFFFFFFu
 #define CDCL_HDR      3u
 #define CDCL_LEARNT   0x80000000u
 #define CDCL_DELETED  0x40000000u
-#define CDCL_SIZE     0x3FFFFFFFu
+#define CDCL_LEFT     0x20000000u   // not yet tried by cdcl_vivify
+#define CDCL_SIZE     0x1FFFFFFFu
+#define CDCL_BIN      0x80000000u   // in a blocker: the clause is binary
+#define CDCL_GLUE     0x07FFFFFFu   // the LBD in its word, under the uses
+#define CDCL_USED_MAX 31u
 
 typedef u32 CdclLit;
 
@@ -26,6 +34,23 @@ typedef struct {
   u32     cref;
   CdclLit blocker;
 } CdclWatch;
+
+typedef struct {
+  u64 rank;
+  u32 x;
+} CdclRank;
+
+// An exponential moving average, corrected for its start (Kissat's
+// smooth.c).
+typedef struct {
+  double value, biased, alpha, exp;
+} CdclMean;
+
+// The search of a solve: MiniSat's to begin with, then two modes in turns.
+enum { CDCL_FIRST = 0, CDCL_FOCUSED, CDCL_STABLE };
+
+#define CDCL_FIRST_CONFLICTS 1000u   // of a solve before the modes
+#define CDCL_USAGE           128u    // LBDs counted apart
 
 typedef struct {
   CdclWatch *w;
@@ -60,14 +85,20 @@ typedef struct CdclS {
   u32          nlrn, lrn_cap;
   CdclWatches *watches;        // by literal: clauses watching its negation
   signed char *assign;         // by var: -1 unassigned, 0 false, 1 true
+  signed char *val;            // the same by literal
   u32         *level, *reason;
   u8          *phase;          // saved value
   u8          *seen;
   double      *act;
-  double       var_inc, cla_inc;
+  double       var_inc;
   u32         *heap;           // VSIDS order, max activity first
   i32         *heap_pos;
   u32          heap_n;
+  u32         *older, *newer;  // the variables as last bumped, a list
+  u64         *stamp;          // by var: when it was
+  u64          stamps;
+  u32          oldest, newest;
+  u32          pick;           // no unassigned variable is newer
   CdclLit     *trail;
   u32         *trail_lim;
   u32          trail_n, nlevels, qhead;
@@ -75,6 +106,12 @@ typedef struct CdclS {
   u32          learnt_n, learnt_cap;
   CdclLit     *stack, *toclear;
   u32          stack_n, toclear_n, stack_cap, toclear_cap;
+  CdclLit     *block;          // cdcl_shrink's: the literals of one level
+  u32          block_n, block_cap;
+  u32         *ana;            // the variables of the analysis, to bump
+  u32          ana_n, ana_cap;
+  CdclRank    *rank;           // sorting scratch
+  u32          rank_cap;
   u32         *lbd_stamp;      // by level
   u32          lbd_epoch;
   u8           ok;             // 0: unsatisfiable without assumptions
@@ -84,9 +121,30 @@ typedef struct CdclS {
   u64          conflicts, decisions, propagations, chronos;
   u64          restarts, reuse_hits, reuse_levels, reuse_capped;
   double       max_learnts;
+  u32          first;          // CDCL_FIRST_CONFLICTS
+  u8           mode;
+  u32          switches;       // of the mode, in this solve
+  u64          ticks;          // cache lines the propagation read, about
+  u64          mode_at, mode_ticks;  // the mode's end and its start
+  u64          restart_at, reduce_at, rephase_at;
+  u64          reductions, rephased, decided;
+  u64          luby_u, luby_v; // the stable mode's restarts
+  u64          probe_at, probes;
+  u64          vivify_ticks, vivify_tried, vivified, subsumed;
+  u64          walk_at, walks, walked;  // walked: those that found better values
+  u64          shrunk;         // literals cdcl_shrink took out
+  u32          ignore;         // the clause propagation leaves out, CDCL_NONE
+  u8           probing;        // values are not saved
+  CdclMean     fast, slow;     // LBDs in the focused mode
+  CdclMean     rate[2];        // decisions to a conflict, focused and not
+  u32          delay, delayed; // conflicts without bumping reasons
+  u64          usage[2][CDCL_USAGE];  // uses of learnt clauses by LBD
+  u32          tier1, tier2;
+  signed char *target, *best;  // by var: the longest trails' values, -1 none
+  u32          target_n, best_n;
   int        (*poll)(void *);  // nonzero stops the search (unknown)
   void        *poll_arg;
-  void       (*learn)(void *, const CdclLit *, u32);  // each learnt clause, as learnt
+  void       (*learn)(void *, const CdclLit *, u32);  // each learnt or shortened clause, as made
   void        *learn_arg;
   signed char *model;          // by var, after a satisfiable solve
   CdclLog     *log;            // NULL: none kept
@@ -103,8 +161,7 @@ fn CdclLit cdcl_lit(u32 v, int neg) {
 }
 
 fn int cdcl_val(const Cdcl *s, CdclLit l) {
-  signed char a = s->assign[l >> 1];
-  return (a < 0) ? -1 : (a ^ (int)(l & 1u));
+  return s->val[l];
 }
 
 fn u32 *cdcl_clause(const Cdcl *s, u32 c) {
@@ -124,14 +181,16 @@ fn u32 cdcl_words(const Cdcl *s, u32 c) {
   return CDCL_HDR + cdcl_csize(s, c) + (s->log != NULL);
 }
 
-fn float cdcl_cact(const Cdcl *s, u32 c) {
-  float f;
-  memcpy(&f, &s->mem[c + 2u], sizeof f);
-  return f;
+fn u32 cdcl_glue(const Cdcl *s, u32 c) {
+  return s->mem[c + 1u] & CDCL_GLUE;
 }
 
-fn void cdcl_set_cact(Cdcl *s, u32 c, float f) {
-  memcpy(&s->mem[c + 2u], &f, sizeof f);
+fn u32 cdcl_used(const Cdcl *s, u32 c) {
+  return s->mem[c + 1u] / (CDCL_GLUE + 1u);
+}
+
+fn void cdcl_set_glue(Cdcl *s, u32 c, u32 glue, u32 used) {
+  s->mem[c + 1u] = used * (CDCL_GLUE + 1u) + (glue < CDCL_GLUE ? glue : CDCL_GLUE);
 }
 
 // Grow *p (elements of size sz) to hold need entries; 0 on failure.
@@ -241,7 +300,11 @@ static Cdcl *cdcl_new(void) {
   }
   s->ok = 1;
   s->var_inc = 1.0;
-  s->cla_inc = 1.0;
+  s->oldest = s->newest = s->pick = CDCL_NONE;
+  s->first = CDCL_FIRST_CONFLICTS;
+  s->ignore = CDCL_NONE;
+  s->tier1 = 2u;
+  s->tier2 = 6u;
   s->max_learnts = 20000.0;
   s->mem_limit = (u64)1 << 31;
   return s;
@@ -257,7 +320,9 @@ static void cdcl_free(Cdcl *s) {
   cdcl_log_free(s);
   free(s->watches);
   free(s->mem); free(s->orig); free(s->lrn);
-  free(s->assign); free(s->level); free(s->reason); free(s->phase);
+  free(s->assign); free(s->val); free(s->level); free(s->reason); free(s->phase);
+  free(s->older); free(s->newer); free(s->stamp); free(s->ana); free(s->rank); free(s->block);
+  free(s->target); free(s->best);
   free(s->seen); free(s->act); free(s->heap); free(s->heap_pos);
   free(s->trail); free(s->trail_lim); free(s->learnt); free(s->stack);
   free(s->toclear); free(s->lbd_stamp); free(s->model); free(s->final);
@@ -337,81 +402,88 @@ static void cdcl_bump_var(Cdcl *s, u32 v) {
   }
 }
 
-static void cdcl_bump_clause(Cdcl *s, u32 c) {
-  float a = cdcl_cact(s, c) + (float)s->cla_inc;
-  cdcl_set_cact(s, c, a);
-  if (a > 1e20f) {
-    for (u32 i = 0; i < s->nlrn; i++) {
-      cdcl_set_cact(s, s->lrn[i], cdcl_cact(s, s->lrn[i]) * 1e-20f);
-    }
-    s->cla_inc *= 1e-20;
+// --- the variables as last bumped -----------------------------------------
+
+static void cdcl_queue_append(Cdcl *s, u32 v) {
+  s->older[v] = s->newest;
+  s->newer[v] = CDCL_NONE;
+  if (s->newest == CDCL_NONE) {
+    s->oldest = v;
+  } else {
+    s->newer[s->newest] = v;
+  }
+  s->newest = v;
+  s->stamp[v] = ++s->stamps;
+}
+
+static void cdcl_queue_front(Cdcl *s, u32 v) {
+  if (s->newest == v) {
+    return;
+  }
+  u32 o = s->older[v], n = s->newer[v];
+  if (o == CDCL_NONE) {
+    s->oldest = n;
+  } else {
+    s->newer[o] = n;
+  }
+  s->older[n] = o;
+  if (s->pick == v && s->assign[v] >= 0) {
+    s->pick = (o != CDCL_NONE) ? o : n;
+  }
+  cdcl_queue_append(s, v);
+  if (s->assign[v] < 0) {
+    s->pick = v;
   }
 }
 
 // --- variables and clauses -----------------------------------------------
 
+// *p, an array, to a size of bytes; 0 on failure, with the array as it was.
+static int cdcl_widen(void *p, size_t bytes) {
+  void *old;
+  memcpy(&old, p, sizeof old);
+  void *grown = realloc(old, bytes);
+  if (grown == NULL) {
+    return 0;
+  }
+  memcpy(p, &grown, sizeof grown);
+  return 1;
+}
+
 // A fresh variable (its index), or CDCL_NONE when memory runs out.
 static u32 cdcl_new_var(Cdcl *s) {
   if (s->nvars == s->vcap) {
     u32 ncap = (s->vcap == 0u) ? 1024u : 2u * s->vcap;
-    if (ncap < s->vcap) {
+    size_t n = ncap;
+    if (ncap < s->vcap || !cdcl_widen(&s->watches, 2u * n * sizeof(CdclWatches))) {
       s->oom = 1;
       return CDCL_NONE;
     }
-    CdclWatches *nw = (CdclWatches *)realloc(s->watches, 2u * (size_t)ncap * sizeof(CdclWatches));
-    if (nw == NULL) {
+    memset(s->watches + 2u * s->vcap, 0, 2u * (n - s->vcap) * sizeof(CdclWatches));
+    int ok = cdcl_widen(&s->assign, n) && cdcl_widen(&s->val, 2u * n) &&
+             cdcl_widen(&s->level, n * sizeof(u32)) && cdcl_widen(&s->reason, n * sizeof(u32)) &&
+             cdcl_widen(&s->phase, n) && cdcl_widen(&s->seen, n) &&
+             cdcl_widen(&s->act, n * sizeof(double)) &&
+             cdcl_widen(&s->heap, n * sizeof(u32)) && cdcl_widen(&s->heap_pos, n * sizeof(i32)) &&
+             cdcl_widen(&s->older, n * sizeof(u32)) && cdcl_widen(&s->newer, n * sizeof(u32)) &&
+             cdcl_widen(&s->stamp, n * sizeof(u64)) &&
+             cdcl_widen(&s->target, n) && cdcl_widen(&s->best, n) &&
+             cdcl_widen(&s->trail, n * sizeof(CdclLit)) &&
+             cdcl_widen(&s->trail_lim, (n + 1u) * sizeof(u32)) &&
+             cdcl_widen(&s->lbd_stamp, (n + 1u) * sizeof(u32)) &&
+             (s->log == NULL || (cdcl_widen(&s->log->unit, n * sizeof(u32)) &&
+                                 cdcl_widen(&s->log->cited, n)));
+    if (!ok) {
       s->oom = 1;
       return CDCL_NONE;
     }
-    memset(nw + 2u * s->vcap, 0, 2u * (size_t)(ncap - s->vcap) * sizeof(CdclWatches));
-    s->watches = nw;
-    void *a[11];
-    a[0] = realloc(s->assign, ncap);
-    a[1] = realloc(s->level, ncap * sizeof(u32));
-    a[2] = realloc(s->reason, ncap * sizeof(u32));
-    a[3] = realloc(s->phase, ncap);
-    a[4] = realloc(s->seen, ncap);
-    a[5] = realloc(s->act, ncap * sizeof(double));
-    a[6] = realloc(s->heap, ncap * sizeof(u32));
-    a[7] = realloc(s->heap_pos, ncap * sizeof(i32));
-    a[8] = realloc(s->trail, ncap * sizeof(CdclLit));
-    a[9] = realloc(s->trail_lim, (ncap + 1u) * sizeof(u32));
-    a[10] = realloc(s->lbd_stamp, (ncap + 1u) * sizeof(u32));
-    int bad = 0;
-    for (int i = 0; i < 11; i++) {
-      if (a[i] == NULL) {
-        bad = 1;
-      }
-    }
-    if (a[0] != NULL) { s->assign = (signed char *)a[0]; }
-    if (a[1] != NULL) { s->level = (u32 *)a[1]; }
-    if (a[2] != NULL) { s->reason = (u32 *)a[2]; }
-    if (a[3] != NULL) { s->phase = (u8 *)a[3]; }
-    if (a[4] != NULL) { s->seen = (u8 *)a[4]; }
-    if (a[5] != NULL) { s->act = (double *)a[5]; }
-    if (a[6] != NULL) { s->heap = (u32 *)a[6]; }
-    if (a[7] != NULL) { s->heap_pos = (i32 *)a[7]; }
-    if (a[8] != NULL) { s->trail = (CdclLit *)a[8]; }
-    if (a[9] != NULL) { s->trail_lim = (u32 *)a[9]; }
-    if (a[10] != NULL) {
-      s->lbd_stamp = (u32 *)a[10];
-      memset(s->lbd_stamp + s->vcap, 0, (size_t)(ncap + 1u - s->vcap) * sizeof(u32));
-    }
-    if (s->log != NULL) {
-      u32 *unit  = (u32 *)realloc(s->log->unit, ncap * sizeof(u32));
-      u8  *cited = (u8 *)realloc(s->log->cited, ncap);
-      s->log->unit  = (unit != NULL) ? unit : s->log->unit;
-      s->log->cited = (cited != NULL) ? cited : s->log->cited;
-      bad |= unit == NULL || cited == NULL;
-    }
-    if (bad) {
-      s->oom = 1;
-      return CDCL_NONE;
-    }
+    memset(s->lbd_stamp + s->vcap, 0, (n + 1u - s->vcap) * sizeof(u32));
     s->vcap = ncap;
   }
   u32 v = s->nvars++;
   s->assign[v] = -1;
+  s->val[2u * v] = s->val[2u * v + 1u] = -1;
+  s->target[v] = s->best[v] = -1;
   s->level[v] = 0u;
   s->reason[v] = CDCL_NONE;
   s->phase[v] = 0u;
@@ -423,6 +495,8 @@ static u32 cdcl_new_var(Cdcl *s) {
     s->log->cited[v] = 0u;
   }
   cdcl_heap_insert(s, v);
+  cdcl_queue_append(s, v);
+  s->pick = v;
   return v;
 }
 
@@ -438,7 +512,8 @@ static int cdcl_watch(Cdcl *s, CdclLit l, u32 c, CdclLit blocker) {
 
 static int cdcl_attach(Cdcl *s, u32 c) {
   CdclLit *l = cdcl_clits(s, c);
-  return cdcl_watch(s, l[0] ^ 1u, c, l[1]) && cdcl_watch(s, l[1] ^ 1u, c, l[0]);
+  u32 bin = (cdcl_csize(s, c) == 2u) ? CDCL_BIN : 0u;
+  return cdcl_watch(s, l[0] ^ 1u, c, l[1] | bin) && cdcl_watch(s, l[1] ^ 1u, c, l[0] | bin);
 }
 
 // A new clause in the arena (n >= 2 literals), unattached. It closes the
@@ -465,7 +540,7 @@ static u32 cdcl_alloc(Cdcl *s, const CdclLit *lits, u32 n, int learnt) {
   u32 c = (u32)s->mem_n;
   s->mem[c] = n | (learnt ? CDCL_LEARNT : 0u);
   s->mem[c + 1u] = 0u;
-  s->mem[c + 2u] = 0u;
+  s->mem[c + 2u] = 2u;
   memcpy(s->mem + c + CDCL_HDR, lits, n * sizeof(CdclLit));
   if (s->log != NULL) {
     s->mem[c + CDCL_HDR + n] = cdcl_log_close(s->log);
@@ -477,6 +552,8 @@ static u32 cdcl_alloc(Cdcl *s, const CdclLit *lits, u32 n, int learnt) {
 static void cdcl_assign(Cdcl *s, CdclLit l, u32 from, u32 lvl) {
   u32 v = cdcl_var(l);
   s->assign[v] = (signed char)((l & 1u) ^ 1u);
+  s->val[l] = 1;
+  s->val[l ^ 1u] = 0;
   s->level[v] = lvl;
   s->reason[v] = from;
   s->trail[s->trail_n++] = l;
@@ -518,10 +595,18 @@ static void cdcl_cancel(Cdcl *s, u32 lvl) {
       kept++;
       continue;
     }
-    s->phase[v] = (u8)s->assign[v];
+    if (!s->probing) {
+      s->phase[v] = (u8)s->assign[v];
+    }
     s->assign[v] = -1;
+    s->val[2u * v] = s->val[2u * v + 1u] = -1;
     s->reason[v] = CDCL_NONE;
-    cdcl_heap_insert(s, v);
+    if (s->stamp[v] > s->stamp[s->pick]) {
+      s->pick = v;
+    }
+    if (s->mode != CDCL_FOCUSED) {
+      cdcl_heap_insert(s, v);
+    }
   }
   u32 j = s->trail_lim[lvl];
   for (u32 i = j; kept > 0u && i < s->trail_n; i++) {
@@ -537,87 +622,110 @@ static void cdcl_cancel(Cdcl *s, u32 lvl) {
 }
 
 // Finish each watch list before polling. An interrupted root trail resumes
-// at qhead, while cdcl_cancel rewinds an interrupted assumption.
+// at qhead, while cdcl_cancel rewinds an interrupted assumption. A binary
+// clause is read off its watch; in a longer one the search for another
+// watch starts where the last one ended (Gent, JAIR 2013), and a true
+// literal found there becomes the blocker, the watch staying (CaDiCaL's
+// propagate.cpp).
 static int cdcl_propagate_until(Cdcl *s, u64 *work, u32 *conflict) {
+  const signed char *val = s->val;
+  const u32 ignore = s->ignore;
+  u64 ticks = 0u;
+  int go = 1;
   *conflict = CDCL_NONE;
-  while (s->qhead < s->trail_n) {
+  while (go && *conflict == CDCL_NONE && s->qhead < s->trail_n) {
     CdclLit p = s->trail[s->qhead++];
     CdclLit falsel = p ^ 1u;
     CdclWatches *ws = &s->watches[p];
-    CdclWatch *i = ws->w, *j = ws->w, *end = ws->w + ws->n;
     s->propagations++;
+    ticks += 1u + ws->n / 8u;
     if (work != NULL) {
       *work += 1ull + ws->n;
     }
+    if (ws->n == 0u) {
+      continue;
+    }
+    CdclWatch *i = ws->w, *j = ws->w, *end = ws->w + ws->n;
     while (i != end) {
-      CdclLit blocker = i->blocker;
-      if (cdcl_val(s, blocker) == 1) {
-        *j++ = *i++;
+      CdclWatch w = *j++ = *i++;
+      CdclLit blocker = w.blocker & ~CDCL_BIN;
+      if (val[blocker] == 1) {
         continue;
       }
-      u32 c = i->cref;
-      u32 hdr = s->mem[c];
-      if (hdr & CDCL_DELETED) {
-        i++;
-        continue;
-      }
-      CdclLit *l = cdcl_clits(s, c);
-      if (l[0] == falsel) {
-        l[0] = l[1];
-        l[1] = falsel;
-      }
-      i++;
-      CdclLit first = l[0];
-      CdclWatch w = { c, first };
-      if (first != blocker && cdcl_val(s, first) == 1) {
-        *j++ = w;
-        continue;
-      }
-      u32 n = hdr & CDCL_SIZE;
-      int moved = 0;
-      for (u32 k = 2; k < n; k++) {
-        if (cdcl_val(s, l[k]) != 0) {
-          l[1] = l[k];
-          l[k] = falsel;
-          // l[1] is neither p nor its negation: another list, so the
-          // pointers into this one stay valid.
-          if (!cdcl_watch(s, l[1] ^ 1u, c, first)) {
-            while (i != end) {
-              *j++ = *i++;
-            }
-            ws->n = (u32)(j - ws->w);
-            return 0;
-          }
-          moved = 1;
+      if (w.blocker & CDCL_BIN) {
+        if (val[blocker] == 0) {
+          *conflict = w.cref;
           break;
         }
-      }
-      if (moved) {
+        cdcl_assign(s, blocker, w.cref, s->chrono ? s->level[cdcl_var(p)] : s->nlevels);
         continue;
       }
-      *j++ = w;
-      if (cdcl_val(s, first) == 0) {
-        *conflict = c;
-        s->qhead = s->trail_n;
-        while (i != end) {
-          *j++ = *i++;
+      if (w.cref == ignore) {
+        continue;
+      }
+      u32 *m = s->mem + w.cref;
+      ticks++;
+      if (m[0] & CDCL_DELETED) {
+        j--;
+        continue;
+      }
+      CdclLit *l = m + CDCL_HDR;
+      CdclLit first = l[0] ^ l[1] ^ falsel;
+      if (val[first] == 1) {
+        j[-1].blocker = first;
+        continue;
+      }
+      u32 n = m[0] & CDCL_SIZE, from = m[2], k = from;
+      while (k < n && val[l[k]] == 0) {
+        k++;
+      }
+      if (k == n) {
+        for (k = 2u; k < from && val[l[k]] == 0; k++) {
         }
-      } else {
-        cdcl_assign(s, first, c, cdcl_implied_level(s, c));
+        k = (k < from) ? k : n;
       }
+      if (k < n) {
+        CdclLit r = l[k];
+        m[2] = k;
+        if (val[r] == 1) {
+          j[-1].blocker = r;
+          continue;
+        }
+        // r is neither p nor its negation: another list, so the pointers
+        // into this one stay valid.
+        if (!cdcl_watch(s, r ^ 1u, w.cref, first)) {
+          go = 0;
+          break;
+        }
+        l[0] = first;
+        l[1] = r;
+        l[k] = falsel;
+        j--;
+        continue;
+      }
+      l[0] = first;
+      l[1] = falsel;
+      if (val[first] == 0) {
+        *conflict = w.cref;
+        break;
+      }
+      cdcl_assign(s, first, w.cref, cdcl_implied_level(s, w.cref));
     }
-    ws->n = (u32)(j - ws->w);
+    if (i != j) {
+      while (i != end) {
+        *j++ = *i++;
+      }
+      ws->n = (u32)(j - ws->w);
+    }
     if (*conflict != CDCL_NONE) {
-      break;
-    }
-    if (work != NULL && *work >= 65536u) {
+      s->qhead = s->trail_n;
+    } else if (work != NULL && *work >= 65536u) {
       *work = 0u;
-      if (s->poll(s->poll_arg)) {
-        return 0;
-      }
+      go = go && !s->poll(s->poll_arg);
     }
   }
-  return 1;
+  s->ticks += ticks;
+  return go;
 }
 
 // Installing a clause between solves cannot suspend unit propagation.

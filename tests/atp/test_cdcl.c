@@ -684,6 +684,146 @@ static void test_log_core(void) {
   cdcl_free(s);
 }
 
+// The searches after the first one: from the first conflict on small random
+// sets against brute force, and on sets that take many turns of the modes,
+// with cleanups, restarts, reset phases and vivified clauses.
+static void test_modes(void) {
+  TEST_BEGIN("the focused and the stable mode keep verdicts, models and cores");
+  enum { SMALL = 14, K = 3, RUNS = 2000, MOST = 72, NV = 190, NCL = 812, LONG = 8 };
+  static int cl[NCL * K];
+  int agree = 0, models = 0, nsat = 0;
+  for (int r = 0; r < RUNS; r++) {
+    int ncl = 30 + (int)rnd(MOST - 30);
+    random_clauses(cl, ncl, K, SMALL);
+    Cdcl *s = load(cl, ncl, K, SMALL);
+    s->first = 0u;
+    int got = cdcl_solve(s, NULL, 0u, 0u);
+    agree += got == sat_by_brute_force(cl, ncl, K, SMALL);
+    nsat += got == 1;
+    models += got == 1 && model_satisfies(s, cl, ncl, K);
+    u32 waiting = 0u;
+    for (u32 v = 0; v < s->nvars; v++) {
+      waiting += s->assign[v] < 0 && s->heap_pos[v] < 0;
+    }
+    CHECK(s->mode == CDCL_FIRST && waiting == 0u && s->nlevels == 0u);
+    cdcl_free(s);
+  }
+  CHECK_EQ(agree, RUNS);
+  CHECK_EQ(models, nsat);
+  CHECK(nsat > 300 && RUNS - nsat > 300);
+
+  u32 turns = 0u, resets = 0u, cleanups = 0u, vivified = 0u, subsumed = 0u, walks = 0u, shrunk = 0u;
+  for (int r = 0; r < LONG; r++) {
+    random_clauses(cl, NCL, K, NV);
+    Cdcl *s = cdcl_new();
+    CHECK(cdcl_log_open(s));
+    s->first = 100u;
+    s->probe_at = 200u;
+    for (int v = 0; v < NV; v++) {
+      cdcl_new_var(s);
+    }
+    static u32 id[NCL];
+    for (int c = 0; c < NCL; c++) {
+      CdclLit l[K] = {dimacs(cl[c * K]), dimacs(cl[c * K + 1]), dimacs(cl[c * K + 2])};
+      id[c] = s->log->nid;
+      cdcl_add_clause(s, l, K);
+      id[c] = (s->log->nid > id[c]) ? id[c] : CDCL_NONE;
+    }
+    int got = cdcl_solve(s, NULL, 0u, 0u);
+    CHECK(got >= 0);
+    if (got == 1) {
+      CHECK(model_satisfies(s, cl, NCL, K));
+    } else {
+      static u8 keep[NCL];
+      u8 *used = calloc(s->log->nid + 1u, 1u);
+      CHECK(cdcl_core(s, used));
+      for (int c = 0; c < NCL; c++) {
+        keep[c] = id[c] != CDCL_NONE && used[id[c]];
+      }
+      CHECK_EQ(solve_kept(cl, NCL, K, NV, keep), 0);
+      free(used);
+    }
+    turns += s->switches;
+    resets += (u32)s->rephased;
+    cleanups += (u32)s->reductions;
+    vivified += (u32)s->vivified;
+    subsumed += (u32)s->subsumed;
+    walks += (u32)s->walks;
+    shrunk += (u32)s->shrunk;
+    printf("  %d: %llu conflicts, %u switches, %llu cleanups, %llu restarts, tiers %u and %u, "
+           "%llu of %llu vivified, %llu subsumed, %llu of %llu walks, %llu shrunk\n", got,
+           (unsigned long long)s->conflicts, s->switches, (unsigned long long)s->reductions,
+           (unsigned long long)s->restarts, s->tier1, s->tier2,
+           (unsigned long long)s->vivified, (unsigned long long)s->vivify_tried,
+           (unsigned long long)s->subsumed, (unsigned long long)s->walked,
+           (unsigned long long)s->walks, (unsigned long long)s->shrunk);
+    cdcl_free(s);
+  }
+  CHECK(turns > 2u * LONG && resets > 0u && cleanups > LONG && vivified > 0u && subsumed > 0u && walks > 0u && shrunk > 0u);
+}
+
+// Clauses of cl that the saved values leave open.
+static int phases_open(const Cdcl *s, const int *cl, int ncl, int k) {
+  int open = 0;
+  for (int c = 0; c < ncl; c++) {
+    int holds = 0;
+    for (int i = 0; i < k; i++) {
+      int x = cl[c * k + i];
+      holds |= s->phase[abs(x) - 1] == (x > 0);
+    }
+    open += !holds;
+  }
+  return open;
+}
+
+// Local search on sets with a model, some of whose variables units fix: it
+// never saves worse values than those it was given, leaves the solver at the
+// root, and mostly finds a model.
+static void test_walk(void) {
+  TEST_BEGIN("local search saves the best values it met");
+  enum { K = 3, NV = 300, NCL = 1080, RUNS = 40 };
+  static int cl[(NCL + 5) * K];
+  int found = 0, better = 0;
+  for (int r = 0; r < RUNS; r++) {
+    u8 hidden[NV];
+    for (int v = 0; v < NV; v++) {
+      hidden[v] = (u8)rnd(2);
+    }
+    for (int c = 0; c < NCL; c++) {
+      int holds = 0;
+      while (!holds) {
+        random_clauses(cl + c * K, 1, K, NV);
+        for (int i = 0; i < K; i++) {
+          int x = cl[c * K + i];
+          holds |= hidden[abs(x) - 1] == (x > 0);
+        }
+      }
+    }
+    for (int c = NCL; c < NCL + 5; c++) {
+      int v = (int)rnd(NV);
+      cl[c * K] = cl[c * K + 1] = cl[c * K + 2] = hidden[v] ? v + 1 : -(v + 1);
+    }
+    Cdcl *s = load(cl, NCL + 5, K, NV);
+    s->mode = r % 2 ? CDCL_FOCUSED : CDCL_STABLE;
+    for (int v = 0; v < NV; v++) {
+      s->phase[v] = (u8)rnd(2);
+    }
+    int before = phases_open(s, cl, NCL + 5, K);
+    cdcl_walk(s);
+    int after = phases_open(s, cl, NCL + 5, K);
+    CHECK(after <= before && s->nlevels == 0u && s->qhead == s->trail_n && !s->probing);
+    CHECK((s->walked == 0u) == (after == before) && s->walks == 1u);
+    better += after < before;
+    found += after == 0;
+    s->mode = CDCL_FIRST;
+    CHECK_EQ(cdcl_solve(s, NULL, 0u, 0u), 1);
+    CHECK(model_satisfies(s, cl, NCL + 5, K));
+    cdcl_free(s);
+  }
+  printf("  %d of %d walks found a model\n", found, RUNS);
+  CHECK(found > RUNS / 2 && better == RUNS);
+}
+
 static CdclSimp *simp_load(const int *cl, int ncl, int k, int nv) {
   CdclSimp *p = cdcl_simp_new((u32)nv);
   for (int c = 0; c < ncl; c++) {
@@ -848,6 +988,8 @@ static void test_solve_simp(void) {
 int main(int argc, char **argv) {
   g_reuse = argc == 2 && !strcmp(argv[1], "--reuse");
   test_log_core();
+  test_modes();
+  test_walk();
   test_simp_random();
   test_simp_structure();
   test_solve_simp();

@@ -642,7 +642,7 @@ $(BIN)/test_atp_ifeq10: tests/atp/test_atp_ifeq10.c tools/atp_cli/ifeq10.c | $(B
 
 # The proof shortener tools/atp_shorten.c with its main renamed. It does not
 # use the engine.
-$(ATP_SHORTEN_TESTS): $(BIN)/%: tests/atp/%.c $(wildcard tools/atp_shorten*.c) src/cdcl/_.c src/cdcl/solve.c | $(BIN)
+$(ATP_SHORTEN_TESTS): $(BIN)/%: tests/atp/%.c $(wildcard tools/atp_shorten*.c src/cdcl/*.c) | $(BIN)
 	$(CC) $(CFLAGS) -o $@ $< -lm
 
 # The wolfram bench with THVM_ATPFT_UNIFY=1 and AC -- the

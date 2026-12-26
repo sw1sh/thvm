@@ -20,13 +20,42 @@ problems in `tests/atp/data/fmb/`).
 literal block distance (LBD): two watched literals with a blocking literal per
 watch, first-UIP (unique implication point) conflict analysis with recursive
 clause minimization, VSIDS (variable state independent decaying sum) over a
-binary heap, phase saving, Luby restarts (unit 100 conflicts), and a cleanup
-that deletes half of the learnt clauses, the glue clauses (LBD at most 2) and
-the reasons kept, worst LBD and lowest activity first, compacting the clause
-arena when a quarter of it is dead. It solves under assumptions and takes
-clauses between solves, so one instance grows across the domain sizes. A poll
-callback (the deadline), a conflict budget and an arena limit stop a solve with
-an unknown verdict.
+binary heap, phase saving and Luby restarts (unit 100 conflicts). It solves
+under assumptions and takes clauses between solves, so one instance grows
+across the domain sizes. A poll callback (the deadline), a conflict budget and
+an arena limit stop a solve with an unknown verdict.
+
+A solve that lasts over 1000 conflicts (`CDCL_FIRST_CONFLICTS`) goes on with
+the algorithms of Kissat and CaDiCaL (Biere, Faller, Fazekas, Fleury, Froleyks
+and Pollitt, "CaDiCaL 2.0", CAV 2024), written anew here; neither solver is
+linked.
+
+* **Two modes in turns**, each for about as much propagation as the other. The
+  focused mode decides the variable bumped last (a linked list, move to front)
+  and restarts as soon as the LBDs of the last 33 or so conflicts are a tenth
+  worse than their long average. The stable mode decides by VSIDS, restarts by
+  reluctant doubling (unit 1024) and takes the values of the longest trail
+  that had no conflict; from time to time all values are reset to the best
+  such trail's, to true or to false, or to what local search finds.
+* **Local search** (`src/cdcl/walk.c`), ProbSAT as in Kissat: from the values
+  the decisions would take, variables of clauses not satisfied are flipped at
+  random, the fewer clauses a flip breaks the likelier. The assignment with
+  the fewest such clauses gives the values to go on with.
+* **Restarts keep** the first decisions that would be taken again.
+* **The cleanup** goes by tiers: the LBDs under which half and nine tenths of
+  the uses of learnt clauses fall. Clauses of the first tier stay while they
+  are used, those of the second if they were used lately; of the rest the ones
+  with the highest LBD go, half of them at first and up to nine tenths later.
+* **A learnt clause is shortened** past minimization (`src/cdcl/shrink.c`):
+  where one assignment of a level implies the clause's literals of that level,
+  it takes their place (Fleury and Biere, SAT 2021).
+* **A new learnt clause** removes those of the last four that it subsumes.
+* **Vivification** (`src/cdcl/vivify.c`), every few thousand conflicts for a
+  tenth of the propagation: the negations of a clause's literals are asserted
+  one after the other, without the clause; a conflict or an implied literal
+  shows which of them it needs.
+* **Propagation** reads a binary clause off its watch, and looks for a new
+  watch where the last search in the clause ended.
 
 **Preprocessing** (`src/cdcl/simp.c`). A solve still open after 4096
 conflicts (`CDCL_PLAIN`) starts again on preprocessed clauses, as Vampire's
@@ -48,8 +77,8 @@ assignments. With `THVM_FMB_TRACE=1`, the solver reports its cumulative
 decision count and chronological jumps.
 
 `THVM_FMB_CDCL_REUSE=1` preserves live assumptions on scheduled restarts
-and reuses the initial decisions whose activity exceeds the best unassigned
-variable's activity. A tie ends the prefix. The solver examines at most
+of a solve's first 1000 conflicts and reuses the initial decisions whose
+activity exceeds the best unassigned variable's activity. A tie ends the prefix. The solver examines at most
 4096 heap entries and decision levels combined before resuming search.
 All assignments above the root are still released on exit. With tracing
 and an explicit value of 0 or 1, each solve reports cumulative restarts,
