@@ -9,7 +9,8 @@
 #   first-order input (LCL895+1) is solved in this process, as without --cores.
 #
 # Usage: tests/atp/atp_inproc_cores.sh [bin/tptp_inproc] [bin/FindProof]
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 solver=${1:-$root/bin/tptp_inproc}
@@ -41,10 +42,10 @@ THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=60 \
 
 timeout 30 "$solver" --cores=1 --wall=15 "$data/ueq/COL006-5.p" > "$stage/one.out" 2> "$stage/one.trace"
 grep -q '^% SZS status Unsatisfiable ' "$stage/one.out"
-! grep -q '^cores slice ' "$stage/one.trace"
+test "$(grep -c '^cores slice ' "$stage/one.trace")" = 0
 
 timeout 30 "$solver" --cores=4 --wall=15 "$data/fof/LCL895+1.p" > "$stage/fof.out" 2> "$stage/fof.trace"
 grep -q '^% SZS status Theorem ' "$stage/fof.out"
-! grep -q '^cores slice ' "$stage/fof.trace"
+test "$(grep -c '^cores slice ' "$stage/fof.trace")" = 0
 
 echo "multi-core unit equality portfolio passed"

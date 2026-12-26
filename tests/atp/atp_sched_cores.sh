@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The command-line and LibraryLink drivers run the same unit equality workers.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 root=$(cd "$(dirname "$0")/../.." && pwd)
 solver=${1:-$root/bin/FindProof}
 stage=$(mktemp -d)
