@@ -1,0 +1,143 @@
+"""Ops on integer, unsigned, bool, half and f64 inputs: the value and dtype of tinygrad 3f62a5df, with
+numpy as the reference.  A sweep of every op over 13 dtypes found each of these wrong with no error.
+
+    make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_op_dtypes.py -q
+"""
+import unittest
+
+import numpy as np
+
+import helpers  # noqa: F401
+from thvm import Tensor, dtypes
+
+INTS = ("int8", "uint8", "int16", "uint16", "int32", "uint32", "int64", "uint64")
+UINTS = INTS[1::2]
+HALVES = (dtypes.float16, dtypes.bfloat16)
+
+
+def ints(vals, name):
+    return Tensor(np.array(vals, dtype=name)).realize()
+
+
+def host(t):
+    """t's values, a half's through float32; a cast would hide an f64 kernel that computes in float32."""
+    return (t.float() if t.dtype in HALVES else t).numpy()
+
+
+class TestFloatOpsOfInts(unittest.TestCase):
+    """An int or bool goes to float32 first; it stayed an int, so sqrt(3) was 1 and 1 / 2 was 0."""
+
+    def test_unary(self):
+        v = np.array([1, 2, 3, 5, 100])
+        want = {"sqrt": np.sqrt, "log2": np.log2, "log": np.log, "log10": np.log10, "reciprocal": lambda x: 1 / x,
+                "rsqrt": lambda x: 1 / np.sqrt(x), "atan": np.arctan, "asinh": np.arcsinh, "acosh": np.arccosh, "sin": np.sin}
+        for name in INTS:
+            for op, f in want.items():
+                with self.subTest(op=op, dtype=name):
+                    out = getattr(ints(v if op != "asinh" else v[:4], name), op)()
+                    self.assertEqual(out.dtype, dtypes.float32)
+                    np.testing.assert_allclose(out.numpy(), f((v if op != "asinh" else v[:4]).astype(np.float64)), rtol=2e-3, atol=1e-5)
+
+    def test_exp2_and_signs(self):
+        np.testing.assert_allclose(ints([-1, 0, 3], "int32").exp2().numpy(), [0.5, 1, 8])
+        self.assertTrue(np.isnan(ints([-1], "int8").sqrt().numpy()[0]))
+        self.assertEqual(ints([0], "int16").log().numpy()[0], -np.inf)
+
+    def test_bool(self):
+        b = Tensor([True, False]).realize()
+        np.testing.assert_allclose(b.sqrt().numpy(), [1, 0])
+        np.testing.assert_allclose(b.exp2().numpy(), [2, 1])
+        self.assertEqual(b.relu().dtype, dtypes.int32)
+        np.testing.assert_allclose(b.elu().numpy(), [1, 0])
+
+
+class TestMinimum(unittest.TestCase):
+    """-max(-a, -b) wraps at an unsigned 0 and at a signed type's lowest value."""
+
+    def test_pair_and_clip(self):
+        for name in INTS:
+            a, b = np.array([3, 0, 7, 2], name), np.array([0, 5, 7, 1], name)
+            with self.subTest(dtype=name):
+                np.testing.assert_array_equal(ints(a, name).minimum(ints(b, name)).numpy(), np.minimum(a, b))
+                np.testing.assert_array_equal(ints(a, name).clip(1, 3).numpy(), np.clip(a, 1, 3))
+                np.testing.assert_allclose(ints(a, name).minimum(0.5).numpy(), np.minimum(a, 0.5))
+
+    def test_lowest_value(self):
+        for name in INTS[::2]:
+            lo = np.iinfo(name).min
+            np.testing.assert_array_equal(ints([lo, 4, lo], name).minimum(ints([4, lo, lo], name)).numpy(), [lo, lo, lo])
+
+    def test_sort(self):
+        v = np.array([[3, 0, 7, 0, 2, 5], [1, 9, 9, 0, 4, 1]])
+        for name in INTS:
+            with self.subTest(dtype=name):
+                x = ints(v, name)
+                np.testing.assert_array_equal(x.sort()[0].numpy(), np.sort(v))
+                np.testing.assert_array_equal(x.argsort().numpy(), np.argsort(v, kind="stable"))
+                np.testing.assert_array_equal(x.topk(3)[0].numpy(), -np.sort(-v)[:, :3])
+
+
+class TestWiderSums(unittest.TestCase):
+    def test_convolution(self):
+        """An int8 convolution sums in int32, a uint8 one in uint32 and a bool one counts."""
+        rng = np.random.default_rng(0)
+        x, w = rng.integers(0, 100, (2, 2, 6, 6)), rng.integers(0, 100, (4, 2, 3, 3))
+        want = sum(x[:, None, :, i:i + 4, j:j + 4] * w[None, :, :, i, j, None, None] for i in range(3) for j in range(3)).sum(2)
+        for name in INTS[:6]:
+            out = ints(x, name).conv2d(ints(w, name))
+            with self.subTest(dtype=name):
+                self.assertEqual(out.dtype, dtypes.uint32 if name in UINTS else dtypes.int32)
+                np.testing.assert_array_equal(out.numpy(), want)
+        ones = Tensor(np.ones((1, 1, 4, 4), bool)).realize()
+        self.assertEqual(ones.conv2d(ones).numpy().item(), 16)
+
+    def test_scatter_add(self):
+        idx = Tensor(np.zeros((1, 400), np.int32))
+        for name in INTS[:6]:
+            out = ints([[1, 2]], name).scatter_reduce(1, idx, ints(np.full((1, 400), 100), name), "sum")
+            self.assertEqual(out.dtype, dtypes.uint32 if name in UINTS else dtypes.int32)
+            np.testing.assert_array_equal(out.numpy(), [[40001, 2]])
+        for dt in HALVES:
+            # One at a time in bf16, 1 + 1 + ... stops at 256.
+            out = Tensor([[1.0, 2.0]]).cast(dt).scatter_reduce(1, idx, Tensor.ones(1, 400).cast(dt).contiguous(), "sum")
+            self.assertEqual(out.dtype, dt)
+            np.testing.assert_allclose(out.float().numpy(), [[401, 2]], rtol=4e-3)
+
+    def test_scatter_mean_and_max(self):
+        idx, src = Tensor(np.array([[0, 0, 2]], np.int32)), np.array([[1, 2, 3]])
+        for name, dt in (("float64", dtypes.float64), ("int64", dtypes.float32)):
+            out = ints([[4, 5, 6]], name).scatter_reduce(1, idx, ints(src, name), "mean")
+            self.assertEqual(out.dtype, dt)
+            np.testing.assert_allclose(out.numpy(), [[7 / 3, 5, 4.5]], rtol=1e-7 if name == "int64" else 1e-15)
+        for name in INTS:
+            np.testing.assert_array_equal(ints([[0, 5, 6]], name).scatter_reduce(1, idx, ints(src, name), "amax").numpy(), [[2, 5, 6]])
+
+    def test_half_layernorm(self):
+        """The squares of 512 numbers near 300 sum past fp16's largest value; their mean does not."""
+        x = np.random.default_rng(0).normal(300, 15, (4, 512)).astype(np.float32)
+        for dt in HALVES:
+            h = Tensor(x).cast(dt).contiguous().realize()
+            r = h.float().numpy().astype(np.float64)
+            want = (r - r.mean(-1, keepdims=True)) / np.sqrt(r.var(-1, keepdims=True) + 1e-5)
+            np.testing.assert_allclose(h.layernorm().float().numpy(), want, atol=2e-2 if dt == dtypes.float16 else 0.15)
+        np.testing.assert_allclose(ints(x.astype(np.int16), "int16").layernorm().numpy(),
+                                   (lambda i: (i - i.mean(-1, keepdims=True)) / np.sqrt(i.var(-1, keepdims=True) + 1e-5))(np.trunc(x).astype(np.float64)), atol=1e-3)
+
+
+class TestDtypes(unittest.TestCase):
+    def test_inverse_functions_keep_a_half(self):
+        v = np.array([-0.7, 0.0, 0.3], np.float32)
+        for op, f in (("asin", np.arcsin), ("acos", np.arccos), ("atan", np.arctan), ("asinh", np.arcsinh)):
+            for dt in (*HALVES, dtypes.float64):
+                out = getattr(Tensor(v).cast(dt).contiguous(), op)()
+                self.assertEqual(out.dtype, dt, op)
+                np.testing.assert_allclose(host(out), f(v), atol=2e-2)
+
+    def test_bool_cumprod(self):
+        out = Tensor([True, True, False, True]).cumprod(0)
+        self.assertEqual(out.dtype, dtypes.bool)
+        np.testing.assert_array_equal(out.numpy(), [True, True, False, False])
+
+
+if __name__ == "__main__":
+    unittest.main()

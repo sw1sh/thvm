@@ -166,9 +166,9 @@ class OpMixin:
     def silu(self):        return self.swish()                                               # :806-816
     def log10(self):       return self.log2() * math.log10(2)                                # :840-850
     def atanh(self):       return ((1 + self) / (1 - self)).log() / 2                        # :852-862
-    def acosh(self):       return (self + (self.square() - 1).sqrt()).log()                  # :876-886
+    def acosh(self):       return ((x := self._lift_float()) + (x.square() - 1).sqrt()).log()  # :876-886
     def acos(self):        return math.pi / 2 - self.asin()                                  # :942-950
-    def atan(self):        return (self / (1 + self * self).sqrt()).asin()                   # :952-960
+    def atan(self):        return ((x := self._lift_float()) / (1 + x * x).sqrt()).asin()     # :952-960
     def celu(self, alpha=1.0): return alpha * (self / alpha).elu()                           # :974-984
     def softplus(self, beta=1.0): return (1 / beta) * (self * beta).logaddexp(0.0)           # :998-1006
     def mish(self):        return self * self.softplus().tanh()                              # :1008-1018
@@ -184,14 +184,16 @@ class OpMixin:
         return gamma * self.elu(alpha)                                                       # :986-996
 
     def asinh(self):
-        # :864-874.
-        return (sg := (self < 0).where(-1.0, 1.0)) * (self * sg + (self.square() + 1).sqrt()).log()
+        # :864-874, its sign in self's dtype, where tinygrad's 1.0 is weak.
+        x = self._lift_float()
+        return (sg := (x < 0).where(x.const_like(-1.0), 1.0)) * (x * sg + (x.square() + 1).sqrt()).log()
 
     def asin(self):
         # :929-940, Abramowitz and Stegun 4.4.46 with a0 = pi/2, so asin(0) is exactly 0.
         coefficients = [-0.0012624911, 0.0066700901, -0.0170881256, 0.0308918810, -0.0501743046,
                         0.0889789874, -0.2145988016, math.pi / 2]
-        a = (s := (self >= 0).where(1.0, -1.0)) * self
+        x = self._lift_float()
+        a = (s := (x >= 0).where(x.const_like(1.0), -1.0)) * x
         return s * (math.pi / 2 - (1.0 - a).sqrt() * polyN(a, coefficients))
 
     # ---- reduce (mixin/reduce.py, op.py) -------------------------------
@@ -224,12 +226,14 @@ class OpMixin:
     def rmsnorm(self, axis=-1, eps: float = 1e-6):
         return self.mul(self.square().mean(axis, keepdim=True).add(eps).rsqrt())             # op.py:1667-1682
 
+    def _reduce_identity(self, op: str):
+        return {"sum": 0, "prod": True if self.dtype == dtypes.bool else 1}.get(op, self.dtype.min)
+
     def _cumalu(self, axis: int, op: str):
         # op.py:775-779: a window over the axis padded by op's identity, then op over it.
         assert self.shape[axis] != 0
         pads = (None,) * (self.ndim - 1) + ((self.shape[axis] - 1, 0),)
-        ident = {"sum": 0, "prod": 1}.get(op, self.dtype.min)
-        pooled = self.transpose(axis, -1)._pad_constant(pads, ident)._pool((self.shape[axis],))
+        pooled = self.transpose(axis, -1)._pad_constant(pads, self._reduce_identity(op))._pool((self.shape[axis],))
         return getattr(pooled, op)(-1).transpose(axis, -1)
 
     def _split_cumalu(self, axis: int, op: str):
@@ -237,7 +241,7 @@ class OpMixin:
         axis = self._resolve_dim(axis)
         if self.ndim == 0 or 0 in self.shape:
             return self.cast(self.sum().dtype) if op == "sum" else self
-        SPLIT, ident = 256, {"sum": 0, "prod": 1}.get(op, self.dtype.min)
+        SPLIT, ident = 256, self._reduce_identity(op)
         if (s := self.shape[axis]) <= SPLIT * 2:
             return self._cumalu(axis, op)
         pads = (None,) * (self.ndim - 1) + ((round_up(s, SPLIT) - s, 0),)

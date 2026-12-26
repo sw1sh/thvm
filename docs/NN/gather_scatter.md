@@ -129,12 +129,14 @@ On the CPU backend (`Device.DEFAULT == "CPU"`):
   shape first).  `"mean"` divides it by a second one that counts, as
   tinygrad's `mask.where(1, 0).sum(-1)` plus 1 (or plus 1 only where
   nothing lands, without include_self) does (`:1131-1133`): a SUM scatter
-  of ones onto ones.  sum keeps self's dtype (tinygrad's `sum_acc_dtype`
-  on float32 and int32); a mean is float32, an int one included.
+  of ones onto ones.  A sum adds in tinygrad's `sum_acc_dtype`: float32 for
+  a half, which keeps its dtype, and at least 32 bits for an int, which the
+  result keeps.  A mean has self's float dtype, float32 for an int.
   `"amax"` and `"amin"` are one `SCATTER(MAX)` / `SCATTER(MIN)` with
   include_self passed through (`:1128-1129`), keeping self's dtype, and
   differentiate through `grad_scatter_maxmin`.  `"prod"` is one
-  `SCATTER(PROD)`.  Every form is differentiable (a mean's gradient goes
+  `SCATTER(PROD)`.  amax and amin of a 64-bit int take the one-hot form, since
+  a kernel's identity has 32 bits.  Every form is differentiable (a mean's gradient goes
   through the division).  An index outside `[0, self.shape[dim])` is dropped,
   so -1 padding is inert.
 - `Tensor.scatter(dim, index, src, reduce=None)` is a `REPLACE` scatter:

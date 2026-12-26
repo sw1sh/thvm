@@ -785,6 +785,17 @@ VerificationTest[
     TestID -> "nn/sparse-ce-rank2-int-labels-batch-mean"
 ]
 
+(* The squares of 512 numbers near 300 sum past f16's largest value, their mean does not. *)
+VerificationTest[
+    TInit[];
+    row = N @ Table[300 + 15 Sin[i], {i, 512}];
+    norm = TRealize @ TUOpCast[TLayerNorm[TRealize @ TUOpCast[TTensorCreate @ NumericArray[row, "Real32"], "f16"]], "f32"];
+    want = (row - Mean[row]) / Sqrt[Mean[(row - Mean[row])^2]];
+    Max[Abs[Normal @ TTensorData[norm] - want]] < 0.03,
+    True,
+    TestID -> "nn/layernorm-half-long-row"
+]
+
 VerificationTest[
     TInit[];
     xH = N @ {

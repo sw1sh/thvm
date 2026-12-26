@@ -1120,9 +1120,13 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
 
     # ---- elementwise unary --------------------------------------------
 
+    def _lift_float(self) -> "Tensor":
+        """self, an int or bool in the default float (tinygrad's least_upper_float, dtype.py:202-203)."""
+        return self if dtypes.is_float(self._dtype) else self.cast(dtypes.default_float)
+
     def _unary(self, opcode: int) -> "Tensor":
-        return Tensor._from_term(_TH.unary(opcode, self.term),
-                                 self._dtype, self._shape)
+        x = self._lift_float()
+        return Tensor._from_term(_TH.unary(opcode, x.term), x._dtype, x._shape)
 
     def neg(self) -> "Tensor":   return self.__neg__()
     def recip(self) -> "Tensor": return self._unary(K.RECIP)
@@ -1131,17 +1135,15 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def log2(self) -> "Tensor":  return self._unary(K.LOG2)
     def sqrt(self) -> "Tensor":  return self._unary(K.SQRT)
 
-    def sin(self) -> "Tensor":
-        # tinygrad mixin/elementwise.py:489-497, an int in float32.
-        x = self if dtypes.is_float(self._dtype) else self.float()
-        return x._unary(K.SIN)
+    def sin(self) -> "Tensor":   return self._unary(K.SIN)
+
     def _elementwise(self, op: str) -> "Tensor":
         """A composite elementwise op of src/nn/elementwise.c, by name."""
         return Tensor._from_nn(_TH.nn(op, [self._nn()]), op)
 
-    def rsqrt(self) -> "Tensor":   return self._elementwise("rsqrt")
-    def exp(self) -> "Tensor":     return self._elementwise("exp")
-    def log(self) -> "Tensor":     return self._elementwise("log")
+    def rsqrt(self) -> "Tensor":   return self._lift_float()._elementwise("rsqrt")
+    def exp(self) -> "Tensor":     return self._lift_float()._elementwise("exp")
+    def log(self) -> "Tensor":     return self._lift_float()._elementwise("log")
     def sign(self) -> "Tensor":    return self._elementwise("sign")
     def abs(self) -> "Tensor":     return self._elementwise("abs")
     def sigmoid(self) -> "Tensor": return self._elementwise("sigmoid")
@@ -1584,11 +1586,14 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         """Scatter for reduce "sum", "prod", "mean", "amax", "amin" or None (the last write wins): native
         UOP_SCATTERs on the CPU (two for mean), elsewhere tinygrad's one-hot folds; empty operands run
         no kernel."""
+        # A sum accumulates in acc and, of ints, stays there; the mean of ints is float32.
+        acc, is_float = sum_acc_dtype(self._dtype), dtypes.is_float(self._dtype)
+        out = (self._dtype if is_float or reduce not in ("sum", "mean")
+               else acc if reduce == "sum" else dtypes.float32)
         if self.numel() == 0:
-            dt = dtypes.float32 if reduce == "mean" else self._dtype
-            return Tensor(np.zeros(self._shape, dtype=_to_np_dtype(dt)), dtype=dt)
+            return Tensor(np.zeros(self._shape, dtype=_to_np_dtype(out)), dtype=out)
         if index.numel() == 0:
-            # Nothing lands: tinygrad keeps self exactly (mean in float32), but its amax / amin turn
+            # Nothing lands: tinygrad keeps self's values exactly, but its amax / amin turn
             # a NaN self into the identity (mixin/op.py:1129-1130) where this keeps the NaN; its
             # reduce=None merge cannot broadcast the empty one-hot axis and raises (:1170-1177).
             if reduce is None:
@@ -1596,23 +1601,24 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 moved[dim], moved[-1] = moved[-1], moved[dim]
                 raise IndexError("shape mismatch: objects cannot be broadcast to a single shape "
                                  f"({tuple(moved)}, {tuple(moved)}, {tuple(self._shape)})")
-            return (self.cast(dtypes.float32) if reduce == "mean" else self) * 1
-        if not _native_indexing():
+            return self.cast(out) * 1
+        # The kernel's max / min identity is a 32-bit payload, too short for a 64-bit int's.
+        if not _native_indexing() or (reduce in ("amax", "amin") and self._dtype in (dtypes.int64, dtypes.uint64)):
             return self._scatter_one_hot(dim, index, src, reduce, include_self)
         if reduce is None:
             return self._scatter_native(dim, index, src, K.SCATTER_REPLACE, False)
         if reduce in ("amax", "amin", "prod"):
             kind = {"amax": K.SCATTER_MAX, "amin": K.SCATTER_MIN, "prod": K.SCATTER_PROD}[reduce]
             return self._scatter_native(dim, index, src, kind, include_self)
-        total = self._scatter_native(dim, index, src, K.SCATTER_SUM, include_self)
+        total = self.cast(acc)._scatter_native(dim, index, src.cast(acc), K.SCATTER_SUM, include_self)
         if reduce == "sum":
-            return total
+            return total.cast(out)
         # tinygrad's count (mixin/op.py:1132): the hits, plus 1 where self
         # takes part.  A SUM scatter of ones onto ones adds exactly that.
         count = _const_broadcast(1, self._shape, dtypes.float32)._scatter_native(
             dim, index, _const_broadcast(1, index._shape, dtypes.float32),
             K.SCATTER_SUM, include_self)
-        return total.cast(dtypes.float32) / count
+        return (total.cast(least_upper_dtype(acc, dtypes.float32)) / count).cast(out)
 
     def _scatter_one_hot(self, dim: int, index: "Tensor", src: "Tensor",
                          reduce: "str | None", include_self: bool) -> "Tensor":

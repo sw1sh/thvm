@@ -5,8 +5,9 @@
 // the trailing axes.  groups == 1 takes Tensor.conv2d's
 // (B, C_out, *o, C_in, *k) layout, other groups tinygrad's
 // (B, groups, rcout, *o, cin, *k), so n is at most 2 within MAX_DIM.  b.t == 0 is
-// no bias.  t == 0 for mismatched ranks, groups * cin != C_in, an empty window or
-// too many axes.
+// no bias.  An int or bool pair multiplies and sums in at least 32 bits, the dtype of
+// tinygrad's sum.  t == 0 for mismatched ranks, groups * cin != C_in, an empty window
+// or too many axes.
 fn Tensor nn_conv2d(Tensor x, Tensor w, Tensor b, u32 groups, u32 const *stride,
                     u32 const *dilation, i32 const *pad) {
   Tensor fail = x;
@@ -14,6 +15,11 @@ fn Tensor nn_conv2d(Tensor x, Tensor w, Tensor b, u32 groups, u32 const *stride,
   u32 nd = w.shape.ndim, n = nd - 2;
   if (nd < 3 || x.shape.ndim != nd || groups == 0 || 4 + 2 * n > MAX_DIM) {
     return fail;
+  }
+  u32 dtype = nn_promote(x.dtype, w.dtype);
+  if (!dtype_is_float(dtype)) {
+    x = nn_cast(x, nn_sum_dtype(dtype));
+    w = nn_cast(w, nn_sum_dtype(dtype));
   }
   int padded = 0, shrunk = 0;
   for (u32 i = 0; i < 2 * n; i++) {

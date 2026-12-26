@@ -194,6 +194,41 @@ int main(void) {
     check(nn_elementwise(NN_SIGMOID, leaf(1, d6, xs)), want, 6, 1e-6, "sigmoid");
   }
 
+  // Ints in float ops, unsigned minimum and subtraction, and sums wider than their operands.
+  TEST_BEGIN("nn/dtypes");
+  {
+    u32 const d4[1] = {4}, ax0[1] = {0};
+    f32 const a[4] = {3, 0, 7, 2}, b[4] = {0, 5, 7, 1}, lo[4] = {0, 0, 7, 1};
+    f32 const log1[3] = {0, (f32)log(4), (f32)log(100)}, whole[3] = {1, 4, 100}, rs[3] = {1, 0.5f, 0.1f};
+    u32 const kinds[4] = {DT_UINT8, DT_INT8, DT_UINT32, DT_INT64}, d3[1] = {3};
+    for (u32 i = 0; i < 4; i++) {
+      Tensor ia = nn_cast(leaf(1, d4, a), kinds[i]), ib = nn_cast(leaf(1, d4, b), kinds[i]);
+      Tensor m  = nn_minimum(ia, ib);
+      CHECK_EQ(m.dtype, kinds[i]);
+      check(nn_cast(m, DT_FP32), lo, 4, 0, "int minimum");
+      f32 diff[4];
+      for (u32 k = 0; k < 4; k++) {
+        diff[k] = b[k] + 0.5f - a[k];
+      }
+      check(nn_sub(nn_binop_f(UOP_ADD, leaf(1, d4, b), 0.5), ia), diff, 4, 0, "a float minus an int");
+      Tensor w = nn_cast(leaf(1, d3, whole), kinds[i]);
+      CHECK_EQ(nn_elementwise(NN_LOG, w).dtype, DT_FP32);
+      check(nn_elementwise(NN_LOG, w), log1, 3, 1e-5, "log of an int");
+      check(nn_elementwise(NN_RSQRT, w), rs, 3, 1e-6, "rsqrt of an int");
+    }
+    f32 const big[4] = {30000, 20000, 30000, 40000}, mean[1] = {30000}, hundred[4] = {100, 100, 100, 100};
+    Tensor hm = nn_mean(nn_cast(leaf(1, d4, big), DT_FP16), 1, ax0, 0);
+    CHECK_EQ(hm.dtype, DT_FP16);
+    check(nn_cast(hm, DT_FP32), mean, 1, 0, "a half mean whose sum is past fp16");
+    u32 const d1122[4] = {1, 1, 2, 2}, one[2] = {1, 1};
+    i32 const pad[4] = {0};
+    f32 const sum[1] = {40000};
+    Tensor ix = nn_cast(leaf(4, d1122, hundred), DT_INT8), none = {0};
+    Tensor c  = nn_conv2d(ix, ix, none, 1, one, one, pad);
+    CHECK_EQ(c.dtype, DT_INT32);
+    check(nn_cast(c, DT_FP32), sum, 1, 0, "an int8 convolution sums in int32");
+  }
+
   TEST_BEGIN("nn/norms");
   {
     u32 ax1[1] = {1};
