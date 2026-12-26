@@ -596,6 +596,9 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             return self
         tag = int(_TH.term_tag(self.term))
         if tag != _TAG_TEN and not _holds_buffer(self.term):
+            if _TH.view_repeats(self.term):
+                # One element of the buffer would take several values (tensor.py:317-320 at 3f62a5df).
+                raise RuntimeError("cannot assign through an expanded view; assign to the tensor before expand")
             # A pending value has no buffer to write, so it takes x's value, as tinygrad initializes
             # one that views no live tensor (tensor.py:253-257): a copy of x's storage, if x has
             # any or is a pending contiguous() (whose src it stores), so a later write into self

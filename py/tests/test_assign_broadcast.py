@@ -31,6 +31,24 @@ class TestAssignBroadcast(unittest.TestCase):
         with self.assertRaises(ValueError):
             a.assign(Tensor([1., 2., 3.]))
 
+    def test_assign_through_a_repeating_view_raises(self):
+        # One element would take several values (tinygrad test_expand_view_invalid_assign_raises and
+        # test_overlapping_unfold_assignment at 3f62a5df); it left the buffer alone without a word.
+        a = Tensor.ones(1, 4).contiguous().realize()
+        for v in (a.expand(4, 4), a.expand(4, 4).reshape(16), a.expand(4, 4)[1:3]):
+            with self.assertRaises(RuntimeError):
+                v.assign(Tensor.zeros(*v.shape))
+        w = Tensor([0, 1, 2]).realize().unfold(0, 2, 1)
+        with self.assertRaises(RuntimeError):
+            w.assign(w + 1)
+        np.testing.assert_array_equal(a.numpy(), [[1.] * 4])
+
+    def test_expand_that_repeats_nothing_assigns(self):
+        # A broadcast constant views no buffer, so an assign initializes it.
+        c = Tensor([1., 2.]).const_like(3)
+        c.assign(Tensor([5., 6.]))
+        np.testing.assert_array_equal(c.numpy(), [5., 6.])
+
     def test_self_assign_is_a_noop(self):
         a = Tensor([1., 2.]).contiguous().realize()
         GlobalCounters.reset()

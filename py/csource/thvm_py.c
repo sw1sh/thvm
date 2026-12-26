@@ -527,6 +527,39 @@ EXPORT uint32_t py_view_chain(uint64_t t, uint64_t *base, int64_t *out, uint32_t
   return n + py_ten_view_words(cur, out + n, cap - n);
 }
 
+// Whether t views storage (a TEN, a pending write into one or a pending
+// contiguous()) through an EXPAND that repeats elements: a write through it
+// would have several values for one element (tinygrad tensor.py:317-320 at
+// 3f62a5df).
+EXPORT uint32_t py_view_repeats(uint64_t t) {
+  u32  repeats = 0;
+  Term cur     = term_resolve(t);
+  while (term_tag(cur) == TAG_UOP) {
+    Term src = term_resolve(heap_read(term_val(cur)));
+    switch (term_ext(cur)) {
+      case UOP_EXPAND: {
+        Shape to, from;
+        if (!term_shape_in(cur, 0, &to) || !term_shape_in(src, 0, &from)) {
+          return 0;
+        }
+        for (u32 d = 0; d < to.ndim; d++) {
+          repeats |= to.dims[d] != from.dims[d];
+        }
+        break;
+      }
+      case UOP_RESHAPE: case UOP_PERMUTE: case UOP_SHRINK: case UOP_PAD:
+      case UOP_FLIP:    case UOP_BITCAST: case UOP_DETACH:
+        break;
+      case UOP_ASSIGN: case UOP_AFTER: case UOP_BUFFERIZE:
+        return repeats;
+      default:
+        return 0;
+    }
+    cur = src;
+  }
+  return term_tag(cur) == TAG_TEN && repeats;
+}
+
 EXPORT uint32_t py_tens_count(void) {
   return TENS_NEXT > 1 ? TENS_NEXT - 1 : 0;
 }

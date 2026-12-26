@@ -126,6 +126,7 @@ _ten_is_base = _bind("py_ten_is_base", ctypes.c_int, c_uint64)
 _stage = _bind("py_stage", c_uint64, c_uint64)
 _stage_src = _bind("py_stage_src", c_uint64, c_uint64)
 _stage_lowered = _bind("py_stage_lowered", c_uint32, ctypes.POINTER(c_uint64), ctypes.POINTER(c_uint64), c_uint32)
+_view_repeats = _bind("py_view_repeats", c_uint32, c_uint64)
 _view_chain = _bind("py_view_chain", c_uint32, c_uint64, ctypes.POINTER(c_uint64), ctypes.POINTER(ctypes.c_int64), c_uint32)
 _tens_count = _bind("py_tens_count", c_uint32)
 _kernel_count = _bind("py_kernel_count", c_uint32)
@@ -683,6 +684,10 @@ class Thvm:
         base, out = c_uint64(0), (ctypes.c_int64 * 1024)()
         n = int(_view_chain(c_uint64(int(t)), ctypes.byref(base), out, c_uint32(1024)))
         return (Term(base.value), tuple(out[:n])) if n else None
+
+    def view_repeats(self, t: Term) -> bool:
+        """Whether t views storage through an EXPAND that repeats its elements."""
+        return bool(_view_repeats(c_uint64(int(t))))
 
     def backward(self, y: Term, gy: Term, tids, nodes=()) -> "tuple[list[int], list[int], str | None]":
         """uop_backward: each leaf's and each interior node's fresh gradient term (0: none),
