@@ -213,12 +213,12 @@ Schedule an expression whose operations fuse into one kernel. [TKernel]() wraps 
 k = TKernel[TMaterialize[Total[(v + v)^2]]]
 ```
 
-The `"Flops"` property estimates the arithmetic operations in one dispatch, as [TKernelFlops]() does. For each of the 8 elements it counts the addition `v + v` in each of the two factors of the square, the multiplication and one step of the sum:
+The `"Flops"` property estimates the arithmetic operations in one dispatch, as [TKernelFlops]() does. For each of the 8 elements it counts the addition `v + v`, once although both factors of the square read it, the multiplication and one step of the sum:
 
 ```wl
 k["Flops"]
 ```
-<!-- => 32 -->
+<!-- => 24 -->
 
 [TKernelProposed]() lists the changes to the kernel's loop schedule that an autotuner would try, here unrolling the loop over the 8 elements by 8, 4 or 2. Each is an optimization object with its own summary box, and [TKernelApplyOpt]() applies one:
 
