@@ -31,12 +31,27 @@ end that switches to an `nn_*` op keeps its kernel keys:
 | `nn_conv_transpose2d` | `conv_transpose2d` | mixin/op.py:1607-1645 |
 | `nn_pow` | `pow`, `__pow__` (one `UOP_POW`, lowered at emit in `src/uop/sym.c`: an int pair wraps in its dtype) | mixin/elementwise.py:547-570 |
 | `nn_arange`, `nn_tri` | `arange` (a host-written leaf), `triu`, `tril` | mixin/op.py:166-195, 233-280 |
-| `nn_sparse_categorical_crossentropy` | `sparse_categorical_crossentropy` | mixin/op.py:1723-1746 |
+| `nn_sparse_categorical_crossentropy` | `sparse_categorical_crossentropy` (the mean over the labels that are not -1) | mixin/op.py:1759-1785 at `3f62a5df` |
 | `nn_scaled_dot_product_attention` | `scaled_dot_product_attention` (no dropout) | mixin/rand.py:315-329 at `3f62a5df` |
 
 The rest of tinygrad's Tensor API (compares, div / mod, pad modes, getitem, the
 cumulative, pool, sort and loss ops) is py/thvm/mixin.py, ported from tinygrad's
 mixins over these ops, as tinygrad's Tensor inherits its own.
+
+The dtypes are tinygrad's.  `nn_unary` takes an int or bool in float32 for
+every op but NEG, and so does `nn_softmax`, where tinygrad's x - max wraps;
+`nn_sub` promotes a mixed pair before it negates; `nn_minimum` of ints is a
+select, since the lowest int and every unsigned int have no negation; `nn_mean`
+and `nn_conv2d` sum ints in at least 32 bits (`nn_sum_dtype`), and `nn_mean`
+divides a half's float32 sum before it rounds, so a sum past the half's largest
+value still has a mean.  A Python int that the tensor's int dtype cannot hold
+keeps its value in a comparison, a division, a remainder, a power's exponent
+and a maximum or minimum (`_outside`, `_fit` in tensor.py), as tinygrad's weak
+constants do; a sum, a product or a bit operation wraps it.  `nn_dot_in`,
+`nn_conv2d_in` and `nn_softmax_in` take the result's dtype, the `dtype`
+argument of `matmul`, `conv2d` and `softmax`; the operands of a wider sum widen
+before the product.  py/tests/test_api_args.py compares every method's arguments
+and defaults with tinygrad's, so a pin move that changes one fails there.
 
 The ops follow tinygrad where tensor.py did not: `nn_linear` multiplies by a
 1-D weight, `nn_batchnorm` scales by weight before invstd, and `abs` is

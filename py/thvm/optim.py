@@ -1,4 +1,4 @@
-"""SGD, Adam, AdamW, LARS and Muon, as tinygrad's nn/optim.py: schedule_step() returns
+"""SGD, Adam, AdamW, LAMB, LARS and Muon, as tinygrad's nn/optim.py: schedule_step() returns
 the tensors whose realize applies one step and step() realizes them.  Tensors with
 is_param False (BatchNorm running stats) are realized but not updated."""
 from __future__ import annotations
@@ -28,7 +28,10 @@ def _accumulate(state, x):
 
 
 class Optimizer:
-    def __init__(self, params, lr: float):
+    """`device` and `fused` are tinygrad's: thvm has one device, and fusing the params into one
+    buffer changes no value, so neither changes anything here."""
+
+    def __init__(self, params, lr: float, device=None, fused: bool = False):
         if lr < 0:
             raise ValueError(f"Invalid learning rate: {lr}")
         # backward() finds a param by its TAG_TEN leaf, so a lazy factory init
@@ -78,35 +81,23 @@ class Optimizer:
         raise NotImplementedError
 
 
-class SGD(Optimizer):
-    def __init__(self, params, lr=0.001, momentum=0.0, weight_decay=0.0,
-                 nesterov=False, **_):
-        super().__init__(params, lr)
-        self.momentum, self.wd, self.nesterov = momentum, weight_decay, nesterov
-        self.b = self._new_moments() if self.momentum else []
+class OptimizerGroup(Optimizer):
+    """Several optimizers as one (tinygrad nn/optim.py:62-71)."""
 
-    def _step(self):
-        out = []
-        for i, p in enumerate(self.params):
-            g = p.grad
-            if g is None:
-                continue
-            g = g.reshape(*p.shape) if p.shape else g
-            if self.wd:
-                g = g + p * self.wd
-            if self.momentum:
-                _accumulate(self.b[i], self.b[i] * self.momentum + g)
-                out.append(self.b[i])
-                g = (g + self.b[i] * self.momentum) if self.nesterov else self.b[i]
-            _apply_update(p, g * self.lr)
-            out.append(p)
-        return out
+    def __init__(self, *optimizers: Optimizer):
+        self.optimizers = optimizers
+        self.params = [p for o in optimizers for p in o.params]
+        self.buffers = [b for o in optimizers for b in o.buffers]
+
+    def __getitem__(self, i): return self.optimizers[i]
+
+    def schedule_step(self): return [x for o in self.optimizers for x in o.schedule_step()]
 
 
 class Adam(Optimizer):
     def __init__(self, params, lr=0.001, b1=0.9, b2=0.999, eps=1e-8,
-                 weight_decay=0.0, **_):
-        super().__init__(params, lr)
+                 weight_decay=0.0, device=None, fused=False):
+        super().__init__(params, lr, device, fused)
         self.b1, self.b2, self.eps, self.wd, self.adam = b1, b2, eps, weight_decay, True
         self.m, self.v = self._new_moments(), self._new_moments()
         # b1**t and b2**t are on-graph Tensors that _step advances by an assign, so
@@ -161,29 +152,28 @@ class LAMB(Adam):
     ratio ||p|| / ||up||; adam=True drops the ratio."""
 
     def __init__(self, params, lr=0.001, b1=0.9, b2=0.999, eps=1e-6, weight_decay=0.0,
-                 adam=False, **_):
+                 adam=False, device=None, fused=False):
         if weight_decay < 0:
             raise ValueError(f"Invalid weight_decay value: {weight_decay}")
-        super().__init__(params, lr, b1, b2, eps, weight_decay)
+        super().__init__(params, lr, b1, b2, eps, weight_decay, device, fused)
         self.adam = adam
 
 
 # tinygrad nn/optim.py:132-138: Adam with decoupled weight decay, default 0.01.
-def AdamW(params, lr=0.001, b1=0.9, b2=0.999, eps=1e-8, weight_decay=0.01, **_):
-    return Adam(params, lr=lr, b1=b1, b2=b2, eps=eps, weight_decay=weight_decay)
+def AdamW(params, lr=0.001, b1=0.9, b2=0.999, eps=1e-8, weight_decay=0.01, device=None, fused=False):
+    return Adam(params, lr, b1, b2, eps, weight_decay, device, fused)
 
 
-# tinygrad's SGD is LARS(tcoef=0) (nn/optim.py:74-80); thvm's SGD is its own class.
 class LARS(Optimizer):
     """Layer-wise Adaptive Rate Scaling (tinygrad nn/optim.py:95-129): tcoef=0 makes
     it momentum SGD, ns_coefficients Muon."""
 
     def __init__(self, params, lr=0.001, momentum=0.9, weight_decay=1e-4,
                  ns_steps=0, ns_coefficients=None, nesterov=False,
-                 classic=True, pre_wd=True, tcoef=0.001, **_):
+                 classic=True, pre_wd=True, tcoef=0.001, device=None, fused=False):
         if momentum < 0:
             raise ValueError(f"Invalid momentum value: {momentum}")
-        super().__init__(params, lr)
+        super().__init__(params, lr, device, fused)
         self.momentum, self.wd = momentum, weight_decay
         self.ns_steps, self.ns_coefficients = ns_steps, ns_coefficients
         self.nesterov, self.classic = nesterov, classic
@@ -269,10 +259,19 @@ class LARS(Optimizer):
         return g
 
 
+# tinygrad nn/optim.py:74-80.  `classic` momentum takes the learning rate of each gradient's own
+# step, the popular one that of the update's.
+def SGD(params, lr=0.001, momentum=0.0, weight_decay=0.0, nesterov=False, classic=False,
+        device=None, fused=False):
+    return LARS(params, lr, momentum, weight_decay, 0, None, nesterov, classic=classic,
+                pre_wd=True, tcoef=0.0, device=device, fused=fused)
+
+
 # tinygrad nn/optim.py:83-93: LARS with Newton-Schulz on the momentum update and
 # post-momentum weight decay.
 def Muon(params, lr=0.001, momentum=0.95, weight_decay=0.1, ns_steps=5,
-         ns_coefficients=(3.4445, -4.775, 2.0315), nesterov=True, **_):
+         ns_coefficients=(3.4445, -4.775, 2.0315), nesterov=True, device=None, fused=False):
     return LARS(params, lr=lr, momentum=momentum, weight_decay=weight_decay,
                 ns_steps=ns_steps, ns_coefficients=ns_coefficients,
-                nesterov=nesterov, classic=False, pre_wd=False, tcoef=0.0)
+                nesterov=nesterov, classic=False, pre_wd=False, tcoef=0.0,
+                device=device, fused=fused)

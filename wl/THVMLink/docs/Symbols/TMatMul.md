@@ -22,7 +22,7 @@ RelatedGuides: [THVMLink]
 - For two matrices, <code>[Dot]()[*a*, *b*]</code>, written *a* . *b*, builds the same product. [Dot]() also multiplies a matrix and a vector, or two vectors.
 - Under <code>[TGrad]()</code>, the gradient flows to both factors.
 - On the central processing unit (CPU), the product of two different `"f32"` matrices is computed by the matrix multiplication of the Basic Linear Algebra Subprograms (BLAS), reported as the dispatch kind `"blas-gemm"` of its kernel.
-- Two `"i32"` matrices multiply in integer arithmetic.
+- Two integer matrices multiply in integer arithmetic. Types narrower than 32 bits, such as `"i8"` and `"u8"`, multiply and add in 32 bits, and the result has dtype `"i32"` or `"u32"`.
 - Both arguments must be matrices whose inner dimensions agree; otherwise [TMatMul]() issues the message `TMatMul::dims` and returns unevaluated. An argument that is not a [TTerm]() returns unevaluated.
 
 ## Basic Examples

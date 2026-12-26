@@ -109,11 +109,24 @@ broadcastDType[a_, b_] := First[Select[{tUopDType[a], tUopDType[b]}, StringQ], "
    tensor is default_float, and an elementwise op mixing integer and float operands computes in
    float, the integer operands cast by value first. *)
 intDTypeQ[d_] := MemberQ[{"bool", "i4", "u4", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64"}, d]
-scalarDType[t_, r : (_Real | _Rational)] /; intDTypeQ[tUopDType[t]] := "f32"
+scalarDType[t_, r : Except[_Integer | _TTerm]] /; intDTypeQ[tUopDType[t]] := "f32"
 (* tinygrad's reciprocal and sqrt cast an integer tensor to the default float first
    (mixin/elementwise.py, reciprocal: self._ensure_float()), so integer division is true division. *)
 ensureFloat[t_] := If[intDTypeQ[tUopDType[t]], TUOpCast[t, "f32"], t]
 scalarDType[t_, r_] := broadcastDType[t, r]
+(* The integers an int dtype holds, and whether n is one that t's int dtype cannot hold: tinygrad
+   keeps such a number untyped, where a TUOpConst wraps it. *)
+intRange["bool"] = {0, 1};
+intRange[d_String] := With[{b = FromDigits[StringDrop[d, 1]]}, If[StringStartsQ[d, "u"], {0, 2^b - 1}, {-2^(b - 1), 2^(b - 1) - 1}]]
+outsideDTypeQ[t_, n_Integer] := With[{d = tUopDType[t]}, intDTypeQ[d] && ! Between[n, intRange[d]]]
+outsideDTypeQ[_, _] := False
+(* a and b as Less compares them: a number takes the tensor's dtype, except that a Real beside an int
+   tensor makes both f32 and an integer its dtype cannot hold makes both i64. *)
+besideNumber[t_, n_] := With[{x = If[outsideDTypeQ[t, n], TUOpCast[t, "i64"], t]}, {x, liftNumeric[n, scalarDType[x, n]]}]
+comparePair[a_TTerm, b_TTerm] := promoteMixed[{a, b}]
+comparePair[a_TTerm, b_] := promoteMixed[besideNumber[a, b]]
+comparePair[a_, b_TTerm] := promoteMixed[Reverse[besideNumber[b, a]]]
+lessThan[a_, b_] := With[{pair = comparePair[a, b]}, TUOpCmplt @@ (broadcastTo[#, broadcastShapes[tUopShape /@ pair]] & /@ pair)]
 promoteMixed[terms_List] := If[
     AnyTrue[terms, intDTypeQ[tUopDType[#]] &] && AnyTrue[terms, ! intDTypeQ[tUopDType[#]] &],
     If[intDTypeQ[tUopDType[#]], TUOpCast[#, "f32"], #] & /@ terms,
@@ -288,7 +301,15 @@ TUOpReduce::args = "TUOpReduce reduces a tensor along an existing axis with \"SU
    This is `.sum()`'s acc-dtype rule, applied ONCE around a (possibly
    multi-axis) SUM - never per single-axis fold step (that would thrash
    the dtype between every axis).  tSumAxes is the faithful `.sum(axes)`. *)
-sumAccDType[dt_String] := If[MemberQ[{"bf16", "f16"}, dt], "f32", dt]
+sumAccDType["bf16" | "f16"] := "f32"
+(* An int narrower than 32 bits sums in 32, and the sum stays there. *)
+sumAccDType["bool" | "i4" | "i8" | "i16"] := "i32"
+sumAccDType["u4" | "u8" | "u16"] := "u32"
+sumAccDType[dt_String] := dt
+widenInt[t_] := With[{dt = tUopDType[t]}, If[intDTypeQ[dt] && sumAccDType[dt] =!= dt, TUOpCast[t, sumAccDType[dt]], t]]
+
+(* The operands of a product that is summed: an int pair multiplies in 32 bits too. *)
+widenPair[a_, b_] := If[intDTypeQ[tUopDType[a]] && intDTypeQ[tUopDType[b]], widenInt /@ {a, b}, {a, b}]
 
 tSumAxes[t_TTerm, axes : {___Integer}] := tSumAxes[t, axes, tUopDType[t]]
 (* sum_acc_dtype: accumulate a bf16/f16 SUM in f32 then cast back (tinygrad
@@ -303,7 +324,7 @@ tSumAxes[t_TTerm, axes : {___Integer}, dt_] := Module[{acc, body},
     body = If[acc === dt, t, TUOpCast[t, acc]];
     (* reduce high axis first so the lower axis ids stay valid *)
     body = Fold[TUOpReduce[#1, #2, "SUM"] &, body, Reverse @ Sort @ axes];
-    If[StringQ[dt] && acc =!= dt, TUOpCast[body, dt], body]
+    If[StringQ[dt] && acc =!= dt && ! intDTypeQ[dt], TUOpCast[body, dt], body]
 ]
 
 (* === Symbolic-shape (kvar) surface ===
@@ -863,25 +884,25 @@ TTerm /: Tanh[t_TTerm ? tensorTermQ] := TTanh[t]
    constant log2(e) / ln(2) factors.  Mirror the tExp / TLog helpers
    in NN.wl but exposed on the standard WL function names so callers
    write `Exp[x]` / `Log[x]` against a TTerm naturally. *)
-TTerm /: Exp[t_TTerm ? tensorTermQ] := TUOpExp2[TUOpMul[t, TUOpConst[N[Log2[E]], tUopDType[t]]]]
-TTerm /: Log[t_TTerm ? tensorTermQ] := TUOpMul[TUOpLog2[t], TUOpConst[N[Log[2]], tUopDType[t]]]
+TTerm /: Exp[t_TTerm ? tensorTermQ] := With[{x = ensureFloat[t]}, TUOpExp2[TUOpMul[x, TUOpConst[N[Log2[E]], tUopDType[x]]]]]
+TTerm /: Log[t_TTerm ? tensorTermQ] := With[{x = ensureFloat[t]}, TUOpMul[TUOpLog2[x], TUOpConst[N[Log[2]], tUopDType[x]]]]
 
 (* Total's levels as the Wolfram Language's: Total[t] sums the outermost
    level, Total[t, n] the levels 1 through n, Total[t, {n}] level n
    alone and Total[t, {m, n}] levels m through n (the runtime's axes
    count from 0).  Total[t, All] sums every axis to a scalar via
    repeated reductions. *)
-TTerm /: Total[t_TTerm ? tensorTermQ] := TUOpReduce[t, 0, "SUM"]
-TTerm /: Total[t_TTerm ? tensorTermQ, 1] := TUOpReduce[t, 0, "SUM"]
+TTerm /: Total[t_TTerm ? tensorTermQ] := TUOpReduce[widenInt[t], 0, "SUM"]
+TTerm /: Total[t_TTerm ? tensorTermQ, 1] := TUOpReduce[widenInt[t], 0, "SUM"]
 TTerm /: Total[t_TTerm ? tensorTermQ, n_Integer ? Positive] := tSumAxes[t, Range[0, Min[n, Length[tUopShape[t]]] - 1]]
-TTerm /: Total[t_TTerm ? tensorTermQ, {n_Integer ? Positive}] := TUOpReduce[t, n - 1, "SUM"]
+TTerm /: Total[t_TTerm ? tensorTermQ, {n_Integer ? Positive}] := TUOpReduce[widenInt[t], n - 1, "SUM"]
 TTerm /: Total[t_TTerm ? tensorTermQ, {m_Integer ? Positive, n_Integer ? Positive}] := tSumAxes[t, Range[m - 1, n - 1]]
 (* Total[t, All] sums every axis to a scalar - a `.sum()` over all axes,
    so it carries the sum_acc_dtype f32 accumulation (tSumAxes). *)
 TTerm /: Total[t_TTerm ? tensorTermQ, All] := tSumAxes[t, Range[0, Length[tUopShape[t]] - 1]]
 
-TTerm /: Less[a_TTerm ? tensorTermQ, b_] := TUOpCmplt[a, broadcastTo[liftNumeric[b, tUopDType[a]], tUopShape[a]]]
-TTerm /: Less[a_, b_TTerm ? tensorTermQ] := TUOpCmplt[broadcastTo[liftNumeric[a, tUopDType[b]], tUopShape[b]], b]
+TTerm /: Less[a_TTerm ? tensorTermQ, b_] := lessThan[a, b]
+TTerm /: Less[a_, b_TTerm ? tensorTermQ] := lessThan[a, b]
 
 (* === Movement / linalg UpValues =============================
    Idiomatic WL forms route to existing TUOp* / T* primitives so
@@ -958,7 +979,7 @@ TTerm /: Join[a_TTerm ? tensorTermQ, rest___] := With[{args = {a, rest}},
    highest first so the remaining axis indices stay valid as each one
    collapses.  Total[t] / Total[t, axis] above cover the all-axis and
    single-axis cases; this is the explicit multi-axis form. *)
-TTerm /: ArrayReduce[Total, t_TTerm ? tensorTermQ, axes_] := Fold[TUOpReduce[#1, #2 - 1, "SUM"] &, t, Reverse @ Sort @ DeleteDuplicates @ Flatten @ {axes}]
+TTerm /: ArrayReduce[Total, t_TTerm ? tensorTermQ, axes_] := Fold[TUOpReduce[#1, #2 - 1, "SUM"] &, widenInt[t], Reverse @ Sort @ DeleteDuplicates @ Flatten @ {axes}]
 
 (* Normal[t]: read the realized tensor's data back as an ordinary nested
    list of VALUES, so `Normal @ TRealize @ expr` stands in for

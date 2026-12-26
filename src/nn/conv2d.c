@@ -5,15 +5,21 @@
 // the trailing axes.  groups == 1 takes Tensor.conv2d's
 // (B, C_out, *o, C_in, *k) layout, other groups tinygrad's
 // (B, groups, rcout, *o, cin, *k), so n is at most 2 within MAX_DIM.  b.t == 0 is
-// no bias.  t == 0 for mismatched ranks, groups * cin != C_in, an empty window or
-// too many axes.
-fn Tensor nn_conv2d(Tensor x, Tensor w, Tensor b, u32 groups, u32 const *stride,
-                    u32 const *dilation, i32 const *pad) {
+// no bias.  The sum is in `dtype`, and operands that widen to it do so before the
+// product, as nn_dot's.  t == 0 for mismatched ranks, groups * cin != C_in, an empty window
+// or too many axes.
+fn Tensor nn_conv2d_in(Tensor x, Tensor w, Tensor b, u32 groups, u32 const *stride,
+                       u32 const *dilation, i32 const *pad, u32 dtype) {
   Tensor fail = x;
   fail.t = 0;
   u32 nd = w.shape.ndim, n = nd - 2;
   if (nd < 3 || x.shape.ndim != nd || groups == 0 || 4 + 2 * n > MAX_DIM) {
     return fail;
+  }
+  u32 own = nn_promote(x.dtype, w.dtype);
+  if (dtype != own && nn_promote(own, dtype) == dtype) {
+    x = nn_cast(x, dtype);
+    w = nn_cast(w, dtype);
   }
   int padded = 0, shrunk = 0;
   for (u32 i = 0; i < 2 * n; i++) {
@@ -71,7 +77,7 @@ fn Tensor nn_conv2d(Tensor x, Tensor w, Tensor b, u32 groups, u32 const *stride,
     }
     x   = nn_expand(nn_reshape(nn_permute(x, 2 + 2 * n, perm), m, xr), m, full);
     w   = nn_expand(nn_reshape(w, m, wr), m, full);
-    out = nn_reduce(REDUCE_SUM, nn_binop(UOP_MUL, x, w), n + 1, red, 0);
+    out = nn_reduce(REDUCE_SUM, nn_cast(nn_binop(UOP_MUL, x, w), dtype), n + 1, red, 0);
   } else {
     // C_in split into (groups, cin), C_out into (groups, rcout):
     // x (B, groups, cin, 1, *o, *k) expanded to rcout, cin moved behind *o; w
@@ -105,7 +111,7 @@ fn Tensor nn_conv2d(Tensor x, Tensor w, Tensor b, u32 groups, u32 const *stride,
     memcpy(&on[2], o, n * sizeof on[0]);
     x   = nn_permute(nn_expand(nn_reshape(x, m, xr), m, xe), m, perm);
     w   = nn_expand(nn_reshape(w, m, wr), m, full);
-    out = nn_reduce(REDUCE_SUM, nn_binop(UOP_MUL, x, w), n + 1, red, 0);
+    out = nn_reduce(REDUCE_SUM, nn_cast(nn_binop(UOP_MUL, x, w), dtype), n + 1, red, 0);
     out = nn_reshape(out, 2 + n, on);
   }
   if (b.t != 0) {
@@ -113,4 +119,12 @@ fn Tensor nn_conv2d(Tensor x, Tensor w, Tensor b, u32 groups, u32 const *stride,
     out = nn_binop(UOP_ADD, out, nn_reshape(b, 2 + n, bs));
   }
   return out;
+}
+
+// In the dtype of tinygrad's sum: ints and bools in at least 32 bits.
+fn Tensor nn_conv2d(Tensor x, Tensor w, Tensor b, u32 groups, u32 const *stride,
+                    u32 const *dilation, i32 const *pad) {
+  u32 own = nn_promote(x.dtype, w.dtype);
+  return nn_conv2d_in(x, w, b, groups, stride, dilation, pad,
+                      dtype_is_float(own) ? own : nn_sum_dtype(own));
 }

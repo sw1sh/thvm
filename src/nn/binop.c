@@ -14,7 +14,13 @@ fn Tensor nn_binop(u32 op, Tensor a, Tensor b) {
   return a;
 }
 
-// a - b as Tensor.__sub__ builds it: a + (-b).
+// a - b as Tensor.sub builds it (mixin/elementwise.py:116-118 at 3f62a5df): a + (-b) after
+// the promotion, so an unsigned or bool b is negated as a number of the result's dtype.
 fn Tensor nn_sub(Tensor a, Tensor b) {
+  if (a.dtype != b.dtype) {
+    u32 d = nn_promote(a.dtype, b.dtype);
+    a = nn_cast(a, d);
+    b = nn_cast(b, d);
+  }
   return nn_binop(UOP_ADD, a, nn_unary(UOP_NEG, b));
 }

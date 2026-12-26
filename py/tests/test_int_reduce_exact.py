@@ -15,12 +15,8 @@ reference.  The 37-wide rows are not unrolled, so hand_opts UPCASTs their
 output axis into parallel accumulators.  When tinygrad is importable it must
 agree with the reference too.
 
-An int32 division with rounding_mode="trunc" computes its quotient in float32,
-thvm having no integer divide, and casts it back, so `a.div(b, "trunc")` keeps a
-float body inside an int kernel.  The rendered C computes each quotient as
-`a * (1.0f/b)` in float32, which reads 1312 / 41 as 31.999998, and corrects it
-by its remainder to the exact 32; an int32 sqrt's body is math.h's double sqrt,
-added in float64.  The walker must compute the same values.
+An int32 division with rounding_mode="trunc" is exact on both paths too, alone
+and under a sum: through a float32 reciprocal 1312 / 41 would read 31.999998.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_int_reduce_exact.py -q
 """
@@ -57,35 +53,18 @@ _A = np.array([[-7, 5, 7, 8], [7, 9, 11, 13], [100, -3, 17, 2], [1, 2, 3, 4],
                [1312, -1312, 1271, 41]])
 _B = np.array([[2, 2, 2, 4], [2, 2, 2, 4], [8, 2, 4, 2], [4, 4, 4, 4],
                [41, 41, 41, 41]])
-FLOAT_BODY_CASES = ["div-sum", "div", "sqrt-sum"]
+DIV_CASES = ["div-sum", "div"]
 
 
-def run_float_body(name):
-    """thvm's int32 result for an int reduce or store of a float body."""
-    a, b = Tensor(_A.astype(np.int32)), Tensor(_B.astype(np.int32))
-    if name == "div-sum":
-        return a.div(b, rounding_mode="trunc").sum(axis=1).numpy()
-    if name == "div":
-        return a.div(b, rounding_mode="trunc").numpy()
-    return Tensor(np.abs(_A).astype(np.int32)).sqrt().sum(axis=1).numpy()
+def run_div(name):
+    """thvm's int32 result for a truncated quotient, stored or summed."""
+    q = Tensor(_A.astype(np.int32)).div(Tensor(_B.astype(np.int32)), rounding_mode="trunc")
+    return (q.sum(axis=1) if name == "div-sum" else q).numpy()
 
 
-def float_body_reference(name):
-    """`acc = acc + v` per element in v's type, truncated toward zero, as the
-    rendered C runs it: a quotient is the exact truncated one, a sqrt float64."""
-    if name == "sqrt-sum":
-        rows = np.sqrt(np.abs(_A).astype(np.float64))
-    else:
-        rows = np.trunc(_A / _B)
-    if name == "div":
-        return rows.astype(np.int32)
-    out = []
-    for row in rows:
-        acc = 0
-        for v in row:
-            acc = int(v.dtype.type(acc) + v)
-        out.append(acc)
-    return np.array(out, dtype=np.int32)
+def div_reference(name):
+    q = np.trunc(_A / _B).astype(np.int32)
+    return q.sum(axis=1, dtype=np.int32) if name == "div-sum" else q
 
 
 def reference(arr, op, axis):
@@ -107,9 +86,9 @@ for name, arr, op, axis in t.CASES:
     want = t.reference(arr, op, axis)
     ok = got.dtype == np.int32 and got.shape == want.shape and bool((got == want).all())
     print(f"CASE {name} ok={ok} got={got.tolist()} want={want.tolist()}", flush=True)
-for name in t.FLOAT_BODY_CASES:
-    got = np.asarray(t.run_float_body(name))
-    want = t.float_body_reference(name)
+for name in t.DIV_CASES:
+    got = np.asarray(t.run_div(name))
+    want = t.div_reference(name)
     ok = got.dtype == np.int32 and got.shape == want.shape and bool((got == want).all())
     print(f"CASE {name} ok={ok} got={got.tolist()} want={want.tolist()}", flush=True)
 """
@@ -122,7 +101,7 @@ def _run_child(extra_env):
 class TestIntReduceExact(unittest.TestCase):
     def _check_child(self, out):
         lines = [l for l in out.stdout.splitlines() if l.startswith("CASE ")]
-        self.assertEqual(len(lines), len(CASES) + len(FLOAT_BODY_CASES),
+        self.assertEqual(len(lines), len(CASES) + len(DIV_CASES),
                          f"child failed:\n{out.stdout}\n{out.stderr[-4000:]}")
         bad = [l for l in lines if "ok=False" in l]
         self.assertEqual(bad, [], "an int32 reduce is not exact")

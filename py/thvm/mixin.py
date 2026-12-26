@@ -80,6 +80,8 @@ class OpMixin:
 
     def mod(self, x, reverse: bool = False):
         # :202-213; an int pair is FLOORMOD as floormod_to_mod (codegen/decomp/op.py:58-62).
+        if (wide := self._fit(x)) is not self:
+            return wide.mod(x, reverse).cast(self.dtype)
         a, b = self._broadcasted(x, reverse)
         if dtypes.is_int(a.dtype):
             r = a._int_op(b, K.IMOD)
@@ -88,6 +90,8 @@ class OpMixin:
 
     def fmod(self, x):
         # :214-227; an int pair is CMOD.
+        if (wide := self._fit(x)) is not self:
+            return wide.fmod(x).cast(self.dtype)
         a, b = self._broadcasted(x)
         if dtypes.is_int(a.dtype):
             return a._int_op(b, K.IMOD)
@@ -166,9 +170,9 @@ class OpMixin:
     def silu(self):        return self.swish()                                               # :806-816
     def log10(self):       return self.log2() * math.log10(2)                                # :840-850
     def atanh(self):       return ((1 + self) / (1 - self)).log() / 2                        # :852-862
-    def acosh(self):       return (self + (self.square() - 1).sqrt()).log()                  # :876-886
+    def acosh(self):       return ((x := self._lift_float()) + (x.square() - 1).sqrt()).log()  # :876-886
     def acos(self):        return math.pi / 2 - self.asin()                                  # :942-950
-    def atan(self):        return (self / (1 + self * self).sqrt()).asin()                   # :952-960
+    def atan(self):        return ((x := self._lift_float()) / (1 + x * x).sqrt()).asin()     # :952-960
     def celu(self, alpha=1.0): return alpha * (self / alpha).elu()                           # :974-984
     def softplus(self, beta=1.0): return (1 / beta) * (self * beta).logaddexp(0.0)           # :998-1006
     def mish(self):        return self * self.softplus().tanh()                              # :1008-1018
@@ -184,14 +188,16 @@ class OpMixin:
         return gamma * self.elu(alpha)                                                       # :986-996
 
     def asinh(self):
-        # :864-874.
-        return (sg := (self < 0).where(-1.0, 1.0)) * (self * sg + (self.square() + 1).sqrt()).log()
+        # :864-874, its sign in self's dtype, where tinygrad's 1.0 is weak.
+        x = self._lift_float()
+        return (sg := (x < 0).where(x.const_like(-1.0), 1.0)) * (x * sg + (x.square() + 1).sqrt()).log()
 
     def asin(self):
         # :929-940, Abramowitz and Stegun 4.4.46 with a0 = pi/2, so asin(0) is exactly 0.
         coefficients = [-0.0012624911, 0.0066700901, -0.0170881256, 0.0308918810, -0.0501743046,
                         0.0889789874, -0.2145988016, math.pi / 2]
-        a = (s := (self >= 0).where(1.0, -1.0)) * self
+        x = self._lift_float()
+        a = (s := (x >= 0).where(x.const_like(1.0), -1.0)) * x
         return s * (math.pi / 2 - (1.0 - a).sqrt() * polyN(a, coefficients))
 
     # ---- reduce (mixin/reduce.py, op.py) -------------------------------
@@ -224,12 +230,14 @@ class OpMixin:
     def rmsnorm(self, axis=-1, eps: float = 1e-6):
         return self.mul(self.square().mean(axis, keepdim=True).add(eps).rsqrt())             # op.py:1667-1682
 
+    def _reduce_identity(self, op: str):
+        return {"sum": 0, "prod": True if self.dtype == dtypes.bool else 1}.get(op, self.dtype.min)
+
     def _cumalu(self, axis: int, op: str):
         # op.py:775-779: a window over the axis padded by op's identity, then op over it.
         assert self.shape[axis] != 0
         pads = (None,) * (self.ndim - 1) + ((self.shape[axis] - 1, 0),)
-        ident = {"sum": 0, "prod": 1}.get(op, self.dtype.min)
-        pooled = self.transpose(axis, -1)._pad_constant(pads, ident)._pool((self.shape[axis],))
+        pooled = self.transpose(axis, -1)._pad_constant(pads, self._reduce_identity(op))._pool((self.shape[axis],))
         return getattr(pooled, op)(-1).transpose(axis, -1)
 
     def _split_cumalu(self, axis: int, op: str):
@@ -237,7 +245,7 @@ class OpMixin:
         axis = self._resolve_dim(axis)
         if self.ndim == 0 or 0 in self.shape:
             return self.cast(self.sum().dtype) if op == "sum" else self
-        SPLIT, ident = 256, {"sum": 0, "prod": 1}.get(op, self.dtype.min)
+        SPLIT, ident = 256, self._reduce_identity(op)
         if (s := self.shape[axis]) <= SPLIT * 2:
             return self._cumalu(axis, op)
         pads = (None,) * (self.ndim - 1) + ((round_up(s, SPLIT) - s, 0),)
@@ -263,6 +271,11 @@ class OpMixin:
     def cummin(self, axis: int = 0):
         values, indices = self._inverse().cummax(axis)                                       # op.py:839-851
         return values._inverse(), indices
+
+    # elementwise.py:44-46.
+    def usum(self, *uops):  return functools.reduce(operator.add, argfix(*uops), self)
+    def uprod(self, *uops): return functools.reduce(operator.mul, argfix(*uops), self)
+    def uand(self, *uops):  return functools.reduce(operator.and_, argfix(*uops), self)
 
     def logcumsumexp(self, axis=0):
         # op.py:853-884.
@@ -334,6 +347,40 @@ class OpMixin:
     def unflatten(self, dim: int, sizes):
         dim = self._resolve_dim(dim)                                                         # :376-391
         return self.reshape(self.shape[:dim] + tuple(sizes) + self.shape[dim + 1:])
+
+    def rearrange(self, formula: str, **sizes):
+        """einops' rearrange: unflatten, permute, flatten (movement.py:384-426 at 3f62a5df)."""
+        def parse_side(s: str):
+            """The side's axis names, and the (start, end) of each parenthesis among them."""
+            s = f" {s} ".replace("\u2026", "...").replace("(", " ( ").replace(")", " ) ")
+            toks = s.replace(" ", "  ").replace(" 1 ", " ( ) ").split()
+            lp, rp = ([i for i, t in enumerate(toks) if t == p] for p in "()")
+            pairs = list(zip(lp, rp))
+            assert len(lp) == len(rp) and sorted(flatten(pairs)) == flatten(pairs), "bracket mismatch"
+            return [t for t in toks if t not in ("(", ")")], [(a - 2 * i, b - 1 - 2 * i) for i, (a, b) in enumerate(pairs)]
+
+        assert formula.count("->") == 1, 'need exactly one "->" in formula'
+        (lhs, unflatten_dims), (rhs, flatten_dims) = map(parse_side, formula.split("->"))
+        for name in sizes:
+            assert name in lhs, f"axis {name} is not used in transform"
+        assert sorted(lhs) == sorted(rhs) and len(lhs) == len(set(lhs)), f"name mismatch in {formula}"
+        for name in lhs:
+            assert name == "..." or (name.isidentifier() and "_" not in (name[0], name[-1])), f"invalid axis name {name}"
+        assert "..." not in flatten([lhs[s:e] for s, e in unflatten_dims]), f"cannot have collapsed ellipsis (...) in lhs of {formula}"
+        if "..." in lhs:
+            n = self.ndim - len(lhs) + 1 + sum(e - s - 1 for s, e in unflatten_dims)
+            def moved(side, dims): return [tuple(d + (n - 1 if "..." in side[:d] else 0) for d in se) for se in dims]
+            unflatten_dims, flatten_dims = moved(lhs, unflatten_dims), moved(rhs, flatten_dims)
+            lhs, rhs = (side[:(i := side.index("..."))] + [f"...{j}" for j in range(n)] + side[i + 1:] for side in (lhs, rhs))
+        t = self
+        for s, e in unflatten_dims:
+            t = t.unflatten(s, tuple(sizes.get(lhs[i], -1) for i in range(s, e)))
+        for i, name in enumerate(lhs):
+            assert sizes.get(name, t.shape[i]) == t.shape[i], f"size provided for dimension {name} incorrect"
+        t = t.permute([lhs.index(name) for name in rhs])
+        for s, e in reversed(flatten_dims):
+            t = t.flatten(s, e - 1) if s < e else t.unsqueeze(s)
+        return t
 
     def pad_to(self, shape, *args, value=0):
         # :293-295 and op.py:314-318 at 3f62a5df, value at the end of each axis up to shape (None
@@ -809,13 +856,15 @@ class OpMixin:
         return (-((1 if pos_weight is None else pos_weight) * Y * log_p + (1 - Y) * log_1_minus_p))._do_reduction(reduction)
 
     def _sparse_categorical_crossentropy(self, Y, ignore_index=-1, label_smoothing=0.0, reduction="mean"):
-        # op.py:1760-1783, the form with an ignore_index, smoothing or reduction.
+        # op.py:1759-1785, the form with an ignore_index, smoothing or reduction.
         assert 0.0 <= label_smoothing <= 1.0, "label_smoothing must be in [0.0, 1.0]"
         log_probs = self.log_softmax()
-        loss_mask = Y.ne(ignore_index) if ignore_index != -1 else Y.const_like(True, dtypes.bool)
-        y = Y.unsqueeze(-1)._one_hot_along_dim(self.shape[-1], dim=-1) * loss_mask.unsqueeze(-1)
-        smoothing = label_smoothing * (log_probs.mean(-1) * loss_mask)
-        unreduced = ((1 - label_smoothing) * (log_probs * y).sum(-1) + smoothing)
+        loss_mask = Y.ne(ignore_index)
+        y = Y.unsqueeze(-1)._one_hot_along_dim(self.shape[-1], dim=-1)
+        loss = (log_probs * y).sum(-1)
+        if label_smoothing > 0:
+            loss = (1 - label_smoothing) * loss + label_smoothing * log_probs.mean(-1)
+        unreduced = loss_mask.where(loss, 0)
         return -unreduced.sum() / loss_mask.sum() if reduction == "mean" else -unreduced._do_reduction(reduction)
 
     def cross_entropy(self, Y, reduction: str = "mean", label_smoothing: float = 0.0):
@@ -825,7 +874,10 @@ class OpMixin:
             if self.max(classes_dim).shape != Y.shape:
                 raise RuntimeError(f"shape mismatch: {self.shape=}, {Y.shape=}")
             Y = Y.unsqueeze(classes_dim)._one_hot_along_dim(num_classes=self.shape[classes_dim], dim=classes_dim)
-        Y = (1 - label_smoothing) * Y + label_smoothing / int(Y.shape[classes_dim])
+        if label_smoothing > 0:
+            # In self's float, where tinygrad's smoothed one-hot is weak.
+            Y = Y.cast(self.dtype) if dtypes.is_float(self.dtype) and not dtypes.is_float(Y.dtype) else Y
+            Y = (1 - label_smoothing) * Y + label_smoothing / int(Y.shape[classes_dim])
         return -self.log_softmax(classes_dim).mul(Y).sum(classes_dim)._do_reduction(reduction)
 
     def nll_loss(self, Y, weight=None, ignore_index=None, reduction: str = "mean"):

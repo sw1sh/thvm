@@ -26,7 +26,8 @@ fn Tensor nn_elementwise(u32 op, Tensor x) {
     }
     case NN_RELU: {
       // (x > 0).where(x, 0), not maximum(0), which would pass half the gradient
-      // through at 0 (mixin/elementwise.py:675-684).
+      // through at 0 (mixin/elementwise.py:675-684); a bool beside the int 0 is an int.
+      x = x.dtype == DT_BOOL ? nn_cast(x, DT_INT32) : x;
       Tensor mask = nn_cmplt(nn_scalar(x, 0.0, 0), x);
       return nn_where(mask, x, nn_scalar(x, 0.0, 0));
     }

@@ -21,8 +21,14 @@ fn Tensor nn_maximum(Tensor a, Tensor b) {
   return nn_where(lt, b, nn_where(eq, avg, a));
 }
 
-// -max(-a, -b).
+// -max(-a, -b) for floats; a select for an int pair, whose lowest value has no negation.
 fn Tensor nn_minimum(Tensor a, Tensor b) {
+  u32 d = a.dtype == b.dtype ? a.dtype : nn_promote(a.dtype, b.dtype);
+  a = nn_cast(a, d);
+  b = nn_cast(b, d);
+  if (!dtype_is_float(d)) {
+    return nn_where(nn_cmplt(a, b), a, b);
+  }
   Tensor na = nn_unary(UOP_NEG, a);
   return nn_unary(UOP_NEG, nn_maximum(na, nn_unary(UOP_NEG, b)));
 }
