@@ -231,6 +231,7 @@ static u8   cnf_vg_urr(const CnfState *s);
 static void cnf_otter_admit(CnfState *s, u32 id);
 static u8   cnf_split_waits(const CnfState *s);
 static u8   cnf_given_split(CnfState *s, u32 given_id);
+static u8   cnf_vav_record(const CnfState *s, u32 i);
 static u8   cnf_vgen_turn(CnfState *s);
 static u8   cnf_vgen_step(CnfState *s, FolClause *c, FolClause *d, u32 unit);
 static void cnf_vgen_fd_restore(CnfState *s, FolClause *c);
@@ -6936,7 +6937,7 @@ static Term cnf_demod_candidate(const CnfState *s, u32 slot,
                                 u8 allow_nonsub, FolCt *ct) {
   u32 cid = s->ueq[slot];
   const FolClause *rule = s->clauses[cid];
-  if (rule == NULL || rule == c || s->cstale[cid] ||
+  if (rule == NULL || rule == c || s->cstale[cid] || cnf_vav_record(s, cid) ||
       (s->vav_queue && s->discount && !s->cpicked[cid])) {
     return 0u;
   }
