@@ -2,8 +2,7 @@
 // x (B, C_in, *in) and w (C_out, cin, *k), x padded by pad[2n] ((begin, end) per
 // spatial axis, a negative side shrinking as tinygrad's _pad_constant does),
 // unfolded by nn_pool, multiplied as one broadcast MUL and summed over (cin, *k),
-// which stay the trailing axes since reduce_chain_collect (schedule/uop_meta.c)
-// fuses only contiguous trailing axes.  groups == 1 takes Tensor.conv2d's
+// the trailing axes.  groups == 1 takes Tensor.conv2d's
 // (B, C_out, *o, C_in, *k) layout, other groups tinygrad's
 // (B, groups, rcout, *o, cin, *k), so n is at most 2 within MAX_DIM.  b.t == 0 is
 // no bias.  t == 0 for mismatched ranks, groups * cin != C_in, an empty window or
