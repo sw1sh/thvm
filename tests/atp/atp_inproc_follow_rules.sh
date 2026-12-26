@@ -31,9 +31,10 @@ if grep -Eq '\] new: .*\[(superpose|paramod)' "$tmp/log"; then
   exit 1
 fi
 
+# Both predicate signs: a clause with a pure predicate goes before the search.
 cat > "$tmp/input" <<'P'
 cnf(ax, axiom, p(g(X), a)).
-cnf(goal, negated_conjecture, ~ p(g(c), b) | ~ q(g(c))).
+cnf(goal, negated_conjecture, ~ p(g(c), b) | ~ p(g(c), c)).
 P
 run "$base,sup=1,sos=2,fdi=1"
 grep -Eq '\] new: p\(sF[0-9]*,a\)' "$tmp/log" || {
