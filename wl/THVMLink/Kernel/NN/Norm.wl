@@ -30,7 +30,11 @@ Begin["`Private`"];
    ends in an EXPAND (which it does - (x - mean) feeds into a
    square-sum-recip-sqrt-broadcast-mul). *)
 TLayerNorm[x_TTerm] := TLayerNorm[x, 1.0*^-5]
-TLayerNorm[x_TTerm, eps_ ? NumericQ] := nnCall[TLayerNorm, "layernorm", {x}, {-1}, {eps}]
+TLayerNorm[x_TTerm, eps_ ? NumericQ] := inFloat[nnCall[TLayerNorm, "layernorm", {#}, {-1}, {eps}] &, x]
+
+(* f[x], an f16 x computed in f32: the square of 256 is past 65504, and a variance of inf
+   normalizes every element to 0. *)
+inFloat[f_, x_] := If[tUopDType[x] === "f16", TUOpCast[f[TUOpCast[x, "f32"]], "f16"], f[x]]
 
 TLayerNormAffine[x_TTerm, gamma_TTerm, beta_TTerm] := With[{shape = tUopShape[x], norm = TLayerNorm[x]},
     Module[{rank, gammaB, betaB, broadcastShape},
@@ -50,12 +54,8 @@ TLayerNormAffine[x_TTerm, gamma_TTerm, beta_TTerm] := With[{shape = tUopShape[x]
     ]
 ]
 
-(* The sum of x over the axes, highest first, divided by n.  An f16 sum divides in f32, before it
-   rounds: past 65504 it has no f16 value, though the mean has one. *)
-meanOver[x_, axes_List, n_] := If[ tUopDType[x] === "f16",
-    TUOpCast[meanOver[TUOpCast[x, "f32"], axes, n], "f16"],
-    Fold[TUOpReduce[#1, #2, "SUM"] &, x, axes] / n
-]
+(* The mean of x over the axes, highest first, n elements in all. *)
+meanOver[x_, axes_List, n_] := Fold[TUOpReduce[#1, #2, "SUM"] &, x, axes] / n
 
 (* TRMSNorm[x, weight, eps]: RMS norm over the last axis (the FLUX / Qwen3
    per-head q/k norm and the LLaMA pre-norm), weight a rank-1 {D} gain:
@@ -63,15 +63,15 @@ meanOver[x_, axes_List, n_] := If[ tUopDType[x] === "f16",
    No mean-subtraction.  mean(x^2) drops the last axis; reshape + EXPAND it
    (and the weight) back to broadcast over the feature axis. *)
 TRMSNorm[x_TTerm, weight_TTerm, eps_ ? NumericQ] := With[{shape = tUopShape[x]},
-    Module[{rank, d, sumShape, ms, inv, invB, wB},
+    Module[{rank, d, sumShape, normed, wB},
         rank = Length[shape];
         d = Last[shape];
         sumShape = ReplacePart[shape, rank -> 1];
-        ms = meanOver[x * x, {rank - 1}, d];
-        inv = 1 / Sqrt[ms + eps];
-        invB = TUOpExpand[TUOpReshape[inv, sumShape], shape];
+        normed = inFloat[
+            t |-> t * TUOpExpand[TUOpReshape[1 / Sqrt[meanOver[t * t, {rank - 1}, d] + eps], sumShape], shape],
+            x];
         wB = TUOpExpand[TUOpReshape[weight, Append[ConstantArray[1, rank - 1], d]], shape];
-        x * invB * wB
+        normed * wB
     ]
 ]
 
@@ -80,17 +80,15 @@ TRMSNorm[x_TTerm, weight_TTerm, eps_ ? NumericQ] := With[{shape = tUopShape[x]},
    (C/groups, H, W) elements, then per-channel affine.  The VAE / U-Net
    spatial normalisation. *)
 TGroupNorm[x_TTerm, weight_TTerm, bias_TTerm, groups_Integer, eps_ ? NumericQ] := With[{shape = tUopShape[x]},
-    Module[{c, h, w, gsz, xg, mu, muB, xc, var, inv, invB, normed, wB, bB},
+    Module[{c, h, w, gsz, perGroup, normed, wB, bB},
         {c, h, w} = shape;
         gsz = c * h * w / groups;
-        xg = TUOpReshape[x, {groups, gsz}];
-        mu = meanOver[xg, {1}, gsz];  (* {groups} *)
-        muB = TUOpExpand[TUOpReshape[mu, {groups, 1}], {groups, gsz}];
-        xc = xg - muB;
-        var = meanOver[xc * xc, {1}, gsz];
-        inv = 1 / Sqrt[var + eps];
-        invB = TUOpExpand[TUOpReshape[inv, {groups, 1}], {groups, gsz}];
-        normed = TUOpReshape[xc * invB, shape];  (* {C,H,W} *)
+        perGroup = t |-> TUOpExpand[TUOpReshape[t, {groups, 1}], {groups, gsz}];
+        normed = inFloat[
+            t |-> With[{xc = t - perGroup[meanOver[t, {1}, gsz]]},
+                xc * perGroup[1 / Sqrt[meanOver[xc * xc, {1}, gsz] + eps]]],
+            TUOpReshape[x, {groups, gsz}]];
+        normed = TUOpReshape[normed, shape];
         wB = TUOpExpand[TUOpReshape[weight, {c, 1, 1}], shape];
         bB = TUOpExpand[TUOpReshape[bias, {c, 1, 1}], shape];
         normed * wB + bB
@@ -135,7 +133,7 @@ TBatchNorm[x_TTerm, gamma_TTerm, beta_TTerm, mean_TTerm, var_TTerm, eps_ ? Numer
 
 TBatchNormTrain[x_TTerm, gamma_TTerm, beta_TTerm] := TBatchNormTrain[x, gamma, beta, 1.0*^-5]
 TBatchNormTrain[x_TTerm, gamma_TTerm, beta_TTerm, eps_ ? NumericQ] := With[{shape = tUopShape[x]},
-    Module[{rank, b, c, h, w, reduceCount, bcastShape, mean, centered, var, broadcast},
+    Module[{rank, b, c, h, w, axes, reduceCount, bcastShape, broadcast, normed},
         rank = Length[shape];
         If[ rank === 3,
             c = shape[[1]];
@@ -143,7 +141,7 @@ TBatchNormTrain[x_TTerm, gamma_TTerm, beta_TTerm, eps_ ? NumericQ] := With[{shap
             w = shape[[3]];
             reduceCount = h * w;
             bcastShape = {c, 1, 1};
-            mean = meanOver[x, {2, 1}, reduceCount]
+            axes = {2, 1}
             ,
             If[ rank === 4,
                 b = shape[[1]];
@@ -152,15 +150,17 @@ TBatchNormTrain[x_TTerm, gamma_TTerm, beta_TTerm, eps_ ? NumericQ] := With[{shap
                 w = shape[[4]];
                 reduceCount = b * h * w;
                 bcastShape = {1, c, 1, 1};
-                mean = meanOver[x, {3, 2, 0}, reduceCount]
+                axes = {3, 2, 0}
                 ,
                 Return @ Failure["NotImplemented", <|"Message" -> "TBatchNormTrain expects rank-3 or rank-4 input", "InputShape" -> shape|>]
             ]
         ];
         broadcast[t_] := TUOpExpand[TUOpReshape[t, bcastShape], shape];
-        centered = x - broadcast[mean];
-        var = meanOver[centered * centered, If[rank === 3, {2, 1}, {3, 2, 0}], reduceCount];
-        centered / Sqrt[broadcast[var] + eps] * broadcast[gamma] + broadcast[beta]
+        normed = inFloat[
+            t |-> With[{centered = t - broadcast[meanOver[t, axes, reduceCount]]},
+                centered / Sqrt[broadcast[meanOver[centered * centered, axes, reduceCount]] + eps]],
+            x];
+        normed * broadcast[gamma] + broadcast[beta]
     ]
 ]
 
