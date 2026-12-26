@@ -276,12 +276,18 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def __hash__(self):
         return id(self)
 
+    # tinygrad tensor.py:168, 561.  Without these __len__ would answer: `if x == y:` and
+    # `x in tensors` would hold for any nonempty x.
+    def __bool__(self): raise TypeError("__bool__ on Tensor is not defined")
+    def __delitem__(self, indices): raise TypeError("Tensor does not support deleting items")
+
     # ---- construction --------------------------------------------------
 
     def __init__(self, data=None, dtype: DType | None = None,
                  device: str | None = None):
         Device.canonicalize(device)
         if isinstance(data, Tensor):
+            data = data if dtype is None else data.cast(to_dtype(dtype))
             self.term = data.term
             self._dtype = data._dtype
             self._shape = data._shape
@@ -422,7 +428,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
 
     # ---- realize + host readback --------------------------------------
 
-    def realize(self, *lst: "Tensor", **kwargs) -> "Tensor":
+    def realize(self, *lst: "Tensor", do_update_stats: bool = True) -> "Tensor":
         """Run thvm's pipeline and swap each term for its TAG_TEN; several tensors realize in one
         realize_many pass (tinygrad tensor.py:219-225), so shared kernels emit once.  Every pending
         assign realizes with it, ordered against the reads as below.  A tensor whose graph reads no
@@ -430,7 +436,9 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         (tensor.py:219-225, uop/ops.py:785), but a full has storage; contiguous() gives anything a
         buffer, when realized.  thvm's full is a constant inside a graph, so a computation over one
         folds as one.  A view of storage (see _as_view) realizes the storage and stays a view of it,
-        as tinygrad's SINK references only the base (schedule/prepare.py:209-210)."""
+        as tinygrad's SINK references only the base (schedule/prepare.py:209-210).  The runtime
+        counts every kernel, whatever do_update_stats."""
+        del do_update_stats
         roots: "list[Tensor]" = []
         for t in (self, *lst):
             while t._view is not None:
@@ -761,11 +769,11 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return cls(arr, dtype=dtype)
 
     @classmethod
-    def full(cls, shape, fill_value, dtype: DType | None = None, buffer: bool = True, **kw) -> "Tensor":
+    def full(cls, shape, fill_value, dtype: DType | None = None, device=None, buffer: bool = True) -> "Tensor":
         """fill_value everywhere, in dtype or the one fill_value implies (tinygrad mixin/creation.py
         full): a lazy constant, which with `buffer` has storage as tinygrad's store into an ALLOC
         (see _FULLS)."""
-        Device.canonicalize(kw.get("device"))
+        Device.canonicalize(device)
         dt = to_dtype(dtype) if dtype is not None else dtypes.from_py(fill_value)
         t = _const_broadcast(fill_value, argfix(shape), dt)
         if dtypes.is_float(dt):
@@ -783,7 +791,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return cls.full(argfix(*shape), 0.0, dtype=dtype, **kw)
 
     @classmethod
-    def eye(cls, n: int, m: int | None = None, dtype: DType | None = None, **kw) -> "Tensor":
+    def eye(cls, n: int, m: int | None = None, dtype: DType | None = None) -> "Tensor":
         """Ones on the diagonal: an arange compare, as tinygrad's (mixin/op.py:238-253)."""
         m_ = n if m is None else m
         if n < 0 or m_ < 0:
@@ -792,14 +800,14 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return cls.arange(n).unsqueeze(-1).eq(cls.arange(m_)).cast(out_dtype)
 
     @classmethod
-    def invalids(cls, *shape, dtype: DType | None = None, **kw) -> "Tensor":
+    def invalids(cls, *shape, device=None, dtype: DType | None = None) -> "Tensor":
         """tinygrad's full of Invalid (mixin/creation.py:23-31), an anonymous buffer: thvm's empty."""
-        return cls.empty(*shape, dtype=dtype, **kw)
+        return cls.empty(*shape, device=device, dtype=dtype)
 
     @classmethod
-    def empty(cls, *shape, dtype: DType | None = None, **kw) -> "Tensor":
+    def empty(cls, *shape, device=None, dtype: DType | None = None) -> "Tensor":
         """An unfilled buffer (tinygrad empty): allocated, never written."""
-        Device.canonicalize(kw.get("device"))
+        Device.canonicalize(device)
         dt = to_dtype(dtype) if dtype is not None else dtypes.default_float
         shape = tuple(int(d) for d in argfix(*shape))
         _TH.reclaim_if_due()
@@ -871,7 +879,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return (k * 2.0 ** -nmant).cast(dtype)[:math.prod(shape)].reshape(shape)
 
     @classmethod
-    def rand(cls, *shape, dtype: DType | None = None, contiguous: bool = True, **kw) -> "Tensor":
+    def rand(cls, *shape, device=None, dtype: DType | None = None, contiguous: bool = True) -> "Tensor":
         """[0, 1) on the dtype's mantissa grid (tinygrad mixin/rand.py:40-68)."""
         dt = to_dtype(dtype) if dtype is not None else dtypes.default_float
         if not dtypes.is_float(dt):
@@ -879,7 +887,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         shape = argfix(*shape)
         if not all(isinstance(s, int) and s >= 0 for s in shape):
             raise ValueError(f"invalid input {shape=}")
-        key, counter = cls._next_counter(Device.canonicalize(kw.get("device")), ceildiv(math.prod(shape) * dt.itemsize, 4))
+        key, counter = cls._next_counter(Device.canonicalize(device), ceildiv(math.prod(shape) * dt.itemsize, 4))
         out = cls._bits_to_rand(cls.random_bits(key, counter, ceildiv(math.prod(shape) * dt.itemsize, 4)), shape, dt)
         return out.contiguous() if contiguous else out
 
@@ -938,8 +946,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return cls.normal(*shape, mean=0.0, std=std, **kw)
 
     @classmethod
-    def randperm(cls, n: int, dtype: DType | None = None, **kw) -> "Tensor":
-        return cls.rand(n, **kw).argsort().cast(to_dtype(dtype) if dtype is not None else dtypes.int32)
+    def randperm(cls, n: int, device=None, dtype: DType | None = None, **kw) -> "Tensor":
+        return cls.rand(n, device=device, **kw).argsort().cast(to_dtype(dtype) if dtype is not None else dtypes.int32)
 
     def rand_like(self, **kw) -> "Tensor":
         return Tensor.rand(*self._shape, dtype=kw.pop("dtype", self._dtype), **kw)
@@ -950,8 +958,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def randn_like(self, dtype: DType | None = None, **kw) -> "Tensor":
         return Tensor.randn(*self._shape, dtype=dtype or self._dtype, **kw)
 
-    def full_like(self, fill_value, dtype: DType | None = None, buffer: bool = True, **kw) -> "Tensor":
-        return Tensor.full(self._shape, fill_value, dtype=dtype or self._dtype, buffer=buffer)
+    def full_like(self, fill_value, dtype: DType | None = None, device=None, buffer: bool = True) -> "Tensor":
+        return Tensor.full(self._shape, fill_value, dtype or self._dtype, device, buffer)
 
     def ones_like(self, **kw) -> "Tensor": return self.full_like(1, **kw)
     def zeros_like(self, **kw) -> "Tensor": return self.full_like(0, **kw)
