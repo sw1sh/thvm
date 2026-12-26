@@ -17,10 +17,11 @@ static AotHost AOT_HOST;
 #define HEAP_NEXT           (*AOT_HOST.heap_next)
 #define CURRENT_WNF_STATE   (*AOT_HOST.wnf_state())
 #undef  WIRE_PROV_BUMP
-#define WIRE_PROV_BUMP(loc)               \
-    do {                                  \
-        if (AOT_HOST.trace_write != NULL) \
-            AOT_HOST.trace_write(loc);    \
+#define WIRE_PROV_BUMP(loc)                                      \
+    do {                                                         \
+        if (__builtin_expect(AOT_HOST.trace_write != NULL, 0)) { \
+            AOT_HOST.trace_write(loc);                           \
+        }                                                        \
     } while (0)
 
 #include "../term/new.c"
