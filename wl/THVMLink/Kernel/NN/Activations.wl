@@ -25,12 +25,13 @@ Begin["`Private`"];
 
 TReLU[x_TTerm] := nnCall[TReLU, "relu", {x}]
 
-(* A scalar operand as a constant in the dtype of the tensor beside it. *)
+(* A scalar operand as a constant in the dtype of the tensor beside it: f32 for a Real beside an int
+   tensor, the dtype's nearest value for an integer it cannot hold. *)
 nnLift[v_TTerm, _] := v
-nnLift[v_, ref_TTerm] := liftNumeric[v, tUopDType[ref]]
+nnLift[v_, ref_TTerm] := liftNumeric[If[outsideDTypeQ[ref, v], Clip[v, intRange[tUopDType[ref]]], v], scalarDType[ref, v]]
 
-(* Tensor.where picks the scalars' dtype from x, else y, else cond. *)
-TWhere[cond_TTerm, a_, b_] := With[{ref = Which[Head[a] === TTerm, a, Head[b] === TTerm, b, True, cond]},
+(* Tensor.where picks the scalars' dtype from x, else y, else cond, whose int mask counts as i32. *)
+TWhere[cond_TTerm, a_, b_] := With[{ref = Which[Head[a] === TTerm, a, Head[b] === TTerm, b, True, widenInt[cond]]},
     nnCall[TWhere, "where", {cond, nnLift[a, ref], nnLift[b, ref]}]
 ]
 

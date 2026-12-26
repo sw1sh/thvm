@@ -19,6 +19,7 @@ RelatedGuides: [THVMLink]
 
 - <code>[TClip]()[*x*, *lo*, *hi*]</code> gives a lazy [TTerm]() for the clamped tensor. <code>[TRealize]()</code> computes it, and <code>[Normal]()</code> reads the values back.
 - *lo* and *hi* are numbers, compared against every element of *x*.
+- On a tensor of integers, a bound that is not an integer gives a result of dtype f32, and a bound outside the range of the integer type changes nothing.
 - The lower bound is applied first and the upper bound second, so when *lo* exceeds *hi* every element becomes *hi*.
 - A bound given as [None]() or as a positive or negative [Infinity]() is skipped, giving a one-sided clamp. With both bounds skipped, *x* itself is given back.
 - On a [TTerm](), <code>[Clip]()[*x*, {*lo*, *hi*}]</code> builds the same graph as <code>[TClip]()[*x*, *lo*, *hi*]</code>, and <code>[Clip]()[*x*]</code> the same as <code>[TClip]()[*x*, -1, 1]</code>.

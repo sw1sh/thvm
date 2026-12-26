@@ -102,3 +102,24 @@ VerificationTest[
     {3., 2., 1.},
     TestID -> "fp16/flip"
 ]
+
+(* === norms whose f16 sums are past 65504 and whose means are not === *)
+
+halfOf[a_] := TRealize @ TUOpCast[TTensorCreate @ NumericArray[a, "Real32"], "f16"]
+asReal[t_] := Normal @ TTensorData @ TRealize @ TUOpCast[t, "f32"]
+standardized[v_] := (v - Mean[v]) / Sqrt[Mean[(v - Mean[v])^2]]
+
+VerificationTest[
+    TInit[]; TReset[];
+    row = N @ Table[200 + 20 Sin[i], {i, 1024}];
+    image = Partition[row, 32];
+    ones = TTensorCreate @ NumericArray[{1.}, "Real32"];
+    zeros = TTensorCreate @ NumericArray[{0.}, "Real32"];
+    {
+        Max[Abs[asReal[TRMSNorm[halfOf[{row}], halfOf[ConstantArray[1., 1024]], 1.*^-5]] - {row / Sqrt[Mean[row^2]]}]] < 0.01,
+        Max[Abs[Flatten[asReal[TGroupNorm[halfOf[{image}], ones, zeros, 1, 1.*^-5]]] - standardized[row]]] < 0.03,
+        Max[Abs[Flatten[asReal[TBatchNormTrain[halfOf[{image}], ones, zeros]]] - standardized[row]]] < 0.03
+    },
+    {True, True, True},
+    TestID -> "fp16/norms-of-long-rows"
+]

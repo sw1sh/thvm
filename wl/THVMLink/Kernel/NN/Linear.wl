@@ -20,8 +20,8 @@ Begin["`Private`"];
 
 TSum[x_TTerm] := Total[x]
 TSquare[x_TTerm] := x * x
-TDot[a_TTerm, b_TTerm] := Total[a * b]
-TL2Loss[x_TTerm] := Total[x * x]
+TDot[a_TTerm, b_TTerm] := Total[Times @@ widenPair[a, b]]
+TL2Loss[x_TTerm] := TDot[x, x]
 TMSELoss[pred_TTerm, tgt_TTerm] := TL2Loss[pred - tgt]
 
 (* tUopShape (the static shape walk) rather than TTensorShape so `w` may
@@ -32,7 +32,7 @@ TMatVec[w_TTerm, x_TTerm] := With[{shapeW = tUopShape[w]},
         out = shapeW[[1]];
         in  = shapeW[[2]];
         xb  = TUOpExpand[x, {out, in}];
-        TUOpReduce[TUOpMul[w, xb], 1, "SUM"]
+        TUOpReduce[TUOpMul @@ widenPair[w, xb], 1, "SUM"]
     ]
 ]
 
@@ -50,10 +50,10 @@ matMulShapesOkQ[{_, k_Integer}, {k_Integer, _}] := True
 matMulShapesOkQ[_, _] := False
 TMatMul::dims = "TMatMul multiplies an m by k matrix with a k by n one; the shapes are `1` and `2`.";
 
-TMatMul[a_TTerm, b_TTerm] /; matMulShapesOkQ[tUopShape[a], tUopShape[b]] := nnCall[TMatMul, "dot", {a, b}]
+TMatMul[a_TTerm, b_TTerm] /; matMulShapesOkQ[tUopShape[a], tUopShape[b]] := nnCall[TMatMul, "dot", widenPair[a, b]]
 TMatMul[a_TTerm, b_TTerm] := Null /; (Message[TMatMul::dims, tUopShape[a], tUopShape[b]]; False)
 
-TLinear[x_TTerm, w_TTerm, b : (_TTerm | None) : None] := nnCall[TLinear, "linear", {x, w, b}]
+TLinear[x_TTerm, w_TTerm, b : (_TTerm | None) : None] := nnCall[TLinear, "linear", Append[widenPair[x, w], b]]
 
 End[];
 
