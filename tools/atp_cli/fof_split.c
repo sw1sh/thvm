@@ -4541,7 +4541,8 @@ typedef struct {
   u8 bound;
 } FofSineLevels;
 
-static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const u8 *guessed);
+static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const u8 *guessed,
+                                             const Vpp *v);
 static u8 *fof_formula_theory_sources(int ncl);
 
 // A lane's .vorder runs Vampire's passive container (mode 2: without its
@@ -4721,7 +4722,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   }
   FofSineLevels sine = {0};
   if (cfg->s2pl || cfg->s2a_formula || cfg->sq_sine.on) {
-    sine = fof_formula_sine_levels(vm != NULL ? vm->ncl : ncl, cfg, guessed);
+    sine = fof_formula_sine_levels(vm != NULL ? vm->ncl : ncl, cfg, guessed,
+                                   vm != NULL ? vm->v : NULL);
   }
   if (cfg->s2pl) {
     if (sine.predicates == NULL || cfg->lcm || s->lcm) {
@@ -7473,8 +7475,10 @@ static u8 *fof_sine_signature(u32 count) {
 // the symbol numbered 2p, or the bound when there is none. Its strategies
 // were fitted with these levels. Equality is predicate 0. The predicates
 // introduced later have the next numbers: *names gets those of the first
-// *n_names, all others have the bound.
-static int fof_sine_vampire_levels(u8 *raw, const u8 *kind, u8 **names, u32 *n_names) {
+// *n_names, all others have the bound.  General splitting's have labels of
+// the parser's and their numbers in v, the lane's preprocessing.
+static int fof_sine_vampire_levels(u8 *raw, const u8 *kind, const Vpp *v, u8 **names,
+                                   u32 *n_names) {
   // Symbol 2p is a predicate or a function of the input only below last.
   u32  n = (u32)pc_nsyms, last = 3u * (n + 1u) / 2u + 1u, np = 1u, nf = 0u;
   u32 *pred = malloc(((size_t)n + 1u) * sizeof(u32)), *fun = malloc(((size_t)n + 1u) * sizeof(u32));
@@ -7498,6 +7502,13 @@ static int fof_sine_vampire_levels(u8 *raw, const u8 *kind, u8 **names, u32 *n_n
         *to = raw[fun[at]];
       }
     }
+    for (u32 i = 0; v != NULL && i < n; i++) {
+      u32 lab = pc_lab_of((int)i);
+      if (kind[i] == 0u && lab < v->nlab && v->vpred[lab] && pc_vpp_introduced(lab)) {
+        u32 p = v->vnum[lab] - 1u;
+        level[i] = p >= np && p < last ? late[p - np] : 0u;
+      }
+    }
     memcpy(raw, level, n);
     *names = late;
     *n_names = last - np;
@@ -7512,7 +7523,8 @@ static int fof_sine_vampire_levels(u8 *raw, const u8 *kind, u8 **names, u32 *n_n
 
 // A clause inherits the SInE level of its input formula, computed over
 // every formula before relevance filtering (Vampire Shell/Preprocess.cpp).
-static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const u8 *guessed) {
+static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const u8 *guessed,
+                                             const Vpp *v) {
   FofSineLevels out = {0};
   u32 count = (u32)g_oe_nform;
   if (count == 0u || g_oe_form[count - 1u].clause_end != ncl) {
@@ -7551,7 +7563,7 @@ static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const
   }
   u8 *names = NULL;
   if (ok && raw != NULL && cfg->vorder == 2u) {
-    ok = fof_sine_vampire_levels(raw, kind, &names, &out.n_names);
+    ok = fof_sine_vampire_levels(raw, kind, v, &names, &out.n_names);
   }
   free(kind);
   if (ok && raw != NULL) {

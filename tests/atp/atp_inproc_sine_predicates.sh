@@ -38,11 +38,11 @@ run follow ',vorder=2,s2pl=1'
 for pair in goal:2 middle:5 leaf:5 unused:5; do
   grep -F '[TG] predicate SInE bound=5' "$tmp/follow.trace" | grep -Fwq "$pair"
 done
-# A predicate introduced by general splitting has the next number.
+# A predicate introduced by general splitting has the next number. Both signs of p keep the wide clause.
 cat > "$tmp/split" <<'P'
 cnf(wide, axiom, p(X,Y) | p(Y,Z)).
 cnf(fact, axiom, q(a)).
-cnf(goal, negated_conjecture, ~ q(a)).
+cnf(goal, negated_conjecture, ~ q(a) | ~ p(a,a)).
 P
 THVM_TPTP_LANE="$cfg,cnf=4,nm=8,vorder=2,s2pl=2,vpp.gsp=1" timeout 10 "$solver" --wall=5 "$tmp/split" \
   > /dev/null 2> "$tmp/split.trace"
