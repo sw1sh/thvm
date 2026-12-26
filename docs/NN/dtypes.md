@@ -90,13 +90,15 @@ arm64 by default) rounds once where the walker rounds twice.
 
 Promote-to-f32 lanes - f16, bf16, fp8e4m3, fp8e5m2.  No native ALU
 on the CPU: a load decodes to f32, the ALU computes in floats, and a
-store, a CAST and a REDUCE round to the dtype.  A compiled kernel holds
-an f16 or bf16 buffer as unsigned shorts and converts them with the
-functions of [src/dtype/fp_convert.c](../../src/dtype/fp_convert.c),
-one text for the runtime and the kernels (`THVM_HALF_SRC`); clang
-converts a vector of f16 in one instruction on arm64 and on x86-64 with
-F16C.  C has no fp8 conversions: the CPU JIT declines a kernel with an
-fp8 buffer (`cpu_jit_is_fp8` in
+store, a CAST and a REDUCE round to the dtype.  Arithmetic between them
+keeps a float's precision, as in CUDA's kernels: `(a * b).float()` is the
+unrounded product.  A compiled kernel holds an f16 or bf16 buffer as
+unsigned shorts and converts them with the functions of
+[src/dtype/fp_convert.c](../../src/dtype/fp_convert.c), one text for the
+runtime and the kernels (`THVM_HALF_SRC`); clang converts a vector of f16
+in one instruction on arm64 and on x86-64 with F16C.  C has no fp8
+conversions: the CPU JIT declines a kernel with an fp8 buffer
+(`cpu_jit_is_fp8` in
 [src/backend/cpu/jit.c](../../src/backend/cpu/jit.c)), and the UOp
 walker runs it.  bf16 and fp8 round-trip exact for their representable
 values, and f16 overflow saturates to inf.

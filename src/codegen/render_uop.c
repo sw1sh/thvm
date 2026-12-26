@@ -821,6 +821,19 @@ static void rmu_emit_c_bits(Term src, FILE *fp) {
   fputs(open != NULL ? ")" : "", fp);
 }
 
+static int rmu_is_arithmetic(Term t) {
+  u32 op = term_ext(t);
+  return op != UOP_INDEX_E && op != UOP_CONST && op != UOP_CAST && op != UOP_REDUCE;
+}
+
+// 1 where a compare in C reads two fp16 values as they were converted to float.  clang
+// makes an fp16 compare of that, which x86 before AVX512-FP16 runs a lane at a time, but
+// not of their doubles, which are exact in float.
+static int rmu_c_compares_fp16(Term a, Term b) {
+  return RMU_TARGET == CG_TARGET_C && !rmu_is_arithmetic(a) && !rmu_is_arithmetic(b)
+      && (rmu_dtype_of(a) == DT_FP16 || rmu_dtype_of(b) == DT_FP16);
+}
+
 // value, without a CAST to the 16-bit float the store into buf rounds it to.
 static Term rmu_c_half_uncast(Term buf, Term value) {
   u32 dt = rmu_slot_dtype(buf);
@@ -967,22 +980,27 @@ static void rmu_emit_term(Term t, FILE *fp) {
       fputc(')', fp);
       return;
     }
-    case UOP_ADD: case UOP_MUL: case UOP_CMPLT: case UOP_CMPEQ: {
-      const char *infix = (op == UOP_ADD)   ? "+"
-                        : (op == UOP_MUL)   ? "*"
-                        : (op == UOP_CMPLT) ? "<"
-                        :                     "==";
-      Term a = heap_read(loc + 0);
-      Term b = heap_read(loc + 1);
-      char const *wrap = op == UOP_ADD || op == UOP_MUL ? rmu_int_wrap(t) : NULL;
+    case UOP_ADD: case UOP_MUL: {
+      char const *wrap = rmu_int_wrap(t);
       fputs("(", fp);
       if (wrap != NULL) {
         fprintf(fp, "(%s)(", wrap);
       }
-      rmu_emit_term(a, fp);
-      fprintf(fp, " %s ", infix);
-      rmu_emit_term(b, fp);
+      rmu_emit_term(heap_read(loc + 0), fp);
+      fputs(op == UOP_ADD ? " + " : " * ", fp);
+      rmu_emit_term(heap_read(loc + 1), fp);
       fputs(wrap != NULL ? "))" : ")", fp);
+      return;
+    }
+    case UOP_CMPLT: case UOP_CMPEQ: {
+      Term        a     = heap_read(loc + 0);
+      Term        b     = heap_read(loc + 1);
+      char const *twice = rmu_c_compares_fp16(a, b) ? "2.0f*" : "";
+      fprintf(fp, "(%s", twice);
+      rmu_emit_term(a, fp);
+      fprintf(fp, " %s %s", op == UOP_CMPLT ? "<" : "==", twice);
+      rmu_emit_term(b, fp);
+      fputs(")", fp);
       return;
     }
     case UOP_NEG: {
@@ -1399,7 +1417,8 @@ static int rmu_term_has_call(Term t, u32 depth) {
   return 0;
 }
 
-// 1 iff the kernel under `t` casts to dtype a or b, or takes the bits of one.
+// 1 iff the kernel under `t` has a value of dtype a or b that no buffer gives it, a CAST's
+// or a CONST, or takes the bits of one.
 static int rmu_term_casts(Term t, u32 a, u32 b) {
   UOpWalk w     = {0};
   int     found = 0;
@@ -1409,6 +1428,9 @@ static int rmu_term_casts(Term t, u32 a, u32 b) {
       u32 dst = term_val(heap_read(term_val(t) + 1));
       u32 src = term_ext(t) == UOP_BITCAST ? rmu_dtype_of(heap_read(term_val(t))) : dst;
       found   = dst == a || dst == b || src == a || src == b;
+    } else if (term_ext(t) == UOP_CONST) {
+      u32 dt = term_ext(heap_read(term_val(t)));
+      found  = dt == a || dt == b;
     }
     for (u32 i = 0, n = uop_src_count(t); i < n; i++) {
       uop_walk_push(&w, uop_src_at(t, i));
@@ -6290,7 +6312,7 @@ static char const *const THVM_HALF_PROLOGUE[2] = {
   "  memcpy(p, &h, sizeof h);\n}\n"
   "#endif\n" };
 
-// 1 iff a kernel reads, writes or casts to a 16-bit float.
+// 1 iff a kernel has a 16-bit float.
 static int rmu_c_uses_half(Term root, Term const *slot_bufs, u32 n_inputs) {
   for (u32 i = 0; i <= n_inputs; i++) {
     u32 dt = slot_bufs[i] != 0 ? uop_buffer_dtype(slot_bufs[i]) : DT_FP32;

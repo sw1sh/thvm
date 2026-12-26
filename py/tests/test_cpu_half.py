@@ -177,6 +177,22 @@ def large_products(dt):
     return m, t, f, h, wide.numpy(), *grads[0]
 
 
+def compares(dt):
+    (a, x), (b, y) = data((9, 40), dt), data((9, 40), dt, 1)
+    mixed = (a < 0).where(a, b).contiguous().realize()
+    z = np.where(x < 0, x, y)
+    np.testing.assert_array_equal(((a < b) | (a == mixed)).numpy(), (x < y) | (x == z))
+    np.testing.assert_array_equal((a > 0.5).numpy(), x > 0.5)
+    return check(a.relu(), np.maximum(x, 0), dt), check(a.maximum(b), np.maximum(x, y), dt)
+
+
+def constants_alone(dt):
+    """A sum in dt of a kernel that reads and writes no buffer of dt."""
+    s = Tensor.full((3, 5), 0.1, dtype=dt).pad(((0, 0), (1, 2))).sum(axis=1).float().numpy()
+    np.testing.assert_allclose(s, 0.5, rtol=2e-2)
+    return s
+
+
 def functions(dt):
     a, x = data((6, 50), dt)
     e = a.exp().float().numpy()
@@ -187,7 +203,7 @@ def functions(dt):
 
 
 CASES = (every_pattern, rounding, elementwise, lanes, cast_inside, to_and_from_ints, views, reductions, products,
-         large_products, functions)
+         large_products, compares, constants_alone, functions)
 ROUTE_CASES = [(f"{f.__name__} {dt}", lambda f=f, dt=dt: f(dt)) for f in CASES for dt in HALVES]
 
 BITS = r"""
@@ -225,6 +241,7 @@ class TestCpuHalf(BothRoutes, unittest.TestCase):
         outs = [run_child(BITS, 900, DEV="cpu", THVM_CPU_JIT_WARMUP=w, THVM_CPU_BLAS_DISABLE="1") for w in ("0", "1000000000")]
         for o in outs:
             self.assertEqual(o.returncode, 0, o.stderr[-3000:])
+            self.assertNotIn("compile failed", o.stderr)
         self.assertEqual(len(outs[0].stdout.splitlines()), len(ROUTE_CASES))
         jit, walked = (o.stdout.splitlines() for o in outs)
         self.assertEqual([a.rsplit(" ", 1)[0] for a, b in zip(jit, walked) if a != b], [])

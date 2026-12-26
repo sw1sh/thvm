@@ -1199,6 +1199,15 @@ int main(void) {
   CHECK(contains(bufc1, "typedef unsigned int uint;"));
   CHECK(contains(bufc1, "<math.h>"));
 
+  TEST_BEGIN("render-uop-c/fp16-values-compare-doubled");
+  Term pos  = uop_binary(UOP_CMPLT, uop_const(DT_FP16, 0), ld_bC);
+  Term st_h = uop_store(out, r_c, uop_iwhere(pos, ld_aC, uop_const(DT_FP32, 0)));
+  char bufh1[16384];
+  fp = fmemopen(bufh1, sizeof(bufh1), "w");
+  cg_render_uop_kernel_c_root(st_h, "kpos", fp);
+  fclose(fp);
+  CHECK(contains(bufh1, "(2.0f*0.0f < 2.0f*thvm_h2f(in1[a0]))"));
+
   // F6 step 2: clang compile-validate the rendered C99. Writes the
   // emitted source to a temp file and shells out to `cc -c -Wall`.
   // Catches structural breakage that string-substring checks miss.
