@@ -4802,8 +4802,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
 
   // --- 2. Plain TF0 portfolio (tag erasure + FMB, then native sort-indexed equality) ---
   // Guard predicates keep a function-free typed problem function-free, so its
-  // instances are propositional (tools/atp_cli/epr.c). Only a refutation
-  // counts: the instances know no arithmetic.
+  // instances are propositional (tools/atp_cli/epr.c). The guards hold of every
+  // constant and witness, so a model with each sort cut to its guard is a typed
+  // one. The instances know no arithmetic: fof_claim_refusal refuses its models.
   if ((is_tf0 || is_tfa) && use_portfolio && g_tptp_raw_pre != NULL &&
       tptp_typed_is_epr(clauses, count)) {
     int axioms = (int)options.tfa_axioms, guards = g_tff_sort_guards;
@@ -4822,10 +4823,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         r = epr_slice(clauses, count, pre, EPR_INSTGEN, cli_wall_now() + 0.05 * wall, deadline, heap_base);
       }
       embedded_free(pre);
-      if (r == 1) {
+      if (r != 0) {
         return tptp_status_from_r(r);
       }
-      r = 0;
     }
     pre = NULL;
     if (!tptp_load_phase(g_tptp_raw_pre, 0, 1, axioms, guards, 0, no_rel, deadline,

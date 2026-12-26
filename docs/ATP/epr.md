@@ -141,8 +141,11 @@ lane undecided.
 * **Typed input in process.** A TF0 or TFA problem without functions, such
   as the bounded model checking problems HWV036_7 to HWV051_7, is loaded once
   more with guard predicates, which keep it function-free. Grounding gets 25%
-  of the wall and Inst-Gen 5%, before any other lane. Only a refutation
-  counts there, since the instances know no arithmetic. Clauses of up to
+  of the wall and Inst-Gen 5%, before any other lane. A model counts there
+  too: the guard of a sort holds of its constants and witnesses, so each sort
+  cut to its guard makes the model a typed one. The instances know no
+  arithmetic, so a TFA problem only gets a refutation
+  (`tests/atp/atp_inproc_typed_epr.sh`). Clauses of up to
   `FOL_MAX_LITS` literals stay whole, so a domain closure over the 200 states
   of a bound is one clause.
 * **The CLI** (`bin/FindProof`): the `epr` lane (`--epr-slice=2`,
