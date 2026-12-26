@@ -29,6 +29,9 @@ fof(pb, axiom, p(b)).
 fof(goal, conjecture, q(b)).
 P
 proxy r "$cfg,ep=1,erd_off=1" 'def0(X0,X0)'
+# Vampire numbers the axiom after the input and puts it farthest from the goal.
+proxy far "$cfg,ep=1,erd_off=1,vorder=2,s2a_formula=1" 'def0(X0,X0)'
+grep -Eq 'active: [0-9]+\. def0\(X0,X0\) \[input\] \{.*[{,]a:255,' "$tmp/far.search"
 cat > "$tmp/input" <<'P'
 fof(ax, axiom, a = b).
 fof(goal, conjecture, b = a).

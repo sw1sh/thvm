@@ -121,6 +121,12 @@ equality reaching this clause store aborts the lane, since earlier
 clauses have no equality index entries. Arithmetic lanes retain the
 ordinary indexes.
 
+Under `vorder=2` the numbers that break ties follow
+`Shell/EqualityProxy.cpp`: the clauses whose equations were replaced come
+after the other inputs, the axioms of the proxy last. These axioms count as
+axioms of the problem file, and with formula ages (`s2a_formula=1`) they
+are as far from the goal as a formula can be, age 255.
+
 All clausal lanes use `src/fol/resolve_unit.c` for unit-resulting
 resolution, including reversed equalities and lifted units. The resolver
 checks the deadline between pivots. It renames the unit apart, unifies its pivot

@@ -5130,6 +5130,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   g_ep_kind = NULL;
   g_ep_cap = 0u;
   g_ep_lost = 0u;
+  // Vampire numbers the clauses it replaces (from ep_first on) and then the
+  // axioms after the other inputs (Shell/EqualityProxy.cpp).
+  u32 ep_first = 0u, ep_last = 0u;
   if (cfg->ep != 0u && cfg->ep <= 4u && s->status == ATP_RUNNING &&
       FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next + FOF_EP_MAX < FOL_LAB_SKOLEM_BASE &&
       fof_ep_wanted(cls, ncl, sine_keep, cfg->ep)) {
@@ -5149,27 +5152,35 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     // Vampire pushes the axioms to the front of the unit list: T, S, R of
     // each sort, then the congruences.
     u32 kinds = cfg->ep < 3u ? cfg->ep : 3u;
-    for (u32 i = 0u; i < g_ep_n * kinds && s->status == ATP_RUNNING; i++) {
-      FolClause *ax = fof_ep_axiom(i / kinds, kinds - 1u - i % kinds);
-      if (ax == NULL) {
-        break;
+    u32 local = g_ep_n * kinds, total = local + ncong;
+    if (s->ev_exact && vm != NULL && vm->v != NULL) {
+      for (int i = 0; i < ncl; i++) {
+        ep_first = vm->num[i] >= ep_first ? vm->num[i] + 1u : ep_first;
       }
-      i32 cid = active_axioms ? cnf_add_active_axiom(s, ax) : cnf_add_clause_goal(s, ax, 0u);
-      if (id2cnf != NULL) {
-        fof_ep_mark(cid, FOF_EP_AXIOM);
-      }
+      ep_last = ep_first + 2u * vm->v->n + total;
+      // The axioms belong to no formula, so SInE puts them farthest away.
+      cnf_set_input_age(s, s2a_age != NULL ? UINT8_MAX : 0u);
     }
-    for (u32 k = 0; k < ncong; k++) {
-      if (s->status != ATP_RUNNING) {
-        fol_clause_free(cong[k]);
+    for (u32 i = 0u; i < total; i++) {
+      FolClause *ax = i >= local ? cong[i - local] : s->status == ATP_RUNNING
+                    ? fof_ep_axiom(i / kinds, kinds - 1u - i % kinds) : NULL;
+      if (ax == NULL || s->status != ATP_RUNNING) {
+        fol_clause_free(ax);
         continue;
       }
-      i32 cid = active_axioms ? cnf_add_active_axiom(s, cong[k])
-                              : cnf_add_clause_goal(s, cong[k], 0u);
+      if (ep_last != 0u) {
+        cnf_set_input_number(s, ep_last - i, ep_last);
+      }
+      u8  marks = ep_last != 0u ? CNF_MAIN_AXIOM : 0u;
+      i32 cid = active_axioms ? cnf_add_active_axiom(s, ax) : cnf_add_clause_goal(s, ax, marks);
+      if (cid >= 0) {
+        s->cgoal[cid] |= marks;
+      }
       if (id2cnf != NULL) {
         fof_ep_mark(cid, FOF_EP_AXIOM);
       }
     }
+    cnf_set_input_age(s, 0u);
     free(cong);
   }
   int unfold_on = cfg->unfold_defs != 0;
@@ -5218,7 +5229,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     }
   }
   // The clauses that start active come in list order (vpp_order_for_engine).
-  u32 last_number = 0u;
+  u32 last_number = ep_last;
   for (int i = 0; s->ev_exact && vm != NULL && (active_axioms || active_theory) && i < ncl; i++) {
     last_number = vm->num[i] > last_number ? vm->num[i] : last_number;
   }
@@ -5310,7 +5321,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if (!goal && support != NULL && support[i]) {
       goal = 1u;
     }
-    u8 marks = (u8)(goal | (vm != NULL && vm->v->u[i].role == VPP_MAIN_AXIOM ? CNF_MAIN_AXIOM : 0u));
+    // The definition of the proxy is a premise of each replaced clause.
+    u8 main_axiom = (vm != NULL && vm->v->u[i].role == VPP_MAIN_AXIOM) || (ep_hit && ep_last != 0u);
+    u8 marks = (u8)(goal | (main_axiom ? CNF_MAIN_AXIOM : 0u));
     vpp_trace_final(c, vm != NULL ? vm->num[i] : (u32)i + 1u, goal,
                     cfg->s2a_formula && s2a_age != NULL ? (int)age : -1,
                     queue_levels != NULL ? (int)level : -1);
@@ -5333,7 +5346,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     i32 cid, original;
     u32 before = s->n;
     if (last_number != 0u) {
-      cnf_set_input_number(s, vm->num[i], last_number);
+      u32 ent = vm->v->u[i].ent;
+      u32 at  = active ? ent : 2u * vm->v->n - ent;
+      cnf_set_input_number(s, ep_hit && ep_last != 0u ? ep_first + at : vm->num[i], last_number);
     }
     if ((s->theory_flattening || (s->norm_ineq && s->ev_mode == 0u && !s->ev_exact) ||
          (s->ev_exact && active && !theory_axiom)) && fol_arith_on()) {
