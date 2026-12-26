@@ -28,15 +28,13 @@ grep -Eq '^cores slice ueq-champ-[a-z]+ +0\.[0-9]+ limit ' "$stage/four.trace"
 grep -Eq '^cores slice [a-z0-9-]+ +[0-9.]+ exit 0$' "$stage/four.trace"
 test "$(grep -c '^tptp load [0-9]' "$stage/four.trace")" = 1
 
-# The proof takes 0.4 s, so a run can end before a worker has a lemma to share.
-for try in 1 2 3 4 5; do
-  timeout 30 "$solver" --cores=4 --share --wall=15 --proof "$data/ueq/COL006-5.p" > "$stage/share.out" 2> "$stage/share.trace"
-  grep -q '^% SZS status Unsatisfiable ' "$stage/share.out"
-  if grep -Eq '^cores shared [1-9][0-9]* lemmas' "$stage/share.trace"; then break; fi
-  test "$try" != 5
-done
+# This one shares lemmas and is proved on any number of processors. On COL006-5 the order in
+# which the workers run decides whether a lemma arrives, and a lemma can cost it the proof.
+timeout 30 "$solver" --cores=4 --share --wall=15 --proof "$data/ueq/COL042-10.p" > "$stage/share.out" 2> "$stage/share.trace"
+grep -q '^% SZS status Unsatisfiable ' "$stage/share.out"
+grep -Eq '^cores shared [1-9][0-9]* lemmas' "$stage/share.trace"
 # LibraryLink reads problem text, so its file citations use the name input.
-cp "$data/ueq/COL006-5.p" "$stage/input"
+cp "$data/ueq/COL042-10.p" "$stage/input"
 THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=60 \
   timeout 90 "$checker" --check --szs "$stage/share.out" | grep -q 'SZS status VerifiedGood'
 
