@@ -140,11 +140,14 @@ class Timing:
 
 
 def fetch(url: str, name: "pathlib.Path | str | None" = None,
-          subdir: str | None = None, gunzip: bool = False,
-          allow_caching: bool = True, **_) -> pathlib.Path:
-    """tinygrad's fetch (helpers.py:469-507): the local path of `url`, downloaded once
-    into tinygrad's own cache dir, so what tinygrad already fetched is reused."""
+          subdir: str | None = None, gunzip: bool = False, allow_caching: bool = True,
+          headers: "dict[str, str]" = {}, sha256: str | None = None) -> pathlib.Path:
+    """tinygrad's fetch (helpers.py:478-516 at 3f62a5df): the local path of `url`, downloaded once
+    into tinygrad's own cache dir, so what tinygrad already fetched is reused.  A file that is
+    shorter than the server says, or has another sha256, is refused."""
     import hashlib
+    if url.startswith(("/", ".")):
+        return pathlib.Path(url)
     if name is not None and (isinstance(name, pathlib.Path) or "/" in str(name)):
         fp = pathlib.Path(name)
     else:
@@ -156,23 +159,32 @@ def fetch(url: str, name: "pathlib.Path | str | None" = None,
         if subdir:
             cache = cache / subdir
         fname = name if name is not None else hashlib.md5(url.encode()).hexdigest()
+        if headers:
+            lines = "\n".join(f"{k.strip()}:{v.strip()}" for k, v in sorted(headers.items()))
+            fname += "_" + hashlib.md5(lines.encode()).hexdigest()
         fp = cache / (fname + (".gunzip" if gunzip else ""))
-    if not fp.is_file() or not allow_caching:
+    if (not fp.is_file() or not allow_caching
+            or (sha256 and hashlib.sha256(fp.read_bytes()).hexdigest() != sha256)):
         fp.parent.mkdir(parents=True, exist_ok=True)
         tmp = fp.parent / (fp.name + ".tmp")
         print(f"fetching {url}")
-        req = urllib.request.Request(url, headers={"User-Agent": "thvm"})
+        req = urllib.request.Request(url, headers={"User-Agent": "thvm", **headers})
         with urllib.request.urlopen(req) as r, open(tmp, "wb") as f:
             src = gzip.GzipFile(fileobj=r) if gunzip else r
             total = 0 if gunzip else int(r.headers.get("content-length", 0))
-            done = 0
+            done, h = 0, hashlib.sha256()
             while chunk := src.read(16384):
                 f.write(chunk)
+                h.update(chunk)
                 done += len(chunk)
                 if total:
                     sys.stderr.write(f"\r  {done/1e6:.1f}/{total/1e6:.1f} MB")
                     sys.stderr.flush()
         sys.stderr.write("\n")
+        if done < total:
+            raise RuntimeError(f"fetch size incomplete, {done} < {total}")
+        if sha256 and h.hexdigest() != sha256:
+            raise RuntimeError(f"fetch sha mismatch, expected {sha256} but got {h.hexdigest()}")
         tmp.rename(fp)
     return fp
 
