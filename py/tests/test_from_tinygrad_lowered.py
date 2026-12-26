@@ -77,13 +77,13 @@ class TestFromTinygradLowered(unittest.TestCase):
         np.testing.assert_allclose(got, ref, rtol=1e-6)
 
     def test_alu_param_refused(self):
-        # A bound Variable is an ALU-addrspace PARAM (slot -1, tinygrad
-        # #18444): a scalar argument, not a buffer this bridge can bind.
+        # A bound Variable is an ALU-addrspace PARAM (slot -1): a scalar
+        # argument, not a buffer this bridge can bind.
         from tinygrad.uop.ops import UOp, Ops, ParamArg
         from tinygrad.dtype import AddrSpace, dtypes
         from thvm.thvm import Thvm
         from thvm.from_tinygrad_lowered import _Lowerer
-        u = UOp(Ops.PARAM, arg=ParamArg(slot=-1, dtype=dtypes.int32, addrspace=AddrSpace.ALU))
+        u = UOp(Ops.PARAM, src=(UOp(Ops.STACK),), arg=ParamArg(slot=-1, dtype=dtypes.int32, addrspace=AddrSpace.ALU))
         low = _Lowerer(Thvm())
         with self.assertRaises(NotImplementedError):
             low.emit(u)

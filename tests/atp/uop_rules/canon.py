@@ -120,8 +120,8 @@ def tinygrad_nf(terms, nx, ny):
             return Y
         return ops[t[0]](build(t[1]), build(t[2]))
 
-    names = {"ADD": "add", "MUL": "mul", "IDIV": "div", "FLOORDIV": "div", "CDIV": "div", "MOD": "mod",
-             "FLOORMOD": "mod", "CMOD": "mod", "CMPLT": "lt", "WHERE": "where", "SUB": "sub"}
+    names = {"ADD": "add", "MUL": "mul", "DIV": "div", "TRUNCDIV": "div", "MOD": "mod", "TRUNCMOD": "mod",
+             "CMPLT": "lt", "WHERE": "where", "SUB": "sub"}
 
     def show(u):
         if u.op.name == "CONST":

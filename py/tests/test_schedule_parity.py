@@ -1,9 +1,9 @@
-"""thvm schedules the same graphs as tinygrad 365f87a8a: equal values, and the
+"""thvm schedules the same graphs as tinygrad 3f62a5df: equal values, and the
 kernel counts in KNOWN where they still differ (equal everywhere else).
 
 Each case builds one graph with either Tensor class from the same numpy
 inputs, realized first so uploads never count.  tinygrad's count is
-GlobalCounters.kernel_count after a reset (engine/realize.py:64-68); thvm's is
+GlobalCounters.kernel_count after a reset (engine/realize.py:32); thvm's is
 the delta of kernel_count().  A case whose counts change in either direction
 fails, so the change that closes a gap updates KNOWN.
 
@@ -18,14 +18,15 @@ import numpy as np
 import helpers
 
 # (thvm kernels, tinygrad kernels, the deviation) for every case that differs.
-# tinygrad realizes a value only if its ranges end or its readers diverge
-# (schedule/indexing.py:189-325); thvm also stores these
-# (src/schedule/bufferize_classify.c).
+# tinygrad stores a value that has more than one kind of reader or is broadcast to
+# at least twice its size (codegen/rangeify.py:74-93); thvm also stores the
+# products below (src/schedule/bufferize_classify.c).
 KNOWN = {
     "matmul_bias_relu":  (2, 1, "the matmul has a kernel of its own, for BLAS"),
     "conv_relu_conv":    (3, 2, "so has the first convolution"),
     "attention":         (5, 4, "so has the first one here"),
     "matmul_bwd":        (4, 3, "the matmul has a kernel of its own, for BLAS"),
+    "softmax_vector":    (2, 3, "tinygrad stores both the maximum and the sum of a vector"),
 }
 
 
@@ -107,7 +108,7 @@ CASES = [
     ("conv2d_bwd", _conv2d_bwd, [_f(2, 3, 8, 8), _f(4, 3, 3, 3)]),
     ("maxpool_bwd", _maxpool_bwd, [_f(2, 3, 8, 8)]),
     ("matmul_bwd", _matmul_bwd, [_f(8, 16), _f(16, 4)]),
-    # split_reduceop (schedule/prepare.py:103-125): one split, then two.
+    # split_reduceop (codegen/prepare.py:103-125): one split, then two.
     ("sum_split", _sum_all, [_f(256, 256)]),
     ("max_split", _max_axis, [_f(65536, 4)]),
     ("sum_split_twice", _sum_all, [_f(4096, 2048)]),

@@ -1,11 +1,13 @@
-"""Rebuilds the kernel tinygrad lowers a Tensor to (the STORE under schedule_linear()'s
+"""Rebuilds the kernel tinygrad lowers a Tensor to (the STORE under linear_with_externs()'s
 compute CALL) as thvm ranged IR, which thvm renders as C, without rangeify, and runs on
 the CPU: a cross-check of thvm's codegen.  A PARAM's slot is its kernel argument, 0 the
-output; the copy CALLs lead back to the inputs' host data."""
+output; the copy CALLs lead back to the inputs' host data.  Line numbers cite tinygrad
+3f62a5df."""
 from __future__ import annotations
 
 import numpy as np
 
+from .from_tinygrad import _is_int_dtype
 from .thvm import Thvm, K
 
 
@@ -20,19 +22,12 @@ def _axis_type(at) -> int:
         return K.AXIS_GLOBAL
     if "LOCAL" in s:
         return K.AXIS_LOCAL
-    if "REDUCE" in s:
-        return K.AXIS_REDUCE
     if "DEVICE" in s:
         # A multi-device sharding axis, refused rather than misrouted.
         raise NotImplementedError("AxisType.DEVICE range in a single-device import")
-    # WEAK (placement uncommitted) and LOOP (a committed serial loop) both render
-    # as thvm's serial AXIS_LOOP.
+    # WEAK (iterations in any order) and LOOP (in order) both render as thvm's
+    # serial AXIS_LOOP.
     return K.AXIS_LOOP
-
-
-def _is_int_dtype(dt) -> bool:
-    s = str(dt)
-    return any(k in s for k in ("int", "uint", "long", "bool", "weakint"))
 
 
 class _Lowerer:
@@ -42,6 +37,7 @@ class _Lowerer:
     def __init__(self, h: Thvm):
         self.h = h
         self.memo: dict[int, int] = {}
+        self.reduced: set[int] = set()        # id of each RANGE a REDUCE closes
         self.params: dict[int, int] = {}      # PARAM slot -> numel
 
     def emit(self, u) -> int:
@@ -52,14 +48,14 @@ class _Lowerer:
         op = u.op
         h = self.h
         if op is Ops.PARAM:
-            # The PARAM arg is a ParamArg (uop/ops.py:23): its size is the
-            # buffer's element count, None for a scalar.
+            # src[0] is the buffer's element count, an empty STACK for a scalar
+            # (uop/ops.py:1205-1214).
             if "ALU" in str(u.arg.addrspace):
                 # A Variable is an ALU PARAM, a scalar argument rather than a
-                # buffer (slot -1, uop/ops.py:1018-1021).
+                # buffer (slot -1, uop/ops.py:972).
                 raise NotImplementedError("ALU PARAM (bound Variable) in a lowered kernel")
             slot = int(u.arg.slot)
-            n = 1 if u.arg.size is None else int(u.arg.size)
+            n = int(u.src[0].val) if u.src[0].op is Ops.CONST else 1
             self.params[slot] = n
             t = h.buffer(scope=K.SCOPE_GLOBAL, dtype=K.FP32, dims=(n,),
                          instance=slot)
@@ -69,20 +65,21 @@ class _Lowerer:
                  else h.fconst(float(v)))
         elif op is Ops.RANGE:
             extent = int(u.src[0].val)
-            # RANGE arg = (axis_id, ..., axis_type): the type is arg[-1], a
-            # multi-part id the parts before it (uop/ops.py:501-509).
-            at = _axis_type(u.arg[-1])
-            t = h.range(axis_id=int(u.arg[0]), axis_type=at, extent=extent)
+            # RANGE arg = (axis_type, axis_id) (uop/ops.py:605-606).  A range that a
+            # REDUCE closes has no type of its own, so the REDUCE below retypes it.
+            at = K.AXIS_REDUCE if key in self.reduced else _axis_type(u.arg[0])
+            t = h.range(axis_id=int(u.arg[1]), axis_type=at, extent=extent)
         elif op is Ops.INDEX:
             t = h.index_e(self.emit(u.src[0]), self.emit(u.src[1]))
         elif op is Ops.REDUCE:
             # REDUCE(value, range...), arg[0] the op: one reduce per range,
             # nested in src order.
             kind = K.REDUCE_MAX if u.arg[0] is Ops.MAX else K.REDUCE_SUM
+            self.reduced |= {id(rng) for rng in u.src[1:]}
             t = self.emit(u.src[0])
             for rng in u.src[1:]:
                 self.emit(rng)               # build the AXIS_REDUCE range
-                t = h.reduce(kind, (int(rng.arg[0]),), t)
+                t = h.reduce(kind, (int(rng.arg[1]),), t)
         elif op is Ops.STORE:
             idx = u.src[0]                    # INDEX(buf, addr)
             buf = self.emit(idx.src[0])
@@ -97,7 +94,7 @@ class _Lowerer:
         elif op is Ops.WHERE:
             t = h.iwhere(self.emit(u.src[0]), self.emit(u.src[1]),
                          self.emit(u.src[2]))
-        elif op is Ops.RECIPROCAL:
+        elif op is Ops.RECIP:
             t = h.unary(K.RECIP, self.emit(u.src[0]))
         elif op is Ops.EXP2:
             t = h.unary(K.EXP2, self.emit(u.src[0]))
@@ -137,15 +134,15 @@ def _param_slot(p) -> int:
 
 
 def _uniq(buf_uop):
-    """A BUFFER's stable identity (its ParamArg slot, uop/ops.py:23), or
+    """A BUFFER's stable identity (its ParamArg slot, uop/ops.py:27), or
     None for any other UOp."""
     return int(buf_uop.arg.slot) if buf_uop.op is _ops().BUFFER else None
 
 
 def _copy_links(calls) -> dict:
     """Each copy CALL's destination arg -> its source arg.  A copy CALL's body is
-    STORE(PARAM_dst, PARAM_src) (schedule/prepare.py:217-222), and its destination, an
-    arena view (schedule/memory.py:55-57), is the very UOp the kernel CALL reads."""
+    STORE(PARAM_dst, PARAM_src) (codegen/prepare.py:204-210), and its destination, an
+    arena view (codegen/memory.py:67-70), is the very UOp the kernel CALL reads."""
     Ops = _ops()
     links = {}
     for c in calls:
@@ -190,28 +187,31 @@ def _slot_inputs(kernel, calls, params, py_data):
 
 def cross_validate(build_fn, *, opts=None):
     """(got, ref, max_abs_err): thvm's C render of the single kernel a fresh build_fn()
-    lowers to, against tinygrad's result.  build_fn runs twice, as schedule_linear()
+    lowers to, against tinygrad's result.  build_fn runs twice, as linear_with_externs()
     consumes its inputs; `opts` are (op, axis, arg) KOpts, such as (K.KOP_UPCAST, 0, 4),
     applied to the imported root first."""
+    from tinygrad import Tensor as TgTensor
+    from tinygrad.engine.realize import link_linear
     from tinygrad.helpers import Context
     # tinygrad's lowered IR is target-dependent (a REDUCE lowers differently
     # for CPU vs GPU), so it must lower for the CPU thvm renders for.
     with Context(DEV="CPU"):
         ref = np.asarray(build_fn().numpy(), dtype=np.float32)
 
-        # The input data is read before schedule_linear zeroes the buffers.
+        # The input data is read before linear_with_externs zeroes the buffers.
         t_low = build_fn()
         py_data = {}
         for u in t_low.uop.toposort():
             uq = _uniq(u)
             if uq is not None and uq not in py_data:
                 try:
-                    py_data[uq] = np.asarray(u.buffer.numpy(),
+                    py_data[uq] = np.asarray(TgTensor(u).numpy(),
                                              dtype=np.float32).ravel()
                 except Exception:
                     pass
 
-        sink = t_low.schedule_linear()
+        # Linking puts the input BUFFERs back where the schedule has EXTERNs.
+        sink = link_linear(*t_low.linear_with_externs())
 
     Ops = _ops()
     kernel, calls = _kernel_call(sink)

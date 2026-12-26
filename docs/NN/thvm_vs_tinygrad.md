@@ -1,6 +1,9 @@
 # thvm against tinygrad
 
-tinygrad at commit `365f87a8a` is the specification of the NN track. This page
+tinygrad is the specification of the NN track: at commit `3f62a5df` for the
+tensor operations, layers and values, which the importers and parity tests run
+against, and at `365f87a8a` for the scheduler and code generator, since upstream
+has rewritten its scheduler after that commit and thvm has not. This page
 maps its compiler onto thvm's, stage by stage, and lists where the two differ:
 by design, or because a piece is not ported. thvm paths are relative to this
 repo, tinygrad paths to its `tinygrad/` package.

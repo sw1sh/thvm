@@ -25,9 +25,10 @@ Architecture docs, one piece per page: [docs/README.md](docs/README.md)
 
 - **tinygrad is the spec** for the NN track: port its behavior, and cite the
   tinygrad file and lines a port follows (`codegen/opt/heuristic.py:27-189`)
-  in the comment or commit message. Keep a tinygrad checkout next to this repo
-  (`../tinygrad`); the importers and parity tests assume tinygrad commit
-  `365f87a8a`.
+  in the comment or commit message, with the commit the lines are from; a
+  citation without one is from `365f87a8a`, whose scheduler thvm's follows.
+  Keep a tinygrad checkout next to this repo (`../tinygrad`); the importers and
+  parity tests need tinygrad commit `3f62a5df`.
 - **HVM4** ([HigherOrderCO/HVM](https://github.com/HigherOrderCO/HVM)) is the
   model for the IC runtime: the term layout, the WNF stack machine, one
   interaction per file, and the path = function name rule.
