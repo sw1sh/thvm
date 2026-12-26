@@ -210,14 +210,17 @@ missing row and a wrong result.
 
 **The budget.** Before a size is built, its new ground literals and cells are
 counted from the flat clauses (`n^v - (n-1)^v` instances each) and the
-signature; past 40 million ground literals or 4 million cells across the run,
-or past size 64, the builder stops without a verdict instead of exhausting
-memory. The solver's clause arena is capped at 800 MB. The search checks its
-deadline every 256 conflicts, every 1024 decisions and after 65536 visits to
-trail entries and their watched clauses. The last check happens between
-watch lists so a long propagation can stop even before a decision. A
-resumed solve finishes pending root implications and reapplies its
-assumptions. Grounding checks the deadline every 65536 instances.
+signature. An equation `X = Y` in a clause satisfies the instances that give
+both one value: where q variables are equated pairwise, as in "at most q - 1
+successors", `n(n-1)...(n-q+1)` choices for them count, not `n^q`, and the
+grounder does not visit the others; past 40 million ground literals or 4
+million cells across the run, or past size 64, the builder stops without a
+verdict instead of exhausting memory. The solver's clause arena is capped at
+800 MB. The search checks its deadline every 256 conflicts, every 1024
+decisions and after 65536 visits to trail entries and their watched clauses.
+The last check happens between watch lists so a long propagation can stop even
+before a decision. A resumed solve finishes pending root implications and
+reapplies its assumptions. Grounding checks the deadline every 65536 instances.
 
 ## Defined operations
 

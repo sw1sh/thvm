@@ -3,7 +3,8 @@
 // schedule's fmb lane (THVM_ATP_FMB_SLICE=2, what --fmb-slice=2 sets) or
 // directly.  Models of size 2 and 3 (one with equality and a function) are
 // claimed with a FiniteModel block; unit-equality input reaches the
-// builder; a chain of 180 nested terms is split narrow; 70 distinct
+// builder; a chain of 180 nested terms is split narrow; an equation between
+// variables keeps the instances it satisfies out of the budget; 70 distinct
 // constants are fixed in a sort of their own, and the portfolio's
 // multi-sorted slot is offered only for a fixed sort past the size the
 // single-sorted climb reached, its late slot not for a non-monotone climb
@@ -879,6 +880,27 @@ int main(void) {
   check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_70'") && !has("'fmb_$i_71'"), "distinct_sort",
         "70 distinct constants fixed in a sort of their own");
   printf("  distinct_sort.p: %s\n", st);
+
+  snprintf(path, sizeof path, "%sat_most_six.p", d);
+  run(path, 1, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_6'") && !has("'fmb_$i_7'"), "at_most_six",
+        "instances an equation satisfies do not count against the budget");
+  printf("  at_most_six.p: %s\n", st);
+  {
+    FmbWalk g = {.nv = 4u, .neq = 4u, .eq = {{0, 1, 0}, {1, 3, 0}, {0, 3, 0}, {2, 3, 1}}};
+    u32 var, seen = 0u;
+    u32 q = fmb_apart(&g, &var);
+    for (u32 k = 0u; k < 4u; k++) {
+      g.size[k] = 4u;
+    }
+    for (int more = fmb_walk_first(&g); more; more = fmb_walk_next(&g)) {
+      check(g.e[0] != g.e[1] && g.e[1] != g.e[3] && g.e[0] != g.e[3] && g.e[2] == g.e[3], "walk",
+            "every equation is open");
+      seen++;
+    }
+    check(q == 3u && var != 2u && seen == 24u, "walk", "4 * 3 * 2 assignments");
+    check(fmb_apart_share(3u, 4u) * 64.0 == 24.0 && fmb_apart_share(5u, 4u) == 0.0, "walk", "their share");
+  }
 
   // The portfolio's multi-sorted slot (fmb_ms_promising): a sort fixed at
   // a constant count past the size the single-sorted climb reached.

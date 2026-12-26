@@ -95,6 +95,11 @@ enum {
   FMB_RESUME_SORTS,
 };
 
+// Variables of a flat clause that differ pairwise in every instance.
+typedef struct {
+  u16 n, var;   // how many, and one of them
+} FmbApart;
+
 typedef struct {
   FmbSym *sym;
   u32     nsym, sym_cap;
@@ -112,6 +117,8 @@ typedef struct {
   u64     cl_n, cl_cap;
   u64    *cl_off;
   u32     ncl, cl_off_cap;
+  FmbApart *apart;          // per clause (fmb_aparts), of the first napart
+  u32     napart;
   Cdcl   *sat;
   u32     n;
   u32     start_n;             // first uniform size to solve
@@ -226,7 +233,7 @@ static void fmb_reset(void) {
   free(g_fmb.elim);
   free(g_fmb.def_slot);
   free(g_fmb.def_word);
-  free(g_fmb.cl); free(g_fmb.cl_off);
+  free(g_fmb.cl); free(g_fmb.cl_off); free(g_fmb.apart);
   free(g_fmb.cord);
   free(g_fmb.csort);
   free(g_fmb.cprev);
@@ -2002,12 +2009,153 @@ fn u32 fmb_cells(const FmbSym *s, u32 n) {
   return (u32)c;
 }
 
+// The assignments of a flat clause's variables in order, without those that
+// satisfy one of its equations between variables.
+typedef struct {
+  u32 e[FMB_MAX_CLAUSE_VARS];      // the values
+  u32 size[FMB_MAX_CLAUSE_VARS];   // how many each variable has
+  u32 nv, neq;
+  struct {
+    u16 lo, hi;                    // the variables, hi the later one
+    u8  neg;
+  } eq[FMB_MAX_CLAUSE_LITS];
+  u32 tick;
+  u8  late;                        // the wall ended the walk
+} FmbWalk;
+
+static void fmb_walk_clause(FmbWalk *g, const u32 *w) {
+  g->nv  = w[0];
+  g->neq = 0u;
+  for (u32 i = 0u, p = 2u; i < w[1]; i++) {
+    u32 kind = w[p] & 0xFFu;
+    const u32 *a = w + p + 2u;
+    if (kind == FMB_K_EQ) {
+      g->eq[g->neq].lo    = (u16)(a[0] < a[1] ? a[0] : a[1]);
+      g->eq[g->neq].hi    = (u16)(a[0] < a[1] ? a[1] : a[0]);
+      g->eq[g->neq++].neg = (u8)((w[p] >> 8) & 1u);
+    }
+    p += kind == FMB_K_PRED ? 2u + g_fmb.sym[w[p + 1u]].arity
+       : kind == FMB_K_FUN  ? 3u + g_fmb.sym[w[p + 1u]].arity
+       : kind == FMB_K_EQ   ? 4u : 2u;
+  }
+}
+
+// Variable *k takes its next value, or an earlier one does where it has
+// none. The values behind it are the first ones.
+static int fmb_walk_bump(FmbWalk *g, u32 *k) {
+  for (u32 i = *k;; i--) {
+    if (++g->e[i] < g->size[i]) {
+      *k = i;
+      return 1;
+    }
+    g->e[i] = 0u;
+    if (i == 0u) {
+      return 0;
+    }
+  }
+}
+
+// On to an assignment that leaves every equation open: 0 when there is none
+// left, or at the wall. No equation among the variables before k holds.
+static int fmb_walk_from(FmbWalk *g, u32 k) {
+  while (k < g->nv) {
+    u8 holds = 0u;
+    for (u32 i = 0u; i < g->neq && !holds; i++) {
+      holds = g->eq[i].hi == k && (g->e[g->eq[i].lo] == g->e[k]) != (g->eq[i].neg != 0u);
+    }
+    if (!holds) {
+      k++;
+      continue;
+    }
+    if ((++g->tick & 0xFFFFu) == 0u && fmb_poll(NULL)) {
+      g->late = 1u;
+      return 0;
+    }
+    if (!fmb_walk_bump(g, &k)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int fmb_walk_first(FmbWalk *g) {
+  memset(g->e, 0, g->nv * sizeof(u32));
+  return fmb_walk_from(g, 0u);
+}
+
+static int fmb_walk_next(FmbWalk *g) {
+  if ((++g->tick & 0xFFFFu) == 0u && fmb_poll(NULL)) {
+    g->late = 1u;
+    return 0;
+  }
+  u32 k = g->nv - 1u;
+  return g->nv != 0u && fmb_walk_bump(g, &k) && fmb_walk_from(g, g->neq != 0u ? k : g->nv);
+}
+
+// A large set of variables that differ pairwise in every instance: their
+// number, *var one of them. The other variables count as free.
+static u32 fmb_apart(const FmbWalk *g, u32 *var) {
+  u64 to[64] = {0ull};
+  u32 best = 0u;
+  *var = 0u;
+  if (g->neq == 0u || g->nv > 64u) {
+    return 0u;
+  }
+  for (u32 i = 0u; i < g->neq; i++) {
+    if (!g->eq[i].neg && g->eq[i].lo != g->eq[i].hi) {
+      to[g->eq[i].lo] |= 1ull << g->eq[i].hi;
+      to[g->eq[i].hi] |= 1ull << g->eq[i].lo;
+    }
+  }
+  for (u32 v = 0u; v < g->nv; v++) {
+    u32 n = 1u;
+    for (u64 m = to[v]; m != 0ull; n++) {
+      m &= to[__builtin_ctzll(m)];
+    }
+    if (n > best) {
+      best = n;
+      *var = v;
+    }
+  }
+  return best;
+}
+
+// fmb_apart of every clause, made once: NULL without memory.
+static const FmbApart *fmb_aparts(void) {
+  static FmbWalk g;
+  if (g_fmb.apart != NULL && g_fmb.napart == g_fmb.ncl) {
+    return g_fmb.apart;
+  }
+  free(g_fmb.apart);
+  g_fmb.napart = g_fmb.ncl;
+  g_fmb.apart  = (FmbApart *)calloc((size_t)g_fmb.ncl + 1u, sizeof(FmbApart));
+  for (u32 i = 0u; g_fmb.apart != NULL && i < g_fmb.ncl; i++) {
+    u32 var;
+    fmb_walk_clause(&g, g_fmb.cl + g_fmb.cl_off[i]);
+    g_fmb.apart[i].n   = (u16)fmb_apart(&g, &var);
+    g_fmb.apart[i].var = (u16)var;
+  }
+  return g_fmb.apart;
+}
+
+// The factor that q pairwise different values of n leave of n^q.
+static double fmb_apart_share(u32 q, u32 n) {
+  double r = 1.0;
+  for (u32 i = 1u; i < q; i++) {
+    r *= i < n ? (double)(n - i) / (double)n : 0.0;
+  }
+  return r;
+}
+
 // The cost of going from size n - 1 to n: new ground literals and cells.
 static void fmb_estimate(u32 n, double *lits, double *cells) {
+  const FmbApart *apart = fmb_aparts();
   double l = 0.0, c = 0.0;
   for (u32 i = 0; i < g_fmb.ncl; i++) {
     const u32 *w = g_fmb.cl + g_fmb.cl_off[i];
-    double inst = fmb_pow((double)n, w[0]) - ((n > 1u) ? fmb_pow((double)(n - 1u), w[0]) : 0.0);
+    u32 q = apart != NULL ? apart[i].n : 0u;
+    double inst = fmb_pow((double)n, w[0]) * fmb_apart_share(q, n) -
+                  ((n > 1u) ? fmb_pow((double)(n - 1u), w[0]) * fmb_apart_share(q, n - 1u) : 0.0);
     if (w[0] == 0u) {
       inst = (n == 1u) ? 1.0 : 0.0;
     }
@@ -2093,16 +2241,20 @@ static int fmb_ground(u32 n) {
   if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, FMB_MAX_CLAUSE_LITS * 4u, sizeof(CdclLit))) {
     return 0;
   }
-  u64 tick = 0;
+  static FmbWalk g;
+  const u32 *e = g.e;
+  g.late = 0u;
+  for (u32 k = 0u; k < FMB_MAX_CLAUSE_VARS; k++) {
+    g.size[k] = n;
+  }
   for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
     const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
     u32 nv = w[0], nl = w[1];
     if (nv == 0u && n > 1u) {
       continue;
     }
-    u32 e[FMB_MAX_CLAUSE_VARS];
-    memset(e, 0, nv * sizeof(u32));
-    for (;;) {
+    fmb_walk_clause(&g, w);
+    for (int more = fmb_walk_first(&g); more; more = fmb_walk_next(&g)) {
       int fresh = (n == 1u);
       for (u32 k = 0; k < nv && !fresh; k++) {
         if (e[k] == n - 1u) {
@@ -2110,11 +2262,7 @@ static int fmb_ground(u32 n) {
         }
       }
       if (fresh) {
-        if ((++tick & 0xFFFFu) == 0u && fmb_poll(NULL)) {
-          return 0;
-        }
         u32 m = 0, p = 2u;
-        int sat = 0;
         for (u32 i = 0; i < nl; i++) {
           u32 kind = w[p] & 0xFFu, neg = (w[p] >> 8) & 1u;
           const FmbSym *s = &g_fmb.sym[w[p + 1u]];
@@ -2139,9 +2287,6 @@ static int fmb_ground(u32 n) {
               break;
             }
             case FMB_K_EQ: {
-              if ((e[a[0]] == e[a[1]]) != (neg != 0u)) {
-                sat = 1;
-              }
               p += 4u;
               break;
             }
@@ -2150,24 +2295,16 @@ static int fmb_ground(u32 n) {
               break;
           }
         }
-        if (!sat && !fmb_add(g_fmb_buf, m)) {
+        if (!fmb_add(g_fmb_buf, m)) {
           return 0;
         }
         if (!g_fmb.sat->ok) {
           return 1;
         }
       }
-      int done = 1;
-      for (u32 k = nv; k-- > 0;) {
-        if (++e[k] < n) {
-          done = 0;
-          break;
-        }
-        e[k] = 0;
-      }
-      if (done) {
-        break;
-      }
+    }
+    if (g.late) {
+      return 0;
     }
   }
   return 1;
@@ -4505,12 +4642,16 @@ static void fmb_ms_cost(const FmbMs *ms, const u8 *v, double *el, double *ec) {
       l += nt * rv * (rv + 1.0);
     }
   }
+  const FmbApart *apart = fmb_aparts();
   for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
     const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
     const u16 *vs = ms->var_sort + ms->cl_voff[ci];
     double inst = 1.0;
     for (u32 v = 0; v < w[0]; v++) {
       inst *= (double)sz[vs[v]];
+    }
+    if (apart != NULL && apart[ci].n > 1u) {
+      inst *= fmb_apart_share(apart[ci].n, sz[vs[apart[ci].var]]);
     }
     l += inst * (double)w[1];
   }
@@ -4846,20 +4987,19 @@ static Cdcl *fmb_ms_ground(const FmbMs *ms, const u8 *sz, u32 *base, CdclLit *ma
       ok = (cdcl_new_var(s) == base[i] + (u32)j);
     }
   }
-  u64 tick = 0u;
-  u32 e[FMB_MAX_CLAUSE_VARS];
+  static FmbWalk g;
+  const u32 *e = g.e;
+  g.late = 0u;
   for (u32 ci = 0; ci < g_fmb.ncl && ok && s->ok; ci++) {
     const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
     u32 nv = w[0], nl = w[1];
     const u16 *vs = ms->var_sort + ms->cl_voff[ci];
-    memset(e, 0, nv * sizeof(u32));
-    for (;;) {
-      if ((++tick & 0xFFFFu) == 0u && fmb_poll(NULL)) {
-        ok = 0;
-        break;
-      }
+    fmb_walk_clause(&g, w);
+    for (u32 k = 0u; k < nv; k++) {
+      g.size[k] = sz[vs[k]];
+    }
+    for (int more = fmb_walk_first(&g); more; more = fmb_walk_next(&g)) {
       u32 m = 0u, p = 2u;
-      int sat = 0;
       for (u32 i = 0; i < nl; i++) {
         u32 kind = w[p] & 0xFFu, neg = (w[p] >> 8) & 1u, si = w[p + 1u];
         const u32 *a = w + p + 2u;
@@ -4881,7 +5021,6 @@ static Cdcl *fmb_ms_ground(const FmbMs *ms, const u8 *sz, u32 *base, CdclLit *ma
             break;
           }
           case FMB_K_EQ:
-            sat |= ((e[a[0]] == e[a[1]]) != (neg != 0u));
             p += 4u;
             break;
           default:
@@ -4889,24 +5028,12 @@ static Cdcl *fmb_ms_ground(const FmbMs *ms, const u8 *sz, u32 *base, CdclLit *ma
             break;
         }
       }
-      if (!sat) {
-        cdcl_add_clause(s, g_fmb_buf, m);
-        if (s->oom || !s->ok) {
-          break;
-        }
-      }
-      int end = 1;
-      for (u32 k = nv; k-- > 0;) {
-        if (++e[k] < sz[vs[k]]) {
-          end = 0;
-          break;
-        }
-        e[k] = 0u;
-      }
-      if (end) {
+      cdcl_add_clause(s, g_fmb_buf, m);
+      if (s->oom || !s->ok) {
         break;
       }
     }
+    ok = ok && !g.late;
   }
   u32 nconst[FMB_MS_MAX_SORTS];
   memset(nconst, 0, sizeof nconst);
