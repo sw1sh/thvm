@@ -51,18 +51,37 @@ int main(void) {
   CHECK_EQ(uop_reduce_n_axes(r), 1);
   CHECK_EQ(uop_reduce_axis(r, 0), 0);
 
-  TEST_BEGIN("uop/reduce-axes-is-the-innermost-first-chain");
-  // Any order, repeats once: the hash-consed term of reducing 3, 2, 0 one
-  // axis at a time, which chain-fuses into one REDUCE.
+  TEST_BEGIN("uop/reduce-axes-is-one-reduce");
+  // Any order, repeats once.
   Term x4      = term_new(0, TAG_TEN, DT_FP32, 3);
   u32  axes[4] = {2, 0, 3, 2};
-  Term chain   = uop_reduce(REDUCE_SUM, 0,
-                            uop_reduce(REDUCE_SUM, 2, uop_reduce(REDUCE_SUM, 3, x4)));
   Term ra      = uop_reduce_axes(REDUCE_SUM, 4, axes, x4);
-  CHECK_EQ(ra, chain);
   CHECK_EQ(uop_reduce_n_axes(ra), 3);
   CHECK_EQ(uop_reduce_src(ra), x4);
+  CHECK_EQ(uop_reduce_axis(ra, 0), 0);
+  CHECK_EQ(uop_reduce_axis(ra, 1), 2);
+  CHECK_EQ(uop_reduce_axis(ra, 2), 3);
   CHECK_EQ(uop_reduce_axes(REDUCE_SUM, 0, axes, x4), x4);
+
+  TEST_BEGIN("uop/reduce-of-a-reduce-fuses-in-place");
+  // Two nodes until uop_reduce_fuse: axis 1 of [d0, d3] is axis 3 of x4.
+  u32  mid[2] = {1, 2};
+  Term mids  = uop_reduce_axes(REDUCE_SUM, 2, mid, x4);
+  Term last  = uop_reduce(REDUCE_SUM, 1, mids);
+  CHECK_EQ(uop_reduce_src(last), mids);
+  CHECK_EQ(uop_reduce_n_axes(last), 1);
+  CHECK_EQ(term_cells(last, HEAP), 3 + 3);
+  uop_reduce_fuse(last);
+  CHECK_EQ(uop_reduce_src(last), x4);
+  CHECK_EQ(uop_reduce_n_axes(last), 3);
+  CHECK_EQ(uop_reduce_axis(last, 0), 1);
+  CHECK_EQ(uop_reduce_axis(last, 1), 2);
+  CHECK_EQ(uop_reduce_axis(last, 2), 3);
+  CHECK_EQ(term_cells(last, HEAP), 3 + 3);
+  CHECK_EQ(uop_reduce_n_axes(mids), 2);
+  CHECK_EQ(uop_reduce_src(mids), x4);
+  // One of another kind holds no cells for it.
+  CHECK_EQ(term_cells(uop_reduce(REDUCE_MAX, 1, mids), HEAP), 3 + 1);
 
   TEST_BEGIN("uop/broadcast2-right-aligns-then-expands");
   // (3, 1) with (4,): a only expands; b gains a leading 1, then expands.

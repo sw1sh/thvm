@@ -165,9 +165,11 @@ static void split_reduceop_one(Term red) {
   heap_set(loc + 3, term_new(0, TAG_NUM, DT_INT32, os.ndim));
 }
 
+// The schedule's one pass over the tensor-form REDUCEs: each takes the REDUCE
+// below it that nothing else reads (fuse_reduceop), then splits if it is large.
 fn void split_reduceop(Term root) {
-  char const *e = getenv("SPLIT_REDUCEOP");
-  if (e != NULL && e[0] == '0') return;
+  char const *e  = getenv("SPLIT_REDUCEOP");
+  int         on = e == NULL || e[0] != '0';
   UOpWalk w = {0};
   uop_walk_push(&w, root);
   Term t;
@@ -175,14 +177,11 @@ fn void split_reduceop(Term root) {
     u32 op = term_ext(t);
     if (op == UOP_KERNEL || op == UOP_BUFFER || op == UOP_BUFFERIZE) continue;
     if (op == UOP_REDUCE) {
-      // A same-kind REDUCE of a REDUCE is a pair an earlier realize split in
-      // place (uop_reduce_multi folds every other): a graph built before that
+      // A pair an earlier realize split in place: a graph built before that
       // realize still reads it, so its first REDUCE stays a kernel of its own.
-      Term src = term_resolve(uop_reduce_src(t));
-      if (term_tag(src) == TAG_UOP && term_ext(src) == UOP_REDUCE
-          && uop_reduce_kind(src) == uop_reduce_kind(t)) {
-        split_reduceop_keep(term_val(src));
-      } else {
+      if (!fuse_reduceop(root, t)) {
+        split_reduceop_keep(term_val(term_resolve(uop_reduce_src(t))));
+      } else if (on) {
         split_reduceop_one(t);
       }
     }

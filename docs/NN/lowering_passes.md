@@ -98,6 +98,17 @@ as in tinygrad.  Nor is a convolution's data gradient: its contraction
 fuses into the sum that scatters it, where alone it would store every
 window's gradient.
 
+Before the walk, a sum of a sum becomes one sum, and likewise for the other
+reductions, if nothing else reads the inner one
+([src/schedule/fuse_reduceop.c](../../src/schedule/fuse_reduceop.c)). With
+another reader the inner sum is a buffer both read, as in tinygrad
+(`codegen/rangeify.py:74-93` at `3f62a5df`). BatchNorm is the case that
+matters: it reads a convolution's output and the mean of it, and fused, the two
+would share the convolution's unsummed products, a buffer as many times larger
+as the convolution sums elements per output. So the constructor
+(`uop_reduce_multi`) keeps both nodes and leaves room in the outer one for the
+inner axes, and the gradients of the two readers meet at the inner sum's shape.
+
 The unified rangeify walk then gives each node its ranges and realizes more nodes,
 as tinygrad does (`schedule/indexing.py:189-320`): one whose readers index it
 differently, and an elementwise op or a REDUCE with ranges that an EXPAND above it

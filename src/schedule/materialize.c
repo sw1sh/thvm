@@ -318,11 +318,15 @@ static int xpass_only_parent(u64 loc, u64 parent) {
   return e != NULL && !XPASS_CC_FULL && e->nparent == 1 && e->parent == parent;
 }
 
+fn u32 xpass_readers(u64 loc) {
+  XPassCCEntry *e = xpass_cc_find(loc);
+  return e != NULL && !XPASS_CC_FULL ? e->nparent : 0;
+}
+
 // Whether another root's subgraph reads loc: more UOps read it over every root
 // than the `here` consumers the current one has.
 fn int xpass_read_elsewhere(u64 loc, u32 here) {
-  XPassCCEntry *e = xpass_cc_find(loc);
-  return e != NULL && !XPASS_CC_FULL && e->nparent > here;
+  return xpass_readers(loc) > here;
 }
 
 // Follow SUB-bit VAR and DP indirections, and a grad DP0 to its DUP's cell,

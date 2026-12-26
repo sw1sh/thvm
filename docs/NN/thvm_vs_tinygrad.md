@@ -13,7 +13,7 @@ repo, tinygrad paths to its `tinygrad/` package.
 | tinygrad | thvm | Difference |
 |---|---|---|
 | UOp graph (`uop/ops.py`) | `src/uop/`: hash-consed heap terms (`TAG_UOP`) whose constructors fold constants and identities | none in kind |
-| tensor-level rewrites (`earliest_rewrites`, `schedule/prepare.py:199`) | `materialize_early_rewrites`, `src/schedule/split_reduceop.c`, `src/schedule/lower_packed.c` ([dtypes.md](dtypes.md)) | the packed 4-bit dtypes are thvm's own |
+| tensor-level rewrites (`earliest_rewrites`, `schedule/prepare.py:199`) | `materialize_early_rewrites`, `src/schedule/fuse_reduceop.c`, `src/schedule/split_reduceop.c`, `src/schedule/lower_packed.c` ([dtypes.md](dtypes.md)) | the packed 4-bit dtypes are thvm's own |
 | `pm_generate_realize_map` (`schedule/indexing.py:45-56`) | `src/schedule/bufferize_classify.c` | thvm seeds more, see [Realize seeds](#realize-seeds) |
 | `run_rangeify` (`schedule/indexing.py:189-325`) | `ru_walk` in `src/schedule/rangeify_unified.c` | same walk, one root at a time |
 | `remove_bufferize` (`schedule/rangeify.py:46-102`) | `ru_keeps_buffer`, `ru_read_node` | thvm keeps more buffers, see [Kept buffers](#kept-buffers) |

@@ -372,6 +372,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // bufferize_consumers_for_loc) and indexing.c (apply_movement_op_*).
 #include "schedule/rangeify_unified.c"
 // Uses rangeify_unified.c's ru_apply_movement for tinygrad's is_expanded.
+#include "schedule/fuse_reduceop.c"
 #include "schedule/split_reduceop.c"
 #include "schedule/lower_packed.c"
 // Per-realize arena memory planner uses a TLSF suballocator.  tlsf.c

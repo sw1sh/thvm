@@ -116,10 +116,10 @@ uopShapeOfFor[op_, base_] /; MemberQ[{$UopNeg, $UopRecip, $UopExp2, $UopLog2, $U
 (* REDUCE heap layout (src/uop/reduce.c):
      heap[base + 0]     = src
      heap[base + 1]     = NUM(kind)
-     heap[base + 2]     = NUM(n_axes)
+     heap[base + 2]     = NUM(n_axes), read by reduceAxisCount
      heap[base + 3 + i] = NUM(axis_i)   for i in 0..n_axes-1
    A multi-axis REDUCE folds n_axes axes in one shot, so drop them all. *)
-uopShapeOfFor[$UopReduce, base_] := With[{nAxes = TTermVal[THeapRead[base + 2]]},
+uopShapeOfFor[$UopReduce, base_] := With[{nAxes = reduceAxisCount[$heapReadFn, base]},
     dropAxes[uopSrcShape[base, 0], Table[TTermVal[THeapRead[base + 3 + i]], {i, 0, nAxes - 1}]]
 ]
 

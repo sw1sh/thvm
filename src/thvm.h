@@ -323,6 +323,9 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
                              // n_axes==1 case retains 4-cell layout
                              // [src, kind, n_axes=1, axis_0] -- builder
                              // uop_reduce(kind, axis, src) wraps n=1.
+                             // A REDUCE of a same-kind one holds spare axis
+                             // cells, counted from bit 8 of the n_axes cell
+                             // (uop/reduce.c).
                              // In a kernel the axis cells hold the RANGEs
                              // themselves (uop_reduce_ranges).
 // UOP_DEFINE_VAR: the runtime value of a symbolic (kvar) extent, an int.
@@ -1837,6 +1840,7 @@ fn u32  uop_reduce_n_axes (Term red);
 fn u32  uop_reduce_axis   (Term red, u32 i);   // i in [0..n_axes)
 fn Term uop_reduce_ranges (u32 kind, u32 n, Term const *ranges, Term src);
 fn int  uop_reduce_is_ranged(Term red);
+fn int  uop_reduce_is_tensor_of(Term t, u32 kind);
 fn Term uop_reduce_slot   (Term red, u32 i);
 fn Term uop_reduce_range  (Term red, u32 i);
 fn Term uop_reduce_src    (Term red);
@@ -1879,7 +1883,11 @@ fn void run_rangeify_unified                   (Term root);
 // bufferize_classify; split_reduceop_keeps names the first REDUCEs it made.
 fn void split_reduceop                         (Term root);
 fn int  split_reduceop_keeps                   (u64 loc);
-// materialize.c: whether another root of the realize reads loc.
+// src/schedule/fuse_reduceop.c, run by split_reduceop at each REDUCE.
+fn int  fuse_reduceop                          (Term root, Term red);
+// materialize.c: the UOps that read loc over every root of the realize, 0 when
+// none was counted, and whether another root than the current one reads it.
+fn u32  xpass_readers                          (u64 loc);
 fn int  xpass_read_elsewhere                   (u64 loc, u32 here);
 // THVM_FUSE_MATMUL_INPUT gate (default OFF): fuse a single-consumer elementwise
 // producer into its consuming matmul's reduce/A-staging load.  Read by both the

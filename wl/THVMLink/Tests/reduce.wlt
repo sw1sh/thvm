@@ -143,3 +143,25 @@ VerificationTest[
     },
     TestID -> "reduce/permuted-channel-flatten-sum-one-kernel"
 ]
+
+(* A sum of a sum is two nodes until it runs, and the outer one holds a spare cell
+   for the inner axis (src/uop/reduce.c), which neither its expression nor its
+   shape shows. *)
+VerificationTest[
+    TInit[];
+    x = TTensorCreate @ NumericArray[ArrayReshape[Range[24] * 1.0, {2, 3, 4}], "Real32"];
+    lazy = TUOpReduce[TUOpReduce[x, 2, "SUM"], 1, "SUM"];
+    {
+        TTermExpr[lazy] /. "TEN"[_] -> "TEN",
+        Term[lazy] /. Term["TEN", __] -> "TEN",
+        WolframInstitute`THVMLink`Private`uopShapeOfFor[$UopReduce, TTermVal[lazy]],
+        Normal @ TTensorData @ TRealize @ lazy
+    },
+    {
+        "UOP"["REDUCE", "UOP"["REDUCE", "TEN", "NUM"[0], "NUM"[1], "NUM"[2]], "NUM"[0], "NUM"[1], "NUM"[1]],
+        Term["UOP", "REDUCE", Term["UOP", "REDUCE", "TEN", Term["NUM", 0], Term["NUM", 1], Term["NUM", 2]], Term["NUM", 0], Term["NUM", 1], Term["NUM", 1]],
+        {2},
+        {78.0, 222.0}
+    },
+    TestID -> "reduce/sum-of-a-sum-reads-as-two-reduces"
+]

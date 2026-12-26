@@ -1195,8 +1195,17 @@ uopCellCount[op_] := Switch[op,
     _, 0
 ]
 
-(* REDUCE is [src, NUM(kind), NUM(n_axes), NUM(axis_0), ...]: its cell count is read from the heap. *)
-uopCellCountAt[reader_, op_, loc_] := If[op === $UopReduce, 3 + $termValFn[reader[loc + 2]], uopCellCount[op]]
+(* REDUCE is [src, NUM(kind), NUM(n_axes), NUM(axis_0), ...]: its cell count is read from the heap.
+   From bit 8 up the n_axes cell counts the axis cells the node holds (src/uop/reduce.c); the
+   spare ones are no part of the term. *)
+reduceAxisCount[reader_, loc_] := BitAnd[$termValFn[reader[loc + 2]], 255]
+
+uopCellCountAt[reader_, op_, loc_] := If[op === $UopReduce, 3 + reduceAxisCount[reader, loc], uopCellCount[op]]
+
+uopCellAt[reader_, op_, loc_, i_] := If[ op === $UopReduce && i === 2,
+    $termNewFn[0, $TagNUM, $DTInt32, reduceAxisCount[reader, loc]],
+    reader[loc + i]
+]
 
 (* tTreeWalkWith[reader, t, seen] is the structural decoder; the
    `reader` function (Integer loc -> raw Term) chooses which cell
@@ -1322,7 +1331,7 @@ tTreeWalkWith[reader_, t_, seen_] := Block[{raw = ttermRaw[t], tag, val, ext, se
                             ]
                         ],
                         "UOP" @@ Prepend[
-                            Table[tTreeWalkWith[reader, reader[val + i], seen2], {i, 0, n - 1}],
+                            Table[tTreeWalkWith[reader, uopCellAt[reader, ext, val, i], seen2], {i, 0, n - 1}],
                             Lookup[$uopNames, ext, "UOP?" <> ToString[ext]]
                         ]
                     ]

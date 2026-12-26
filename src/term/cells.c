@@ -72,11 +72,12 @@ fn u32 term_cells(Term t, Term const *mem) {
         case UOP_SCATTER:
           return 6;
         case UOP_FLIP:   return 2;
-        // [src, NUM(kind), NUM(n_axes), NUM(axis_0), ...]
+        // [src, NUM(kind), NUM(n_axes | held << 8), NUM(axis_0), ...]
         case UOP_REDUCE: {
           Term n_cell = mem[loc + 2];
           if (term_tag(n_cell) != TAG_NUM) return 0;
-          return 3 + (u32)term_val(n_cell);
+          u32 n = (u32)term_val(n_cell);
+          return 3 + (n >> 8 != 0 ? n >> 8 : n);
         }
         case UOP_RESHAPE: case UOP_EXPAND: case UOP_PERMUTE: {
           Term ndim_cell = mem[loc + 1];

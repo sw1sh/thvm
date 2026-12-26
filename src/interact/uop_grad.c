@@ -1411,10 +1411,8 @@ static Term interact_grad_dispatch(Term grad_term) {
         for (u32 i = 0; i < pad; i++) a_padded[i] = 1;
         for (u32 i = 0; i < a_shape.ndim; i++) a_padded[pad + i] = a_shape.dims[i];
 
-        // Sum every axis whose size changed, 1 -> 0 included, in one REDUCE (the
-        // per-axis reduces merge), as tinygrad does (mixin/gradient.py:131-133);
-        // reduce_chain_collect makes it one kernel only over contiguous trailing
-        // axes, so they move last.
+        // Sum every axis whose size changed, 1 -> 0 included, in one REDUCE over
+        // the last axes, as tinygrad does (mixin/gradient.py:131-133).
         u32 bcast_axes[MAX_DIM]; u32 n_bcast = 0;
         for (u32 i = 0; i < ndim; i++) {
           if (a_padded[i] != out_dims[i]) bcast_axes[n_bcast++] = i;
@@ -1430,16 +1428,10 @@ static Term interact_grad_dispatch(Term grad_term) {
           for (u32 i = 0; i < ndim; i++) if (!is_bcast[i]) perm[pn++] = i;
           for (u32 i = 0; i < n_bcast; i++) perm[pn++] = bcast_axes[i];
           cur = uop_permute(cur, ndim, perm);
-          for (i32 axis = (i32)ndim - 1; axis >= (i32)(ndim - n_bcast); axis--)
-            cur = uop_reduce(REDUCE_SUM, (u32)axis, cur);
-        } else {
-          for (i32 axis = (i32)ndim - 1; axis >= 0; axis--) {
-            if (a_padded[axis] != out_dims[axis]) {
-              cur = uop_reduce(REDUCE_SUM, (u32)axis, cur);
-            }
-          }
+          for (u32 i = 0; i < n_bcast; i++) bcast_axes[i] = ndim - n_bcast + i;
         }
-        // The reduces drop the broadcast axes; reshaping restores a's own 1s
+        cur = uop_reduce_axes(REDUCE_SUM, n_bcast, bcast_axes, cur);
+        // The reduce drops the broadcast axes; reshaping restores a's own 1s
         // (a 0-D a is the full reduce itself).
         gy_a = a_shape.ndim == 0 ? cur : uop_reshape(cur, a_shape.ndim, a_shape.dims);
       } else {

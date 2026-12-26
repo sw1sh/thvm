@@ -322,6 +322,56 @@ int main(void) {
     CHECK_EQ(run(uop_reduce(REDUCE_SUM, 0, uop_reduce(REDUCE_MAX, 1, mat(A))), want, 1).kernels, 1);
   }
 
+  // A sum of row sums is one kernel over the matrix while the row sums have no
+  // other reader; with one, both read the N row sums, not the N * D products under
+  // them (codegen/rangeify.py:74-93 at 3f62a5df).  The total is a scalar, which its
+  // reader computes.
+  TEST_BEGIN("realize-decisions/a-sum-of-sums");
+  for (u32 shared = 0; shared < 2; shared++) {
+    Term s     = uop_reduce(REDUCE_SUM, 1, mul(mat(A), mat(B)));
+    Term total = uop_reduce(REDUCE_SUM, 0, s);
+    f32  sums[N], all = 0.0f;
+    for (u32 r = 0; r < N; r++) {
+      sums[r] = 0.0f;
+      for (u32 c = 0; c < D; c++) {
+        sums[r] += A[r * D + c] * B[r * D + c];
+      }
+      all += sums[r];
+    }
+    if (!shared) {
+      CHECK_EQ(run(total, &all, 1).kernels, 1);
+      continue;
+    }
+    u32  one[1] = { 1 }, rows[1] = { N };
+    Term wide   = uop_expand(uop_reshape(total, 1, one), 1, rows);
+    for (u32 r = 0; r < N; r++) {
+      want[r] = sums[r] - 2.0f * all;
+    }
+    Run got = run(add(s, mul(wide, uop_const(DT_FP32, 0xC0000000u))), want, N);
+    CHECK_EQ(got.kernels, 2);
+    CHECK_EQ(got.inner_numel, N);
+  }
+
+  // The same with the sums and their total realized together, as two results.
+  TEST_BEGIN("realize-decisions/a-sum-of-a-result");
+  {
+    Term s     = uop_reduce(REDUCE_SUM, 1, mul(mat(A), mat(B)));
+    Term it[2] = { s, uop_reduce(REDUCE_SUM, 0, s) };
+    u32  k0    = KERNELS_NEXT;
+    Term done  = thvm_realize(term_new_ctr(0, it, 2));
+    CHECK_EQ(KERNELS_NEXT - k0, 2);
+    CHECK_EQ(KERNELS[KERNELS_NEXT - 1].output_numel, 1);
+    CHECK_EQ(KERNELS[KERNELS_NEXT - 1].n_inputs, 1);
+    f32 got = 0.0f, all = 0.0f;
+    Term t  = term_resolve(term_ctr_at(done, 1));
+    CHECK_EQ(term_tag(t), TAG_TEN);
+    CPU_BACKEND.buf_read(TENS[term_val(t)].buf_id, &got, sizeof got);
+    for (u32 i = 0; i < N * D; i++) {
+      all += A[i] * B[i];
+    }
+    CHECK(got == all);
+  }
+
   // Two results realized together that read one row sum: tinygrad walks both at
   // once, and their ranges differ, so the sum is one buffer of N elements.  A sum
   // of two buffers with no reduce is computed in each.
