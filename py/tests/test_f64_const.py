@@ -1,4 +1,4 @@
-"""A number in a float64 graph keeps all 64 bits: the values are numpy's to a few ulps.
+"""A number in a float64 graph keeps all 64 bits: the values and gradients are numpy's to a few ulps.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_f64_const.py -q
 """
@@ -86,6 +86,37 @@ class TestFloat64Constants(unittest.TestCase):
         self.check(x.var(), X[:3].var(ddof=1))
         self.check(x.std(), X[:3].std(ddof=1))
         self.check(x.layernorm(), (X[:3] - X[:3].mean()) / np.sqrt(X[:3].var() + 1e-5))
+
+    def test_gradients(self):
+        s = softmax(X)
+        for name, v, f, want in (
+            ("scale", X, lambda t: t * 0.1, np.full(6, 0.1)),
+            ("exp", X, lambda t: t.exp(), np.exp(X)),
+            ("exp2", X, lambda t: t.exp2(), np.exp2(X) * np.log(2)),
+            ("log", P, lambda t: t.log(), 1 / P),
+            ("log2", P, lambda t: t.log2(), 1 / (P * np.log(2))),
+            ("sin", X, lambda t: t.sin(), np.cos(X)),
+            ("sqrt", P, lambda t: t.sqrt(), 0.5 / np.sqrt(P)),
+            ("pow", P, lambda t: t ** 0.3, 0.3 * P ** -0.7),
+            ("tanh", X, lambda t: t.tanh(), 1 - np.tanh(X) ** 2),
+            ("mean", X[:3], lambda t: t.mean(), np.full(3, 1 / 3)),
+            ("softmax", X, lambda t: t.softmax()[0], s[0] * (np.eye(6)[0] - s)),
+        ):
+            with self.subTest(name):
+                t = f64(v)
+                self.check(f(t).sum().gradient(t)[0], want, 1e-13)
+
+    def test_gradient_through_a_slice_assignment(self):
+        t, w = f64(X), f64([0.3, 0.7])
+        z = t * 0.1
+        z[1:3] = w * 0.3
+        gt, gw = (z * f64(P)).exp().sum().gradient(t, w)
+        v = X * 0.1
+        v[1:3] = np.array([0.3, 0.7]) * 0.3
+        g = np.exp(v * P) * P
+        self.check(gw, g[1:3] * 0.3, 1e-13)
+        g[1:3] = 0
+        self.check(gt, g * 0.1, 1e-13)
 
     def test_jit(self):
         @TinyJit
