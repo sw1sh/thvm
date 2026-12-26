@@ -96,7 +96,7 @@ graph. From then on use the **UpValue sugar** - a `TTerm` behaves like a packed
 array, so `a + b`, `a*b`, `Total[a^2]`, `m1 . m2`, `Transpose[m]`,
 `ArrayReduce[Total, m, axis]` build the same graph and read as ordinary
 Mathematica. Do not fall back to `TUOp*` once the sugar is introduced. If a
-common operation has no sugar yet, add the UpValue (see
+common operation has no sugar yet, add its `tensorForm` (see
 [`wl/GUIDE.md`](../../GUIDE.md)) rather than writing the UOP in the doc.
 
 This holds in **example code**, not just prose, and on **every page**: write

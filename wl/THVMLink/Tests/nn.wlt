@@ -1288,7 +1288,7 @@ VerificationTest[
 (* A layer with no lift fails, and its Failure passes through the rest of the chain. *)
 VerificationTest[
     TInit[];
-    MatchQ[TFromNet[NetInitialize @ NetChain[{LinearLayer[2], ElementwiseLayer[Erf], LinearLayer[3]}, "Input" -> 2],
+    MatchQ[TFromNet[NetInitialize @ NetChain[{LinearLayer[2], ElementwiseLayer[Gamma], LinearLayer[3]}, "Input" -> 2],
             TTensorCreate[{1., 2.}]],
         Failure["TFromNet", KeyValuePattern["Tag" -> "eltunsupported"]]],
     True,

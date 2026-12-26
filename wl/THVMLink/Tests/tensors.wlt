@@ -190,7 +190,7 @@ VerificationTest[
 VerificationTest[
     MatchQ[TTensorCreate[{{1., 5.}, {3., 2.}}] + TTensorCreate[{1., 2., 3.}], _Plus],
     True,
-    {General::bcast, General::bcast},
+    {General::bcast},
     TestID -> "tensors/sugar-broadcast-incompatible"
 ]
 

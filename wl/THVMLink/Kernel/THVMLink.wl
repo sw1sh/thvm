@@ -1553,6 +1553,8 @@ With[{base = DirectoryName[$InputFileName]},
    the matching `Off[General::shdw]` at the top of this file. *)
 On[General::shdw];
 
+WolframInstitute`THVMLink`Private`installTensorForms[];
+
 (* THeapDiagram reads Diagram.wl on its first call: that file loads Wolfram`DiagrammaticComputation`
    and, under it, WolframInstitute`Hypergraph`, which nothing else in the paclet needs. *)
 Begin["WolframInstitute`THVMLink`Private`"];

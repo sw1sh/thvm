@@ -99,6 +99,14 @@ tensorTermQ[_] := False
    right-hand side of Plus / Times against a tensor term. *)
 liftNumeric[n_ ? NumericQ | n : DirectedInfinity[1 | -1], dtype_String] := TUOpConst[n, dtype]
 liftNumeric[t_TTerm, _] := t
+liftNumeric[a_ ? arrayOperandQ, dtype_String] := TTensorCreate[a, dtype]
+
+(* An array of numbers beside a tensor takes the tensor's dtype as a number does: f32 for Reals
+   beside an int tensor. *)
+arrayOperandQ[a_List | a_NumericArray] := tensorDataQ[a]
+arrayOperandQ[_] := False
+integerArrayQ[a_NumericArray] := StringContainsQ[NumericArrayType[a], "Integer"]
+integerArrayQ[a_List] := AllTrue[Flatten[a], IntegerQ]
 
 (* A tensor term's dtype is the runtime's (tUopDType, Shape.wl: term_dtype_in), so the ones
    seed of a gradient and a scalar lifted beside a tensor take that tensor's dtype, where an f32
@@ -109,7 +117,8 @@ broadcastDType[a_, b_] := First[Select[{tUopDType[a], tUopDType[b]}, StringQ], "
    tensor is default_float, and an elementwise op mixing integer and float operands computes in
    float, the integer operands cast by value first. *)
 intDTypeQ[d_] := MemberQ[{"bool", "i4", "u4", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64"}, d]
-scalarDType[t_, r : Except[_Integer | _TTerm]] /; intDTypeQ[tUopDType[t]] := "f32"
+scalarDType[t_, a_ ? arrayOperandQ] := If[intDTypeQ[tUopDType[t]] && ! integerArrayQ[a], "f32", tUopDType[t]]
+scalarDType[t_, r : Except[_Integer | _TTerm | _List | _NumericArray]] /; intDTypeQ[tUopDType[t]] := "f32"
 (* tinygrad's reciprocal and sqrt cast an integer tensor to the default float first
    (mixin/elementwise.py, reciprocal: self._ensure_float()), so integer division is true division. *)
 ensureFloat[t_] := If[intDTypeQ[tUopDType[t]], TUOpCast[t, "f32"], t]
@@ -119,6 +128,7 @@ scalarDType[t_, r_] := broadcastDType[t, r]
 intRange["bool"] = {0, 1};
 intRange[d_String] := With[{b = FromDigits[StringDrop[d, 1]]}, If[StringStartsQ[d, "u"], {0, 2^b - 1}, {-2^(b - 1), 2^(b - 1) - 1}]]
 outsideDTypeQ[t_, n_Integer] := With[{d = tUopDType[t]}, intDTypeQ[d] && ! Between[n, intRange[d]]]
+outsideDTypeQ[t_, a_ ? arrayOperandQ] := With[{d = tUopDType[t]}, intDTypeQ[d] && integerArrayQ[a] && ! AllTrue[MinMax[Normal[a]], Between[#, intRange[d]] &]]
 outsideDTypeQ[_, _] := False
 (* a and b as Less compares them: a number takes the tensor's dtype, except that a Real beside an int
    tensor makes both f32 and an integer its dtype cannot hold makes both i64. *)
@@ -126,7 +136,6 @@ besideNumber[t_, n_] := With[{x = If[outsideDTypeQ[t, n], TUOpCast[t, "i64"], t]
 comparePair[a_TTerm, b_TTerm] := promoteMixed[{a, b}]
 comparePair[a_TTerm, b_] := promoteMixed[besideNumber[a, b]]
 comparePair[a_, b_TTerm] := promoteMixed[Reverse[besideNumber[b, a]]]
-lessThan[a_, b_] := With[{pair = comparePair[a, b]}, TUOpCmplt @@ (broadcastTo[#, broadcastShapes[tUopShape /@ pair]] & /@ pair)]
 promoteMixed[terms_List] := If[
     AnyTrue[terms, intDTypeQ[tUopDType[#]] &] && AnyTrue[terms, ! intDTypeQ[tUopDType[#]] &],
     If[intDTypeQ[tUopDType[#]], TUOpCast[#, "f32"], #] & /@ terms,
@@ -836,7 +845,7 @@ broadcastShapes[shapes : {___List}] := Module[{maxr, padded, target},
             target,
             Message[General::bcast, shapes]; $Failed]]
 ]
-General::bcast = "Shapes `1` cannot be broadcast together: on each axis, counted from the last, the sizes must be equal or 1.";
+TTerm::bcast = General::bcast = "Shapes `1` cannot be broadcast together: on each axis, counted from the last, the sizes must be equal or 1.";
 
 (* dtype precision rank for the Plus/Times operand ordering below. *)
 dtypePrecRank[dt_String] := Replace[dt, {"f64" -> 4, "f32" -> 3, "f16" -> 2, "bf16" -> 2, _ -> 1}]
@@ -852,59 +861,49 @@ dtypePrecRank[dt_String] := Replace[dt, {"f64" -> 4, "f32" -> 3, "f16" -> 2, "bf
    the kernel.  Reordering is safe because the op is commutative. *)
 precOrder[terms_List] := SortBy[terms, -dtypePrecRank[tUopDType[#]] &]
 
-TTerm /: Plus[t_TTerm ? tensorTermQ, rest__] := Module[{lifted, allTerms, targetShape},
-    lifted = (r |-> liftNumeric[r, scalarDType[t, r]]) /@ {rest};
+(* The rules of a function f on a tensor are tensorForm[f][args], which one rule of TTerm applies
+   (Builtins.wl). *)
+tensorForm[Plus][a : Except[_TTerm ? tensorTermQ] ..., t_TTerm ? tensorTermQ, b___] := Module[{lifted, allTerms, targetShape},
+    lifted = (r |-> liftNumeric[r, scalarDType[t, r]]) /@ {a, b};
     allTerms = precOrder[promoteMixed[Prepend[lifted, t]]];
     targetShape = broadcastShapes[tUopShape /@ allTerms];
     pairFold[TUOpAdd, (x |-> broadcastTo[x, targetShape]) /@ allTerms] /; targetShape =!= $Failed
 ]
 
-TTerm /: Times[t_TTerm ? tensorTermQ, rest__] := Module[{lifted, allTerms, targetShape},
-    lifted = (r |-> liftNumeric[r, scalarDType[t, r]]) /@ {rest};
+tensorForm[Times][a : Except[_TTerm ? tensorTermQ] ..., t_TTerm ? tensorTermQ, b___] := Module[{lifted, allTerms, targetShape},
+    lifted = (r |-> liftNumeric[r, scalarDType[t, r]]) /@ {a, b};
     allTerms = precOrder[promoteMixed[Prepend[lifted, t]]];
     targetShape = broadcastShapes[tUopShape /@ allTerms];
     pairFold[TUOpMul, (x |-> broadcastTo[x, targetShape]) /@ allTerms] /; targetShape =!= $Failed
 ]
 
-TTerm /: Minus[t_TTerm ? tensorTermQ] := TUOpNeg[t]
+tensorForm[Minus][t_TTerm ? tensorTermQ] := TUOpNeg[t]
 
-TTerm /: Power[t_TTerm ? tensorTermQ, Rational[1, 2]] := TUOpSqrt[ensureFloat[t]]
-TTerm /: Power[t_TTerm ? tensorTermQ, -1] := TUOpRecip[ensureFloat[t]]
-(* Integer exponent n >= 1: expand to repeated multiplication.  Required
-   so plain WL `t^3` (e.g. inside an ElementwiseLayer's GELU function
-   body) lowers to a TTerm chain rather than staying as Power[TTerm, 3].
-   No bespoke UOP_POW; the chain is folded MUL ops the existing path
-   already handles. *)
-TTerm /: Power[t_TTerm ? tensorTermQ, n_Integer ? Positive] := Fold[TUOpMul[#1, t] &, t, ConstantArray[t, n - 1]]
-
-TTerm /: Sqrt[t_TTerm ? tensorTermQ] := TUOpSqrt[ensureFloat[t]]
-TTerm /: Tanh[t_TTerm ? tensorTermQ] := TTanh[t]
+tensorForm[Sqrt][t_TTerm ? tensorTermQ] := TUOpSqrt[ensureFloat[t]]
+tensorForm[Tanh][t_TTerm ? tensorTermQ] := TTanh[t]
 
 (* Exp / Log: route through the EXP2 / LOG2 primitives via the
    constant log2(e) / ln(2) factors.  Mirror the tExp / TLog helpers
    in NN.wl but exposed on the standard WL function names so callers
    write `Exp[x]` / `Log[x]` against a TTerm naturally. *)
-TTerm /: Exp[t_TTerm ? tensorTermQ] := With[{x = ensureFloat[t]}, TUOpExp2[TUOpMul[x, TUOpConst[N[Log2[E]], tUopDType[x]]]]]
-TTerm /: Log[t_TTerm ? tensorTermQ] := With[{x = ensureFloat[t]}, TUOpMul[TUOpLog2[x], TUOpConst[N[Log[2]], tUopDType[x]]]]
+tensorForm[Exp][t_TTerm ? tensorTermQ] := With[{x = ensureFloat[t]}, TUOpExp2[TUOpMul[x, TUOpConst[N[Log2[E]], tUopDType[x]]]]]
+tensorForm[Log][t_TTerm ? tensorTermQ] := With[{x = ensureFloat[t]}, TUOpMul[TUOpLog2[x], TUOpConst[N[Log[2]], tUopDType[x]]]]
 
 (* Total's levels as the Wolfram Language's: Total[t] sums the outermost
    level, Total[t, n] the levels 1 through n, Total[t, {n}] level n
    alone and Total[t, {m, n}] levels m through n (the runtime's axes
    count from 0).  Total[t, All] sums every axis to a scalar via
    repeated reductions. *)
-TTerm /: Total[t_TTerm ? tensorTermQ] := TUOpReduce[widenInt[t], 0, "SUM"]
-TTerm /: Total[t_TTerm ? tensorTermQ, 1] := TUOpReduce[widenInt[t], 0, "SUM"]
-TTerm /: Total[t_TTerm ? tensorTermQ, n_Integer ? Positive] := tSumAxes[t, Range[0, Min[n, Length[tUopShape[t]]] - 1]]
-TTerm /: Total[t_TTerm ? tensorTermQ, {n_Integer ? Positive}] := TUOpReduce[widenInt[t], n - 1, "SUM"]
-TTerm /: Total[t_TTerm ? tensorTermQ, {m_Integer ? Positive, n_Integer ? Positive}] := tSumAxes[t, Range[m - 1, n - 1]]
+tensorForm[Total][t_TTerm ? tensorTermQ] := TUOpReduce[widenInt[t], 0, "SUM"]
+tensorForm[Total][t_TTerm ? tensorTermQ, 1] := TUOpReduce[widenInt[t], 0, "SUM"]
+tensorForm[Total][t_TTerm ? tensorTermQ, n_Integer ? Positive] := tSumAxes[t, Range[0, Min[n, Length[tUopShape[t]]] - 1]]
+tensorForm[Total][t_TTerm ? tensorTermQ, {n_Integer ? Positive}] := TUOpReduce[widenInt[t], n - 1, "SUM"]
+tensorForm[Total][t_TTerm ? tensorTermQ, {m_Integer ? Positive, n_Integer ? Positive}] := tSumAxes[t, Range[m - 1, n - 1]]
 (* Total[t, All] sums every axis to a scalar - a `.sum()` over all axes,
    so it carries the sum_acc_dtype f32 accumulation (tSumAxes). *)
-TTerm /: Total[t_TTerm ? tensorTermQ, All] := tSumAxes[t, Range[0, Length[tUopShape[t]] - 1]]
+tensorForm[Total][t_TTerm ? tensorTermQ, All] := tSumAxes[t, Range[0, Length[tUopShape[t]] - 1]]
 
-TTerm /: Less[a_TTerm ? tensorTermQ, b_] := lessThan[a, b]
-TTerm /: Less[a_, b_TTerm ? tensorTermQ] := lessThan[a, b]
-
-(* === Movement / linalg UpValues =============================
+(* === Movement and linear algebra ============================
    Idiomatic WL forms route to existing TUOp* / T* primitives so
    user code reads as ordinary Mathematica rather than a soup of
    T-prefixed builders.
@@ -915,47 +914,18 @@ TTerm /: Less[a_, b_TTerm ? tensorTermQ] := lessThan[a, b]
                             TMatMul (mat.mat + batched)
    - ArrayReshape[t, sh] -> TUOpReshape *)
 
-TTerm /: Transpose[t_TTerm ? tensorTermQ] := With[{rank = Length @ tUopShape[t]},
+tensorForm[Transpose][t_TTerm ? tensorTermQ] := With[{rank = Length @ tUopShape[t]},
     TUOpPermute[t, Reverse @ Range[0, rank - 1]]]
-TTerm /: Transpose[t_TTerm ? tensorTermQ, perm_List] := TUOpPermute[t, perm - 1]
+tensorForm[Transpose][t_TTerm ? tensorTermQ, perm_List] := TUOpPermute[t, perm - 1]
 
-TTerm /: Dot[a_TTerm ? tensorTermQ, b_TTerm ? tensorTermQ] := With[{ra = Length @ tUopShape[a], rb = Length @ tUopShape[b]},
+tensorForm[Dot][a_TTerm ? tensorTermQ, b_TTerm ? tensorTermQ] := With[{ra = Length @ tUopShape[a], rb = Length @ tUopShape[b]},
     Which[
         ra === 1 && rb === 1, TDot[a, b], (* inner product -> scalar *)
         ra === 2 && rb === 1, TMatVec[a, b], (* matrix . vector -> {m} *)
         ra === 1 && rb === 2, TMatVec[Transpose[b], a], (* vector . matrix -> {n} *)
         True, TMatMul[a, b]]] (* matrix . matrix (+ batched) *)
 
-TTerm /: ArrayReshape[t_TTerm ? tensorTermQ, shape_List] := TUOpReshape[t, shape]
-
-(* Part[t, specs..]: numpy-style slicing of a TTerm, routed to TUOpShrink
-   (0-indexed half-open ranges) plus a reshape that drops the axes indexed by a
-   bare integer.  Each per-axis spec is All (whole axis), an integer k (1-indexed
-   like WL, or negative from the end; the axis is dropped), or a span a;;b /
-   a;; / ;;b / ;; (1-indexed inclusive, negative-from-end, All = end).  Fewer
-   specs than the rank leave trailing axes whole.  Stepped spans (a;;b;;c) are
-   not supported.  This is what lets slicing read as t[[All, 1;;h, ;;d/2]]
-   instead of a raw TUOpShrink. *)
-partAxisRange[spec_, dim_] := Replace[spec, {
-    All :> {{0, dim}, False},
-    k_Integer :> With[{lo = If[k < 0, dim + k, k - 1]}, {{lo, lo + 1}, True}],
-    Span[a_, b_, 1] | Span[a_, b_] :> {
-        {Replace[a, {All | 1 -> 0, ai_Integer :> If[ai < 0, dim + ai, ai - 1]}],
-         Replace[b, {All -> dim, bi_Integer :> If[bi < 0, dim + bi + 1, bi]}]},
-        False
-    },
-    _ :> (Message[Part::partw, spec, dim]; {{0, dim}, False})
-}]
-
-TTerm /: Part[t_TTerm ? tensorTermQ, specs__] := Module[
-    {shape = tUopShape[t], sp = {specs}, padded, perAxis, ranges, keep, shr},
-    padded = Join[sp, ConstantArray[All, Length[shape] - Length[sp]]];
-    perAxis = MapThread[partAxisRange, {padded, shape}];
-    ranges = perAxis[[All, 1]];
-    keep = ! # & /@ perAxis[[All, 2]]; (* drop integer-indexed axes *)
-    shr = TUOpShrink[t, ranges];
-    If[And @@ keep, shr, TUOpReshape[shr, Pick[#2 - #1 & @@@ ranges, keep]]]
-]
+tensorForm[ArrayReshape][t_TTerm ? tensorTermQ, shape_List] := TUOpReshape[t, shape]
 
 (* Concatenate equal-rank TTerms along a 1-indexed axis.  thvm has no CAT
    opcode, so each operand is placed in its slice of the output via TUOpPad and
@@ -969,17 +939,11 @@ tCatAxis[xs_List, ax_Integer] := Module[{rank, widths, offsets, total},
     pairFold[TUOpAdd, MapThread[{t, off, w} |-> TUOpPad[t, Table[If[a === ax, {off, total - off - w}, {0, 0}], {a, rank}]], {xs, offsets, widths}]]
 ]
 
-(* Join[a, b, ..]: concatenate TTerms along axis 1 (WL's Join level), or along a
-   trailing integer level: Join[a, b, 2] joins on axis 2.  Mirrors WL Join over
-   the lazy graph. *)
-TTerm /: Join[a_TTerm ? tensorTermQ, rest___] := With[{args = {a, rest}},
-    If[IntegerQ[Last[args]], tCatAxis[Most[args], Last[args]], tCatAxis[args, 1]]]
-
 (* ArrayReduce[Total, t, axes]: SUM-reduce the given 1-indexed axes,
    highest first so the remaining axis indices stay valid as each one
    collapses.  Total[t] / Total[t, axis] above cover the all-axis and
    single-axis cases; this is the explicit multi-axis form. *)
-TTerm /: ArrayReduce[Total, t_TTerm ? tensorTermQ, axes_] := Fold[TUOpReduce[#1, #2 - 1, "SUM"] &, widenInt[t], Reverse @ Sort @ DeleteDuplicates @ Flatten @ {axes}]
+tensorForm[ArrayReduce][Total, t_TTerm ? tensorTermQ, axes_] := Fold[TUOpReduce[#1, #2 - 1, "SUM"] &, widenInt[t], Reverse @ Sort @ DeleteDuplicates @ Flatten @ {axes}]
 
 (* Normal[t]: read the realized tensor's data back as an ordinary nested
    list of VALUES, so `Normal @ TRealize @ expr` stands in for
@@ -1003,7 +967,7 @@ decodeReadback[_, na_] := Normal[na]
    returns, on the standard WL name so callers write `Dimensions[t]` instead
    of reaching for the internal shape helper.  Works on an unrealized graph
    (no realize), kvar-dim aware. *)
-TTerm /: Dimensions[t_TTerm ? tensorTermQ] := tUopShape[t]
+tensorForm[Dimensions][t_TTerm ? tensorTermQ] := tUopShape[t]
 
 (* Layer-call UpValues: `Layer[opts][t_TTerm]` is still a TTerm
    UpValue, TagSetDelayed on TTerm, with the layer bound as

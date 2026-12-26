@@ -19,7 +19,7 @@ RelatedGuides: [THVMLink]
 
 - <code>[TMaximum]()[*a*, *b*]</code> gives a lazy [TTerm](). <code>[TRealize]()</code> computes it, and <code>[Normal]()</code> reads the values back.
 - *b* may be a tensor of the same shape as *a*, or a number, which is compared against every element of *a*. A number may also come first.
-- When one argument is a [TTerm](), <code>[Max]()[*a*, *b*]</code> builds the same graph.
+- When one argument is a [TTerm](), <code>[Max]()[*a*, *b*]</code> builds the same graph. <code>[Max]()[*a*]</code> of one tensor is its largest element.
 - Under <code>[TGrad]()</code>, the gradient of each element goes to the argument that is larger there. At a tie it goes to *a*.
 - An *a* and *b* that are both not [TTerm]() objects return unevaluated.
 
