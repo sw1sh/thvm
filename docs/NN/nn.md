@@ -29,7 +29,7 @@ end that switches to an `nn_*` op keeps its kernel keys:
 | `nn_dot`, `nn_linear` | `__matmul__`, `linear` | mixin/op.py:387-392, 1254-1271 |
 | `nn_pool`, `nn_conv2d`, `nn_max_pool2d` | `_pool`, `conv2d` (1 or 2 spatial axes), `max_pool2d` | mixin/movement.py:598-616, mixin/op.py:1335-1378, 1564-1605 |
 | `nn_conv_transpose2d` | `conv_transpose2d` | mixin/op.py:1607-1645 |
-| `nn_pow` | `pow`, `__pow__` (tinygrad's decomposition: an int pair in f32, rounded) | mixin/elementwise.py:547-570 |
+| `nn_pow` | `pow`, `__pow__` (one `UOP_POW`, lowered at emit in `src/uop/sym.c`: an int pair wraps in its dtype) | mixin/elementwise.py:547-570 |
 | `nn_arange`, `nn_tri` | `arange` (a host-written leaf), `triu`, `tril` | mixin/op.py:166-195, 233-280 |
 | `nn_sparse_categorical_crossentropy` | `sparse_categorical_crossentropy` | mixin/op.py:1723-1746 |
 | `nn_scaled_dot_product_attention` | `scaled_dot_product_attention` (no dropout) | mixin/rand.py:298-327 |
