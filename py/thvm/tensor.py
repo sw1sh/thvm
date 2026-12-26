@@ -1346,12 +1346,15 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return self._broadcast_to(new_shape)
 
     def _broadcast_to(self, new_shape) -> "Tensor":
-        # The new leading axes as 1s, then one EXPAND (tinygrad mixin/movement.py:128-147).
+        # The new leading axes as 1s, then one EXPAND; a longer shape drops its leading 1s (tinygrad
+        # mixin/movement.py:126-142 at 3f62a5df).
         new_shape = tuple(int(d) for d in new_shape)
         if self._shape == new_shape:
             return self
+        if self.ndim > len(new_shape):
+            return self._broadcast_to((1,) * (self.ndim - len(new_shape)) + new_shape).reshape(new_shape)
         shape = (1,) * (len(new_shape) - self.ndim) + self._shape
-        if self.ndim > len(new_shape) or not all(s == ns or s == 1 for s, ns in zip(shape, new_shape)):
+        if not all(s == ns or s == 1 for s, ns in zip(shape, new_shape)):
             raise ValueError(f"cannot broadcast {self._shape} to {new_shape=}")
         x = self if shape == self._shape else self.reshape(shape)
         return Tensor._from_term(_TH.expand(x.term, list(new_shape)), self._dtype, new_shape)
@@ -1917,7 +1920,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         if not TRAINING or p == 0:
             return self
         if p == 1:
-            return self.const_like(0)
+            return self * 0
         return (self.rand_like(dtype=dtypes.default_float, contiguous=False) >= p).contiguous().where(self, 0) / (1.0 - p)
 
     def scaled_dot_product_attention(self, key: "Tensor", value: "Tensor",

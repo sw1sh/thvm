@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 
 from .dtypes import dtypes
-from .helpers import TRAINING
+from .helpers import TRAINING, make_tuple
 from .tensor import Tensor
 
 
@@ -37,7 +37,7 @@ class Conv2d:
         if isinstance(padding, str):
             if padding.lower() != "same":
                 raise ValueError(f"Invalid padding string {padding!r}, only 'same' is supported")
-            if stride != 1:
+            if any(s != 1 for s in make_tuple(stride, 1)):
                 raise ValueError("padding='same' is not supported for strided convolutions")
             dils = ((dilation,) * len(self.kernel_size) if isinstance(dilation, int)
                     else tuple(dilation))
@@ -127,10 +127,11 @@ class BatchNorm:
             corr = n / (n - x.shape[1]) if n > x.shape[1] else 1.0
             # Lazy, as tinygrad's (nn/__init__.py:56-57): the optimizer's
             # schedule_step realizes these buffers with the step.
-            self.running_mean.assign(self.running_mean * (1.0 - self.momentum)
-                                     + mean.detach() * self.momentum)
-            self.running_var.assign(self.running_var * (1.0 - self.momentum)
-                                    + var.detach() * (self.momentum * corr))
+            # The statistics keep their own dtype beside a batch of another (:56-58 at 3f62a5df).
+            self.running_mean.assign((self.running_mean * (1.0 - self.momentum)
+                                      + mean.detach() * self.momentum).cast(self.running_mean.dtype))
+            self.running_var.assign((self.running_var * (1.0 - self.momentum)
+                                     + var.detach() * (self.momentum * corr)).cast(self.running_var.dtype))
             self.num_batches_tracked.assign(self.num_batches_tracked + 1)
         invstd = (var + self.eps).rsqrt()
         return x.batchnorm(self.weight, self.bias, mean, invstd)
@@ -209,18 +210,16 @@ class InstanceNorm:
 
 
 class RMSNorm:
-    """tinygrad's nn.RMSNorm (nn/__init__.py:281-306): x * rsqrt(mean(x^2, -1) + eps) in f32."""
+    """tinygrad's nn.RMSNorm (nn/__init__.py:282-303 at 3f62a5df): x * rsqrt(mean(x^2, -1) + eps),
+    times the weight, in f32, then in x's dtype."""
 
     def __init__(self, dim: int, eps: float = 1e-6, elementwise_affine: bool = True):
         self.eps = eps
         self.weight = Tensor.ones(dim) if elementwise_affine else None
 
-    def _norm(self, x: Tensor) -> Tensor:
-        return x * (x.square().mean(-1, keepdim=True) + self.eps).rsqrt()
-
     def __call__(self, x: Tensor) -> Tensor:
-        x = self._norm(x.float()).cast(x.dtype)
-        return x if self.weight is None else x * self.weight
+        ret = x.float().rmsnorm(eps=self.eps)
+        return (ret if self.weight is None else ret * self.weight).cast(x.dtype)
 
 
 class Embedding:
