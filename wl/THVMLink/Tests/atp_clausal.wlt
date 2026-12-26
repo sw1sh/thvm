@@ -669,8 +669,8 @@ VerificationTest[
         {
             text = StringRiffle[
                 {
-                    "tff(f_type, type, f: $i > $i).",
                     "tff(g_type, type, g: $i > $i).",
+                    "tff(f_type, type, f: $i > $i).",
                     "tff(a_type, type, a: $i).",
                     "tff(rule, axiom, ! [X: $i] : f(g(X)) = g(f(X))).",
                     "tff(fact, axiom, f(a) = a).",
